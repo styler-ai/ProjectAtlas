@@ -3,18 +3,18 @@
   "source_contract": {
     "normalization": "UTF-8 source with CRLF and CR normalized to LF; relative binary keys only; no absolute paths or line metadata",
     "files": {
-      "crates/projectatlas-cli/tests/e2e_delivery.rs": "390ec203bb7e6f94d141ce5d639d0c1352923fd92eb040e4ed22f24b5dc8c3d7",
-      "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "f841f5fabe1d0098c6803a4bc0a523b0beffcf24d7dbbdb06843cb944973ea50",
-      "crates/projectatlas-cli/tests/e2e_maintenance.rs": "2c3c92ab567f05a4d12c729bf56ba17f5409ee2f7b0aabefd6bb3d28c317e09a",
-      "crates/projectatlas-cli/tests/e2e_navigation.rs": "ffe43ecfbf7b2b5cb600cc9d6ba9d2e5ec703ae236ab00b7944d3c6735da128c",
-      "crates/projectatlas-cli/tests/e2e_worktrees.rs": "cc2d838e31b5b8a24e9083add52a5812bc1ce156b343d8480f3d2a629f499d96"
+      "crates/projectatlas-cli/tests/e2e_delivery.rs": "7b61709cb0e443a64867eb887677a414ccc18e43ff29f79b426c2653a34acf48",
+      "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "1475e4477d6267b64e1143ead9e10465ed35b92bb0b16a1710d54119d3105800",
+      "crates/projectatlas-cli/tests/e2e_maintenance.rs": "f5b526b6323d60a5b7aa64556c796d6729dbfc67c79892426a648c6cb2ad5ba7",
+      "crates/projectatlas-cli/tests/e2e_navigation.rs": "50ff0185bf6caaf48d5b3292f50338d8cc522a7181cadac2f99736d782d09c08",
+      "crates/projectatlas-cli/tests/e2e_worktrees.rs": "773bb8eaaadc9cc6fb390c0fa13c1c70f7fb09567806f0fc8c6c3d0da304f2ae"
     }
   },
   "baseline_commit": "b8f368c0f1e2299b7d0cbb0c3646bb4c238dbceb",
   "source": "crates/projectatlas-cli/tests/e2e.rs",
   "source_sha256_baseline": "e26c7b9d450b105e09c2259b243f95a1fddb26cd8b64e176379149ca8050b43c",
   "source_sha256_before_deletion": "942b802ab4c215f1742d2c41f35eb29654946da8e8372218e0d1a787cc3c4757",
-  "test_count": 227,
+  "test_count": 228,
   "symbol_count": 440,
   "binaries": {
     "e2e_lifecycle": "lifecycle and database contracts",
@@ -2002,6 +2002,13 @@
     {
       "name": "document_target_prefixes_preserve_cli_mcp_and_operator_roots",
       "owner": "e2e_navigation",
+      "attributes": [
+        "#[test]"
+      ]
+    },
+    {
+      "name": "mcp_stdio_preserves_failure_status_and_following_success",
+      "owner": "e2e_delivery",
       "attributes": [
         "#[test]"
       ]

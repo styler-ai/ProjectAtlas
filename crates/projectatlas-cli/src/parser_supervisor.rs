@@ -13,7 +13,6 @@ use std::sync::OnceLock;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError, TrySendError};
-#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
@@ -348,6 +347,14 @@ pub enum ParserSupervisorError {
         phase: &'static str,
         /// Bounded failure detail.
         message: String,
+    },
+    /// The worker or broker emitted diagnostic bytes outside the protocol.
+    #[error("optional parser {phase} I/O failed: unexpected diagnostic bytes: {diagnostic}")]
+    UnexpectedDiagnostic {
+        /// Stable I/O phase.
+        phase: &'static str,
+        /// Bounded worker diagnostic retained through process cleanup.
+        diagnostic: WorkerDiagnostic,
     },
     /// The caller requested cooperative cancellation.
     #[error("optional parser operation was cancelled during {phase}")]
@@ -2192,6 +2199,58 @@ fn require_executable(path: &Path) -> Result<(), ParserSupervisorError> {
     Ok(())
 }
 
+/// Bounded diagnostic shared by the reader and the supervisor's failure report.
+#[derive(Clone, Debug, Default)]
+pub struct WorkerDiagnostic(Arc<Mutex<DiagnosticCapture>>);
+
+/// Retained prefix and total bytes observed outside protocol framing.
+#[derive(Debug, Default)]
+struct DiagnosticCapture {
+    /// Retained raw bytes, capped independently of the fence size.
+    prefix: Vec<u8>,
+    /// Bytes received, including those omitted from the prefix.
+    observed: usize,
+}
+
+impl WorkerDiagnostic {
+    /// Retain the part of this block that fits and count the full read.
+    fn append(&self, bytes: &[u8]) {
+        let mut capture = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let retained = bytes
+            .len()
+            .min(PARSER_MAX_STDERR_BYTES - capture.prefix.len());
+        capture.prefix.extend_from_slice(&bytes[..retained]);
+        capture.observed = capture.observed.saturating_add(bytes.len());
+    }
+
+    /// Snapshot the bounded prefix and its count without holding the reader lock during rendering.
+    fn snapshot(&self) -> (Vec<u8>, usize) {
+        let capture = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (capture.prefix.clone(), capture.observed)
+    }
+}
+
+impl std::fmt::Display for WorkerDiagnostic {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (prefix, observed) = self.snapshot();
+        let omitted = observed.saturating_sub(prefix.len());
+        formatter.write_str(&bounded_diagnostic(&prefix))?;
+        if omitted != 0 {
+            write!(
+                formatter,
+                " ({omitted} of {observed} observed bytes omitted)"
+            )?;
+        }
+        Ok(())
+    }
+}
+
 /// Failure produced inside one owned standard-stream thread.
 #[derive(Debug, Error)]
 enum ParserIoThreadError {
@@ -2217,8 +2276,8 @@ enum ParserIoThreadError {
     /// A worker or broker wrote bytes outside the framed protocol.
     #[error("unexpected diagnostic bytes: {diagnostic}")]
     UnexpectedDiagnostic {
-        /// Bounded lossy rendering of the first observed bytes.
-        diagnostic: String,
+        /// Bounded capture that the reader can finish during owned cleanup.
+        diagnostic: WorkerDiagnostic,
     },
 }
 
@@ -2380,7 +2439,12 @@ fn diagnostic_reader_loop(
             match stderr.read(&mut observed[observed_len..]) {
                 Ok(0) if observed_len == 0 => return Ok(Vec::new()),
                 Ok(0) => break,
-                Ok(count) => observed_len = observed_len.saturating_add(count),
+                Ok(count) => {
+                    observed_len += count;
+                    if observed[..observed_len] != diagnostic_fence.0[..observed_len] {
+                        break;
+                    }
+                }
                 Err(source) if source.kind() == io::ErrorKind::Interrupted => {}
                 Err(source) => {
                     let message = source.to_string();
@@ -2409,20 +2473,35 @@ fn diagnostic_reader_loop(
             }
             continue;
         }
-        let diagnostics = observed[..observed_len].to_vec();
-        let diagnostic = bounded_diagnostic(&diagnostics);
-        return if events
+        let diagnostic = WorkerDiagnostic::default();
+        diagnostic.append(&observed[..observed_len]);
+        if events
             .send(DiagnosticReaderEvent::Failure(
                 ParserIoThreadError::UnexpectedDiagnostic {
                     diagnostic: diagnostic.clone(),
                 },
             ))
-            .is_ok()
+            .is_err()
         {
-            Ok(diagnostics)
-        } else {
-            Err(ParserIoThreadError::UnexpectedDiagnostic { diagnostic })
-        };
+            return Err(ParserIoThreadError::UnexpectedDiagnostic { diagnostic });
+        }
+
+        // Report failure before waiting on more stderr. The existing supervisor
+        // deadlines and process cleanup own termination of this pipe.
+        let mut buffer = [0_u8; 4096];
+        loop {
+            match stderr.read(&mut buffer) {
+                Ok(0) => return Ok(diagnostic.snapshot().0),
+                Ok(count) => diagnostic.append(&buffer[..count]),
+                Err(source) if source.kind() == io::ErrorKind::Interrupted => {}
+                Err(source) => {
+                    return Err(ParserIoThreadError::Stream {
+                        operation: "drain diagnostic stream",
+                        source,
+                    });
+                }
+            }
+        }
     }
 }
 
@@ -4211,6 +4290,63 @@ impl ResidentParserSession {
     }
 }
 
+/// Refuse privileged worker launches and clear only the forked worker's inheritable bits.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[expect(
+    unsafe_code,
+    reason = "Read all Linux identity slots with allocation-free calls in the forked child"
+)]
+fn normalize_linux_worker_identity() -> io::Result<()> {
+    use nix::libc;
+    use rustix::thread::{CapabilitySet, capabilities, set_capabilities};
+
+    let [mut real_uid, mut effective_uid, mut saved_uid] = [0; 3];
+    let [mut real_gid, mut effective_gid, mut saved_gid] = [0; 3];
+    // SAFETY: Each output points to a distinct writable slot with the required type.
+    // The reserved all-ones input queries the existing filesystem identity without changing it.
+    let (filesystem_uid, filesystem_gid) = unsafe {
+        if libc::getresuid(
+            &raw mut real_uid,
+            &raw mut effective_uid,
+            &raw mut saved_uid,
+        ) != 0
+            || libc::getresgid(
+                &raw mut real_gid,
+                &raw mut effective_gid,
+                &raw mut saved_gid,
+            ) != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        (
+            libc::setfsuid(libc::uid_t::MAX) as u32,
+            libc::setfsgid(libc::gid_t::MAX) as u32,
+        )
+    };
+    if real_uid == 0
+        || real_gid == 0
+        || [effective_uid, saved_uid, filesystem_uid]
+            .iter()
+            .any(|uid| *uid != real_uid)
+        || [effective_gid, saved_gid, filesystem_gid]
+            .iter()
+            .any(|gid| *gid != real_gid)
+    {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+
+    let mut sets = capabilities(None)?;
+    // Linux permits ambient bits only when they are also permitted and inheritable.
+    if !sets.permitted.is_empty() || !sets.effective.is_empty() {
+        return Err(io::Error::from_raw_os_error(libc::EPERM));
+    }
+    if !sets.inheritable.is_empty() {
+        sets.inheritable = CapabilitySet::empty();
+        set_capabilities(None, sets)?;
+    }
+    Ok(())
+}
+
 /// Inherit only the sealed Linux authority descriptors needed after `exec`.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[expect(
@@ -4228,12 +4364,13 @@ fn inherit_linux_authority_on_exec(command: &mut Command, authority: LinuxReside
         authority.grammar.raw_fd(),
     ];
     // SAFETY: `pre_exec` runs after fork. The closure retains every source
-    // descriptor and performs only allocation-free `close_range` and `fcntl`
-    // syscalls. Parent descriptors remain CLOEXEC, so concurrent spawns cannot
+    // descriptor and uses only allocation-free identity, capability, `close_range`,
+    // and `fcntl` calls. Parent descriptors remain CLOEXEC, so concurrent spawns cannot
     // inherit them. Rust's spawn-error pipe remains CLOEXEC until successful exec.
     unsafe {
         command.pre_exec(move || {
             let _authority_guard = &authority;
+            normalize_linux_worker_identity()?;
             let result = libc::syscall(
                 libc::SYS_close_range,
                 3_u32,
@@ -4372,6 +4509,12 @@ fn fresh_diagnostic_fence() -> Result<DiagnosticFence, ParserSupervisorError> {
 
 /// Convert a private I/O thread failure at the public typed boundary.
 fn io_thread_error(phase: &'static str, error: &ParserIoThreadError) -> ParserSupervisorError {
+    if let ParserIoThreadError::UnexpectedDiagnostic { diagnostic } = error {
+        return ParserSupervisorError::UnexpectedDiagnostic {
+            phase,
+            diagnostic: diagnostic.clone(),
+        };
+    }
     ParserSupervisorError::IoThread {
         phase,
         message: bounded_message(error.to_string()),
@@ -4393,7 +4536,15 @@ fn diagnostic_failure_after_exit_observation(
         let no_progress_deadline = last_progress
             .checked_add(no_progress_timeout)
             .unwrap_or(absolute_deadline);
-        let observation_deadline = absolute_deadline.min(no_progress_deadline);
+        // A broker can emit a final diagnostic just before its reserved memory-limit exit.
+        // Allow that exit to become observable without giving a stalled broker the full
+        // request budget once the diagnostic reader has reported failure.
+        let diagnostic_deadline = Instant::now()
+            .checked_add(SUPERVISOR_GRACEFUL_CLOSE)
+            .unwrap_or(absolute_deadline);
+        let observation_deadline = absolute_deadline
+            .min(no_progress_deadline)
+            .min(diagnostic_deadline);
         loop {
             match child.try_wait() {
                 Ok(Some(status))
@@ -4432,9 +4583,15 @@ fn bounded_message(mut message: String) -> String {
     message
 }
 
-/// Render one already bounded diagnostic byte stream safely.
+/// Render a diagnostic prefix without expanding invalid bytes past its byte budget.
 fn bounded_diagnostic(bytes: &[u8]) -> String {
-    bounded_message(String::from_utf8_lossy(bytes).into_owned())
+    let prefix = &bytes[..bytes.len().min(PARSER_MAX_STDERR_BYTES)];
+    let mut rendered = String::with_capacity(prefix.len());
+    for chunk in prefix.utf8_chunks() {
+        rendered.push_str(chunk.valid());
+        rendered.extend(std::iter::repeat_n('?', chunk.invalid().len()));
+    }
+    rendered
 }
 
 /// Poll cancellation, the immutable absolute deadline, and meaningful progress age.
@@ -5238,7 +5395,11 @@ pub(crate) fn run_adversarial_process_suite(peer: &Path) -> io::Result<()> {
         match (error, expected) {
             (ParserSupervisorError::Cancelled { .. }, ExpectedFailure::Cancelled)
             | (ParserSupervisorError::InvalidAdmission, ExpectedFailure::InvalidAdmission)
-            | (ParserSupervisorError::IoThread { .. }, ExpectedFailure::Io)
+            | (
+                ParserSupervisorError::IoThread { .. }
+                | ParserSupervisorError::UnexpectedDiagnostic { .. },
+                ExpectedFailure::Io,
+            )
             | (ParserSupervisorError::NoProgress { .. }, ExpectedFailure::NoProgress) => true,
             (
                 ParserSupervisorError::DeadlineExceeded { .. },
@@ -7154,8 +7315,10 @@ mod tests {
             thread::sleep(Duration::from_millis(100));
             memory_input.write_all(b"\n")
         });
+        let capture = WorkerDiagnostic::default();
+        capture.append(b"tree-sitter failed to allocate 8");
         let diagnostic = ParserIoThreadError::UnexpectedDiagnostic {
-            diagnostic: "tree-sitter failed to allocate 8".to_owned(),
+            diagnostic: capture,
         };
         let observation_timeout = Duration::from_secs(5);
         let started = Instant::now();
@@ -7209,7 +7372,7 @@ mod tests {
         );
         if !matches!(
             ordinary_diagnostic_result,
-            ParserSupervisorError::IoThread {
+            ParserSupervisorError::UnexpectedDiagnostic {
                 phase: "request response",
                 ..
             }
@@ -7233,6 +7396,42 @@ mod tests {
             ))
             .into());
         }
+        Ok(())
+    }
+
+    /// A live Windows broker cannot defer diagnostic handling to the operation deadline.
+    #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+    #[test]
+    fn stalled_windows_broker_has_a_bounded_diagnostic_exit_grace()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut broker = Command::new("cmd.exe")
+            .args(["/D", "/C", "set /p _="])
+            .stdin(Stdio::piped())
+            .spawn()?;
+        let capture = WorkerDiagnostic::default();
+        capture.append(b"unexpected worker diagnostic");
+        let failure = ParserIoThreadError::UnexpectedDiagnostic {
+            diagnostic: capture,
+        };
+        let started = Instant::now();
+        let operation_budget = Duration::from_secs(8);
+        let result = diagnostic_failure_after_exit_observation(
+            &mut broker,
+            "request response",
+            &failure,
+            started + operation_budget,
+            started,
+            operation_budget,
+            &IndexCancellation::new(),
+        );
+        let elapsed = started.elapsed();
+        broker.kill()?;
+        broker.wait()?;
+        require_test(
+            matches!(result, ParserSupervisorError::UnexpectedDiagnostic { .. })
+                && elapsed < Duration::from_secs(4),
+            "stalled Windows broker waited for the operation deadline after diagnostic failure",
+        )?;
         Ok(())
     }
 
@@ -7511,6 +7710,181 @@ mod tests {
         require_test(
             diagnostics == b"bounded diagnostic",
             "diagnostic bytes changed",
+        )?;
+        Ok(())
+    }
+
+    /// Signal a divergent byte while the stream is still open, then retain later details.
+    #[test]
+    fn diagnostic_reader_signals_before_drain_and_bounds_the_report()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (reader, mut writer) = io::pipe()?;
+        let (events, receiver) = mpsc::sync_channel(2);
+        let fence = DiagnosticFence([0xA5; PARSER_DIAGNOSTIC_FENCE_BYTES]);
+        let worker = thread::spawn(move || diagnostic_reader_loop(reader, false, fence, &events));
+        let result = (|| -> Result<_, Box<dyn std::error::Error>> {
+            require_test(
+                matches!(
+                    receiver.recv_timeout(Duration::from_secs(2))?,
+                    DiagnosticReaderEvent::AdmissionAccepted
+                ),
+                "diagnostic reader did not admit its stream",
+            )?;
+            writer.write_all(&fence.0[..3])?;
+            writer.write_all(&fence.0[3..])?;
+            require_test(
+                matches!(
+                    receiver.recv_timeout(Duration::from_secs(2))?,
+                    DiagnosticReaderEvent::FenceObserved
+                ),
+                "fragmented valid fence was not recognized",
+            )?;
+            writer.write_all(b"w")?;
+            let DiagnosticReaderEvent::Failure(
+                error @ ParserIoThreadError::UnexpectedDiagnostic { .. },
+            ) = receiver.recv_timeout(Duration::from_secs(2))?
+            else {
+                return Err(
+                    io::Error::other("diagnostic reader waited for a full fence or EOF").into(),
+                );
+            };
+            let report = io_thread_error("test", &error);
+            let detail =
+                b"orker refused the request before parsing: actionable cause follows byte 32\n";
+            writer.write_all(detail)?;
+            writer.write_all(&vec![b'x'; PARSER_MAX_STDERR_BYTES])?;
+            Ok((report, detail.len() + 1))
+        })();
+        drop(writer);
+        let bytes = worker
+            .join()
+            .map_err(|_panic| io::Error::other("diagnostic reader panicked"))??;
+        let (report, omitted) = result?;
+        require_test(
+            bytes.len() == PARSER_MAX_STDERR_BYTES
+                && bytes.starts_with(b"worker refused")
+                && report
+                    .to_string()
+                    .contains("actionable cause follows byte 32")
+                && report.to_string().contains(&format!(
+                    "{omitted} of {} observed bytes omitted",
+                    PARSER_MAX_STDERR_BYTES + omitted
+                )),
+            "failure lost its later diagnostic or exceeded its retained prefix",
+        )?;
+        Ok(())
+    }
+
+    /// Keep a valid cause after invalid bytes without exceeding the diagnostic cap.
+    #[test]
+    fn diagnostic_rendering_preserves_the_valid_tail_at_the_byte_limit() {
+        let cause = "worker refused: missing identity ß";
+        let mut bytes = vec![0xFF; PARSER_MAX_STDERR_BYTES - cause.len()];
+        bytes.extend_from_slice(cause.as_bytes());
+        let diagnostic = WorkerDiagnostic::default();
+        diagnostic.append(&bytes);
+        let rendered = diagnostic.to_string();
+        assert_eq!(rendered.len(), PARSER_MAX_STDERR_BYTES);
+        assert!(rendered.ends_with(cause));
+
+        diagnostic.append(b"extra");
+        assert!(diagnostic.to_string().ends_with(&format!(
+            "{cause} (5 of {} observed bytes omitted)",
+            bytes.len() + 5
+        )));
+    }
+
+    /// Refuse a fence prefix when the sender closes the diagnostic stream early.
+    #[test]
+    fn diagnostic_reader_refuses_partial_fence_at_eof() -> Result<(), Box<dyn std::error::Error>> {
+        let (events, receiver) = mpsc::sync_channel(2);
+        let fence = DiagnosticFence([0xA5; PARSER_DIAGNOSTIC_FENCE_BYTES]);
+        let partial = &fence.0[..3];
+        let diagnostics = diagnostic_reader_loop(Cursor::new(partial), false, fence, &events)?;
+        require_test(
+            diagnostics == partial
+                && matches!(
+                    receiver.try_recv()?,
+                    DiagnosticReaderEvent::AdmissionAccepted
+                )
+                && matches!(
+                    receiver.try_recv()?,
+                    DiagnosticReaderEvent::Failure(
+                        ParserIoThreadError::UnexpectedDiagnostic { .. }
+                    )
+                ),
+            "partial fence was accepted or not reported",
+        )?;
+        Ok(())
+    }
+
+    /// Check real child and parent capability state without changing the test process.
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    #[test]
+    #[expect(
+        unsafe_code,
+        reason = "Exercise the launch hook after fork in a disposable process"
+    )]
+    fn linux_worker_identity_normalizes_only_its_child() -> Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::process::CommandExt;
+
+        let parent_status = fs::read_to_string("/proc/thread-self/status")?;
+        let has_unprivileged_identity = |field: &str| -> Result<bool, io::Error> {
+            let row = parent_status
+                .lines()
+                .find_map(|line| line.strip_prefix(field))
+                .ok_or_else(|| io::Error::other("parent identity missing from process status"))?;
+            let mut ids = row.split_whitespace();
+            let real = ids
+                .next()
+                .ok_or_else(|| io::Error::other("parent identity has no real ID"))?;
+            Ok(real != "0" && ids.all(|id| id == real))
+        };
+        let before = rustix::thread::capabilities(None)?;
+        let mut command = Command::new("cat");
+        command.arg("/proc/self/status");
+        // SAFETY: This is the same allocation-free identity check used by the worker launch.
+        unsafe { command.pre_exec(normalize_linux_worker_identity) };
+        let observed = command.output();
+        if !has_unprivileged_identity("Uid:")?
+            || !has_unprivileged_identity("Gid:")?
+            || !before.permitted.is_empty()
+            || !before.effective.is_empty()
+        {
+            require_test(
+                matches!(observed, Err(error) if error.kind() == io::ErrorKind::PermissionDenied),
+                "privileged process was allowed to launch a parser worker",
+            )?;
+        } else {
+            let child = observed?;
+            require_test(
+                child.status.success(),
+                "normalized worker identity probe failed",
+            )?;
+            let status = String::from_utf8(child.stdout)?;
+            for field in ["CapInh:", "CapPrm:", "CapEff:", "CapAmb:"] {
+                let observed = status.lines().find_map(|line| line.strip_prefix(field));
+                require_test(
+                    observed.is_some_and(|value| value.trim() == "0000000000000000"),
+                    "normalized worker retained a nonzero capability set",
+                )?;
+            }
+            let unrelated = Command::new("cat").arg("/proc/self/status").output()?;
+            require_test(
+                unrelated.status.success(),
+                "unrelated child identity probe failed",
+            )?;
+            let status = String::from_utf8(unrelated.stdout)?;
+            let inherited = status.lines().find_map(|line| line.strip_prefix("CapInh:"));
+            require_test(
+                inherited.and_then(|value| u64::from_str_radix(value.trim(), 16).ok())
+                    == Some(before.inheritable.bits()),
+                "normalization changed what unrelated processes inherit",
+            )?;
+        }
+        require_test(
+            rustix::thread::capabilities(None)? == before,
+            "worker normalization changed parent capabilities",
         )?;
         Ok(())
     }
