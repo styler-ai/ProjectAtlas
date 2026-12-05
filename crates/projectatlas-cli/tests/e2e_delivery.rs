@@ -29197,8 +29197,8 @@ fn release_asset_server_lifecycle_is_causal_and_bounded() -> Result<(), Box<dyn 
             .strip_prefix("http://")
             .ok_or_else(|| io::Error::other("release fixture URL was not HTTP"))?;
         let mut stream = std::net::TcpStream::connect(address)?;
-        stream.write_all(b"GET ")?;
         stream.set_read_timeout(Some(Duration::from_millis(100)))?;
+        stream.write_all(b"GET ")?;
         let mut premature_response = [0_u8; 1];
         if !matches!(stream.peek(&mut premature_response), Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
         {
@@ -29219,8 +29219,9 @@ fn release_asset_server_lifecycle_is_causal_and_bounded() -> Result<(), Box<dyn 
             .strip_prefix("http://")
             .ok_or_else(|| io::Error::other("release fixture URL was not HTTP"))?;
         let mut stream = std::net::TcpStream::connect(address)?;
-        stream.shutdown(std::net::Shutdown::Write)?;
+        // The server can close immediately after observing EOF.
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        stream.shutdown(std::net::Shutdown::Write)?;
         read_response(&mut stream)
     };
     let require = |condition: bool, message: &str| -> Result<(), Box<dyn Error>> {
@@ -29501,6 +29502,7 @@ fn release_asset_server_lifecycle_is_causal_and_bounded() -> Result<(), Box<dyn 
         .strip_prefix("http://")
         .ok_or_else(|| io::Error::other("release fixture URL was not HTTP"))?;
     let mut stalled_client = std::net::TcpStream::connect(address)?;
+    stalled_client.set_read_timeout(Some(Duration::from_secs(1)))?;
     stalled_client.write_all(
         format!(
             "GET /assets/{stalled_asset_name} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
@@ -29508,7 +29510,6 @@ fn release_asset_server_lifecycle_is_causal_and_bounded() -> Result<(), Box<dyn 
         .as_bytes(),
     )?;
     stalled_client.shutdown(std::net::Shutdown::Write)?;
-    stalled_client.set_read_timeout(Some(Duration::from_secs(1)))?;
     let mut response_prefix = [0_u8; 1];
     let response_probe = stalled_client.peek(&mut response_prefix);
     let join_started = Instant::now();
