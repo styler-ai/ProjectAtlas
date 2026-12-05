@@ -4350,15 +4350,12 @@ mod tests {
         )?;
         let vm_steps = Arc::new(AtomicUsize::new(0));
         let observed_steps = Arc::clone(&vm_steps);
-        store.connection.progress_handler(
-            1,
-            Some(move || {
-                observed_steps.fetch_add(1, Ordering::Relaxed);
-                false
-            }),
-        )?;
+        let progress = crate::SqliteReadProgressGuard::install(&store.connection, 1, move || {
+            observed_steps.fetch_add(1, Ordering::Relaxed);
+            false
+        })?;
         let result = inspect_connection(&store.connection, None, false);
-        store.connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(progress);
         let Err(error) = result else {
             return Err(io::Error::other("newer schema unexpectedly passed inspection").into());
         };
@@ -4815,7 +4812,7 @@ mod tests {
     {
         use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 
-        let connection = Connection::open_in_memory()?;
+        let mut connection = Connection::open_in_memory()?;
         for index in 0..16 {
             connection.execute_batch(&format!(
                 "CREATE TABLE inspected_{index} (
@@ -6001,13 +5998,10 @@ mod tests {
 
         let prefix_steps = Arc::new(AtomicUsize::new(0));
         let observed_prefix_steps = Arc::clone(&prefix_steps);
-        connection.progress_handler(
-            1,
-            Some(move || {
-                observed_prefix_steps.fetch_add(1, Ordering::Relaxed);
-                false
-            }),
-        )?;
+        let prefix_progress = crate::SqliteReadProgressGuard::install(&connection, 1, move || {
+            observed_prefix_steps.fetch_add(1, Ordering::Relaxed);
+            false
+        })?;
         connection.execute_batch("BEGIN IMMEDIATE")?;
         let prefix_result = (|| -> DbResult<()> {
             let inspected = inspect_connection(&connection, Some(&expected_root), false)?;
@@ -6021,7 +6015,7 @@ mod tests {
             Ok(())
         })();
         connection.execute_batch("ROLLBACK")?;
-        connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(prefix_progress);
         prefix_result?;
 
         let interrupt_after = prefix_steps
@@ -6030,14 +6024,12 @@ mod tests {
             .max(1);
         let interrupted_steps = Arc::new(AtomicUsize::new(0));
         let observed_interrupted_steps = Arc::clone(&interrupted_steps);
-        connection.progress_handler(
-            1,
-            Some(move || {
+        let interrupted_progress =
+            crate::SqliteReadProgressGuard::install(&connection, 1, move || {
                 observed_interrupted_steps.fetch_add(1, Ordering::Relaxed) == interrupt_after
-            }),
-        )?;
+            })?;
         let interrupted_failure = initialize(&connection, Some(&expected_root));
-        connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(interrupted_progress);
         let interrupted_error = match interrupted_failure {
             Err(DbError::Sqlite(error)) => error,
             Err(error) => {
@@ -7554,7 +7546,7 @@ mod tests {
             )?;
             drop(replacement_connection);
             let replacement_before = fs::read(&replacement)?;
-            let opened = Connection::open(&database)?;
+            let mut opened = Connection::open(&database)?;
             configure_writable(&opened)?;
             let captured = inspect_connection(&opened, None, true)?;
             ADOPTION_COMMIT_REPLACEMENT.set(Some(AdoptionCommitReplacement {
@@ -7567,10 +7559,13 @@ mod tests {
             opened.trace_v2(
                 rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
                 Some(replace_legacy_database_at_commit),
-            );
+            )?;
             let result =
                 adopt_legacy_project_root_on_connection(&opened, &database, &race_root, &captured);
-            opened.trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
+            opened.trace_v2(
+                rusqlite::trace::TraceEventCodes::empty(),
+                None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+            )?;
             let replacement_result = ADOPTION_COMMIT_REPLACEMENT
                 .take()
                 .and_then(|replacement| replacement.result)

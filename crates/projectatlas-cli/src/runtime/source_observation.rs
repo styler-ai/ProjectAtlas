@@ -5885,7 +5885,7 @@ mod tests {
             let copied = temp.path().join("copied.db");
             {
                 let source = rusqlite::Connection::open(&database)?;
-                source.backup(rusqlite::MAIN_DB, &copied, None)?;
+                source.backup(rusqlite::MAIN_DB, &copied, rusqlite::backup::NO_PROGRESS)?;
             }
             let saved = temp.path().join("original.db");
             fs::rename(&database, &saved)?;
@@ -6035,7 +6035,7 @@ mod tests {
         let copied = temp.path().join("copied.db");
         {
             let source = rusqlite::Connection::open(&database)?;
-            source.backup(rusqlite::MAIN_DB, &copied, None)?;
+            source.backup(rusqlite::MAIN_DB, &copied, rusqlite::backup::NO_PROGRESS)?;
         }
         let (reached, arrival) = sync_channel(1);
         let (release, resume) = sync_channel(1);

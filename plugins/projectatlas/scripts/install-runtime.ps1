@@ -5419,8 +5419,13 @@ function Install-ReleaseBinary {
     try {
         Invoke-WebRequest -Uri $url -OutFile $archive
         Confirm-ReleaseArchiveChecksum $archive $asset $Version $BaseUrl $tempDir
-        Expand-Archive -LiteralPath $archive -DestinationPath $tempDir -Force
-        $binary = Get-ChildItem -LiteralPath $tempDir -Filter "projectatlas.exe" -Recurse | Select-Object -First 1
+        # The host's .NET ZIP API works independently of inherited PowerShell modules.
+        if ($PSVersionTable.PSEdition -eq "Desktop") {
+            Add-Type -AssemblyName System.IO.Compression.FileSystem
+        }
+        $extracted = Join-Path $tempDir "extracted"
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($archive, $extracted)
+        $binary = Get-ChildItem -LiteralPath $extracted -Filter "projectatlas.exe" -File -Recurse | Select-Object -First 1
         if (-not $binary) {
             throw "Release archive did not contain projectatlas.exe"
         }

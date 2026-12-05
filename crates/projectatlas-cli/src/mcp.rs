@@ -7876,12 +7876,7 @@ impl ProjectAtlasMcpServer {
                 if let Some(response) = crate::legacy_relation_error_response(&error) {
                     return McpToolTextResult(Err(encode_agent_payload(&response)));
                 }
-                let payload = Self::encode_error_payload(&error);
-                if schema_version_mismatch_payload(&error).is_some() {
-                    McpToolTextResult(Err(payload))
-                } else {
-                    McpToolTextResult(Ok(payload))
-                }
+                McpToolTextResult(Err(Self::encode_error_payload(&error)))
             }
         }
     }
@@ -12028,7 +12023,11 @@ mod tests {
         }));
         let McpToolTextResult(predecessor_result) =
             ProjectAtlasMcpServer::as_mcp_text(Err(predecessor));
-        let predecessor_payload = predecessor_result.map_err(std::io::Error::other)?;
+        let Err(predecessor_payload) = predecessor_result else {
+            return Err(
+                std::io::Error::other("MCP migration refusal used a success result").into(),
+            );
+        };
         require(
             predecessor_payload.contains("kind: schema_migration_required")
                 && predecessor_payload.contains("found_schema_version: 8")

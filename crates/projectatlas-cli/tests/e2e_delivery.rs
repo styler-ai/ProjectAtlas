@@ -10860,6 +10860,7 @@ fn windows_release_binary_installer_uses_versioned_runtime_when_stable_mirror_is
 
     let test_result = (|| -> Result<(), Box<dyn Error>> {
         let release_archive = create_windows_release_archive(temp.path(), &runtime)?;
+        let archive_module_path = windows_release_archive_module_path(temp.path())?;
         let workspace_root = workspace_root()?;
         let installer = workspace_root
             .join("plugins")
@@ -10888,6 +10889,7 @@ fn windows_release_binary_installer_uses_versioned_runtime_when_stable_mirror_is
                 .arg("-ReleaseBaseUrl")
                 .arg(&release_base_url)
                 .arg("-ReleaseBinaryOnly")
+                .env("PSModulePath", &archive_module_path)
                 .env("HOME", &isolated_home)
                 .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
                 .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
@@ -19415,6 +19417,7 @@ fn windows_release_binary_only_rejects_invalid_runtime_without_fallback()
         b"this is not a valid ProjectAtlas Windows executable",
     )?;
     let release_archive = create_windows_release_archive(temp.path(), &invalid_runtime)?;
+    let archive_module_path = windows_release_archive_module_path(temp.path())?;
     let workspace_root = workspace_root()?;
     let installer = workspace_root
         .join("plugins")
@@ -19438,6 +19441,7 @@ fn windows_release_binary_only_rejects_invalid_runtime_without_fallback()
         .arg("-ReleaseBaseUrl")
         .arg(&release_base_url)
         .arg("-ReleaseBinaryOnly")
+        .env("PSModulePath", &archive_module_path)
         .env("HOME", &isolated_home)
         .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
         .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
@@ -21613,7 +21617,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
             }
         }
 
-        let missing_text = incompatible_session.call_tool(
+        let missing_text = incompatible_session.call_tool_error(
             "atlas_overview",
             &serde_json::json!({"project_path": missing_root}),
         )?;
@@ -21626,7 +21630,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
             .into());
         }
 
-        let wrong_text = incompatible_session.call_tool(
+        let wrong_text = incompatible_session.call_tool_error(
             "atlas_overview",
             &serde_json::json!({"project_path": wrong_root}),
         )?;
@@ -22420,6 +22424,55 @@ fn mcp_advertised_tools_own_their_real_sqlite_effects() -> Result<(), Box<dyn Er
         .into());
     }
     Ok(())
+}
+
+#[test]
+fn mcp_stdio_preserves_failure_status_and_following_success() -> Result<(), Box<dyn Error>> {
+    let executable = mcp_contract_executable();
+    let fixture = tempfile::tempdir()?;
+    let repo = fixture.path();
+    fs::create_dir(repo.join(SRC_DIR_NAME))?;
+    fs::write(
+        repo.join(SRC_DIR_NAME).join("lib.rs"),
+        "pub fn example() {}\n",
+    )?;
+    Command::new(&executable)
+        .current_dir(repo)
+        .args(["init", "--no-scan"])
+        .assert()
+        .success();
+    Command::new(&executable)
+        .current_dir(repo)
+        .args(["scan", "."])
+        .assert()
+        .success();
+
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let mut session = McpContractSession::spawn(&executable, repo, &database)?;
+    let result = (|| {
+        let missing = session.call_tool_error(
+            "atlas_file_summary",
+            &serde_json::json!({"file": "src/missing.rs"}),
+        )?;
+        let invalid = session.call_tool_error(
+            "atlas_symbol_relations",
+            &serde_json::json!({"file": "src/lib.rs", "view": "invalid-view"}),
+        )?;
+        let summary = session.call_tool(
+            "atlas_file_summary",
+            &serde_json::json!({"file": "src/lib.rs"}),
+        )?;
+        if !missing.contains("src/missing.rs")
+            || !invalid.contains("unsupported symbol relation view")
+            || !summary.contains("src/lib.rs")
+        {
+            return Err(
+                io::Error::other(format!("MCP lost failure context or the following summary: {missing:?}; {invalid:?}; {summary:?}")).into(),
+            );
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || session.shutdown())
 }
 
 #[test]
@@ -28428,8 +28481,8 @@ fn create_windows_release_archive(
         .arg("-ExecutionPolicy")
         .arg("Bypass")
         .arg("-Command")
-        .arg("& { param($Source, $Destination) Compress-Archive -LiteralPath $Source -DestinationPath $Destination -Force }")
-        .arg(&release_runtime)
+        .arg("& { param($Source, $Destination) Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop; [System.IO.Compression.ZipFile]::CreateFromDirectory($Source, $Destination) }")
+        .arg(&asset_dir)
         .arg(&archive)
         .output()?;
     if !output.status.success() {
@@ -28441,6 +28494,53 @@ fn create_windows_release_archive(
         .into());
     }
     Ok(archive)
+}
+
+/// Prove what Desktop PowerShell would find when a caller prepends an incompatible archive module.
+#[cfg(windows)]
+fn windows_release_archive_module_path(temp_root: &Path) -> Result<OsString, Box<dyn Error>> {
+    let module_root = temp_root.join("inherited-powershell-modules");
+    let archive_module = module_root.join("Microsoft.PowerShell.Archive");
+    fs::create_dir_all(&archive_module)?;
+    let module = archive_module.join("Microsoft.PowerShell.Archive.psm1");
+    fs::write(
+        &module,
+        "function Expand-Archive { throw 'Incompatible archive module was selected' }\nExport-ModuleMember -Function Expand-Archive\n",
+    )?;
+    let system_root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| io::Error::other("Windows system root is unavailable"))?;
+    let desktop_modules = Path::new(&system_root).join(r"System32\WindowsPowerShell\v1.0\Modules");
+    let module_path = std::env::join_paths([module_root, desktop_modules])?;
+    let isolated_home = temp_root.join(ISOLATED_HOME_DIR);
+    let probe = StdCommand::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); (Get-Command Expand-Archive -ErrorAction Stop).Module.Path",
+        ])
+        .env("PSModulePath", &module_path)
+        .env("USERPROFILE", &isolated_home)
+        .env("APPDATA", isolated_home.join("AppData").join("Roaming"))
+        .env("LOCALAPPDATA", isolated_home.join("AppData").join("Local"))
+        .output()?;
+    if !probe.status.success() {
+        return Err(io::Error::other(format!(
+            "could not verify the inherited archive module fixture: {}",
+            String::from_utf8_lossy(&probe.stderr)
+        ))
+        .into());
+    }
+    let selected_module = std::str::from_utf8(&probe.stdout)?.trim();
+    if Path::new(selected_module).canonicalize()? != module.canonicalize()? {
+        return Err(io::Error::other(format!(
+            "archive module fixture was not selected: {selected_module}"
+        ))
+        .into());
+    }
+    Ok(module_path)
 }
 
 /// Return the release suffix supported by the POSIX installer on this host.

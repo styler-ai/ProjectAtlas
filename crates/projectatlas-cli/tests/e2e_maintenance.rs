@@ -3490,7 +3490,7 @@ fn lint_formats_share_typed_cli_and_mcp_report() -> Result<(), Box<dyn Error>> {
             )
             .into());
         }
-        let wrong_mcp = routing.call_tool(
+        let wrong_mcp = routing.call_tool_error(
             "atlas_lint",
             &serde_json::json!({
                 "project_path": wrong_root,
