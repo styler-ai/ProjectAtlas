@@ -26,6 +26,10 @@ Run the existing RC-first process with independently verified tag/head, non-draf
 
 Commit identity records provenance; it is not by itself a reason to repeat expensive proof. Reuse passed evidence only when its behavior-relevant source, dependencies, lockfile, toolchain, shipping profile, workflow, configuration, platform and artifact identities still match. New candidate versions, packaging or guidance require their affected construction and validation, including exact final installed identities. Unknown input changes fail closed. Preserve the preregistered performance harness, targets, samples and original failures; do not repeat an unchanged numerical cohort merely to obtain a passing result.
 
+The explicit diagnostic can build and measure exact stable 0.5.1 executables before publication when repaired dependencies or runtime inputs invalidate earlier measurements. Keep the existing scenario and platform selectors, manual opt-in, prepublication-only guard, immutable result inputs, and native package matrix. The release owner compares publication artifacts with the measured runtime identities and records the result in the stable readback.
+
+Native Codex marketplace verification installs the exact release tag on Windows, Linux and both macOS architectures. A tagless publication dispatch cannot pass that check. Reject a missing or mismatched remote tag before allocating native package jobs, and revalidate it before release creation or asset repair. The package diagnostic still runs without a tag. Release creation uses the verified existing ref. The authorized publication step creates the tag only after the required exact-head diagnostic proof passes.
+
 ### Preserve exact Windows shipping identity across constructions
 
 The current package diagnostic reproduces a Windows identity gap with the same

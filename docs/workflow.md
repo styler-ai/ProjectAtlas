@@ -159,9 +159,9 @@ README text, artwork, charts, and documentation-site content can be updated thro
 
 Marketplace plugins install from a release tag. Changes to bundled agent skills and references reach installed users through a plugin release.
 
-### First RC run with tag-dependent native proof
+### First publication with tag-dependent native proof
 
-The automatic `03-auto-release.yml` dispatch uses `prepublish_only=false`. For a new candidate, its native Codex plugin-convergence proof needs a marketplace tag that does not yet exist. Do not count that dispatch as release acceptance. Bootstrap a tag-only ref before the normal release run. For example:
+The automatic `03-auto-release.yml` dispatch uses `prepublish_only=false`. The native Codex plugin-convergence checks require the release tag. The publication workflow refuses a missing or mismatched remote tag before packaging, and checks it again before creating a release or repairing assets. Run the package diagnostic first. Create the tag only after the required proof passes and publication is authorized. For example:
 
 ```bash
 RELEASE_VERSION=v0.5.0
@@ -186,6 +186,13 @@ RELEASE_VERSION=v0.5.0
    ```
 
    This builds and checks packages but skips native Codex installation, the publication checklist, and the publish job. It is diagnostic only, not native acceptance.
+
+   When a repair changes the behavior-relevant runtime or lockfile after the
+   candidate was measured, run the prepublication diagnostic for the exact
+   stable `v0.5.1` packages with `run_indexing_performance=true`. Use the
+   existing full campaign for any affected platform that requires it and
+   retain its original samples, limits, and controls. Reconcile the measured
+   runtime and package digests with the final publication as usual.
 
    When candidate provenance changes the persisted 0.5.0 index contract, add
    `--field run_indexing_performance=true --field indexing_performance_scope=semantic-upgrade`
@@ -249,7 +256,7 @@ RELEASE_VERSION=v0.5.0
      --field parser_pack_run_id="$PARSER_PACK_RUN_ID"
    ```
 
-   This verifies native Codex marketplace convergence on Linux, Windows, macOS Intel, and macOS ARM before publishing. The workflow requires the tag to match the exact `main` head. When that matching tag exists without a release, its existing recovery path creates the candidate prerelease with Latest disabled.
+   This verifies native Codex marketplace convergence on Linux, Windows, macOS Intel, and macOS ARM before publishing. The workflow requires the tag to match the exact `main` head. It publishes RCs with Latest disabled and makes a newly published stable release Latest.
 
 - If a publish run fails after creating a tag or leaves a GitHub release with missing or stale assets, rerun the release workflow for the same exact version. Repair is accepted only when the existing non-draft release classification and tag head match the derived stable/RC policy; replaceable assets may then be repaired without moving the tag or changing classification, while validated immutable seed assets are never clobbered. If interruption left exactly one seed-pair member, recovery also requires the complete staged pair and exact byte equality, then uploads only the missing companion. The workflow rechecks release metadata, exact head, and requires the previously captured Latest release to remain unchanged during repair.
 

@@ -17,7 +17,7 @@ pub const LANGUAGE_CAPABILITY_REGISTRY_VERSION: u32 = 5;
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 20;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 21;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -156,6 +156,13 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V19_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V20_DIGEST: &str =
     "ab02fbf6c65bdad3de09d160cf460b6fb99ce5b803796736a298846ad255cdbc";
 
+/// Acceptance seal for capability-set version 21.
+///
+/// Version 21 preserves version 20 membership and capability strength while
+/// binding ProjectAtlas-owned parser provenance to the stable 0.5.1 runtime.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST: &str =
+    "6ce53c0c180ecbc02884c871387117deec5b8f8fbaadc09de10eea2105a533a9";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -179,6 +186,7 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V18_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V19_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V20_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.

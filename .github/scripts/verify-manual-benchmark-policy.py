@@ -60,7 +60,8 @@ def assert_release_measurement_input_validation(source: str) -> None:
     """Exercise the actual workflow's input guard without packaging or measurements."""
     step = source.split("      - name: Validate explicit performance diagnostic\n", 1)[1].split("      - name:", 1)[0]
     program = textwrap.dedent(step.split("          python3 - <<'PYTHON'\n", 1)[1].split("          PYTHON", 1)[0])
-    cases = [(platform, "true", "true", "v0.5.1-rc1", True)
+    cases = [(platform, "true", "true", version, True)
+             for version in ("v0.5.1", "v0.5.1-rc1")
              for platform in INDEXING_MEASUREMENT_PLATFORMS]
     cases += [("all", "false", "false", "v0.5.1-rc1", True),
               ("all", "true", "true", "v0.5.0", True)]
@@ -68,10 +69,11 @@ def assert_release_measurement_input_validation(source: str) -> None:
               for platform in ("", "unknown", "MACOS-ARM64-POSIX")]
     cases += [(platform, "false", "true", "v0.5.1-rc1", False)
               for platform in INDEXING_MEASUREMENT_PLATFORMS[1:]]
-    cases += [(platform, "true", "false", "v0.5.1-rc1", False)
+    cases += [(platform, "true", "false", version, False)
+              for version in ("v0.5.1", "v0.5.1-rc1")
               for platform in INDEXING_MEASUREMENT_PLATFORMS]
     cases += [("all", "true", "true", version, False)
-              for version in ("v0.5.1", "v9.9.9")]
+              for version in ("v0.5.1-rc0", "v0.5.2", "v9.9.9")]
     for platform, enabled, prepublish, version, allowed in cases:
         environment = os.environ.copy()
         environment.update(REQUESTED_PERFORMANCE_PLATFORM=platform,

@@ -95,8 +95,8 @@ jobs:
           if platform != "all" and os.environ["REQUESTED_PERFORMANCE"] != "true":
               raise SystemExit("Platform selection requires an explicit indexing performance diagnostic")
           if os.environ["REQUESTED_PERFORMANCE"] == "true":
-              if os.environ["PREPUBLISH_ONLY"] != "true" or not re.fullmatch(r"v0\.5\.(?:0|1-rc[1-9][0-9]*)", os.environ["RELEASE_VERSION"]):
-                  raise SystemExit("Indexing comparison requires an explicit prepublish-only 0.5.0-development or 0.5.1 RC diagnostic")
+              if os.environ["PREPUBLISH_ONLY"] != "true" or not re.fullmatch(r"v0\.5\.(?:0|1(?:-rc[1-9][0-9]*)?)", os.environ["RELEASE_VERSION"]):
+                  raise SystemExit("Indexing comparison requires an explicit prepublish-only v0.5.0, v0.5.1, or v0.5.1 release-candidate diagnostic")
           PYTHON
 
       - name: Classify release version
@@ -161,17 +161,17 @@ jobs:
             --require-prior-rc-from "$releases" \
             --require-prior-rc-ancestor-of "$GITHUB_SHA"
 
-      - name: Require exact main head for publication
+      - name: Require exact main head and release tag for publication
         if: ${{ !inputs.prepublish_only }}
         run: |
           set -euo pipefail
-          git fetch --force origin main:refs/remotes/origin/main
           head_commit="$(git rev-parse HEAD^{commit})"
-          main_commit="$(git rev-parse refs/remotes/origin/main^{commit})"
-          if [[ "$head_commit" != "$GITHUB_SHA" || "$head_commit" != "$main_commit" ]]; then
-            echo "Release publication requires the exact origin/main head" >&2
+          if [[ "$head_commit" != "$GITHUB_SHA" ]]; then
+            echo "Release publication requires the exact workflow head" >&2
             exit 1
           fi
+          python3 .github/scripts/release_version.py "$RELEASE_VERSION" \
+            --require-release-refs-at "$head_commit"
 
       - name: Rust toolchain preflight
         run: |
@@ -1769,17 +1769,10 @@ jobs:
             done
           )
 
-      - name: Revalidate exact main head before release mutation
+      - name: Prepare release notes
         run: |
           set -euo pipefail
           python3 .github/scripts/release-notes.py > release-notes.md
-          git fetch --force origin main:refs/remotes/origin/main
-          head_commit="$(git rev-parse HEAD^{commit})"
-          main_commit="$(git rev-parse refs/remotes/origin/main^{commit})"
-          if [[ "$head_commit" != "$GITHUB_SHA" || "$head_commit" != "$main_commit" ]]; then
-            echo "Release mutation requires the exact current origin/main head" >&2
-            exit 1
-          fi
 
       - name: Create GitHub release
         run: |
@@ -1788,6 +1781,12 @@ jobs:
             python3 .github/scripts/issue-checklists.py \
               --repo "$GITHUB_REPOSITORY" \
               --publication-version "$RELEASE_VERSION"
+            if [[ "$(git rev-parse HEAD^{commit})" != "$GITHUB_SHA" ]]; then
+              echo "Release mutation requires the exact workflow head" >&2
+              return 1
+            fi
+            python3 .github/scripts/release_version.py "$RELEASE_VERSION" \
+              --require-release-refs-at "$GITHUB_SHA"
             if [[ "$EXPECTED_RELEASE_PRERELEASE" != "true" ]]; then
               return
             fi
@@ -1817,7 +1816,7 @@ jobs:
             fi
             require_release_mutation_ready
             gh release create "$RELEASE_VERSION" release-assets/* \
-              --target "$GITHUB_SHA" \
+              --verify-tag \
               --title "$RELEASE_VERSION" \
               --notes-file release-notes.md \
               "${classification[@]}"
