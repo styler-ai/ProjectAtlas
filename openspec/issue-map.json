@@ -17,7 +17,8 @@
             732,
             738,
             739,
-            741
+            741,
+            768
           ]
         },
         "718": {
@@ -42,6 +43,9 @@
           "blocked_by": []
         },
         "738": {
+          "blocked_by": []
+        },
+        "768": {
           "blocked_by": []
         }
       }
@@ -966,6 +970,17 @@
       "owners": [
         {
           "issue": 738,
+          "first_task": "1.1",
+          "last_task": "3.1"
+        }
+      ]
+    },
+    "repair-stable-dependency-drift": {
+      "contract": "checklist-v1",
+      "primary_issue": 768,
+      "owners": [
+        {
+          "issue": 768,
           "first_task": "1.1",
           "last_task": "3.1"
         }

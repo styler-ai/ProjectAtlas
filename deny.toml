@@ -58,6 +58,8 @@ skip = [
   { crate = "darling_macro@0.24.1", reason = "rmcp-macros 3.1.x requires darling_macro 0.24 while ratatui 0.30 retains darling_macro 0.23; remove when the upstream macro dependency lines converge." },
   { crate = "syn@3.0.3", reason = "clap 4.6.6 and serde 1.0.229 resolve syn 3 while existing macro dependencies retain syn 2; remove when the upstream graph converges." },
   { crate = "windows-sys@0.60.2", reason = "notify 8.2 resolves windows-sys 0.60; remove when notify adopts the retained windows-sys line." },
+  { crate = "jiff@0.2.38", reason = "gix-date 0.18 uses Jiff 0.2 for Git timestamps while rmcp 3.12 uses Jiff 1 in place of its unmaintained Chrono dependency. Remove when gix-date and rmcp converge." },
+  { crate = "jiff-core@0.1.1", reason = "Jiff 0.2 retains this core version for gix-date, while rmcp uses Jiff 1. Remove with the Jiff 0.2 exception." },
 ]
 
 [bans.workspace-dependencies]

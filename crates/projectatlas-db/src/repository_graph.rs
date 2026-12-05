@@ -8073,11 +8073,12 @@ mod tests {
         store.connection.trace_v2(
             rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
             Some(record_traced_event),
-        );
+        )?;
         let result = operation(store);
-        store
-            .connection
-            .trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
+        store.connection.trace_v2(
+            rusqlite::trace::TraceEventCodes::empty(),
+            None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+        )?;
         let statements =
             TRACED_STATEMENTS.with(|statements| std::mem::take(&mut *statements.borrow_mut()));
         Ok((result?, statements))
@@ -13156,7 +13157,7 @@ mod tests {
         store.connection.trace_v2(
             rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
             Some(record_traced_event),
-        );
+        )?;
         let changed_before = store.connection.total_changes();
         let refresh = (|| -> DbResult<()> {
             let mut publication = store.begin_index_publication("high-fanout-document")?;
@@ -13170,9 +13171,10 @@ mod tests {
             )?;
             publication.complete()
         })();
-        store
-            .connection
-            .trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
+        store.connection.trace_v2(
+            rusqlite::trace::TraceEventCodes::empty(),
+            None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+        )?;
         refresh?;
         let changed_rows = store.connection.total_changes() - changed_before;
         let statements =
@@ -15593,13 +15595,11 @@ mod tests {
         };
         let skipped_steps = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let skipped_counter = std::sync::Arc::clone(&skipped_steps);
-        store.connection.progress_handler(
-            1_000,
-            Some(move || {
+        let skipped_progress =
+            crate::SqliteReadProgressGuard::install(&store.connection, 1_000, move || {
                 skipped_counter.fetch_add(1_000, std::sync::atomic::Ordering::Relaxed);
                 false
-            }),
-        )?;
+            })?;
         let skipped_result = store.repository_graph_adjacency_page(
             &skipped_frontier,
             RepositoryGraphDirection::Outbound,
@@ -15607,7 +15607,7 @@ mod tests {
             2,
             None,
         );
-        store.connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(skipped_progress);
         skipped_result?;
         require(
             skipped_steps.load(std::sync::atomic::Ordering::Relaxed) < 100_000,
@@ -15633,13 +15633,11 @@ mod tests {
         };
         let deep_steps = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let deep_counter = std::sync::Arc::clone(&deep_steps);
-        store.connection.progress_handler(
-            1_000,
-            Some(move || {
+        let deep_progress =
+            crate::SqliteReadProgressGuard::install(&store.connection, 1_000, move || {
                 deep_counter.fetch_add(1_000, std::sync::atomic::Ordering::Relaxed);
                 false
-            }),
-        )?;
+            })?;
         let deep_result = store.repository_graph_adjacency_page(
             &[source.key().clone()],
             RepositoryGraphDirection::Outbound,
@@ -15647,7 +15645,7 @@ mod tests {
             2,
             None,
         );
-        store.connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(deep_progress);
         deep_result?;
         require(
             deep_steps.load(std::sync::atomic::Ordering::Relaxed) < 100_000,
@@ -15747,13 +15745,11 @@ mod tests {
 
         let cte_steps = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let cte_counter = std::sync::Arc::clone(&cte_steps);
-        store.connection.progress_handler(
-            1_000,
-            Some(move || {
+        let cte_progress =
+            crate::SqliteReadProgressGuard::install(&store.connection, 1_000, move || {
                 cte_counter.fetch_add(1_000, std::sync::atomic::Ordering::Relaxed);
                 false
-            }),
-        )?;
+            })?;
         let cte_started = Instant::now();
         let cte_result = store
             .connection
@@ -15764,22 +15760,20 @@ mod tests {
             .map(|row| fixed_bytes::<32>("recursive_cte.entity_key", row?))
             .collect::<DbResult<Vec<_>>>();
         let cte_elapsed = cte_started.elapsed();
-        store.connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(cte_progress);
         let cte_nodes = cte_result?;
 
         let rust_steps = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let rust_counter = std::sync::Arc::clone(&rust_steps);
-        store.connection.progress_handler(
-            1_000,
-            Some(move || {
+        let rust_progress =
+            crate::SqliteReadProgressGuard::install(&store.connection, 1_000, move || {
                 rust_counter.fetch_add(1_000, std::sync::atomic::Ordering::Relaxed);
                 false
-            }),
-        )?;
+            })?;
         let rust_started = Instant::now();
         let rust_result = collect_bounded_outbound_calls(&store, source.key());
         let rust_elapsed = rust_started.elapsed();
-        store.connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(rust_progress);
         let (rust_nodes, inspected_edges, peak_frontier) = rust_result?;
         let (repeated_nodes, repeated_edges, repeated_peak) =
             collect_bounded_outbound_calls(&store, source.key())?;
@@ -15836,7 +15830,8 @@ mod tests {
             "bounded Rust frontier exceeded the shared compact byte ceiling",
         )?;
 
-        store.connection.progress_handler(1, Some(|| true))?;
+        let cancelled_progress =
+            crate::SqliteReadProgressGuard::install(&store.connection, 1, || true)?;
         let cancelled_cte = (|| -> Result<Vec<Vec<u8>>, rusqlite::Error> {
             let mut statement = store.connection.prepare(RECURSIVE_CTE)?;
             statement
@@ -15845,7 +15840,7 @@ mod tests {
                 })?
                 .collect()
         })();
-        store.connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(cancelled_progress);
         require(
             matches!(
                 cancelled_cte,
@@ -15884,10 +15879,8 @@ mod tests {
     #[test]
     fn zero_candidate_coverage_discovery_is_cancellable_at_scale() -> Result<(), Box<dyn Error>> {
         use crate::sqlite_progress_test_observer::{
-            SqliteReadProgressEvent, observe_sqlite_read_progress,
+            SqliteReadProgressProbe, observe_sqlite_read_progress,
         };
-        use std::cell::Cell;
-        use std::rc::Rc;
 
         const POSITIVE_DOCUMENT_ROWS: usize = 100_000;
 
@@ -15940,22 +15933,8 @@ mod tests {
         let store = AtlasStore::open_read_only_for_project(&db_path, &project_root)?;
         let cancellation = projectatlas_core::IndexCancellation::new();
         let control = IndexWorkControl::new(cancellation.clone(), None);
-        let inspected_steps = Rc::new(Cell::new(0_usize));
-        let page = observe_sqlite_read_progress(
-            {
-                let inspected_steps = Rc::clone(&inspected_steps);
-                move |event| {
-                    if matches!(
-                        event,
-                        SqliteReadProgressEvent::CallbackEntered {
-                            stage: IndexWorkStage::RepositoryTraversal
-                        }
-                    ) {
-                        inspected_steps.set(inspected_steps.get().saturating_add(1_000));
-                        cancellation.cancel();
-                    }
-                }
-            },
+        let (page, observation) = observe_sqlite_read_progress(
+            SqliteReadProgressProbe::CancelTraversal(cancellation),
             || {
                 store.repository_coverage_page_controlled(
                     fixture.project,
@@ -15985,7 +15964,7 @@ mod tests {
             "scaled zero-candidate discovery did not propagate cancellation",
         )?;
         require(
-            inspected_steps.get() <= 1_000,
+            observation.callbacks == 1,
             "zero-candidate discovery exceeded one SQLite progress interval before cancellation",
         )?;
         store.finish_index_read_snapshot()?;
