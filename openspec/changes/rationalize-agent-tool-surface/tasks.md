@@ -1,8 +1,8 @@
 ## 1. Shared surface contract
 
 - [x] 1.1 Freeze the post-v0.5 CLI/MCP routing policy, capability specification, compatibility boundary, non-goals, dependency order, and valid evidence-led no-removal outcome.
-- [ ] 1.2 Add the durable v0.6 agent-surface architecture views, render every Mermaid block with Mermaid CLI, and inspect visual communication plus semantic truth.
-- [ ] 1.3 Map #310 as a direct native sub-issue of release-acceptance owner #493, prepare the exact sanitized issue-body mirror, reconcile its declared blockers, and pass the local IssueOps planned-issue gate.
+- [x] 1.2 Add the durable v0.6 agent-surface architecture views, render every Mermaid block with Mermaid CLI, and inspect visual communication plus semantic truth.
+- [x] 1.3 Map #310 as a direct native sub-issue of release-acceptance owner #493, prepare the exact sanitized issue-body mirror, reconcile its declared blockers, and pass the local IssueOps planned-issue gate.
 
 ## 2. Installed baseline and route decisions
 
