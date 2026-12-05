@@ -170,6 +170,38 @@ def require_prior_rc_ancestor(
     raise ValueError(f"could not verify published RC ancestry: {detail}")
 
 
+def require_remote_release_refs(
+    version: ReleaseVersion, head: str, *, repo: Path = Path(".")
+) -> None:
+    """Require main and the marketplace tag at the exact candidate commit."""
+    main_ref = "refs/heads/main"
+    ref = f"refs/tags/{version.tag}"
+    peeled_ref = ref + "^{}"
+    result = subprocess.run(
+        ["git", "ls-remote", "--exit-code", "origin", main_ref, ref, peeled_ref],
+        cwd=repo,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        detail = result.stderr.strip() or "no matching main branch or release tag"
+        raise ValueError(f"could not verify remote release refs: {detail}")
+    refs = {}
+    for line in result.stdout.splitlines():
+        commit, name = line.split("\t", 1)
+        refs[name] = commit
+    if refs.get(main_ref) != head:
+        raise ValueError(f"remote main does not identify candidate commit {head}")
+    if ref not in refs:
+        raise ValueError(
+            f"publishable release requires remote tag {version.tag}; "
+            "complete the prepublication checks before creating it"
+        )
+    if refs.get(peeled_ref, refs[ref]) != head:
+        raise ValueError(f"remote tag {version.tag} does not identify candidate commit {head}")
+
+
 def self_test() -> None:
     """Exercise generic stable, RC, development, and malformed inputs."""
     stable = parse_release_version("v1.2.3", source="release")
@@ -271,7 +303,40 @@ def self_test() -> None:
         git("commit", "--quiet", "--allow-empty", "--message", "candidate")
         git("tag", prior.tag)
         git("commit", "--quiet", "--allow-empty", "--message", "stable")
-        require_prior_rc_ancestor(prior, git("rev-parse", "HEAD"), repo=repo)
+        head = git("rev-parse", "HEAD")
+        require_prior_rc_ancestor(prior, head, repo=repo)
+
+        remote = repo / "remote.git"
+        git("init", "--quiet", "--bare", str(remote))
+        git("remote", "add", "origin", str(remote))
+        git("push", "--quiet", "origin", "HEAD:refs/heads/main")
+        git("tag", stable.tag, head)
+        try:
+            require_remote_release_refs(stable, head, repo=repo)
+        except ValueError as error:
+            assert "requires remote tag" in str(error)
+        else:
+            raise AssertionError("local tag substituted for an absent remote tag")
+        git("push", "--quiet", "origin", f"refs/tags/{stable.tag}")
+        require_remote_release_refs(stable, head, repo=repo)
+        git("tag", "--annotate", candidate.tag, "--message", "candidate", head)
+        git("push", "--quiet", "origin", f"refs/tags/{candidate.tag}")
+        require_remote_release_refs(candidate, head, repo=repo)
+        git("push", "--quiet", "origin", f"refs/tags/{prior.tag}")
+        try:
+            require_remote_release_refs(prior, head, repo=repo)
+        except ValueError as error:
+            assert "does not identify candidate commit" in str(error)
+        else:
+            raise AssertionError("remote tag accepted a different commit")
+        git("push", "--quiet", "--force", "origin", "HEAD^:refs/heads/main")
+        try:
+            require_remote_release_refs(stable, head, repo=repo)
+        except ValueError as error:
+            assert "remote main does not identify candidate commit" in str(error)
+        else:
+            raise AssertionError("matching remote tag accepted a changed main branch")
+
         git("checkout", "--quiet", "--orphan", "divergent")
         git("commit", "--quiet", "--allow-empty", "--message", "divergent")
         try:
@@ -322,6 +387,7 @@ def main() -> None:
     parser.add_argument("--github-output", type=Path)
     parser.add_argument("--require-prior-rc-from", type=Path)
     parser.add_argument("--require-prior-rc-ancestor-of")
+    parser.add_argument("--require-release-refs-at")
     parser.add_argument("--resolve-expected-latest", action="store_true")
     parser.add_argument("--latest-before")
     parser.add_argument("--release-exists", action="store_true")
@@ -342,6 +408,13 @@ def main() -> None:
     except ValueError as error:
         parser.error(str(error))
     outputs = github_outputs(version)
+    if args.require_release_refs_at is not None:
+        if version is None:
+            parser.error("development versions cannot require a remote release tag")
+        try:
+            require_remote_release_refs(version, args.require_release_refs_at)
+        except (OSError, ValueError) as error:
+            parser.error(str(error))
     if args.resolve_expected_latest:
         if version is None:
             parser.error("development versions cannot resolve release Latest state")

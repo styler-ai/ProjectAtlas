@@ -26,6 +26,10 @@ Run the existing RC-first process with independently verified tag/head, non-draf
 
 Commit identity records provenance; it is not by itself a reason to repeat expensive proof. Reuse passed evidence only when its behavior-relevant source, dependencies, lockfile, toolchain, shipping profile, workflow, configuration, platform and artifact identities still match. New candidate versions, packaging or guidance require their affected construction and validation, including exact final installed identities. Unknown input changes fail closed. Preserve the preregistered performance harness, targets, samples and original failures; do not repeat an unchanged numerical cohort merely to obtain a passing result.
 
+The explicit diagnostic can build and measure exact stable 0.5.1 executables before publication when repaired dependencies or runtime inputs invalidate earlier measurements. Keep the existing scenario and platform selectors, manual opt-in, prepublication-only guard, immutable result inputs, and native package matrix. The release owner compares publication artifacts with the measured runtime identities and records the result in the stable readback.
+
+Native Codex marketplace verification installs the exact release tag on Windows, Linux and both macOS architectures. A tagless publication dispatch cannot pass that check. Reject a missing or mismatched remote tag before allocating native package jobs, and revalidate it before release creation or asset repair. The package diagnostic still runs without a tag. Release creation uses the verified existing ref. The authorized publication step creates the tag only after the required exact-head diagnostic proof passes.
+
 ### Preserve exact Windows shipping identity across constructions
 
 The current package diagnostic reproduces a Windows identity gap with the same
@@ -92,7 +96,7 @@ report. Prove both scope branches causally without repeating unchanged samples.
 
 The registry deliberately binds ProjectAtlas-owned parser provenance to the Cargo package version. Follow its existing release policy: preserve all historical seals, advance the accepted capability-set version from 19 to 20 for `0.5.1-rc1`, and generate the current seal and language documentation from the registry. Regenerate the parser accepted-capability manifest and checksum through its existing generator. Retain grammar membership, capability strength, detector and semantic-provider policy, upstream grammar/license/source/ABI inputs and fixture corpus; derived catalog and manifest digests change with the exact registry identity. Verify normal unchanged-index reconciliation and authored-state preservation through the existing installed upgrade and lifecycle proof rather than rewriting an older seal or bypassing digest checks.
 
-Stable promotion must repeat this version-bound generation for its own Cargo version and advance the accepted-set seal again; stable must never reuse the RC1 consumer manifest or provenance. That later transition remains outside current publication authority.
+Stable promotion must repeat this version-bound generation for its own Cargo version and advance the accepted-set seal again; stable must never reuse the RC1 consumer manifest or provenance. The stable transition is independently verified on the published release.
 
 The set version and digest participate in the persisted index derivation contract. The accepted #708 campaign used a 0.5.0/v19 candidate, so its unchanged algorithm measurements do not by themselves prove the new v20 transition. The existing published-predecessor contract separately owns the 0.4.5 schema path. Keep both forms of compatibility proof instead of substituting one for the other.
 
@@ -108,11 +112,17 @@ The existing source CI and release workflow share the native project-state cohor
 
 The existing packaged contract dispatcher and inventory-checked regression loops also run every permanent static-binding selector from `docs/benchmarks/static-binding-cost.md`. Match names against actual compiled inventories before execution; a selector matching zero tests is not acceptance. This is test routing and reuse of accepted fixtures, without another product implementation, numerical campaign or release pipeline. Preserve the existing shipping-binary digest guards, isolated contract target and native timeout bounds.
 
+### Keep published installation guidance available during verification
+
+Candidate source can identify the next stable version while public README and Pages links continue to offer the preceding verified release. The README's stable badge, marketplace command, Cargo installation, native archive link and release notes must agree on one published version. Move those links to the new version after verifying the hosted release. Test release creation and repair against a matching checkout and remote refs, plus refusal cases, before making either mutation.
+
 ### Keep installer fixture authority explicit
 
 The shared installer test-command constructor requires an explicit fixture home and binds home/profile, Codex, AppData and XDG locations there. Test wrappers carry that authority through installation and repair; a missing home fails before a child can inherit the operator installation. Explicit fault and native-alias overrides remain available within each fixture. Check the same factory's callers rather than repairing only a reported PATH example: the product intentionally scans known shim locations under the selected home even when PATH excludes them.
 
 The manual readiness-hook child must use the same fixture state root as the installer. Setting only `HOME` does not override an explicitly inherited `XDG_STATE_HOME`: a clean ARM host exposed a receipt lookup under the outer state directory despite correct generated MCP paths. A controlled Linux run with conflicting outer XDG paths reproduces the same refusal; binding the hook to the installer's fixture state repairs it while retaining stale/fresh and preserved-state checks. Other POSIX hook/installer/repair/uninstall constructors already bind state, and the analogous Windows-only children use fixture `LOCALAPPDATA`. Keep the product hook's supported explicit-XDG selection and refusal semantics intact.
+
+The loopback release-asset fixture configures each client's initial read deadline before sending request bytes or signaling EOF. The server can close immediately after an empty request, and Darwin can reject socket options once both directions have closed. The fixture still requires the empty-request diagnostic and preserves the fragmented-header, stalled-reader, deadline, and cleanup assertions. [Darwin socket option implementation](https://github.com/apple-oss-distributions/xnu/blob/f6217f891ac0bb64f3d375211650a4c1ff8ca1ea/bsd/kern/uipc_socket.c#L4491-L4496)
 
 The causal reproduction passed a configuration test while quarantining a different-version runtime in an outer fake home. Preserve that failed isolation proof, add the missing-authority and environment-boundary controls, and verify the corrected real installation/repair workflows plus retained outside runtime bytes. Keep the product's intended stale-runtime quarantine and supported operator paths; this correction belongs to task 2.3's test isolation, with no production installer restriction.
 

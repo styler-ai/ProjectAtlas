@@ -110,6 +110,10 @@ Acceptance SHALL verify #708's preregistered speed, work-count and resource targ
 - **WHEN** representative large repositories are tested on supported platforms
 - **THEN** every required path meets its own target or its specifically authorized #708 RC1 tradeoff with correct complete results; faster warm MCP or a longer timeout cannot substitute for another path's missing improvement
 
+#### Scenario: An accepted repair changes final stable package inputs
+- **WHEN** an explicit prepublication diagnostic is requested for stable 0.5.1 after affected runtime or dependency inputs change
+- **THEN** the existing indexing diagnostic measures the exact stable package with the same samples, limits and controls, and release readback reconciles publication artifacts with the measured runtime identities
+
 ### Requirement: Upgrades and recovery preserve authored state
 The installed candidate SHALL preserve native identity, approved purposes and the last valid publication through supported upgrades, concurrent operations, cancellation, deadlines and injected failures, with safe retry and compatible rollback proof.
 
@@ -147,6 +151,11 @@ An authorized 0.5.1 RC SHALL be a non-draft prerelease with Latest excluded. Lat
 #### Scenario: Candidate publication
 - **WHEN** complete acceptance and candidate publication authority exist
 - **THEN** tag/head, assets and installed behavior are independently read back while the preceding stable remains Latest
+
+#### Scenario: Native marketplace proof requires a remote release tag
+- **WHEN** a publication or asset repair is requested for a canonical RC or stable version
+- **THEN** its remote tag must resolve to the exact accepted `main` commit before native package construction and again before release mutation
+- **AND** release creation requires an existing remote tag, while an explicit prepublication-only diagnostic can verify packages and measurements before tag creation
 
 #### Scenario: Final stable closeout
 - **WHEN** stable promotion and complete readback succeed
