@@ -7,6 +7,10 @@ ProjectAtlas SHALL ship dependency versions accepted by the current advisory and
 - **WHEN** the current all-feature supported-target audit runs on the candidate lockfile
 - **THEN** the advisory, registry, license, source and duplicate-version gates pass under the repository policy
 
+#### Scenario: The repository validates authored diagrams
+- **WHEN** a locked installer restores the Mermaid validator dependencies and IssueOps checks an authored diagram
+- **THEN** the existing npm advisory policy passes and the same bounded parser accepts valid diagrams and rejects invalid syntax
+
 ### Requirement: Dependency updates preserve supported installed behavior
 The updated MCP SDK, SQLite library, filesystem wrappers, signature library and Wasm runtime SHALL preserve the existing authority boundaries and supported public contracts.
 
