@@ -3,7 +3,7 @@
 - [x] 1.1 Agree the advisory and yanked-package dispositions, compatibility proof, scope and release graph after independent specification review.
 - [x] 2.1 Update the locked dependency graph and verify current advisory, registry, license, source and duplicate policies for supported targets.
 - [ ] 2.2 Verify affected stdio, SQLite and WAL, PDF runtime, filesystem metadata, and signed snapshot contracts. Preserve supported behavior and repeat affected native proof with the updated lockfile.
-- [ ] 3.1 Complete required local and hosted checks, independent implementation review, task reconciliation and normal integration under the release owner.
+- [ ] 3.1 Complete the required local and hosted checks, independent implementation review, and task reconciliation for normal integration under the release owner.
 
 ## Verification
 
