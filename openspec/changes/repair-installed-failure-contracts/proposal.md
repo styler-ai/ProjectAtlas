@@ -25,7 +25,7 @@ The existing CLI crate's MCP adapter, parser supervisor, platform launch and own
 
 ## Release Scope
 
-Required stable 0.5.1 implementation child of #715, with no direct implementation blocker. Stable promotion waits for normal acceptance, merge and exact packaged proof. The next 0.6.0 candidate inherits the fixes.
+Required stable 0.5.1 implementation child of #715. Normal integration depends on the clean dependency baseline from #768. Stable promotion waits for normal acceptance, merge and exact packaged proof. The next 0.6.0 candidate inherits the fixes.
 
 ## Non-Goals
 
