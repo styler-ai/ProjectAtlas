@@ -24,7 +24,7 @@ The workspace SHALL open the project's selected overview and allow progressive d
 
 ### Requirement: The canvas renders architecture in a consistent visual language
 
-The workspace SHALL render a readable, interactive representation of admitted architecture views with a consistent layout and visual system across diagram formats. It SHALL support system and component views, flow and sequence views, and class or type views. Diagram input format SHALL be independent of the display style.
+The workspace SHALL render a readable, interactive representation of admitted architecture views with a consistent layout and visual system across diagram formats. It SHALL support system and component views, flow and sequence views, and class or type views. The initial renderer SHALL accept versioned structured architecture views and compose its own interactive canvas. Additional diagram importers are optional.
 
 #### Scenario: Architecture is stored in different formats
 - **WHEN** a repository provides a supported versioned diagram or a structured architecture view
@@ -35,6 +35,11 @@ The workspace SHALL render a readable, interactive representation of admitted ar
 - **WHEN** the architect zooms, pans, searches, filters or focuses a connected neighborhood
 - **THEN** the view shows useful labels at the current detail level, keeps the selected item findable and avoids moving the viewport on routine activity updates
 - **AND** keyboard controls and a navigable list provide access to the same items
+
+#### Scenario: An architect investigates related components in the code graph
+- **WHEN** an architect focuses a node and expands its local graph depth
+- **THEN** its selected neighborhood stands out against dimmed surrounding edges and each depth reveals one additional level
+- **AND** selecting a graph node opens its linked architecture or source detail while Back restores the previous focus
 
 ### Requirement: Architecture explanations carry evidence
 
@@ -47,7 +52,7 @@ The selected view SHALL provide its purpose, diagram type, responsibility, and a
 
 ### Requirement: Agent activity is visible at the appropriate level
 
-The workspace SHALL show the parent and child relationships and active assignment of registered agents. On selection it SHALL offer the agent's todos, issue, worktree and shared checkpoint. Activity SHALL identify its origin, age, confidence and scope, and map to the most specific verified architecture element.
+The workspace SHALL use the bounded Memory Atlas assignment view for admitted parent and child relationships and the current assignment. It SHALL show host-observed lifecycle and todos when available. It SHALL fetch the selected shared checkpoint only on request. Activity SHALL identify its origin, age, confidence and exact scope, and map to the most specific verified architecture element.
 
 #### Scenario: Agents work on different parts of the architecture
 - **WHEN** admitted agents report work, or an authorized source reports a worktree change
@@ -60,14 +65,37 @@ The workspace SHALL show the parent and child relationships and active assignmen
 - **THEN** the workspace keeps the last known state with a clear freshness or coverage label
 - **AND** can resynchronize through a bounded snapshot without inventing a live highlight
 
+#### Scenario: An earlier response arrives after the selected checkout changes
+- **WHEN** an earlier source answer or activity event arrives after a worktree switch, reassignment, source publication or stream gap
+- **THEN** the viewer discards it unless its scope, revisions and request or stream position match the current subscription and verified snapshot
+- **AND** the viewer labels retained historical state and suspends the affected live highlight, Follow and target-dependent steering until source and assignment are verified
+
 ### Requirement: Architects can send and verify scoped direction
 
-The workspace SHALL let an authorized architect preview and submit a bounded instruction identifying the agent, assignment revision, worktree and architecture target. It SHALL display the delivery outcome and acknowledge it only on evidence from the intended recipient.
+The workspace SHALL let an authorized architect preview and submit a bounded instruction identifying the exact agent, assignment revision, worktree lifecycle and verified architecture target. The local inbox SHALL revalidate that binding in the atomic enqueue and first-claim operations. Only a recipient with an independently bound host identity or admission-scoped capability may read and acknowledge that direction. Acknowledgment SHALL correlate the original direction and bound recipient.
 
 #### Scenario: The architect sends review direction
 - **WHEN** the architect sends a note to the selected agent
-- **THEN** an authorized host route accepts it once or reports why it could not
-- **AND** the interface distinguishes drafted, queued, delivered, acknowledged and failed or expired states
+- **THEN** a supported route persists the request once and retains deduplication for the supported retry window
+- **AND** the interface distinguishes drafted, queued, delivered, acknowledged, failed, and expired state using the available evidence
+
+#### Scenario: A local claim succeeds but the recipient response is lost
+- **WHEN** the current recipient's claim commits but no bound receipt returns
+- **THEN** delivery remains unconfirmed and the still-admitted recipient can retrieve the same direction ID
+- **AND** the viewer marks delivery only on recipient receipt or a correlated acknowledgment
+
+#### Scenario: An external route loses confirmation
+- **WHEN** the external host may have received the instruction but delivery cannot be confirmed
+- **THEN** the viewer shows Delivery unknown, preserves the local details for recovery, and refuses automatic resend
+
+#### Scenario: The architect retries a direction
+- **WHEN** a caller reuses the same request ID within the supported retry window
+- **THEN** an identical request returns the recorded state and changed content is refused
+- **AND** a retry after the supported window cannot create another direction
+
+#### Scenario: Another local agent claims the recipient's identity
+- **WHEN** an agent supplies a matching name or claimed instance ID without the bound actor or recipient capability
+- **THEN** the inbox reveals no direction and records neither delivery nor acknowledgment
 
 #### Scenario: The selected assignment changes
 - **WHEN** the destination has been reassigned, retired or become unavailable

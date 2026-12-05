@@ -2,19 +2,29 @@
 
 Open the architecture overview the team authored. Select a system, component or flow step to open its next view. Continue until the evidence answers the question, then return to the same place in the overview.
 
+![Landscape concept with ProjectAtlas between local agent hosts and worktrees](design/architecture-steering/enterprise-landscape.png)
+
+Select **Open system** to move from the landscape into the authored system view. GitHub and documentation are available as evidence links.
+
 ![Home view with an authored system architecture and a selected component](design/architecture-steering/system-overview.png)
 
 The details panel explains the selected boundary and shows its current work. You can switch to the assigned task or the agent's shared checkpoint without changing diagram focus.
 
 ![Concept for a component detail view showing an adapter flow and a draft note to an agent](design/architecture-steering/component-detail.png)
 
-The simplified adapter flow in this concept illustrates navigation and inspection. Formal UML views will preserve their own notation. The three images use sample activity and relationships.
+The simplified adapter flow illustrates navigation and inspection. Formal UML views will preserve their own notation.
+
+![Checkpoint concept showing a subagent's worktree, parent assignment and shared memory revision](design/architecture-steering/agent-checkpoint.png)
+
+The checkpoint inspector brings the parent assignment and the selected agent's shared progress into the same view. The concepts use sample activity and relationships.
 
 ![Companion code graph showing a selected neighborhood and separate assignment, edit and review markers](design/architecture-steering/code-graph.png)
 
-The visual direction draws on the spacing, petrol surfaces, and restrained orange of [SwipingGale](https://swipinggale.app/). Search, local neighborhoods, and zoom draw on [Obsidian’s Graph view](https://obsidian.md/help/plugins/graph).
+The canvas uses clear lines, quiet petrol surfaces, and restrained orange. The code graph brings one neighborhood forward, dims surrounding edges, and expands related nodes one level at a time. The authored system view stays composed and keeps its labels and selection across zoom and live updates. [SwipingGale](https://swipinggale.app/) · [Obsidian’s Graph view](https://obsidian.md/help/plugins/graph)
 
 ## Architecture navigation and activity
+
+The app renders versioned structured views on its own interactive canvas. Mermaid remains an optional import format. The diagrams on this page document the design.
 
 The following planning diagram describes the ownership boundaries. The authored catalog controls the views and their links. Current source evidence verifies a mapping. The viewer presents admitted activity over that map.
 
@@ -41,17 +51,28 @@ sequenceDiagram
     actor Architect
     participant Viewer
     participant ProjectAtlas
-    participant Host
-    participant Agent
+    participant Inbox as Local inbox
+    participant Agent as Bound recipient
     Architect->>Viewer: Preview direction for selected agent
-    Viewer->>ProjectAtlas: Submit direction with assignment revision
-    alt Current assignment and supported host
-        ProjectAtlas->>Host: Deliver one scoped direction
-        Host->>Agent: Present direction
-        Agent-->>Host: Acknowledge direction
-        Host-->>ProjectAtlas: Return correlated acknowledgment
-        ProjectAtlas-->>Viewer: Update delivery and acknowledgment
-    else Destination changed or unavailable
+    Viewer->>ProjectAtlas: Submit exact scope and request ID
+    ProjectAtlas->>Inbox: Validate assignment and enqueue
+    Agent->>Inbox: Request direction using bound identity
+    alt Assignment and target are still current
+        Inbox->>Inbox: Revalidate and commit first claim atomically
+        Inbox-->>Agent: Return one direction ID and note
+        alt Recipient confirms receipt
+            Agent->>Inbox: Confirm receipt of the direction ID
+            Inbox-->>ProjectAtlas: Record delivery
+            Agent->>Inbox: Acknowledge the direction ID
+            Inbox-->>ProjectAtlas: Record recipient acknowledgment
+            ProjectAtlas-->>Viewer: Show acknowledgment
+        else Receipt does not arrive
+            Inbox-->>ProjectAtlas: Leave delivery unconfirmed
+            ProjectAtlas-->>Viewer: Show unconfirmed delivery
+            Agent->>Inbox: Retrieve the same direction ID
+        end
+    else Destination changed or became unavailable
+        Inbox-->>ProjectAtlas: Refuse handoff
         ProjectAtlas-->>Viewer: Preserve draft and provide recovery
     end
 ```
@@ -136,9 +157,10 @@ classDiagram
 | --- | --- |
 | Open the landscape, follow the linked views to `FileSummaryReport`, then go Back | The source opens on the pinned revision and exact symbol. Back restores the previous selection and zoom. |
 | Switch to the second registered fixture checkout and open the same type | The authored type remains visible. Show the binding as unverified while the source check is pending, then report that the symbol is missing. Switching back to the first checkout restores the valid source binding. |
+| Verify focus on the pinned checkout, hold a later source response and focus event, switch checkouts, then release both | The browser discards the old results. The historical item stays labeled and affected highlighting, Follow and steering stay unavailable until a matching assignment and verified source binding arrive. |
 | Use the keyboard to select the same path from the canvas or its list | Both routes reach the same view and source. Focus stays on the selected item when the inspector opens. |
 | Give a child agent the file summary assignment and report focus on the type | The system view marks **Local MCP reader** and the type view marks `FileSummaryReport`. The inspector shows the assignment revision and reported focus. A watcher edit in that checkout retains its own provenance. |
 | Switch between the parent and child while the diagram is zoomed | The assignment and checkpoint change. The viewport stays fixed with Follow agent off. |
-| Submit a note for the live child assignment and wait for its correlated response | The viewer distinguishes delivery from acknowledgment. Replaying the same request returns its recorded state. If the assignment changes before send, the viewer preserves the draft. |
+| Submit a note for the live child assignment and wait for its correlated response | The viewer distinguishes delivery from acknowledgment. Replaying the same request returns its recorded state. If the assignment changes before enqueue or after queueing but before first handoff, the viewer preserves the draft and the new assignee receives nothing. |
 
-The first three checks use the pinned checkout and a local fixture revision. Exercise the live checks separately with a real parent and child in an installed supported host. Fixture activity can cover reconnect and rendering states without claiming host delivery.
+The source and keyboard checks use the pinned checkout and a local fixture revision. Exercise the live checks separately with a real parent and child in an installed supported host. Fixture activity can cover reconnect and rendering states without claiming host delivery.

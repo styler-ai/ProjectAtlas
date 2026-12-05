@@ -97,5 +97,41 @@
         {"from": "mcp-server", "to": "file-summary-report", "kind": "dependency", "label": "renders"}
       ]
     }
-  ]
+  ],
+  "stale_focus": {
+    "view_id": "file-summary-types",
+    "element_id": "file-summary-report",
+    "operations": [
+      {
+        "action": "select_checkout",
+        "checkout": "pinned"
+      },
+      {
+        "action": "verify_source_and_focus",
+        "checkout": "pinned"
+      },
+      {
+        "action": "hold_responses",
+        "responses": [
+          "source_binding",
+          "agent_focus"
+        ]
+      },
+      {
+        "action": "select_checkout",
+        "checkout": "renamed_symbol"
+      },
+      {
+        "action": "release_held_responses",
+        "checkout": "pinned"
+      }
+    ],
+    "expected": {
+      "discard_previous_checkout_responses": true,
+      "retained_focus": "historical",
+      "live_highlight": false,
+      "follow_available": false,
+      "targeted_direction_available": false
+    }
+  }
 }
