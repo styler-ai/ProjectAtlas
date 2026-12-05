@@ -7828,14 +7828,26 @@ mod tests {
     fn linux_worker_identity_normalizes_only_its_child() -> Result<(), Box<dyn std::error::Error>> {
         use std::os::unix::process::CommandExt;
 
+        let parent_status = fs::read_to_string("/proc/thread-self/status")?;
+        let has_unprivileged_identity = |field: &str| -> Result<bool, io::Error> {
+            let row = parent_status
+                .lines()
+                .find_map(|line| line.strip_prefix(field))
+                .ok_or_else(|| io::Error::other("parent identity missing from process status"))?;
+            let mut ids = row.split_whitespace();
+            let real = ids
+                .next()
+                .ok_or_else(|| io::Error::other("parent identity has no real ID"))?;
+            Ok(real != "0" && ids.all(|id| id == real))
+        };
         let before = rustix::thread::capabilities(None)?;
         let mut command = Command::new("cat");
         command.arg("/proc/self/status");
         // SAFETY: This is the same allocation-free identity check used by the worker launch.
         unsafe { command.pre_exec(normalize_linux_worker_identity) };
         let observed = command.output();
-        if rustix::process::geteuid().is_root()
-            || rustix::process::getegid().is_root()
+        if !has_unprivileged_identity("Uid:")?
+            || !has_unprivileged_identity("Gid:")?
             || !before.permitted.is_empty()
             || !before.effective.is_empty()
         {

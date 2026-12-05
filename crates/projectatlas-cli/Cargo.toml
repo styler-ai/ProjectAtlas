@@ -84,6 +84,7 @@ derived-snapshot-signatures = [
 optional-parser-supervisor = [
     "dep:getrandom",
     "dep:nix",
+    "dep:rustix",
     "dep:tar",
     "dep:tempfile",
     "dep:zstd",
