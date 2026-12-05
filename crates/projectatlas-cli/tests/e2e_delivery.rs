@@ -21617,7 +21617,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
             }
         }
 
-        let missing_text = incompatible_session.call_tool(
+        let missing_text = incompatible_session.call_tool_error(
             "atlas_overview",
             &serde_json::json!({"project_path": missing_root}),
         )?;
@@ -21630,7 +21630,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
             .into());
         }
 
-        let wrong_text = incompatible_session.call_tool(
+        let wrong_text = incompatible_session.call_tool_error(
             "atlas_overview",
             &serde_json::json!({"project_path": wrong_root}),
         )?;
@@ -22424,6 +22424,55 @@ fn mcp_advertised_tools_own_their_real_sqlite_effects() -> Result<(), Box<dyn Er
         .into());
     }
     Ok(())
+}
+
+#[test]
+fn mcp_stdio_preserves_failure_status_and_following_success() -> Result<(), Box<dyn Error>> {
+    let executable = mcp_contract_executable();
+    let fixture = tempfile::tempdir()?;
+    let repo = fixture.path();
+    fs::create_dir(repo.join(SRC_DIR_NAME))?;
+    fs::write(
+        repo.join(SRC_DIR_NAME).join("lib.rs"),
+        "pub fn example() {}\n",
+    )?;
+    Command::new(&executable)
+        .current_dir(repo)
+        .args(["init", "--no-scan"])
+        .assert()
+        .success();
+    Command::new(&executable)
+        .current_dir(repo)
+        .args(["scan", "."])
+        .assert()
+        .success();
+
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let mut session = McpContractSession::spawn(&executable, repo, &database)?;
+    let result = (|| {
+        let missing = session.call_tool_error(
+            "atlas_file_summary",
+            &serde_json::json!({"file": "src/missing.rs"}),
+        )?;
+        let invalid = session.call_tool_error(
+            "atlas_symbol_relations",
+            &serde_json::json!({"file": "src/lib.rs", "view": "invalid-view"}),
+        )?;
+        let summary = session.call_tool(
+            "atlas_file_summary",
+            &serde_json::json!({"file": "src/lib.rs"}),
+        )?;
+        if !missing.contains("src/missing.rs")
+            || !invalid.contains("unsupported symbol relation view")
+            || !summary.contains("src/lib.rs")
+        {
+            return Err(
+                io::Error::other(format!("MCP lost failure context or the following summary: {missing:?}; {invalid:?}; {summary:?}")).into(),
+            );
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || session.shutdown())
 }
 
 #[test]

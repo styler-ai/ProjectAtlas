@@ -481,7 +481,7 @@ fn holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_an
         std::os::windows::fs::symlink_file(&outside, &target)?;
         let before = fs::read(&linked_db)?;
         let refused = worktree_session
-            .call_tool("atlas_init", &serde_json::json!({"worktree": "feature"}))?;
+            .call_tool_error("atlas_init", &serde_json::json!({"worktree": "feature"}))?;
         if !refused.contains("automatic output requires a direct regular file")
             || fs::read(&linked_db)? != before
             || outside.exists()
@@ -502,8 +502,8 @@ fn holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_an
         std::os::unix::fs::symlink(&outside, &review_state)?;
         #[cfg(windows)]
         std::os::windows::fs::symlink_dir(&outside, &review_state)?;
-        let refused =
-            worktree_session.call_tool("atlas_init", &serde_json::json!({"worktree": "review"}))?;
+        let refused = worktree_session
+            .call_tool_error("atlas_init", &serde_json::json!({"worktree": "review"}))?;
         if !refused.contains("automatic state requires a direct directory")
             || fs::read_dir(&outside)?.next().is_some()
         {
@@ -537,7 +537,7 @@ fn holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_an
         ))
         .into());
     }
-    let routing_conflict = worktree_session.call_tool(
+    let routing_conflict = worktree_session.call_tool_error(
         "atlas_overview",
         &serde_json::json!({
             "worktree": "feature",
@@ -1135,7 +1135,7 @@ fn holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_an
         ))
         .into());
     }
-    let retired_read = worktree_session.call_tool(
+    let retired_read = worktree_session.call_tool_error(
         "atlas_overview",
         &serde_json::json!({"worktree": "feature"}),
     )?;
@@ -4451,7 +4451,7 @@ fn exercise_normal_read_freshness(
     let mut stale_session = McpContractSession::spawn(&executable, repo, db)?;
     let stale_result = (|| -> Result<(), Box<dyn Error>> {
         for (tool, arguments) in stale_reads {
-            let tool_text = stale_session.call_tool(tool, &arguments)?;
+            let tool_text = stale_session.call_tool_error(tool, &arguments)?;
             if !tool_text.contains("kind: refresh_required")
                 || !tool_text.contains("status: refresh_required")
                 || !tool_text.contains("tool: atlas_watch_once")

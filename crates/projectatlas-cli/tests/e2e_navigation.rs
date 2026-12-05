@@ -863,7 +863,7 @@ fn entrypoint_analysis_cli_and_mcp_share_profile_result_and_rejections()
             ))
             .into());
         }
-        let invalid_mcp = session.call_tool(
+        let invalid_mcp = session.call_tool_error(
             "atlas_symbol_relations",
             &serde_json::json!({
                 "project_path": repo,
@@ -4958,7 +4958,7 @@ fn classified_document_navigation_agrees_across_cli_and_mcp() -> Result<(), Box<
         )?;
 
         let before_invalid_mcp = mcp_database_snapshot(&database)?;
-        let invalid_mcp = session.call_tool(
+        let invalid_mcp = session.call_tool_error(
             "atlas_files",
             &serde_json::json!({
                 "project_path": repo.as_path(),
@@ -9309,6 +9309,25 @@ impl McpContractSession {
         self.call_tool_text(name, arguments, true)
     }
 
+    /// Admit either successful data or the explicitly tested refresh refusal.
+    fn call_tool_with_refresh_recovery(
+        &mut self,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<Value, Box<dyn Error>> {
+        let (is_error, text) = self.call_tool_reply(name, arguments)?;
+        let value: Value = toon_format::decode_default(&text)?;
+        if is_error {
+            require_json_string(&value, &["error", "kind"], "refresh_required")?;
+        } else if value.get("error").is_some() {
+            return Err(io::Error::other(format!(
+                "MCP {name} wrapped an error in a success result"
+            ))
+            .into());
+        }
+        Ok(value)
+    }
+
     /// Call one real MCP tool and require the expected `isError` state.
     fn call_tool_text(
         &mut self,
@@ -9316,6 +9335,21 @@ impl McpContractSession {
         arguments: &Value,
         expected_error: bool,
     ) -> Result<String, Box<dyn Error>> {
+        let (is_error, text) = self.call_tool_reply(name, arguments)?;
+        if is_error != expected_error {
+            return Err(io::Error::other(format!(
+                "MCP contract tool {name} returned isError={is_error}, expected {expected_error}: {text}"
+            )).into());
+        }
+        Ok(text)
+    }
+
+    /// Retain the native MCP result flag alongside the text it describes.
+    fn call_tool_reply(
+        &mut self,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<(bool, String), Box<dyn Error>> {
         let response = self.request(
             "tools/call",
             &serde_json::json!({"name": name, "arguments": arguments}),
@@ -9335,12 +9369,6 @@ impl McpContractSession {
                     "MCP contract tool {name} omitted boolean result.isError: {response}"
                 ))
             })?;
-        if is_error != expected_error {
-            return Err(io::Error::other(format!(
-                "MCP contract tool {name} returned isError={is_error}, expected {expected_error}: {response}"
-            ))
-            .into());
-        }
         response
             .get("result")
             .and_then(|result| result.get("content"))
@@ -9348,7 +9376,7 @@ impl McpContractSession {
             .and_then(|content| content.first())
             .and_then(|content| content.get("text"))
             .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
+            .map(|text| (is_error, text.to_owned()))
             .ok_or_else(|| {
                 io::Error::other(format!("MCP contract tool {name} returned no text")).into()
             })
@@ -12203,7 +12231,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
             ))
             .into());
         }
-        let wrong_mcp = session.call_tool("atlas_search", &json!({
+        let wrong_mcp = session.call_tool_error("atlas_search", &json!({
             "project_path": wrong_root, "pattern": "DOCX evidence marker", "file_pattern": "docs/guide.docx"
         }))?;
         if !wrong_mcp.contains("project_mismatch")
@@ -13178,10 +13206,9 @@ fn relation_defaults_and_legacy_limits_hold_at_real_adapter_boundaries()
             .pointer_mut("/binding/root_digest/0")
             .ok_or_else(|| io::Error::other("cursor omitted selected-root binding"))?;
         *root_digest = json!(root_digest.as_u64().unwrap_or_default() ^ 1);
-        let wrong_root = session.call_tool_text(
+        let wrong_root = session.call_tool_error(
             "atlas_symbol_relations",
             &json!({"file": RELATION_FIXTURE_FILE, "cursor": serde_json::to_string(&wrong_root_cursor)?}),
-            false,
         )?;
         if !wrong_root.contains("cursor is stale for project root") {
             return Err(io::Error::other("MCP accepted a different root digest").into());
@@ -13222,8 +13249,7 @@ fn relation_defaults_and_legacy_limits_hold_at_real_adapter_boundaries()
                 false,
             ),
         ] {
-            let error =
-                session.call_tool_text("atlas_symbol_relations", &arguments, resource_error)?;
+            let error = session.call_tool_error("atlas_symbol_relations", &arguments)?;
             let decoded: Value = toon_format::decode_default(&error)?;
             if resource_error {
                 require_json_string(&decoded, &["error", "kind"], "legacy_relation_limit")?;
@@ -13259,10 +13285,9 @@ fn relation_defaults_and_legacy_limits_hold_at_real_adapter_boundaries()
         )?;
         fs::write(other.join(RELATION_FIXTURE_FILE), &source)?;
         run_scan(&other, &other.join(ATLAS_DIR_NAME).join("projectatlas.db"))?;
-        let replay = session.call_tool_text(
+        let replay = session.call_tool_error(
             "atlas_symbol_relations",
             &json!({"project_path": other, "file": RELATION_FIXTURE_FILE, "cursor": first_cursor}),
-            false,
         )?;
         if !replay.contains("cursor is stale for project identity") {
             return Err(io::Error::other("MCP accepted another selected project's cursor").into());
@@ -13439,8 +13464,9 @@ fn external_git_exclusions_agree_across_cli_mcp_and_refresh() -> Result<(), Box<
             toon_format::decode_default(&session.call_tool("atlas_symbol_relations", &arguments)?)?;
         verify(&value, 3, 0)?;
         fs::write(&rules, "global.rs\n")?;
-        let refusal: Value =
-            toon_format::decode_default(&session.call_tool("atlas_symbol_relations", &arguments)?)?;
+        let refusal: Value = toon_format::decode_default(
+            &session.call_tool_error("atlas_symbol_relations", &arguments)?,
+        )?;
         require_json_string(&refusal, &["error", "kind"], "refresh_required")?;
         if AtlasStore::open_read_only(&database)?.index_publication()? != initial {
             return Err(io::Error::other("stale document read mutated publication").into());
@@ -14698,8 +14724,9 @@ fn source_root_replacement_preserves_cli_mcp_external_bindings() -> Result<(), B
                     }
                     let before = AtlasStore::open_read_only(&database)?.index_publication()?;
                     let summary_arguments = json!({"file": path, "limit": 10});
-                    let mut admitted: Value = toon_format::decode_default(
-                        &session.call_tool("atlas_file_summary", &summary_arguments)?,
+                    let mut admitted = session.call_tool_with_refresh_recovery(
+                        "atlas_file_summary",
+                        &summary_arguments,
                     )?;
                     if admitted.pointer("/error/kind").and_then(Value::as_str)
                         == Some("refresh_required")
@@ -14809,8 +14836,8 @@ fn external_policy_ancestor_restart_preserves_cli_mcp_observation() -> Result<()
         let arguments =
             json!({"view":"detailed", "file":"README.md", "relation":"documents", "limit":10});
         let before = AtlasStore::open_read_only(database)?.index_publication()?;
-        let mut value: Value =
-            toon_format::decode_default(&session.call_tool("atlas_symbol_relations", &arguments)?)?;
+        let mut value =
+            session.call_tool_with_refresh_recovery("atlas_symbol_relations", &arguments)?;
         if value.pointer("/error/kind").and_then(Value::as_str) == Some("refresh_required") {
             rust_binding_equal(
                 &AtlasStore::open_read_only(database)?.index_publication()?,

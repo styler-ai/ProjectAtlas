@@ -18,6 +18,7 @@
             738,
             739,
             741,
+            766,
             768
           ]
         },
@@ -47,6 +48,11 @@
         },
         "768": {
           "blocked_by": []
+        },
+        "766": {
+          "blocked_by": [
+            768
+          ]
         }
       }
     },
@@ -981,6 +987,17 @@
       "owners": [
         {
           "issue": 768,
+          "first_task": "1.1",
+          "last_task": "3.1"
+        }
+      ]
+    },
+    "repair-installed-failure-contracts": {
+      "contract": "checklist-v1",
+      "primary_issue": 766,
+      "owners": [
+        {
+          "issue": 766,
           "first_task": "1.1",
           "last_task": "3.1"
         }
