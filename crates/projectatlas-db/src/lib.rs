@@ -7134,7 +7134,7 @@ pub mod sqlite_progress_test_observer {
 
     /// One observable event emitted by the production `SQLite` read-progress boundary.
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-    pub enum SqliteReadProgressEvent {
+    pub(crate) enum SqliteReadProgressEvent {
         /// A repository relation-family query entered after its live-control precheck.
         RepositoryRelationFamilyQueryEntered,
         /// A repository relation-family query returned from `SQLite`.
@@ -7153,12 +7153,57 @@ pub mod sqlite_progress_test_observer {
         },
     }
 
-    /// Thread-local callback used only while a downstream test owns observation.
-    type Observer = Box<dyn FnMut(SqliteReadProgressEvent)>;
+    /// Selects one test action. The native callback never executes test-supplied code.
+    pub enum SqliteReadProgressProbe {
+        /// Cancel at the first repository traversal progress callback.
+        CancelTraversal(projectatlas_core::IndexCancellation),
+        /// Hold the live relation-family callback until this work deadline.
+        WaitForRelationDeadline(projectatlas_core::IndexWorkControl),
+    }
+
+    /// Observations collected directly by the callback without invoking user code.
+    #[derive(Default)]
+    pub struct SqliteReadProgressObservation {
+        /// Repository-traversal callbacks observed.
+        pub callbacks: usize,
+        /// Whether the relation-family query remains active at the end of the scope.
+        family_query_active: bool,
+        /// Furthest observed transition along the causal deadline path.
+        relation_deadline: RelationDeadline,
+    }
+
+    impl SqliteReadProgressObservation {
+        /// Reports a live relation query and callback that expired before clean exit.
+        pub fn relation_deadline_observed(&self) -> bool {
+            self.relation_deadline == RelationDeadline::Interrupted && !self.family_query_active
+        }
+    }
+
+    /// Ordered proof that SQLite interrupted a query already executing at deadline expiry.
+    #[derive(Default, Eq, PartialEq)]
+    enum RelationDeadline {
+        /// The relation query has not entered while live.
+        #[default]
+        Pending,
+        /// The query entered before the work deadline.
+        LiveQuery,
+        /// SQLite invoked the progress callback while both query and deadline were live.
+        LiveCallback,
+        /// The callback later returned interruption.
+        Interrupted,
+    }
+
+    /// Thread-local state used only while a downstream test observes one operation.
+    struct Observer {
+        /// Closed action to perform at the observed boundary.
+        probe: SqliteReadProgressProbe,
+        /// Measurements retained until the operation returns.
+        observation: SqliteReadProgressObservation,
+    }
 
     thread_local! {
         /// Observer scoped to the synchronous test thread running the SQLite connection.
-        static OBSERVER: RefCell<Option<Observer>> = RefCell::new(None);
+        static OBSERVER: RefCell<Option<Observer>> = const { RefCell::new(None) };
     }
 
     /// Restores a prior nested observer on every return or unwind path.
@@ -7177,19 +7222,84 @@ pub mod sqlite_progress_test_observer {
 
     /// Run one operation while observing its synchronous `SQLite` progress events.
     pub fn observe_sqlite_read_progress<T>(
-        observer: impl FnMut(SqliteReadProgressEvent) + 'static,
+        probe: SqliteReadProgressProbe,
         operation: impl FnOnce() -> T,
-    ) -> T {
-        let previous = OBSERVER.with(|slot| slot.replace(Some(Box::new(observer))));
+    ) -> (T, SqliteReadProgressObservation) {
+        let previous = OBSERVER.with(|slot| {
+            slot.replace(Some(Observer {
+                probe,
+                observation: SqliteReadProgressObservation::default(),
+            }))
+        });
         let _guard = ObserverGuard { previous };
-        operation()
+        let result = operation();
+        let observation = OBSERVER.with(|slot| {
+            slot.take()
+                .map_or_else(SqliteReadProgressObservation::default, |state| {
+                    state.observation
+                })
+        });
+        (result, observation)
     }
 
     /// Notify the current thread-local observer when one is installed.
     pub(crate) fn notify(event: SqliteReadProgressEvent) {
         OBSERVER.with(|slot| {
-            if let Some(observer) = slot.borrow_mut().as_mut() {
-                observer(event);
+            let mut slot = slot.borrow_mut();
+            let Some(Observer { probe, observation }) = slot.as_mut() else {
+                return;
+            };
+            let stage = IndexWorkStage::RepositoryTraversal;
+            match (&*probe, event) {
+                (
+                    SqliteReadProgressProbe::CancelTraversal(cancellation),
+                    SqliteReadProgressEvent::CallbackEntered {
+                        stage: IndexWorkStage::RepositoryTraversal,
+                    },
+                ) => {
+                    observation.callbacks = observation.callbacks.saturating_add(1);
+                    cancellation.cancel();
+                }
+                (
+                    SqliteReadProgressProbe::WaitForRelationDeadline(control),
+                    SqliteReadProgressEvent::RepositoryRelationFamilyQueryEntered,
+                ) => {
+                    observation.family_query_active = true;
+                    if observation.relation_deadline == RelationDeadline::Pending
+                        && control.check(stage).is_ok()
+                    {
+                        observation.relation_deadline = RelationDeadline::LiveQuery;
+                    }
+                }
+                (_, SqliteReadProgressEvent::RepositoryRelationFamilyQueryExited) => {
+                    observation.family_query_active = false;
+                }
+                (
+                    SqliteReadProgressProbe::WaitForRelationDeadline(control),
+                    SqliteReadProgressEvent::CallbackEntered { stage },
+                ) if observation.family_query_active
+                    && observation.relation_deadline == RelationDeadline::LiveQuery
+                    && control.check(stage).is_ok() =>
+                {
+                    observation.relation_deadline = RelationDeadline::LiveCallback;
+                    if let Some(deadline) = control.deadline() {
+                        std::thread::sleep(
+                            deadline.saturating_duration_since(std::time::Instant::now()),
+                        );
+                    }
+                }
+                (
+                    _,
+                    SqliteReadProgressEvent::CallbackEvaluated {
+                        interrupted: true,
+                        stage: IndexWorkStage::RepositoryTraversal,
+                    },
+                ) if observation.family_query_active
+                    && observation.relation_deadline == RelationDeadline::LiveCallback =>
+                {
+                    observation.relation_deadline = RelationDeadline::Interrupted;
+                }
+                _ => {}
             }
         });
     }
@@ -7199,52 +7309,163 @@ pub mod sqlite_progress_test_observer {
 pub(crate) struct SqliteReadProgressGuard<'connection> {
     /// Connection whose temporary progress callback is armed.
     connection: &'connection Connection,
-    /// Whether this guard installed a callback that must be removed.
-    armed: bool,
+    /// The one installed native progress callback, if this read needs one.
+    installed: Option<InstalledSqliteProgress>,
+}
+
+/// Owns the callback state until after SQLite's progress slot has been cleared.
+struct InstalledSqliteProgress {
+    /// Native connection whose progress slot is exclusively owned by this guard.
+    handle: *mut rusqlite::ffi::sqlite3,
+    /// Keeps the concrete callback allocation alive at the registered address.
+    _callback: Box<dyn std::any::Any>,
+}
+
+/// State passed to the native progress thunk for one synchronous read.
+struct SqliteProgressCallback<F> {
+    /// Called only on the owning connection's thread.
+    callback: F,
+    /// Prevents callbacks from reentering the same progress thunk through SQL.
+    executing: Cell<bool>,
+    /// Retains a panicking callback's payload until native calls have ended.
+    panic_payload: RefCell<Option<Box<dyn std::any::Any + Send>>>,
+}
+
+thread_local! {
+    /// Native handles with a currently installed ProjectAtlas progress callback.
+    static ACTIVE_SQLITE_PROGRESS: RefCell<Vec<*mut rusqlite::ffi::sqlite3>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Stop the read on cancellation, a nested callback, or a panic inside the callback.
+#[expect(
+    unsafe_code,
+    reason = "SQLite's scoped progress thunk receives its owned callback context from C"
+)]
+unsafe extern "C" fn invoke_sqlite_progress<F>(context: *mut std::ffi::c_void) -> i32
+where
+    F: Fn() -> bool,
+{
+    // SAFETY: install registers this concrete allocation, keeps it alive for all
+    // synchronous calls on the borrowed connection, and unregisters before freeing it.
+    let state = unsafe { &*context.cast::<SqliteProgressCallback<F>>() };
+    if state.executing.replace(true) {
+        return 1;
+    }
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (state.callback)()));
+    match outcome {
+        Ok(interrupted) => {
+            state.executing.set(false);
+            i32::from(interrupted)
+        }
+        Err(payload) => {
+            // Leave execution disabled. Dropping arbitrary payloads belongs
+            // outside the C callback, after the guard has cleared the slot.
+            *state.panic_payload.borrow_mut() = Some(payload);
+            1
+        }
+    }
 }
 
 impl<'connection> SqliteReadProgressGuard<'connection> {
+    /// Install a callback without changing the borrowing contract of an open read snapshot.
+    #[expect(
+        unsafe_code,
+        reason = "Temporarily use the owning connection's one native progress slot"
+    )]
+    fn install<F>(connection: &'connection Connection, opcodes: i32, callback: F) -> DbResult<Self>
+    where
+        F: Fn() -> bool + Send + Sync + 'static,
+    {
+        // SAFETY: The guard borrows the connection for the complete registration lifetime.
+        let handle = unsafe { connection.handle() };
+        ACTIVE_SQLITE_PROGRESS.with_borrow_mut(|handles| {
+            if handles.contains(&handle) {
+                return Err(rusqlite::Error::SqliteFailure(
+                    rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISUSE),
+                    Some("sqlite read progress is already active".to_owned()),
+                ));
+            }
+            handles.push(handle);
+            Ok(())
+        })?;
+        let mut state = Box::new(SqliteProgressCallback {
+            callback,
+            executing: Cell::new(false),
+            panic_payload: RefCell::new(None),
+        });
+        let context = (&raw mut *state).cast();
+        // SAFETY: This private adapter owns the progress slot. The connection is
+        // not Sync, registrations on this handle cannot overlap, and only the
+        // synchronous thunk sees this context. Drop unregisters it before freeing it.
+        unsafe {
+            rusqlite::ffi::sqlite3_progress_handler(
+                handle,
+                opcodes,
+                Some(invoke_sqlite_progress::<F>),
+                context,
+            );
+        }
+        Ok(Self {
+            connection,
+            installed: Some(InstalledSqliteProgress {
+                handle,
+                _callback: state,
+            }),
+        })
+    }
+
     /// Install one cooperative progress callback for the owning work stage.
     pub(crate) fn new(
         connection: &'connection Connection,
         control: Option<&IndexWorkControl>,
         stage: IndexWorkStage,
     ) -> DbResult<Self> {
-        let armed = if let Some(control) = control {
-            control.check(stage)?;
-            let progress_control = control.clone();
-            connection.progress_handler(
-                SQLITE_READ_PROGRESS_OPS,
-                Some(move || {
-                    #[cfg(feature = "sqlite-progress-test-observer")]
-                    sqlite_progress_test_observer::notify(
-                        sqlite_progress_test_observer::SqliteReadProgressEvent::CallbackEntered {
-                            stage,
-                        },
-                    );
-                    let interrupted = progress_control.check(stage).is_err();
-                    #[cfg(feature = "sqlite-progress-test-observer")]
-                    sqlite_progress_test_observer::notify(
-                        sqlite_progress_test_observer::SqliteReadProgressEvent::CallbackEvaluated {
-                            stage,
-                            interrupted,
-                        },
-                    );
-                    interrupted
-                }),
-            )?;
-            true
-        } else {
-            false
+        let Some(control) = control else {
+            return Ok(Self {
+                connection,
+                installed: None,
+            });
         };
-        Ok(Self { connection, armed })
+        control.check(stage)?;
+        let progress_control = control.clone();
+        Self::install(connection, SQLITE_READ_PROGRESS_OPS, move || {
+            #[cfg(feature = "sqlite-progress-test-observer")]
+            sqlite_progress_test_observer::notify(
+                sqlite_progress_test_observer::SqliteReadProgressEvent::CallbackEntered { stage },
+            );
+            let interrupted = progress_control.check(stage).is_err();
+            #[cfg(feature = "sqlite-progress-test-observer")]
+            sqlite_progress_test_observer::notify(
+                sqlite_progress_test_observer::SqliteReadProgressEvent::CallbackEvaluated {
+                    stage,
+                    interrupted,
+                },
+            );
+            interrupted
+        })
     }
 }
 
 impl Drop for SqliteReadProgressGuard<'_> {
+    #[expect(
+        unsafe_code,
+        reason = "Unregister this guard's native callback before freeing its context"
+    )]
     fn drop(&mut self) {
-        if self.armed {
-            drop(self.connection.progress_handler(0, None::<fn() -> bool>));
+        if let Some(installed) = &self.installed {
+            // SAFETY: The borrowed connection is still alive and this guard is its
+            // only owner of the progress slot. No SQL runs during unregistration.
+            unsafe {
+                rusqlite::ffi::sqlite3_progress_handler(
+                    installed.handle,
+                    0,
+                    None,
+                    std::ptr::null_mut(),
+                );
+            }
+            ACTIVE_SQLITE_PROGRESS.with_borrow_mut(|handles| {
+                handles.retain(|handle| *handle != installed.handle);
+            });
         }
     }
 }
@@ -12978,6 +13199,39 @@ mod tests {
     }
 
     #[test]
+    fn sqlite_read_progress_scopes_preserve_a_live_transaction_after_failure()
+    -> Result<(), Box<dyn Error>> {
+        let connection = Connection::open_in_memory()?;
+        let transaction = connection.unchecked_transaction()?;
+        let progress = SqliteReadProgressGuard::install(&connection, 1, || true)?;
+        require(
+            SqliteReadProgressGuard::install(&connection, 1, || false).is_err(),
+            "a nested progress scope replaced an active callback",
+        )?;
+        let query = || connection.query_row("SELECT 1", [], |row| row.get::<_, i64>(0));
+        require(
+            matches!(query(), Err(error) if error.sqlite_error_code() == Some(ErrorCode::OperationInterrupted)),
+            "the original progress callback did not interrupt the query",
+        )?;
+        drop(progress);
+        let panicking = SqliteReadProgressGuard::install(&connection, 1, || {
+            std::panic::resume_unwind(Box::new("progress callback test"));
+        })?;
+        require(
+            matches!(query(), Err(error) if error.sqlite_error_code() == Some(ErrorCode::OperationInterrupted)),
+            "a panicking callback did not stop the native query",
+        )?;
+        drop(panicking);
+        require(
+            !connection.is_autocommit(),
+            "progress lost the read transaction",
+        )?;
+        require_eq(&query()?, &1, "query after progress cleanup")?;
+        transaction.rollback()?;
+        Ok(())
+    }
+
+    #[test]
     fn sqlite_read_progress_interrupts_active_repository_traversal_and_clears_handler()
     -> Result<(), Box<dyn Error>> {
         let store = AtlasStore::in_memory()?;
@@ -13035,30 +13289,14 @@ mod tests {
     fn sqlite_read_progress_propagates_cancellation_during_an_active_batch()
     -> Result<(), Box<dyn Error>> {
         use crate::sqlite_progress_test_observer::{
-            SqliteReadProgressEvent, observe_sqlite_read_progress,
+            SqliteReadProgressProbe, observe_sqlite_read_progress,
         };
-        use std::cell::Cell;
-        use std::rc::Rc;
 
         let store = AtlasStore::in_memory()?;
         let cancellation = projectatlas_core::IndexCancellation::new();
         let control = IndexWorkControl::new(cancellation.clone(), None);
-        let callback_seen = Rc::new(Cell::new(false));
-        let cancelled = observe_sqlite_read_progress(
-            {
-                let callback_seen = Rc::clone(&callback_seen);
-                move |event| {
-                    if matches!(
-                        event,
-                        SqliteReadProgressEvent::CallbackEntered {
-                            stage: IndexWorkStage::RepositoryTraversal
-                        }
-                    ) {
-                        callback_seen.set(true);
-                        cancellation.cancel();
-                    }
-                }
-            },
+        let (cancelled, observation) = observe_sqlite_read_progress(
+            SqliteReadProgressProbe::CancelTraversal(cancellation),
             || {
                 with_sqlite_read_progress(
                     &store.connection,
@@ -13083,7 +13321,7 @@ mod tests {
             },
         );
         require(
-            callback_seen.get()
+            observation.callbacks == 1
                 && matches!(
                     cancelled,
                     Err(DbError::IndexWork(IndexWorkFailure::Cancelled {

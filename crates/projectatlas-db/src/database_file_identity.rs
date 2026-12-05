@@ -779,7 +779,7 @@ mod tests {
         use rusqlite::hooks::{AuthContext, Authorization};
         let temp = tempfile::tempdir()?;
         let path = temp.path().join("selected.db");
-        let store = crate::AtlasStore::open(&path)?;
+        let mut store = crate::AtlasStore::open(&path)?;
         store.connection.execute_batch("INSERT INTO metadata(key,value) VALUES('identity-lease-test','1'); BEGIN IMMEDIATE; UPDATE metadata SET value='99' WHERE key='identity-lease-test';")?;
         let identity = store
             .database_file_identity()
@@ -906,7 +906,11 @@ mod tests {
             return Err("unchanged opened database lost its native identity".into());
         }
         let replacement = temp.path().join("replacement.db");
-        connection.backup(rusqlite::MAIN_DB, &replacement, None)?;
+        connection.backup(
+            rusqlite::MAIN_DB,
+            &replacement,
+            rusqlite::backup::NO_PROGRESS,
+        )?;
         drop(connection);
         fs::rename(&selected, temp.path().join("original.db"))?;
         fs::rename(&replacement, &selected)?;
