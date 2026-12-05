@@ -4,6 +4,8 @@ A current dependency-policy check found five advisories in the existing lockfile
 
 The exact native Windows job reached the required invalid-runtime test after validating the archive checksum. The Desktop PowerShell installer failed in archive extraction because an inherited module expected an unavailable .NET overload. PowerShell 7 removes its module paths when it directly starts Desktop PowerShell. A process started through Cargo inherits the original module paths.
 
+The required diagram-validator audit reports newly affected DOMPurify and `ws` versions. DOMPurify comes from Mermaid and `ws` comes from jsdom. ProjectAtlas uses a bounded Node process to parse Mermaid syntax with a default jsdom document and consumes only parser success or failure. The DOMPurify advisories require a template engine to evaluate reparsed sanitized markup. The `ws` advisory requires an open WebSocket exchanging traffic with a peer. The validator dependencies and their advisory policy are scoped to the CI lockfile.
+
 ## Goals / Non-Goals
 
 Clear current advisory and registry failures with a small dependency update. Keep installed CLI and MCP discovery, typed result behavior, existing authored state and WAL handling, snapshot policy, filesystem metadata, and the existing PDF guest and host controls.
@@ -15,6 +17,7 @@ Clear current advisory and registry failures with a small dependency update. Kee
 - Keep the existing Ed25519 signature path and use a patched locked Curve25519 implementation. Verify supported shipping build settings as well as signature compatibility.
 - Update Rustix and the xattr wrapper together. The old wrapper uses a zero-length Rustix call as the size query after its initial buffer is too small. The updated wrapper calls the explicit size-query API. Verify empty, small, and larger attributes and retain legitimate metadata operations. Preserve the standalone parser feature graph across #766 integration.
 - Replace yanked locked pin-project-lite and Wasmi versions with compatible unyanked releases. Keep Wasmi and its core on the same release and preserve the existing Wasm guest, feature selection, resource ceilings and result contracts.
+- Update the Mermaid validator lockfile to DOMPurify 3.5.1 and `ws` 8.23.1 within the selected direct dependencies' existing ranges. Keep the direct Mermaid and jsdom pins, KaTeX override, bounded parser entry point and npm audit policy. Verify locked installation, validator tests and IssueOps syntax checks. [DOMPurify advisory fixed in 3.4.18](https://github.com/advisories/GHSA-qm7q-q8h9-jg8q) · [DOMPurify follow-up fixed in 3.5.0](https://github.com/advisories/GHSA-hrxw-jjj6-2g2j) · [`ws` advisory](https://github.com/advisories/GHSA-37g9-w4hg-h9qr)
 - Extract Windows release ZIPs into a fresh child of the private checksum staging directory using the two-argument .NET `ZipFile.ExtractToDirectory` API. Load the framework compression assembly in Desktop PowerShell. Keep the existing download checksum, executable selection, version validation, fallback, and cleanup. Exercise the successful locked-mirror install and invalid-runtime rejection under an explicitly selected incompatible archive module in the native test process. The hosted release-workflow extraction commands run directly in PowerShell 7 and use its own module.
 
 | Advisory | Disposition for the previous runtime |
