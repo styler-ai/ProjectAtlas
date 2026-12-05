@@ -1001,7 +1001,8 @@ fn impact_analysis_deadline_and_mcp_cancellation_release_resources() -> Result<(
     };
     let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
     let mcp_started = Instant::now();
-    let deadline_text = session.call_tool("atlas_symbol_relations", &impact_arguments(1_u64))?;
+    let deadline_text =
+        session.call_tool_error("atlas_symbol_relations", &impact_arguments(1_u64))?;
     let deadline_payload: Value = toon_format::decode_default(&deadline_text)?;
     if mcp_started.elapsed() > Duration::from_secs(5)
         || deadline_payload
@@ -12337,21 +12338,22 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
         ],
     )?;
     require_json_string(&rotated_slice, &["content"], "First Second")?;
-    let mcp_pdf_slice = || -> Result<Value, Box<dyn Error>> {
+    let mcp_pdf_slice = |expected_error| -> Result<Value, Box<dyn Error>> {
         let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
-        let result = session.call_tool(
+        let result = session.call_tool_text(
             "atlas_slice",
             &json!({
                 "project_path": repo.as_path(), "file": "docs/guide.pdf",
                 "symbol": "document-block-2", "content_selection": "documentation"
             }),
+            expected_error,
         );
         let shutdown = session.shutdown();
         let text = result?;
         shutdown?;
         Ok(toon_format::decode_default(&text)?)
     };
-    require_json_string(&mcp_pdf_slice()?, &["slice", "content"], "Next")?;
+    require_json_string(&mcp_pdf_slice(false)?, &["slice", "content"], "Next")?;
     for (content, expected) in [
         (
             "0 1 -1 0 612 0 cm\nBT /F1 12 Tf 72 600 Td (Prefix) Tj ET BT /F6 12 Tf 72 500 Td <0001> Tj 18.006 0 Td <0001> Tj ET",
@@ -12395,7 +12397,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
             ],
         )?;
         require_json_string(&slice, &["content"], expected)?;
-        require_json_string(&mcp_pdf_slice()?, &["slice", "content"], expected)?;
+        require_json_string(&mcp_pdf_slice(false)?, &["slice", "content"], expected)?;
     }
     let before_unsupported_pdf = mcp_database_snapshot(&database)?;
     for (unsupported_content, diagnostic, structure_replacement) in [
@@ -12478,7 +12480,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
                 io::Error::other("unsupported PDF replaced the complete publication").into(),
             );
         }
-        require_json_contains(&mcp_pdf_slice()?, &["error", "message"], diagnostic)?;
+        require_json_contains(&mcp_pdf_slice(true)?, &["error", "message"], diagnostic)?;
         if before_unsupported_pdf.authoritative != mcp_database_snapshot(&database)?.authoritative {
             return Err(
                 io::Error::other("unsupported PDF navigation changed authoritative state").into(),
@@ -12641,18 +12643,21 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
         .into());
     }
 
-    let mcp_docx_search =
-        |marker: &str| -> Result<String, Box<dyn Error>> {
-            let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
-            let result = session.call_tool("atlas_search", &json!({
-            "project_path": repo.as_path(), "pattern": marker,
-            "file_pattern": "docs/guide.docx", "content_selection": "documentation", "limit": 10
-        }));
-            let shutdown = session.shutdown();
-            let text = result?;
-            shutdown?;
-            Ok(text)
-        };
+    let mcp_docx_search = |marker: &str, expected_error| -> Result<String, Box<dyn Error>> {
+        let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
+        let result = session.call_tool_text(
+            "atlas_search",
+            &json!({
+                "project_path": repo.as_path(), "pattern": marker,
+                "file_pattern": "docs/guide.docx", "content_selection": "documentation", "limit": 10
+            }),
+            expected_error,
+        );
+        let shutdown = session.shutdown();
+        let text = result?;
+        shutdown?;
+        Ok(text)
+    };
 
     let before_failed_refresh = mcp_database_snapshot(&database)?;
     for (xml, message) in [
@@ -12712,7 +12717,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
             .into());
         }
         let unsupported: Value =
-            toon_format::decode_default(&mcp_docx_search("DOCX replacement marker")?)?;
+            toon_format::decode_default(&mcp_docx_search("DOCX replacement marker", true)?)?;
         require_json_contains(&unsupported, &["error", "message"], message)?;
         if before_failed_refresh.authoritative != mcp_database_snapshot(&database)?.authoritative {
             return Err(io::Error::other(
@@ -12822,7 +12827,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
     // MCP refreshes stale input before navigation; the malformed replacement must
     // fail without advertising stale evidence or replacing the stored generation.
     let retained: Value =
-        toon_format::decode_default(&mcp_docx_search("DOCX replacement marker")?)?;
+        toon_format::decode_default(&mcp_docx_search("DOCX replacement marker", true)?)?;
     require_json_string(&retained, &["error", "kind"], "error")?;
     require_json_contains(
         &retained,
@@ -12861,7 +12866,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
         ))
         .into());
     }
-    let repaired_mcp = mcp_docx_search("DOCX repaired marker")?;
+    let repaired_mcp = mcp_docx_search("DOCX repaired marker", false)?;
     if !repaired_mcp.contains("docs/guide.docx")
         || !repaired_mcp.contains("DOCX repaired marker")
         || repaired_mcp.contains("DOCX replacement marker")
@@ -13641,12 +13646,12 @@ fn approved_purposes(
         .collect())
 }
 
-/// Query one persistent observer's fixture document relation without refreshing it.
+/// Observe document relations and admit the typed refusal while refresh is pending.
 fn observed_document_relations(session: &mut McpContractSession) -> Result<Value, Box<dyn Error>> {
-    Ok(toon_format::decode_default(&session.call_tool(
+    session.call_tool_with_refresh_recovery(
         "atlas_symbol_relations",
         &json!({"view":"detailed", "file":"README.md", "direction":"outbound", "relation":"documents", "content_selection":"documentation", "limit":10}),
-    )?)?)
+    )
 }
 
 /// Keep a distinct source name observable even when its target is the selected database.
