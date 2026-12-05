@@ -970,6 +970,17 @@
           "last_task": "3.1"
         }
       ]
+    },
+    "architecture-steering-center": {
+      "contract": "checklist-v1",
+      "primary_issue": 767,
+      "owners": [
+        {
+          "issue": 767,
+          "first_task": "1.1",
+          "last_task": "4.2"
+        }
+      ]
     }
   }
 }
