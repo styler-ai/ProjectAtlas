@@ -96,7 +96,7 @@ report. Prove both scope branches causally without repeating unchanged samples.
 
 The registry deliberately binds ProjectAtlas-owned parser provenance to the Cargo package version. Follow its existing release policy: preserve all historical seals, advance the accepted capability-set version from 19 to 20 for `0.5.1-rc1`, and generate the current seal and language documentation from the registry. Regenerate the parser accepted-capability manifest and checksum through its existing generator. Retain grammar membership, capability strength, detector and semantic-provider policy, upstream grammar/license/source/ABI inputs and fixture corpus; derived catalog and manifest digests change with the exact registry identity. Verify normal unchanged-index reconciliation and authored-state preservation through the existing installed upgrade and lifecycle proof rather than rewriting an older seal or bypassing digest checks.
 
-Stable promotion must repeat this version-bound generation for its own Cargo version and advance the accepted-set seal again; stable must never reuse the RC1 consumer manifest or provenance. That later transition remains outside current publication authority.
+Stable promotion must repeat this version-bound generation for its own Cargo version and advance the accepted-set seal again; stable must never reuse the RC1 consumer manifest or provenance. The stable transition is independently verified on the published release.
 
 The set version and digest participate in the persisted index derivation contract. The accepted #708 campaign used a 0.5.0/v19 candidate, so its unchanged algorithm measurements do not by themselves prove the new v20 transition. The existing published-predecessor contract separately owns the 0.4.5 schema path. Keep both forms of compatibility proof instead of substituting one for the other.
 
@@ -111,6 +111,10 @@ A retained report keeps its original run, revision, environment, archive and exe
 The existing source CI and release workflow share the native project-state cohort from `.github/scripts/native-project-state-contracts.sh`. Source CI retains its Cargo selectors; package acceptance selects the exact optimized unit and integration executables carried with the existing contract artifact, while lifecycle and worktree calls bind to the installed candidate through the existing runtime override. Preserve the Windows EFS/short-name/case controls, Linux ext4/f2fs sensitive and casefold/verity/label profiles, and APFS/APFSX/HFS+/HFSX nested-volume and ACL controls on both Mac architectures, including owned cleanup and refusal diagnostics.
 
 The existing packaged contract dispatcher and inventory-checked regression loops also run every permanent static-binding selector from `docs/benchmarks/static-binding-cost.md`. Match names against actual compiled inventories before execution; a selector matching zero tests is not acceptance. This is test routing and reuse of accepted fixtures, without another product implementation, numerical campaign or release pipeline. Preserve the existing shipping-binary digest guards, isolated contract target and native timeout bounds.
+
+### Keep published installation guidance available during verification
+
+Candidate source can identify the next stable version while public README and Pages links continue to offer the preceding verified release. The README's stable badge, marketplace command, Cargo installation, native archive link and release notes must agree on one published version. Move those links to the new version after verifying the hosted release. Test release creation and repair against a matching checkout and remote refs, plus refusal cases, before making either mutation.
 
 ### Keep installer fixture authority explicit
 

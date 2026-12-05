@@ -1776,6 +1776,99 @@ fn cli_e2e_inventory_contract_rejects_frozen_metadata_and_support_drift()
     Ok(())
 }
 
+const README_MARKETPLACE_INSTALL_PREFIX: &str =
+    "codex plugin marketplace add styler-ai/ProjectAtlas --ref ";
+const README_CARGO_INSTALL_PREFIX: &str =
+    "cargo install --git https://github.com/styler-ai/ProjectAtlas --tag ";
+const README_RELEASE_URL_PREFIX: &str = "https://github.com/styler-ai/ProjectAtlas/releases/tag/";
+
+fn readme_stable_install_tag<'a>(readme: &'a str, workspace_version: &str) -> io::Result<&'a str> {
+    let mut marketplace_pins = readme
+        .lines()
+        .filter_map(|line| line.strip_prefix(README_MARKETPLACE_INSTALL_PREFIX));
+    let published_tag = marketplace_pins.next().ok_or_else(|| {
+        io::Error::other("README is missing the published stable marketplace pin")
+    })?;
+    if marketplace_pins.any(|pin| pin != published_tag) {
+        return Err(io::Error::other(
+            "README contains conflicting stable marketplace pins",
+        ));
+    }
+    let stable_components = |version: &str| {
+        let mut parts = version.split('.');
+        let components = [
+            parts.next()?.parse::<u64>().ok()?,
+            parts.next()?.parse::<u64>().ok()?,
+            parts.next()?.parse::<u64>().ok()?,
+        ];
+        parts.next().is_none().then_some(components)
+    };
+    let published = published_tag
+        .strip_prefix('v')
+        .and_then(stable_components)
+        .ok_or_else(|| io::Error::other("README marketplace pin must identify a stable release"))?;
+    let [major, minor, patch] = published;
+    if published_tag != format!("v{major}.{minor}.{patch}") {
+        return Err(io::Error::other(
+            "README marketplace release tag is not canonical",
+        ));
+    }
+    let workspace_base = workspace_version
+        .split_once('-')
+        .map_or(workspace_version, |(base, _)| base);
+    let candidate = stable_components(workspace_base)
+        .ok_or_else(|| io::Error::other("workspace release version is invalid"))?;
+    if published > candidate
+        || published < candidate
+            && (!readme.contains(&format!(
+                "stable installation default remains `{published_tag}`"
+            )) || !readme.contains(&format!("releases/tag/v{workspace_base}-rc")))
+    {
+        return Err(io::Error::other(
+            "README stable installation pin must match published workspace documentation or its explicit candidate boundary",
+        ));
+    }
+    Ok(published_tag)
+}
+
+fn assert_readme_stable_install_routes(readme: &str, tag: &str) -> io::Result<()> {
+    let archive_url = format!("{README_RELEASE_URL_PREFIX}{tag}");
+    let badge_link = format!("href=\"{archive_url}\"");
+    let badge = format!("badge/release-{}-", tag.trim_start_matches('v'));
+    let mut badges = readme
+        .lines()
+        .filter(|line| line.contains("badge/release-"));
+    if !badges
+        .next()
+        .is_some_and(|line| line.contains(&badge_link) && line.contains(&badge))
+        || badges.next().is_some()
+    {
+        return Err(io::Error::other(
+            "README release badge does not match the stable marketplace pin",
+        ));
+    }
+    let native_cli = readme
+        .lines()
+        .find(|line| line.starts_with("| Native CLI |"))
+        .ok_or_else(|| io::Error::other("README native CLI installation route is missing"))?;
+    if !native_cli.contains(&format!("]({archive_url})"))
+        || native_cli.matches(README_RELEASE_URL_PREFIX).count() != 1
+    {
+        return Err(io::Error::other(
+            "README native CLI link does not match the stable marketplace pin",
+        ));
+    }
+    let mut cargo_pins = readme
+        .match_indices(README_CARGO_INSTALL_PREFIX)
+        .filter_map(|(offset, prefix)| readme[offset + prefix.len()..].split_whitespace().next());
+    if cargo_pins.next() != Some(tag) || cargo_pins.any(|pin| pin != tag) {
+        return Err(io::Error::other(
+            "README Cargo installation does not match the stable marketplace pin",
+        ));
+    }
+    Ok(())
+}
+
 #[test]
 fn plugin_installers_require_matching_runtime_version() -> Result<(), Box<dyn Error>> {
     let workspace_root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2145,21 +2238,27 @@ fn plugin_installers_require_matching_runtime_version() -> Result<(), Box<dyn Er
                 .into());
             }
         }
-    } else {
-        for required in [
-            format!("releases/tag/{release_tag}"),
-            format!("badge/release-{}-", env!("CARGO_PKG_VERSION")),
-            format!("--ref {release_tag}"),
-            format!("--tag {release_tag}"),
-            format!("docs/{release_tag}-release-notes.md"),
-        ] {
-            if !readme.contains(&required) {
-                return Err(io::Error::other(format!(
-                    "README release/install docs are missing current version reference {required:?}"
-                ))
-                .into());
-            }
-        }
+    }
+    let published_tag = readme_stable_install_tag(&readme, env!("CARGO_PKG_VERSION"))?;
+    assert_readme_stable_install_routes(&readme, published_tag)?;
+    let published_notes = format!("docs/{published_tag}-release-notes.md");
+    if !readme.contains(&published_notes) || !workspace_root.join(published_notes).is_file() {
+        return Err(io::Error::other("README published stable release notes are missing").into());
+    }
+    let marketplace_fixture = format!("{README_MARKETPLACE_INSTALL_PREFIX}v0.5.0");
+    let conflicting_marketplace = format!("{readme}\n{README_MARKETPLACE_INSTALL_PREFIX}v9.9.9");
+    let conflicting_cargo =
+        format!("{readme}\n{README_CARGO_INSTALL_PREFIX}v9.9.9 projectatlas-cli --locked");
+    if readme_stable_install_tag(&marketplace_fixture, "0.5.0")? != "v0.5.0"
+        || readme_stable_install_tag(&marketplace_fixture, "0.5.1").is_ok()
+        || readme_stable_install_tag(&format!("{marketplace_fixture}-rc1"), "0.5.0").is_ok()
+        || readme_stable_install_tag(&conflicting_marketplace, env!("CARGO_PKG_VERSION")).is_ok()
+        || assert_readme_stable_install_routes(&conflicting_cargo, published_tag).is_ok()
+    {
+        return Err(io::Error::other(
+            "README stable install routes ignored their publication boundary",
+        )
+        .into());
     }
     for (job, expected, forbidden) in [
         (
@@ -3278,7 +3377,12 @@ fn git_success(root: &Path, arguments: &[&str]) -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box<dyn Error>> {
-    let release_version = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let workspace_version = env!("CARGO_PKG_VERSION");
+    let workspace_base = workspace_version
+        .split_once('-')
+        .map_or(workspace_version, |(base, _)| base);
+    let stable_version = format!("v{workspace_base}");
+    let candidate_version = format!("{stable_version}-rc1");
     #[cfg(windows)]
     assert_windows_packaged_digest_admission()?;
     #[cfg(not(windows))]
@@ -4245,10 +4349,19 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
     } else {
         PathBuf::from("bash")
     };
-    for repair in [false, true] {
-        for ready in [false, true] {
-            let script = format!(
-                r#"set -euo pipefail
+    for (release_version, prerelease) in [
+        (stable_version.as_str(), false),
+        (candidate_version.as_str(), true),
+    ] {
+        for repair in [false, true] {
+            for (ready, matching_workflow_head, matching_release_refs, expected_status) in [
+                (false, true, true, 41),
+                (true, false, true, 1),
+                (true, true, false, 44),
+                (true, true, true, 0),
+            ] {
+                let script = format!(
+                    r#"set -euo pipefail
 gate_status=0
 python3() {{
   case "$1" in
@@ -4256,50 +4369,78 @@ python3() {{
       [[ "$*" == *'--publication-version {release_version}'* ]] || return 42
       echo gate >> calls
       return "$gate_status" ;;
+    .github/scripts/release_version.py)
+      [[ "$#" == 4 && "$2" == "$RELEASE_VERSION" && "$3" == '--require-release-refs-at' && "$4" == "$GITHUB_SHA" ]] || return 43
+      echo refs >> calls
+      return {refs_status} ;;
     .github/scripts/verify-main-atlas-seed-release-assets.py) return 0 ;;
     *) return 43 ;;
   esac
 }}
-git() {{ return 2; }}
+git() {{
+  if [[ "$*" == 'rev-parse HEAD^{{commit}}' ]]; then
+    echo "$FIXTURE_CHECKED_OUT_HEAD"
+    return
+  fi
+  return 2
+}}
 gh() {{ echo "$*" >> mutations; }}
 {verification}
 gate_status={gate_status}
 {publication}
 "#,
-                gate_status = if ready { 0 } else { 41 },
-                release_version = release_version,
-            );
-            fs::write(&calls_path, "")?;
-            fs::write(&mutations_path, "")?;
-            let output = StdCommand::new(&shell)
-                .args(["--noprofile", "--norc", "-c", &script])
-                .current_dir(fixture.path())
-                .env("GITHUB_REPOSITORY", "fixture/repository")
-                .env("GITHUB_SHA", "1111111111111111111111111111111111111111")
-                .env("RELEASE_VERSION", &release_version)
-                .env("EXPECTED_RELEASE_PRERELEASE", "true")
-                .env("EXPECTED_STABLE_TAG", "v0.5.0")
-                .env("PROJECTATLAS_RELEASE_EXISTS", repair.to_string())
-                .env("RUNNER_TEMP", ".")
-                .output()?;
-            let calls = fs::read_to_string(&calls_path)?;
-            let mutations = fs::read_to_string(&mutations_path)?;
-            let mutation = if repair {
-                "release upload "
-            } else {
-                "release create "
-            };
-            if calls.lines().count() != 2
-                || output.status.code() != Some(if ready { 0 } else { 41 })
-                || (ready && (mutations.lines().count() != 1 || !mutations.starts_with(mutation)))
-                || (!ready && !mutations.is_empty())
-            {
-                return Err(io::Error::other(format!(
-                    "publication readiness failed for repair={repair}, ready={ready}: calls={calls:?}, mutations={mutations:?}, status={}, stderr={}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr),
-                ))
-                .into());
+                    gate_status = if ready { 0 } else { 41 },
+                    refs_status = if matching_release_refs { 0 } else { 44 },
+                );
+                fs::write(&calls_path, "")?;
+                fs::write(&mutations_path, "")?;
+                let expected_head = "1111111111111111111111111111111111111111";
+                let checkout_head = if matching_workflow_head {
+                    expected_head
+                } else {
+                    "2222222222222222222222222222222222222222"
+                };
+                let output = StdCommand::new(&shell)
+                    .args(["--noprofile", "--norc", "-c", &script])
+                    .current_dir(fixture.path())
+                    .env("GITHUB_REPOSITORY", "fixture/repository")
+                    .env("GITHUB_SHA", expected_head)
+                    .env("FIXTURE_CHECKED_OUT_HEAD", checkout_head)
+                    .env("RELEASE_VERSION", release_version)
+                    .env("EXPECTED_RELEASE_PRERELEASE", prerelease.to_string())
+                    .env("EXPECTED_STABLE_TAG", &stable_version)
+                    .env("PROJECTATLAS_RELEASE_EXISTS", repair.to_string())
+                    .env("RUNNER_TEMP", ".")
+                    .output()?;
+                let calls = fs::read_to_string(&calls_path)?;
+                let mutations = fs::read_to_string(&mutations_path)?;
+                let expected_calls = if ready && matching_workflow_head {
+                    "gate\ngate\nrefs\n"
+                } else {
+                    "gate\ngate\n"
+                };
+                let valid_mutation = if expected_status != 0 {
+                    mutations.is_empty()
+                } else if repair {
+                    mutations.lines().count() == 1 && mutations.starts_with("release upload ")
+                } else {
+                    mutations.lines().count() == 1
+                        && mutations.starts_with("release create ")
+                        && mutations
+                            .split_whitespace()
+                            .any(|arg| arg == "--verify-tag")
+                };
+                if calls != expected_calls
+                    || output.status.code() != Some(expected_status)
+                    || !valid_mutation
+                {
+                    return Err(io::Error::other(format!(
+                        "publication readiness failed for prerelease={prerelease}, repair={repair}, ready={ready}, matching_workflow_head={matching_workflow_head}, matching_release_refs={matching_release_refs}: calls={calls:?}, mutations={mutations:?}, status={}, stderr={}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr),
+                    ))
+                    .into());
+                }
             }
         }
     }
@@ -4414,17 +4555,21 @@ gate_status={gate_status}
             .into());
         }
     }
-    let exact_main_gate = release
-        .split("      - name: Require exact main head for publication")
-        .nth(1)
-        .and_then(|tail| tail.split("\n      - name:").next())
-        .ok_or_else(|| io::Error::other("release omitted the exact-main publication step"))?;
-    if !exact_main_gate.contains(prepublish_guard)
-        || !exact_main_gate.contains("git fetch --force origin main:refs/remotes/origin/main")
-        || !exact_main_gate.contains("refs/remotes/origin/main^{commit}")
+    let exact_main_gate = workflow_job_step(
+        &release,
+        "verify",
+        "Require exact main head and release tag for publication",
+    )?;
+    let exact_refs = exact_main_gate["run"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("release omitted the exact-ref publication script"))?;
+    if exact_main_gate["if"].as_str() != Some("${{ !inputs.prepublish_only }}")
+        || !exact_refs.contains("git rev-parse HEAD^{commit}")
+        || !exact_refs.contains("Release publication requires the exact workflow head")
+        || !exact_refs.contains(r#"--require-release-refs-at "$head_commit""#)
     {
         return Err(io::Error::other(
-            "exact-main publication admission must preserve branch prepublication proof",
+            "exact-ref publication admission must check the workflow head and preserve branch prepublication proof",
         )
         .into());
     }
