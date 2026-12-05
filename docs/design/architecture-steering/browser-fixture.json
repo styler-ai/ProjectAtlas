@@ -1,0 +1,101 @@
+{
+  "fixture_version": 1,
+  "repository": "styler-ai/ProjectAtlas",
+  "base_revision": "f96e484c4bea1dcff1b777a2d3d2ee7e0b8db471",
+  "root_view": "landscape",
+  "views": [
+    {
+      "id": "landscape",
+      "kind": "landscape",
+      "title": "Application landscape",
+      "elements": [
+        {"id": "host", "label": "Agent host"},
+        {"id": "atlas", "label": "ProjectAtlas", "opens_view": "projectatlas"},
+        {"id": "worktree", "label": "Active worktree"}
+      ],
+      "edges": [
+        {"from": "host", "to": "atlas"},
+        {"from": "atlas", "to": "worktree"}
+      ]
+    },
+    {
+      "id": "projectatlas",
+      "kind": "system",
+      "title": "ProjectAtlas system",
+      "elements": [
+        {"id": "agent", "label": "Coding agent"},
+        {"id": "cli", "label": "Atlas CLI"},
+        {"id": "mcp-reader", "label": "Local MCP reader", "opens_view": "file-summary-flow"},
+        {"id": "checkout", "label": "Selected checkout and local index"}
+      ],
+      "edges": [
+        {"from": "agent", "to": "cli"},
+        {"from": "agent", "to": "mcp-reader"},
+        {"from": "cli", "to": "checkout"},
+        {"from": "mcp-reader", "to": "checkout"}
+      ]
+    },
+    {
+      "id": "file-summary-flow",
+      "kind": "flow",
+      "title": "File summary flow",
+      "elements": [
+        {"id": "request", "label": "File summary request"},
+        {"id": "resolve", "label": "Resolve checkout and file"},
+        {"id": "ready", "kind": "decision", "label": "Target admitted and index current?"},
+        {"id": "build", "label": "Build file summary", "opens_view": "file-summary-sequence"},
+        {"id": "refusal", "label": "Report refusal and recovery"},
+        {"id": "reply", "label": "Return TOON response"}
+      ],
+      "edges": [
+        {"from": "request", "to": "resolve"},
+        {"from": "resolve", "to": "ready"},
+        {"from": "ready", "to": "build", "label": "Yes"},
+        {"from": "ready", "to": "refusal", "label": "No"},
+        {"from": "build", "to": "reply"}
+      ]
+    },
+    {
+      "id": "file-summary-sequence",
+      "kind": "sequence",
+      "title": "File summary sequence",
+      "participants": [
+        {"id": "agent", "label": "Agent"},
+        {"id": "reader", "label": "Local MCP reader"},
+        {"id": "summary", "label": "Summary service"}
+      ],
+      "messages": [
+        {"id": "request", "from": "agent", "to": "reader", "label": "Request a file summary for the selected checkout"},
+        {"id": "resolve", "from": "reader", "to": "reader", "label": "Resolve the target and read current source"},
+        {"id": "build", "from": "reader", "to": "summary", "label": "Build the selected file summary"},
+        {"id": "report", "from": "summary", "to": "reader", "kind": "return", "label": "Return FileSummaryReport", "opens_view": "file-summary-types"},
+        {"id": "reply", "from": "reader", "to": "agent", "kind": "return", "label": "Return TOON response"}
+      ]
+    },
+    {
+      "id": "file-summary-types",
+      "kind": "class",
+      "title": "File summary types",
+      "elements": [
+        {
+          "id": "mcp-server",
+          "label": "ProjectAtlasMcpServer",
+          "methods": ["atlas_file_summary_response()"]
+        },
+        {
+          "id": "file-summary-report",
+          "label": "FileSummaryReport",
+          "fields": ["file_path: String", "source_status: String", "symbol_count: usize"],
+          "source": {
+            "path": "crates/projectatlas-service/src/lib.rs",
+            "symbol": "FileSummaryReport",
+            "kind": "struct"
+          }
+        }
+      ],
+      "edges": [
+        {"from": "mcp-server", "to": "file-summary-report", "kind": "dependency", "label": "renders"}
+      ]
+    }
+  ]
+}
