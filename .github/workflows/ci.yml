@@ -622,6 +622,14 @@ jobs:
             -SecondTarget (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-second") `
             -ProofRoot (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-proof")
 
+      - name: Verify Windows parser broker diagnostic timing
+        if: matrix.label == 'windows' && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-cli')
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          cargo test --locked -p projectatlas-cli --all-features --lib parser_supervisor::tests::windows_job_memory_exit_code_is_reserved_and_typed -- --exact
+          cargo test --locked -p projectatlas-cli --all-features --lib parser_supervisor::tests::stalled_windows_broker_has_a_bounded_diagnostic_exit_grace -- --exact
+
       - name: Upload Windows shipping reproducibility proof
         if: always() && runner.os == 'Windows' && contains(matrix.contracts, 'compile')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
