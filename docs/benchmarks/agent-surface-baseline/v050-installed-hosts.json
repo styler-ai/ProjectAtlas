@@ -1,0 +1,55 @@
+{
+  "release": "v0.5.0",
+  "runtime_sha256": "aa6188e11a05c54f4a69680e74055a02bdae4db7503aa0144d5e7157316ab485",
+  "skill_sha256": "593de8f4cab8b790c5c5f5f59cbe12a47a808213a4d05df688ba2421dfdd1e6c",
+  "generated_host_configs": {
+    "projectatlas.mcp.json": {
+      "mcpServers": {
+        "projectatlas": {
+          "command": "${PROJECTATLAS_EXECUTABLE}",
+          "args": [
+            "--require-version",
+            "0.5.0",
+            "--db",
+            "${PROJECT_ROOT}/.projectatlas/projectatlas.db",
+            "mcp"
+          ],
+          "cwd": "${PROJECT_ROOT}"
+        }
+      }
+    },
+    "projectatlas.claude.mcp.json": {
+      "mcpServers": {
+        "projectatlas": {
+          "command": "${PROJECTATLAS_EXECUTABLE}",
+          "args": [
+            "--require-version",
+            "0.5.0",
+            "--db",
+            "${PROJECT_ROOT}/.projectatlas/projectatlas.db",
+            "mcp"
+          ]
+        }
+      }
+    },
+    "projectatlas.opencode.json": {
+      "$schema": "https://opencode.ai/config.json",
+      "mcp": {
+        "projectatlas": {
+          "type": "local",
+          "command": [
+            "${PROJECTATLAS_EXECUTABLE}",
+            "--require-version",
+            "0.5.0",
+            "--db",
+            "${PROJECT_ROOT}/.projectatlas/projectatlas.db",
+            "mcp"
+          ],
+          "cwd": "${PROJECT_ROOT}",
+          "enabled": true
+        }
+      }
+    }
+  },
+  "scope": "Isolated Linux installation. Absolute runtime and fixture paths replaced with placeholders. Personal Codex plugin and MCP registry updates were skipped."
+}

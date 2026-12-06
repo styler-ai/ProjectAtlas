@@ -1,0 +1,192 @@
+{
+  "baseline_release": "v0.5.0",
+  "disposition": "retained",
+  "cli_help_routes": {
+    "bounded-navigation": [
+      "files",
+      "folders",
+      "next",
+      "outline",
+      "search",
+      "slice",
+      "summary",
+      "symbols",
+      "symbols list",
+      "symbols relations",
+      "symbols slice"
+    ],
+    "discovery": [
+      "(root help)",
+      "config",
+      "mcp-config",
+      "overview",
+      "runtime-info",
+      "settings"
+    ],
+    "maintenance": [
+      "health",
+      "health resolve",
+      "health-check",
+      "ignore",
+      "ignore add",
+      "ignore init-gitignore",
+      "ignore list",
+      "ignore remove",
+      "lint",
+      "purpose",
+      "purpose queue",
+      "purpose review",
+      "purpose set",
+      "reset-index",
+      "strip-legacy-purpose"
+    ],
+    "native-distribution": [
+      "parser-pack",
+      "parser-pack disable",
+      "parser-pack enable",
+      "parser-pack install",
+      "parser-pack remove",
+      "parser-pack status",
+      "parser-pack update",
+      "parser-pack verify",
+      "snapshot"
+    ],
+    "refresh": [
+      "scan",
+      "symbols build",
+      "watch",
+      "watch-status"
+    ],
+    "reporting": [
+      "map",
+      "parity",
+      "parity report",
+      "token"
+    ],
+    "root-binding": [
+      "init",
+      "root",
+      "root set",
+      "root show",
+      "root status",
+      "root verify"
+    ],
+    "session-and-worktrees": [
+      "mcp"
+    ]
+  },
+  "mcp_routes": {
+    "bounded-navigation": [
+      "atlas_file_summary",
+      "atlas_files",
+      "atlas_folders",
+      "atlas_next",
+      "atlas_outline",
+      "atlas_search",
+      "atlas_slice",
+      "atlas_symbol_relations",
+      "atlas_symbols"
+    ],
+    "discovery": [
+      "atlas_config",
+      "atlas_mcp_config",
+      "atlas_overview",
+      "atlas_runtime_info",
+      "atlas_settings"
+    ],
+    "maintenance": [
+      "atlas_health",
+      "atlas_health_resolve",
+      "atlas_ignore_add",
+      "atlas_ignore_init_gitignore",
+      "atlas_ignore_list",
+      "atlas_ignore_remove",
+      "atlas_lint",
+      "atlas_purpose_queue",
+      "atlas_purpose_review",
+      "atlas_purpose_set",
+      "atlas_reset_index",
+      "atlas_strip_legacy_purpose"
+    ],
+    "refresh": [
+      "atlas_scan",
+      "atlas_symbols_build",
+      "atlas_watch_once",
+      "atlas_watch_status"
+    ],
+    "reporting": [
+      "atlas_map",
+      "atlas_parity_report",
+      "atlas_token_report"
+    ],
+    "root-binding": [
+      "atlas_init",
+      "atlas_root",
+      "atlas_root_set",
+      "atlas_set_project_path"
+    ],
+    "session-and-worktrees": [
+      "atlas_session_brief",
+      "atlas_task_cancel",
+      "atlas_task_status",
+      "atlas_worktree_add",
+      "atlas_worktree_list",
+      "atlas_worktree_remove"
+    ]
+  },
+  "compatibility": {
+    "cli_names": [
+      "projectatlas",
+      "atlas"
+    ],
+    "compatibility_aliases": {
+      "health-check": "health"
+    },
+    "cli_specific_routes": {
+      "parser-pack": [
+        "status",
+        "verify",
+        "install",
+        "enable",
+        "update",
+        "disable",
+        "remove"
+      ],
+      "snapshot": [
+        "export",
+        "import"
+      ],
+      "watch": [
+        "continuous",
+        "once"
+      ]
+    },
+    "mcp_specific_capabilities": [
+      "tools/list concrete schemas",
+      "Compact session brief and exact typed continuations",
+      "Registered worktree catalog and bounded cross-worktree relation federation",
+      "Session-local task status and cancellation for real asynchronous operations"
+    ],
+    "routing_contracts": [
+      "Exact local CLI checkout and root verification",
+      "Per-call project_path and registered worktree selectors",
+      "Explicit process scope for atlas_set_project_path",
+      "Confirmed or dry-run administration where already required"
+    ],
+    "skill_references": [
+      "SKILL.md",
+      "references/short-cli.md"
+    ],
+    "hosts": [
+      "Codex",
+      "Claude Code",
+      "OpenCode",
+      "generic stdio"
+    ],
+    "native_fixture_owners": [
+      "packaged_cli_surface_preserves_frozen_routes_and_defaults",
+      "packaged_cli_commands_own_their_real_sqlite_effects",
+      "mcp_advertised_tools_own_their_real_sqlite_effects"
+    ]
+  }
+}

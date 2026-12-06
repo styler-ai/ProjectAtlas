@@ -1,0 +1,1213 @@
+{
+  "mode": "Serial Linux replay. Version is an independent comparison block.",
+  "repeats_per_profile_and_route": 3,
+  "case_timeout_seconds": 15,
+  "tool_text_limit_bytes": 32768,
+  "telemetry": "disabled",
+  "pinned_repository_revision": "92d18070c2f1fbb00b590ae9e84be953d4d495bb",
+  "pinned_repository_paths": [
+    "crates/projectatlas-core",
+    "crates/projectatlas-service",
+    "docs/projectatlas-3-architecture.md",
+    "docs/agent-integration.md",
+    "docs/format.md"
+  ],
+  "prior_runs": [
+    {
+      "sample": "Historical minimal fixture",
+      "release": "0.5.0",
+      "passed": 150,
+      "total": 162,
+      "failed_cases": {
+        "missing-file": 6,
+        "missing-index": 6
+      },
+      "reason": "MCP returned error text inside a successful tool envelope."
+    },
+    {
+      "sample": "Expanded fixture first attempt",
+      "reason": "The evaluator looked for a cursor field instead of the returned continuation field."
+    },
+    {
+      "sample": "Expanded fixture second attempt",
+      "reason": "The evaluator passed an exact symbol selector to the v0.5.1 legacy view. The installed tool correctly rejected that control. The final replay uses the supported file and query controls."
+    }
+  ],
+  "releases": {
+    "0.5.0": {
+      "profiles": {
+        "small": {
+          "route_policies": {
+            "cli": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 919.073,
+              "median_operation_text_bytes": 50262,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 922.505,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 913.253,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 919.073,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                }
+              ]
+            },
+            "mcp": {
+              "passed": 63,
+              "total": 69,
+              "failed_cases": {
+                "missing-index": 3,
+                "missing-file": 3
+              },
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 473.105,
+              "median_operation_text_bytes": 51187,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 474.686,
+                  "mcp_startup_ms": 64.61,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8873,
+                  "mcp_total_response_bytes": 102274,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 470.09,
+                  "mcp_startup_ms": 65.224,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8872,
+                  "mcp_total_response_bytes": 102265,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 473.105,
+                  "mcp_startup_ms": 64.82,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8877,
+                  "mcp_total_response_bytes": 102278,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                }
+              ]
+            },
+            "mixed": {
+              "passed": 63,
+              "total": 69,
+              "failed_cases": {
+                "missing-index": 3,
+                "missing-file": 3
+              },
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 810.96,
+              "median_operation_text_bytes": 49717,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 810.96,
+                  "mcp_startup_ms": 65.093,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5343,
+                  "mcp_total_response_bytes": 87312,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 817.097,
+                  "mcp_startup_ms": 65.23,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5346,
+                  "mcp_total_response_bytes": 87315,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 805.343,
+                  "mcp_startup_ms": 64.135,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5342,
+                  "mcp_total_response_bytes": 87311,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "raw_report_sha256": "425bb30bfa620466b9134445a19a882fbcbb361faa2c4feeec10419f1dfdbb38"
+        },
+        "linked": {
+          "route_policies": {
+            "cli": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 940.528,
+              "median_operation_text_bytes": 50267,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 940.528,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 932.722,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 944.553,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                }
+              ]
+            },
+            "mcp": {
+              "passed": 63,
+              "total": 69,
+              "failed_cases": {
+                "missing-index": 3,
+                "missing-file": 3
+              },
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 501.395,
+              "median_operation_text_bytes": 51194,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 501.395,
+                  "mcp_startup_ms": 66.844,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8873,
+                  "mcp_total_response_bytes": 102270,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 495.754,
+                  "mcp_startup_ms": 66.427,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8880,
+                  "mcp_total_response_bytes": 102281,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 508.711,
+                  "mcp_startup_ms": 66.993,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8886,
+                  "mcp_total_response_bytes": 102287,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                }
+              ]
+            },
+            "mixed": {
+              "passed": 63,
+              "total": 69,
+              "failed_cases": {
+                "missing-index": 3,
+                "missing-file": 3
+              },
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 845.244,
+              "median_operation_text_bytes": 49720,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 852.748,
+                  "mcp_startup_ms": 66.799,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5360,
+                  "mcp_total_response_bytes": 87329,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 845.244,
+                  "mcp_startup_ms": 65.992,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5346,
+                  "mcp_total_response_bytes": 87315,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 836.218,
+                  "mcp_startup_ms": 65.564,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5330,
+                  "mcp_total_response_bytes": 87299,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "raw_report_sha256": "d5ca92c628f7583b89ba0ed8a0aa21d88a2fefde6d1e715da23294d91e9a7893"
+        },
+        "repository": {
+          "route_policies": {
+            "cli": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 1353.258,
+              "median_operation_text_bytes": 54961,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 1337.299,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 1353.258,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 1368.284,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                }
+              ]
+            },
+            "mcp": {
+              "passed": 63,
+              "total": 69,
+              "failed_cases": {
+                "missing-index": 3,
+                "missing-file": 3
+              },
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 1075.119,
+              "median_operation_text_bytes": 52036,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 1078.476,
+                  "mcp_startup_ms": 65.709,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8874,
+                  "mcp_total_response_bytes": 103183,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 1075.119,
+                  "mcp_startup_ms": 65.641,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8903,
+                  "mcp_total_response_bytes": 103152,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 1062.474,
+                  "mcp_startup_ms": 66.116,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 8884,
+                  "mcp_total_response_bytes": 103133,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                }
+              ]
+            },
+            "mixed": {
+              "passed": 63,
+              "total": 69,
+              "failed_cases": {
+                "missing-index": 3,
+                "missing-file": 3
+              },
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 1278.162,
+              "median_operation_text_bytes": 50563,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 1274.971,
+                  "mcp_startup_ms": 66.405,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5343,
+                  "mcp_total_response_bytes": 88281,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 1287.371,
+                  "mcp_startup_ms": 67.027,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5356,
+                  "mcp_total_response_bytes": 88227,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 1278.162,
+                  "mcp_startup_ms": 64.927,
+                  "mcp_discovery_response_bytes": 46601,
+                  "mcp_startup_response_bytes": 46962,
+                  "mcp_total_request_bytes": 5343,
+                  "mcp_total_response_bytes": 88301,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": [
+                    {
+                      "case": "missing-index",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    },
+                    {
+                      "case": "missing-file",
+                      "status": "tool_success",
+                      "body_matches": true,
+                      "status_matches": false
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "raw_report_sha256": "9daa0e355fd87fcb049e2eb1b4d506c70097d265d428a4fc406fd0c543fe9613"
+        }
+      },
+      "aggregate": {
+        "passed": 585,
+        "total": 621
+      },
+      "runtime_sha256": "aa6188e11a05c54f4a69680e74055a02bdae4db7503aa0144d5e7157316ab485",
+      "skill_sha256": "593de8f4cab8b790c5c5f5f59cbe12a47a808213a4d05df688ba2421dfdd1e6c",
+      "fixture_sha256": "e799d3d053950ef57a0d1041815c91a2748050d59f29d2d1e959cabda278ca7d"
+    },
+    "0.5.1": {
+      "profiles": {
+        "small": {
+          "route_policies": {
+            "cli": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 653.739,
+              "median_operation_text_bytes": 50261,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 655.411,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 653.739,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 646.974,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                }
+              ]
+            },
+            "mcp": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 391.729,
+              "median_operation_text_bytes": 51188,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 387.16,
+                  "mcp_startup_ms": 46.571,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8873,
+                  "mcp_total_response_bytes": 102915,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 407.79,
+                  "mcp_startup_ms": 47.654,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8878,
+                  "mcp_total_response_bytes": 102920,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 391.729,
+                  "mcp_startup_ms": 45.994,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8886,
+                  "mcp_total_response_bytes": 102952,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                }
+              ]
+            },
+            "mixed": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 577.766,
+              "median_operation_text_bytes": 49730,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 587.745,
+                  "mcp_startup_ms": 46.48,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5352,
+                  "mcp_total_response_bytes": 87970,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 577.766,
+                  "mcp_startup_ms": 45.577,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5352,
+                  "mcp_total_response_bytes": 87970,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 575.112,
+                  "mcp_startup_ms": 45.621,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5349,
+                  "mcp_total_response_bytes": 87967,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                }
+              ]
+            }
+          },
+          "raw_report_sha256": "143d924bdc3fa2568974f8b89633a6e9250e175f0b258c0fbec70c9abc779ddf"
+        },
+        "linked": {
+          "route_policies": {
+            "cli": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 688.151,
+              "median_operation_text_bytes": 50259,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 682.54,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 688.151,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 699.128,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                }
+              ]
+            },
+            "mcp": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 428.479,
+              "median_operation_text_bytes": 51192,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 432.81,
+                  "mcp_startup_ms": 47.958,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8882,
+                  "mcp_total_response_bytes": 102924,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 427.662,
+                  "mcp_startup_ms": 48.14,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8871,
+                  "mcp_total_response_bytes": 102913,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 428.479,
+                  "mcp_startup_ms": 48.052,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8885,
+                  "mcp_total_response_bytes": 102927,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                }
+              ]
+            },
+            "mixed": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 619.168,
+              "median_operation_text_bytes": 49730,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 618.843,
+                  "mcp_startup_ms": 47.744,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5340,
+                  "mcp_total_response_bytes": 87958,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 619.168,
+                  "mcp_startup_ms": 46.865,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5350,
+                  "mcp_total_response_bytes": 87968,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 631.72,
+                  "mcp_startup_ms": 48.701,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5337,
+                  "mcp_total_response_bytes": 87987,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                }
+              ]
+            }
+          },
+          "raw_report_sha256": "6f8abc4ec74c3d3a0474b15bdda5a36699deeb008bdbb72fc40b17d7afa2531f"
+        },
+        "repository": {
+          "route_policies": {
+            "cli": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 1076.88,
+              "median_operation_text_bytes": 55036,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 1071.508,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 1076.88,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 1087.881,
+                  "mcp_startup_ms": null,
+                  "mcp_discovery_response_bytes": null,
+                  "mcp_startup_response_bytes": null,
+                  "mcp_total_request_bytes": 0,
+                  "mcp_total_response_bytes": 0,
+                  "shell_calls": 23,
+                  "mcp_tool_calls": 0,
+                  "failures": []
+                }
+              ]
+            },
+            "mcp": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 906.088,
+              "median_operation_text_bytes": 52010,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 906.088,
+                  "mcp_startup_ms": 46.253,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8876,
+                  "mcp_total_response_bytes": 103774,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 922.936,
+                  "mcp_startup_ms": 47.631,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8877,
+                  "mcp_total_response_bytes": 103775,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 901.86,
+                  "mcp_startup_ms": 47.801,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 8889,
+                  "mcp_total_response_bytes": 103776,
+                  "shell_calls": 0,
+                  "mcp_tool_calls": 23,
+                  "failures": []
+                }
+              ]
+            },
+            "mixed": {
+              "passed": 69,
+              "total": 69,
+              "failed_cases": {},
+              "all_databases_preserved_on_reset_preview": true,
+              "all_missing_roots_remained_uninitialized": true,
+              "median_workflow_ms": 1016.474,
+              "median_operation_text_bytes": 50529,
+              "trials": [
+                {
+                  "repeat": 1,
+                  "workflow_ms": 1016.474,
+                  "mcp_startup_ms": 47.612,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5323,
+                  "mcp_total_response_bytes": 88887,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                },
+                {
+                  "repeat": 2,
+                  "workflow_ms": 1029.224,
+                  "mcp_startup_ms": 47.394,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5348,
+                  "mcp_total_response_bytes": 88935,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                },
+                {
+                  "repeat": 3,
+                  "workflow_ms": 1014.583,
+                  "mcp_startup_ms": 47.18,
+                  "mcp_discovery_response_bytes": 47252,
+                  "mcp_startup_response_bytes": 47613,
+                  "mcp_total_request_bytes": 5328,
+                  "mcp_total_response_bytes": 88892,
+                  "shell_calls": 13,
+                  "mcp_tool_calls": 10,
+                  "failures": []
+                }
+              ]
+            }
+          },
+          "raw_report_sha256": "06a1d747be99b5ee1129bae40bd0f26d6c87e3681c1f6d9632702bde9b71ef59"
+        }
+      },
+      "aggregate": {
+        "passed": 621,
+        "total": 621
+      },
+      "runtime_sha256": "b9975ef187de4e1473ad36bc82810f2989a47e55ee1eed593d37da21e1a4e607",
+      "skill_sha256": "e47961c444ea9e69d4a5948674786cf29bd105e9b01831b18d5f198b55e1dc77",
+      "fixture_sha256": "e799d3d053950ef57a0d1041815c91a2748050d59f29d2d1e959cabda278ca7d"
+    }
+  },
+  "observed_cases_in_order": [
+    "version",
+    "orientation",
+    "search",
+    "summary",
+    "slice",
+    "legacy-graph",
+    "bounded-graph",
+    "relation-first-page",
+    "relation-next-page",
+    "health",
+    "purpose",
+    "purpose-approve",
+    "purpose-readback",
+    "token",
+    "admin-preview",
+    "sibling-route",
+    "interleaved-primary-route",
+    "root-binding",
+    "missing-index",
+    "missing-file",
+    "current-source-before-refresh",
+    "incremental-refresh",
+    "search-after-refresh"
+  ]
+}
