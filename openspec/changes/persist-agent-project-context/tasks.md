@@ -43,8 +43,10 @@
 
 ## 7. Issue-level verification and completion
 
-- [ ] 7.1 Run the ordinary locked workspace gates on the complete implementation: formatting, all-target/all-feature check, Clippy with warnings denied, workspace and doc tests, and rustdoc warnings denied; keep ProjectAtlas scan/purpose/lint maintenance local rather than adding hosted self-scans.
+- [x] 7.1 Run the ordinary locked workspace gates on the complete implementation: formatting, all-target/all-feature check, Clippy with warnings denied, workspace and doc tests, and rustdoc warnings denied; keep ProjectAtlas scan/purpose/lint maintenance local rather than adding hosted self-scans.
 - [x] 7.2 After the complete #314 surface is implemented, run line coverage and mutation once, close real gaps or document justified exclusions, and do not create per-task coverage/mutation campaigns.
 - [x] 7.3 Run bounded final reviews for architecture/crate ownership, Rust skill and pattern fit, OpenSpec task truth, shared-test adequacy, privacy/root/migration safety, streamlined MCP usefulness, and whether the result materially improves agent recovery without an eighth crate.
-- [ ] 7.4 Synchronize completed OpenSpec/GitHub task states, verify the issue checklist gate and packaged documentation, and close #314 only after the implementation is merged and the complete issue checks pass.
+- [x] 7.4 Synchronize completed OpenSpec/GitHub task states, verify the issue checklist gate and packaged documentation, and confirm #314 is ready for normal closure after the implementation has merged and the complete issue checks pass.
 - [x] 7.5 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
+
+Merge the closeout pull request to close #314 after its required checks pass, then verify the closed state in GitHub.
