@@ -15,7 +15,7 @@ use sqlparser::{
         SQLiteDialect,
     },
     parser::Parser,
-    tokenizer::{Location, Token, Tokenizer},
+    tokenizer::{Location, Token, TokenWithSpan, Tokenizer},
 };
 
 use crate::{
@@ -60,11 +60,14 @@ pub(crate) fn extract_graph<E>(
     check()?;
     let tokens = Tokenizer::new(dialect, source).tokenize_with_location();
     check()?;
-    let Ok(tokens) = tokens else {
+    let Ok(mut tokens) = tokens else {
         return Ok(None);
     };
     if tokens.len() > MAX_SQL_TOKENS {
         return Ok(None);
+    }
+    if extension.as_deref() == Some(".mssql") {
+        delimit_sql_server_batches(source, &mut tokens, check)?;
     }
     let mut parser = Parser::new(dialect)
         .with_recursion_limit(MAX_SQL_RECURSION)
@@ -131,6 +134,37 @@ pub(crate) fn extract_graph<E>(
         mark_graph_fallback(&mut graph);
     }
     Ok(Some(graph))
+}
+
+/// Mark a standalone SQL Server client command as a delimiter without changing source spans.
+fn delimit_sql_server_batches<E>(
+    source: &str,
+    tokens: &mut [TokenWithSpan],
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<(), E> {
+    let mut lines = (1_u64..).zip(source.lines()).peekable();
+    for (index, token) in tokens.iter_mut().enumerate() {
+        check_parser_iteration(index, check)?;
+        let Token::Word(word) = &token.token else {
+            continue;
+        };
+        if word.quote_style.is_some() || !word.value.eq_ignore_ascii_case("go") {
+            continue;
+        }
+        let line = token.span.start.line;
+        while lines.peek().is_some_and(|(number, _)| *number < line) {
+            lines.next();
+        }
+        if let Some(&(number, text)) = lines.peek()
+            && number == line
+        {
+            let command = text.split_once("--").map_or(text, |(command, _)| command);
+            if command.trim_ascii().eq_ignore_ascii_case("go") {
+                token.token = Token::SemiColon;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Publish table dependencies only for AST-proven `REFERENCES` target names.
@@ -393,6 +427,54 @@ mod tests {
             assert!(
                 parse(path, "CREATE TABLE item (id INT);").is_none(),
                 "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn sql_server_standalone_go_preserves_declarations_and_original_spans() {
+        let source = "CREATE TABLE [dbo].[Album] (\r\n\
+                      id INT NOT NULL, CONSTRAINT pk PRIMARY KEY CLUSTERED (id));\r\n\
+                      GO -- end the batch\r\n\
+                      CREATE TABLE [GO] (label NVARCHAR(80) DEFAULT 'first\r\nGO\r\nlast')\r\n\
+                      gO\r\n\
+                      CREATE VIEW [dbo].[record_view] AS SELECT id FROM [dbo].[Album];\r\n";
+        let graph =
+            parse("schema.mssql", source).unwrap_or_else(|| panic!("expected SQL Server graph"));
+        assert_eq!(graph.parser, ParserKind::Structural);
+        assert_eq!(graph.symbols.len(), 3);
+        for (symbol, expected) in
+            graph
+                .symbols
+                .iter()
+                .zip(["[dbo].[Album]", "[GO]", "[dbo].[record_view]"])
+        {
+            let span = symbol
+                .source_selector
+                .unwrap_or_else(|| panic!("missing SQL Server selector"));
+            assert_eq!(symbol.name, expected);
+            assert_eq!(&source[span.byte_start..span.byte_end], expected);
+        }
+    }
+
+    #[test]
+    fn sql_server_does_not_treat_inline_words_or_other_dialects_as_batch_commands() {
+        for (file, go) in [
+            ("schema.postgresql", "GO"),
+            ("schema.mssql", "GO;"),
+            ("schema.mssql", "GO 2"),
+            ("schema.mssql", "GO SELECT 1;"),
+        ] {
+            let source = format!(
+                "CREATE TABLE first_table (id INT);\n{go}\nCREATE TABLE later_table (id INT);"
+            );
+            let graph = parse(file, &source);
+            assert!(
+                graph
+                    .iter()
+                    .flat_map(|graph| &graph.symbols)
+                    .all(|symbol| symbol.name != "later_table"),
+                "unexpected SQL Server batch delimiter in {file}: {go}"
             );
         }
     }

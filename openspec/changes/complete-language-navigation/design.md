@@ -32,6 +32,8 @@ SQL uses the pinned `sqlparser` AST for complete top-level `CREATE TABLE` and `C
 
 For `CREATE TABLE`, table-level foreign keys and eligible inline `REFERENCES` provide declared dependencies with the exact source table and target name span. Multiple references to the same table retain distinct source locations. MySQL's inline form is skipped because MySQL 8.4 does not enforce it. A declared dependency keeps its target unresolved until the applicable database and schema bindings are established. [MySQL 8.4 CREATE TABLE](https://dev.mysql.com/doc/refman/8.4/en/create-table.html)
 
+In `.mssql` files, a standalone unquoted `GO` can delimit batches with an optional trailing line comment. The tokenizer retains the original name positions on both sides. Batch repeat counts, `GO;`, and other utility forms retain the parser's existing coverage limits. [SQL Server batch separator](https://learn.microsoft.com/en-us/sql/t-sql/language-elements/sql-server-utilities-statements-go)
+
 ### Preserve source and publication authority
 
 Use current saved bytes and exact root/database bindings. Wrong-root, missing-index, stale-selector, malformed-source, and unsupported-encoding states remain typed and bounded. Language indexing cannot mutate source or transfer authored purposes on rename. Failed or cancelled work leaves the last complete generation readable.
