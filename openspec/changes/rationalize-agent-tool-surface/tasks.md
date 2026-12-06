@@ -6,7 +6,7 @@
 
 ## 2. Installed baseline and route decisions
 
-- [ ] 2.1 Freeze one installed stable v0.5 runtime, canonical CLI, `atlas` CLI, MCP inventory and concrete schemas, serialized discovery bytes, plugin skill, generated hosts, platform matrix, and representative workflow baseline.
+- [x] 2.1 Freeze one installed stable v0.5 runtime, canonical CLI, `atlas` CLI, MCP inventory and concrete schemas, serialized discovery bytes, plugin skill, generated hosts, platform matrix, and representative workflow baseline.
 - [ ] 2.2 Run identical bounded CLI-first, MCP-first, and mixed evaluations for startup, orientation, search, exact retrieval, graph, health, purpose, token, administration, routing, freshness, recovery, and failure behavior.
 - [ ] 2.3 Give every CLI route, MCP tool, alias, schema, skill reference, host expectation, and compatibility fixture one reviewed retained, merged, CLI-owned, automatic, or removed disposition without using absence alone as removal proof.
 - [ ] 2.4 Ratify the smallest surface that preserves task success, freshness, explicit-root isolation, concrete schemas, typed errors, exact selectors, bounded output, and safe administration; retain a no-removal result when measurements do not justify change.
