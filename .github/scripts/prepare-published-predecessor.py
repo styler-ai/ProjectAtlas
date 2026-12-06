@@ -91,6 +91,8 @@ def main():
     executable_digest = file_sha256(executable)
     if expected_executable is not None and executable_digest != expected_executable:
         raise ValueError("Published predecessor executable does not match the pinned digest")
+    if expected_executable is not None:
+        (root / "executable.sha256").write_text(f"{expected_executable}\n", encoding="ascii")
     repository = root / "plugin.git"
     subprocess.run(["git", "init", "--bare", str(repository)], check=True, timeout=30)
     git = ["git", "--git-dir", str(repository)]

@@ -1028,15 +1028,17 @@ jobs:
         run: >-
           python3 .github/scripts/prepare-published-predecessor.py
           --tag v0.5.1 --suffix "${{ matrix.suffix }}"
-          --destination "$RUNNER_TEMP/projectatlas-current-stable"
+          --destination "$PWD/.tmp/projectatlas-current-stable/predecessor"
 
       - name: Verify installed v0.5.1 upgrade and rollback
         if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
         timeout-minutes: 12
-        run: >-
+        run: |
+          set -euo pipefail
+          stage=.tmp/projectatlas-current-stable/candidate
+          mkdir "$stage"
+          cp "$PROJECTATLAS_PACKAGED_RUNTIME" "$stage/projectatlas"
           python3 .github/scripts/verify-current-stable-roundtrip.py
-          --candidate-runtime "$PROJECTATLAS_PACKAGED_RUNTIME"
-          --candidate-version "$RELEASE_VERSION"
 
       - name: Installed-candidate native project-state ownership
         timeout-minutes: 15
@@ -1498,16 +1500,19 @@ jobs:
         run: >-
           python .github/scripts/prepare-published-predecessor.py
           --tag v0.5.1 --suffix x86_64-pc-windows-msvc
-          --destination "$env:RUNNER_TEMP/projectatlas-current-stable"
+          --destination "$env:GITHUB_WORKSPACE/.tmp/projectatlas-current-stable/predecessor"
 
       - name: Verify installed v0.5.1 upgrade and rollback
         if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
         shell: pwsh
         timeout-minutes: 12
-        run: >-
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:GITHUB_WORKSPACE '.tmp/projectatlas-current-stable/candidate'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/projectatlas-prepublish/projectatlas.exe" -Destination (Join-Path $stage 'projectatlas.exe')
           python .github/scripts/verify-current-stable-roundtrip.py
-          --candidate-runtime "$env:RUNNER_TEMP/projectatlas-prepublish/projectatlas.exe"
-          --candidate-version "$env:RELEASE_VERSION"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Installed-candidate native project-state ownership
         timeout-minutes: 15

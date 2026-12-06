@@ -1,17 +1,25 @@
 #!/usr/bin/env python3
 """Run the shipped installers and preserve authored state across an RC transition."""
 
-import argparse
 import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
+import sys
 import tempfile
 
 
 STABLE = "0.5.1"
+CANDIDATE = "0.6.0-rc1"
+NATIVE_SUFFIXES = {
+    ("Darwin", "arm64"): "aarch64-apple-darwin",
+    ("Darwin", "x86_64"): "x86_64-apple-darwin",
+    ("Linux", "x86_64"): "x86_64-unknown-linux-gnu",
+    ("Windows", "amd64"): "x86_64-pc-windows-msvc",
+}
 SOURCE = "src/lib.rs"
 ORIGINAL_PURPOSE = "Return the marker from the published stable fixture."
 CANDIDATE_PURPOSE = "Return the marker from the candidate fixture."
@@ -30,10 +38,10 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def fixture_search_path():
+def fixture_search_path(windows):
     """Keep tools available without inheriting an Atlas installation from another smoke test."""
     entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
-    if os.name == "nt":
+    if windows:
         atlas_names = ("atlas.exe", "atlas.cmd", "atlas.bat", "atlas.ps1", "atlas.com")
         kept = [
             entry for entry in entries
@@ -57,12 +65,28 @@ def verify_forwarder_identity(runtime, alias, native, forwarded, version, window
     require(native == forwarded, "Forwarder runtime capabilities or identity differ")
 
 
-def verify_roundtrip(candidate_source, candidate_runtime, candidate_version, root):
+def verify_roundtrip(workspace, inputs, root):
     windows = os.name == "nt"
-    stable_runtime = Path(os.environ["PROJECTATLAS_CURRENT_STABLE_EXECUTABLE"]).resolve()
-    stable_source = Path(os.environ["PROJECTATLAS_CURRENT_STABLE_SOURCE"]).resolve()
-    require(digest(stable_runtime) == os.environ["PROJECTATLAS_CURRENT_STABLE_EXECUTABLE_SHA256"],
+    executable_name = "projectatlas.exe" if windows else "projectatlas"
+    stable = inputs / "predecessor"
+    stable_source = stable / "source"
+    stable_runtime = stable / executable_name
+    require(stable_runtime.resolve() == stable_runtime and stable_runtime.is_file(),
+            "Prepared stable executable must be a regular workspace file")
+    expected_stable = (stable / "executable.sha256").read_text(encoding="ascii").strip()
+    require(digest(stable_runtime) == expected_stable,
             "Published stable runtime changed after archive verification")
+    candidate_runtime = inputs / "candidate" / executable_name
+    suffix = NATIVE_SUFFIXES.get((platform.system(), platform.machine().lower()))
+    require(suffix is not None, "Native roundtrip target is unsupported")
+    extension = "zip" if windows else "tar.gz"
+    member = "projectatlas.exe" if windows else "projectatlas/projectatlas"
+    manifest_path = workspace / "contract-artifacts" / f"projectatlas-v{CANDIDATE}-{suffix}.{extension}.sha256"
+    for path in (candidate_runtime, manifest_path):
+        require(path.resolve() == path and path.is_file(), "Verified candidate inputs must be regular workspace files")
+    candidate_manifest = manifest_path.read_text(encoding="ascii").splitlines()
+    require(candidate_manifest.count(f"{digest(candidate_runtime)}  {member}") == 1,
+            "Staged candidate runtime does not match the verified package")
     home = root / "home"
     home.mkdir()
     project = root / "project"
@@ -75,7 +99,7 @@ def verify_roundtrip(candidate_source, candidate_runtime, candidate_version, roo
                USERPROFILE=str(home), APPDATA=str(home / "roaming"), LOCALAPPDATA=str(home / "local"),
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local"),
                XDG_CACHE_HOME=str(home / ".cache"), XDG_STATE_HOME=str(home / ".state"),
-               PATH=fixture_search_path(),
+               PATH=fixture_search_path(windows),
                PROJECTATLAS_SKIP_USER_PATH_UPDATE="1", PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE="1",
                PROJECTATLAS_SKIP_CODEX_MCP_REGISTRY_UPDATE="1", PROJECTATLAS_NO_TELEMETRY="1")
 
@@ -86,7 +110,7 @@ def verify_roundtrip(candidate_source, candidate_runtime, candidate_version, roo
     def activate(source, original_runtime, version):
         destination = root / version
         destination.mkdir(exist_ok=True)
-        executable = destination / original_runtime.name
+        executable = destination / executable_name
         if not executable.exists():
             shutil.copy2(original_runtime, executable)
         require(digest(executable) == digest(original_runtime), "Installer runtime input changed")
@@ -141,7 +165,7 @@ def verify_roundtrip(candidate_source, candidate_runtime, candidate_version, roo
     run([stable, "init"])
     run([stable, "purpose", "set", SOURCE, ORIGINAL_PURPOSE])
     identity = purpose_and_identity(stable, ORIGINAL_PURPOSE)
-    candidate = activate(candidate_source, candidate_runtime, candidate_version)
+    candidate = activate(workspace, candidate_runtime, CANDIDATE)
     require(purpose_and_identity(candidate, ORIGINAL_PURPOSE) == identity, "Upgrade changed project identity")
     run([candidate, "purpose", "set", SOURCE, CANDIDATE_PURPOSE])
     stable = activate(stable_source, stable_runtime, STABLE)
@@ -150,13 +174,13 @@ def verify_roundtrip(candidate_source, candidate_runtime, candidate_version, roo
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--candidate-runtime", required=True, type=Path)
-    parser.add_argument("--candidate-version", required=True)
-    args = parser.parse_args()
-    source = Path(__file__).resolve().parents[2]
-    with tempfile.TemporaryDirectory(prefix="projectatlas-stable-roundtrip-", dir=source) as scratch:
-        verify_roundtrip(source, args.candidate_runtime.resolve(), args.candidate_version.removeprefix("v"), Path(scratch))
+    require(len(sys.argv) == 1, "The roundtrip reads the prepared workspace inputs")
+    workspace = Path(__file__).resolve().parents[2]
+    inputs = workspace / ".tmp/projectatlas-current-stable"
+    for path in (inputs, inputs / "candidate", inputs / "predecessor", inputs / "predecessor/source"):
+        require(path.resolve() == path, "Prepared roundtrip inputs must stay in the workspace")
+    with tempfile.TemporaryDirectory(prefix="projectatlas-stable-roundtrip-", dir=workspace) as scratch:
+        verify_roundtrip(workspace, inputs, Path(scratch))
 
 
 if __name__ == "__main__":
