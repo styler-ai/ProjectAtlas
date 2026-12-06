@@ -495,8 +495,8 @@ pub(super) fn bind_calls<E>(
     let Some(grammar) = graph.language.as_deref().and_then(tree_sitter_grammar) else {
         return Ok(());
     };
-    // PHP owns namespace rules separately. Optional/fallback parsers do not gain
-    // cross-file providers or invented native binding proof here.
+    // PHP owns namespace rules separately. Ruby retains textual call evidence
+    // until receiver resolution has its own source proof.
     let language = match grammar {
         TreeSitterGrammar::Rust => "rust",
         TreeSitterGrammar::Python => "python",
@@ -511,7 +511,7 @@ pub(super) fn bind_calls<E>(
         TreeSitterGrammar::Zig => "zig",
         TreeSitterGrammar::C => "c",
         TreeSitterGrammar::Cpp => "cpp",
-        TreeSitterGrammar::Php => return Ok(()),
+        TreeSitterGrammar::Php | TreeSitterGrammar::Ruby => return Ok(()),
     };
     let bindings_incomplete = facts.bindings_incomplete;
     let mut collector = LexicalCollector {

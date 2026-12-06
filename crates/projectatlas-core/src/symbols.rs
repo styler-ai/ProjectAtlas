@@ -6,6 +6,19 @@ use std::fmt;
 /// Source label for a parser relation outside a named declaration or namespace.
 pub const MODULE_RELATION_SOURCE: &str = "<module>";
 
+/// Parser detail for a Ruby declaration on a singleton class or receiver.
+pub const RUBY_SINGLETON_METHOD_DETAIL: &str = "ruby-singleton-method";
+
+/// Dispatch mode for a method whose parser distinguishes instance and singleton ownership.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MethodDispatch {
+    /// An instance method declared on a class or module.
+    Instance,
+    /// A method declared on the singleton class of a specific receiver.
+    Singleton,
+}
+
 /// Kind of symbol stored in the `ProjectAtlas` graph.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -212,6 +225,21 @@ pub struct CodeSymbol {
     pub parser: ParserKind,
     /// Optional detail, usually the original parser node kind.
     pub detail: Option<String>,
+}
+
+impl CodeSymbol {
+    /// Return dispatch only when the parser-owned method detail establishes it.
+    #[must_use]
+    pub fn method_dispatch(&self) -> Option<MethodDispatch> {
+        if self.language.as_deref() != Some("ruby") || self.kind != SymbolKind::Method {
+            return None;
+        }
+        match self.detail.as_deref() {
+            Some(RUBY_SINGLETON_METHOD_DETAIL) => Some(MethodDispatch::Singleton),
+            Some("method") if self.parent.is_some() => Some(MethodDispatch::Instance),
+            _ => None,
+        }
+    }
 }
 
 /// A directed relation between symbols or source-level references.

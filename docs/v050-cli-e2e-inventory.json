@@ -6,7 +6,7 @@
       "crates/projectatlas-cli/tests/e2e_delivery.rs": "dc9cf99b7326b55a7f86b5c0747ccca921ab48fa4dfdbaf357770bb163fe7f4e",
       "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "b228e5a960b8d4215089419795ffca1a43afd653c2ce3273283b13958d5e04d3",
       "crates/projectatlas-cli/tests/e2e_maintenance.rs": "eef39e20e6e40bcafaef4cbf61c5fd394aa2f530a266f3a734f3b612ccb99339",
-      "crates/projectatlas-cli/tests/e2e_navigation.rs": "50ff0185bf6caaf48d5b3292f50338d8cc522a7181cadac2f99736d782d09c08",
+      "crates/projectatlas-cli/tests/e2e_navigation.rs": "b1b918776ea49ff25894df5b1391a5a126061e3a00bbc4f3b20db4650bfecec6",
       "crates/projectatlas-cli/tests/e2e_worktrees.rs": "773bb8eaaadc9cc6fb390c0fa13c1c70f7fb09567806f0fc8c6c3d0da304f2ae"
     }
   },
@@ -14,7 +14,7 @@
   "source": "crates/projectatlas-cli/tests/e2e.rs",
   "source_sha256_baseline": "e26c7b9d450b105e09c2259b243f95a1fddb26cd8b64e176379149ca8050b43c",
   "source_sha256_before_deletion": "942b802ab4c215f1742d2c41f35eb29654946da8e8372218e0d1a787cc3c4757",
-  "test_count": 228,
+  "test_count": 229,
   "symbol_count": 440,
   "binaries": {
     "e2e_lifecycle": "lifecycle and database contracts",
@@ -29,6 +29,13 @@
     "cli_e2e_inventory_contract_rejects_frozen_metadata_and_support_drift"
   ],
   "tests": [
+    {
+      "name": "ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch",
+      "owner": "e2e_navigation",
+      "attributes": [
+        "#[test]"
+      ]
+    },
     {
       "name": "go_clause_bindings_agree_across_cli_mcp_and_refresh",
       "owner": "e2e_navigation",

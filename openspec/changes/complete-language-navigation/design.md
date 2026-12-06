@@ -2,7 +2,7 @@
 
 ## Context
 
-The generated capability registry and accepted parser-pack manifest are the current authorities. ABAP is catalog-only. COBOL and Fortran have optional grammars but lack complete language-specific graph navigation. Ruby and SQL use fallback paths. Python has a built-in parser, symbols, and a static resolver; that does not prove every real project or dynamic form resolves.
+The generated capability registry and accepted parser-pack manifest own current support claims. In the published baseline ABAP is catalog-only, COBOL and Fortran have optional grammars with limited navigation, and Ruby and SQL use fallback extraction. Python already has a built-in parser, symbols, and static resolution with documented limits.
 
 ## Goals / Non-Goals
 
@@ -25,6 +25,8 @@ ABAP, COBOL, Fortran, Ruby, and SQL are the minimum 0.6.0 commitment. Start with
 Audit Rust, Python, JavaScript/TypeScript, Java, C/C++, C#, Go, Kotlin, PHP, and PowerShell against the same feature matrix. Repair material gaps and add other major or legacy languages when evidence, licensing, and maintainability support them. Do not substitute a large grammar count for completing the required set.
 
 The COBOL detector recognizes `.cobol`, `.cob`, `.cbl`, and `.cpy`, including uppercase extensions. The `.cobol` fixture remains the primary detector witness for the existing optional grammar. Alternate extensions use the same language identity and current optional-admission policy in full and incremental scans. Detecting a copybook path establishes its source language. COPY resolution and default all-platform navigation require their own implementation and proof. [GnuCOBOL compiler manual](https://gnucobol.sourceforge.io/doc/gnucobol.html) · [GnuCOBOL copybook search order](https://gnucobol.sourceforge.io/faq/)
+
+Ruby uses the built-in Tree-sitter grammar for modules, classes, methods, and source spans. The CLI and MCP expose instance and singleton dispatch when the declaration syntax proves it. A dynamic receiver or unsupported nested scope can leave coverage partial. A complete literal top-level `require_relative` or explicit `::Kernel.require_relative` can identify the indexed Ruby file selected by standard `Kernel` semantics. Source-local shadowing and reflective changes to that binding suppress exact resolution. The result establishes the requested source path under those semantics. Runtime changes elsewhere can affect execution. Load-path searches, interpolated features, and paths outside the checkout remain unresolved. [Ruby Kernel documentation](https://docs.ruby-lang.org/en/4.0/Kernel.html#method-i-require_relative)
 
 ### Preserve source and publication authority
 

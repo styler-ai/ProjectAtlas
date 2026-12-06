@@ -6864,6 +6864,7 @@ fn explicit_external_selector(
         (
             Some(
                 SemanticProviderOwner::Python
+                | SemanticProviderOwner::Ruby
                 | SemanticProviderOwner::Unavailable
                 | SemanticProviderOwner::Cargo
                 | SemanticProviderOwner::EcmaScript,
@@ -7817,7 +7818,7 @@ fn graph_requires_source_bindings(graph: &SymbolGraph) -> bool {
         .and_then(language_capability)
         .is_some_and(|capability| capability.embedded_language.is_some());
     match provider {
-        Some(SemanticProviderOwner::Rust) => graph
+        Some(SemanticProviderOwner::Rust | SemanticProviderOwner::Ruby) => graph
             .relations
             .iter()
             .any(|relation| relation.kind == RelationKind::Imports),
