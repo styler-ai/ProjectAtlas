@@ -40,7 +40,7 @@ On every supported release OS/architecture tuple, the E2E begins from isolated h
 
 ### Prerelease and stable truth are independently read back
 
-`v0.6.0-rc1` is a non-draft prerelease and stable v0.5.0 remains Latest. Readback independently verifies tag/revision, metadata, assets, checksums, installers, npm registry-package version/provenance/native-asset mapping, runtime/plugin/skill/MCP identity, and acceptance results. Any changed revision or artifact invalidates prior proof. Stable v0.6.0 repeats installed and hosted verification, including npm installation/materialization/forwarding and registry-package version/provenance/native-asset mapping, before Latest/downstream/milestone finalization.
+`v0.6.0-rc1` is a non-draft prerelease. Capture the current stable Latest tag at the candidate freeze and verify that it remains Latest through publication and readback. Readback independently verifies tag/revision, metadata, assets, checksums, installers, npm registry-package version/provenance/native-asset mapping, runtime/plugin/skill/MCP identity, and acceptance results. Any changed revision or artifact invalidates prior proof. Stable v0.6.0 repeats installed and hosted verification, including npm installation/materialization/forwarding and registry-package version/provenance/native-asset mapping, before Latest/downstream/milestone finalization.
 
 ## Risks / Trade-offs
 
@@ -58,7 +58,7 @@ On every supported release OS/architecture tuple, the E2E begins from isolated h
 5. Publish/read back RC1 only with explicit authorization. Return blockers to owners and restart on any changed input.
 6. Repeat proof for stable, verify Latest/downstream/milestone state, and close #493 last.
 
-Rollback leaves stable v0.5.0 as Latest, retains failed candidates as prereleases, and refuses incompatible runtime/database/plugin/host state without mutation.
+Rollback preserves the captured stable Latest release, retains failed candidates as prereleases, and refuses incompatible runtime/database/plugin/host state without mutation.
 
 ## Dependencies / Cross-Issue Impact
 
