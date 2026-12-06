@@ -130,3 +130,35 @@ jobs:
           $python = if ($IsWindows) { 'python' } else { 'python3' }
           & $python .github/scripts/run-held-native-codex-proof.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Prepare the authenticated current stable release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROOF_TARGET: ${{ matrix.target }}
+        run: |
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          & $python .github/scripts/prepare-published-predecessor.py --tag v0.5.1 --suffix "$env:PROOF_TARGET" --destination "$env:GITHUB_WORKSPACE/.tmp/projectatlas-current-stable/predecessor"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Replay the fixed installer fixture against the verified native package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          $binary = if ($IsWindows) { 'projectatlas.exe' } else { 'projectatlas' }
+          $stage = Join-Path $env:GITHUB_WORKSPACE '.tmp/projectatlas-current-stable/candidate'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item -LiteralPath (Join-Path $env:RUNNER_TEMP $binary) -Destination (Join-Path $stage $binary)
+          if ($IsWindows) {
+            $foreign = Join-Path $env:RUNNER_TEMP 'roundtrip-foreign-powershell'
+            New-Item -ItemType Directory -Path $foreign | Out-Null
+            $loader = Join-Path $foreign 'atlas.ps1'
+            [System.IO.File]::WriteAllText($loader, 'exit 0')
+            $env:PATH = "$foreign;$env:PATH"
+          }
+          & $python .github/scripts/verify-current-stable-roundtrip.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ($IsWindows -and [System.IO.File]::ReadAllText($loader) -cne 'exit 0') {
+            throw 'The test modified the foreign PowerShell atlas loader'
+          }
