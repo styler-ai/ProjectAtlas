@@ -60,9 +60,62 @@ time.sleep(0.25)
     run([sys.executable], "-c", source, pid, cwd=cwd, env=env)
 
 
+def windows_console_command(command):
+    """Run the exact argument vector in a private console with Ctrl+C enabled."""
+    source = """
+import ctypes, json, os, subprocess, sys, threading, time
+from ctypes import wintypes
+
+api = ctypes.WinDLL("kernel32", use_last_error=True)
+api.SetConsoleCtrlHandler.argtypes = [ctypes.c_void_p, wintypes.BOOL]
+handler = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+received = threading.Event()
+
+@handler
+def keep_bootstrap_alive(event):
+    if event == 0:
+        received.set()
+        return True
+    return False
+
+# Reset any inherited ignore attribute before launching the tested command.
+# Only this bootstrap retains the handler. Console children inherit Ctrl+C enabled.
+if not api.SetConsoleCtrlHandler(None, False):
+    raise ctypes.WinError(ctypes.get_last_error())
+if not api.SetConsoleCtrlHandler(ctypes.cast(keep_bootstrap_alive, ctypes.c_void_p), True):
+    raise ctypes.WinError(ctypes.get_last_error())
+with subprocess.Popen(json.loads(sys.argv[1])) as child:
+    child_pid = child.pid
+    status = child.wait()
+    if not received.wait(1):
+        raise RuntimeError(f"No Ctrl+C receipt in console {os.getpid()} for child {child_pid}")
+
+# The separate sender detaches after delivery. All console children must exit.
+pids = (wintypes.DWORD * 64)()
+deadline = time.monotonic() + 2
+while True:
+    count = api.GetConsoleProcessList(pids, len(pids))
+    if count == 1 and pids[0] == os.getpid():
+        break
+    if not count:
+        raise ctypes.WinError(ctypes.get_last_error())
+    if time.monotonic() >= deadline:
+        raise RuntimeError(f"Console {os.getpid()} still has members {list(pids[:min(count, len(pids))])}")
+    time.sleep(0.025)
+status &= 0xFFFFFFFF
+print(f"Ctrl+C observed in console {os.getpid()}, child {child_pid}, status {status}",
+      file=sys.stderr, flush=True)
+api.ExitProcess(wintypes.UINT(status))
+"""
+    return [sys.executable, "-c", source, json.dumps(command)]
+
+
 def verify_mcp(command, cwd, env, version, source, interrupt=False):
+    invocation = command_line(command, ["mcp"])
+    if interrupt:
+        invocation = windows_console_command(invocation)
     with subprocess.Popen(
-        command_line(command, ["mcp"]),
+        invocation,
         cwd=cwd,
         env=env,
         text=True,
@@ -99,7 +152,15 @@ def verify_mcp(command, cwd, env, version, source, interrupt=False):
             assert not reply.get("isError") and "npm_release_probe" in json.dumps(reply), reply
             if interrupt:
                 interrupt_console(process.pid, cwd, env)
-                return process.wait(timeout=10)
+                status = process.wait(timeout=10)
+                diagnostics = process.stderr.read()
+                receipt = f"Ctrl+C observed in console {process.pid}, child "
+                assert any(
+                    line.startswith(receipt) and line.endswith(f", status {status}")
+                    for line in diagnostics.splitlines()
+                ), (command, status, diagnostics)
+                print(diagnostics.strip())
+                return status
             process.stdin.close()
             assert process.wait(timeout=10) == 0, process.stderr.read()
             return 0
@@ -107,7 +168,10 @@ def verify_mcp(command, cwd, env, version, source, interrupt=False):
             if not process.stdin.closed:
                 process.stdin.close()
             if process.poll() is None:
-                process.kill()
+                if interrupt:
+                    run(["taskkill"], "/f", "/t", "/pid", process.pid, cwd=cwd, env=env, check=False)
+                if process.poll() is None:
+                    process.kill()
 
 
 def verify_consumer(tarball, archive, version, root, npm_cli=None):
@@ -172,6 +236,7 @@ def verify_consumer(tarball, archive, version, root, npm_cli=None):
         verify_mcp(native_command, repository, env, version, source)
         verify_mcp(cmd_shim, repository, env, version, source)
         native_status = verify_mcp(native_command, repository, env, version, source, interrupt=True)
+        assert native_status != 0, native_status
         for launcher in (projectatlas, cmd_shim):
             shim_status = verify_mcp(launcher, repository, env, version, source, interrupt=True)
             assert shim_status == native_status, (launcher, shim_status, native_status)
