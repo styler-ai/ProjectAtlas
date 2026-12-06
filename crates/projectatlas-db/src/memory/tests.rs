@@ -924,6 +924,59 @@ fn separate_connections_serialize_shared_writes_and_keep_unrelated_lanes_indepen
 }
 
 #[test]
+fn terminal_assignment_and_checkpoint_race_leaves_no_live_progress() -> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().join("worktree");
+    fs::create_dir(&root)?;
+    let database = fixture.path().join("memory.db");
+    let store = AtlasStore::open_for_project(&database, &root)?;
+    let project = store.memory_store_state()?.project_instance;
+    let limits = MemoryBudgetLimits::default();
+    let operator = MemoryWriteAuthority::LocalOperator;
+    let target = serde_json::json!({"project_instance":project,"agent_instance":"agent","assignment":"1-review"});
+    let admit = serde_json::json!({
+        "scope":"assignment","target":target,"expected_revision":"0",
+        "change":{"action":"admit","terms":{"outcome":"Review code","completion":"Return evidence"}}
+    });
+    let admitted = store.apply_memory_update(
+        decode_memory_request(&serde_json::to_vec(&admit)?)?,
+        &operator,
+        limits,
+        1,
+    )?;
+    let MemoryUpdateOutcome::Changed { revision, .. } = admitted else {
+        return Err(io::Error::other("race fixture was not admitted").into());
+    };
+    let complete = decode_memory_request(&serde_json::to_vec(&serde_json::json!({
+        "scope":"assignment","target":target,"expected_revision":revision,
+        "change":{"action":"cancel"}
+    }))?)?;
+    let checkpoint = decode_memory_request(&serde_json::to_vec(&serde_json::json!({
+        "scope":"checkpoint","target":target,"expected_revision":"0","assignment_revision":revision,
+        "change":{"action":"replace","checkpoint":{"progress":"Reviewed code","next_action":"Return evidence"},
+                  "handoff":{"summary":"Review complete"}}
+    }))?)?;
+    let [parent, child] = race_memory_writes(&database, &root, complete, checkpoint, 2)?;
+    require(
+        matches!(parent, MemoryUpdateOutcome::Changed { .. })
+            && matches!(
+                child,
+                MemoryUpdateOutcome::Changed { .. } | MemoryUpdateOutcome::AssignmentUnavailable
+            ),
+        "cancellation and checkpoint race yielded an invalid conditional result",
+    )?;
+    let target = serde_json::from_value(target)?;
+    let recovered = store.memory_agent_snapshot(&target, 2)?;
+    require(
+        recovered.assignment.is_some_and(|assignment| {
+            assignment.status == projectatlas_core::memory::MemoryAssignmentStatus::Cancelled
+        }) && recovered.checkpoint.is_none()
+            && store.memory_handoff_projection(&target)?.is_none(),
+        "cancelled assignment retained a live checkpoint or handoff",
+    )
+}
+
+#[test]
 fn terminal_assignment_history_reaches_steady_state_and_compaction_is_conditional()
 -> Result<(), Box<dyn Error>> {
     let fixture = tempfile::tempdir()?;

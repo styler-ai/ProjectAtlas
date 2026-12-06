@@ -3,8 +3,9 @@
 use super::{MemoryOutput, MemoryReadAuthority, MemorySourceState, recover_memory};
 use crate::ServiceError;
 use projectatlas_core::memory::{
-    MIN_MEMORY_RECOVERY_BYTES, MemoryBudgetLimits, MemoryContractError, MemoryRead,
-    MemoryReadOutcome, MemoryRecoveryPage, MemoryUpdateOutcome, decode_memory_request,
+    MIN_MEMORY_RECOVERY_BYTES, MemoryAgentInstance, MemoryBudgetLimits, MemoryContractError,
+    MemoryKey, MemoryRead, MemoryReadOutcome, MemoryRecoveryPage, MemoryUpdateOutcome,
+    decode_memory_request,
 };
 use projectatlas_db::{AtlasStore, DbError, MemoryWriteAuthority};
 use serde_json::json;
@@ -208,6 +209,27 @@ fn agent_recovery_preserves_mandatory_context_at_budget_boundaries() -> Result<(
         "second agent page lost or repeated rows",
     )?;
     request.cursor = None;
+    let other = MemoryReadAuthority::VerifiedAgent(MemoryAgentInstance {
+        project_instance: store.memory_store_state()?.project_instance,
+        agent_instance: MemoryKey::try_from("other-worker".to_owned())?,
+    });
+    require(
+        matches!(
+            recover_memory(
+                &store,
+                &request,
+                &other,
+                limits,
+                MemorySourceState::Unverified,
+                MemoryOutput::Json,
+                101
+            ),
+            Err(ServiceError::Db(DbError::MemoryContract(
+                MemoryContractError::ScopeNotAdmitted
+            )))
+        ),
+        "same-worktree sibling received the private agent lane",
+    )?;
     require(
         matches!(
             recover(
@@ -316,6 +338,25 @@ fn selected_initiative_filters_all_shared_modes_and_merges_skill_routes()
     require(
         exact.returned == 0,
         "exact read crossed the admitted initiative",
+    )?;
+    let retire = json!({
+        "scope":"shared_context", "expected_revision":"1",
+        "remove":[{"kind":"skill_route","key":"active"}],
+    });
+    store.apply_memory_update(
+        decode_memory_request(&serde_json::to_vec(&retire)?)?,
+        &MemoryWriteAuthority::LocalOperator,
+        limits,
+        102,
+    )?;
+    let current = read(json!({"scope":{"view":"shared_context"}, "initiative":issue}))?;
+    require(
+        matches!(
+            current.skill_routes.as_slice(),
+            [route] if route.applicability.len() == 1
+                && route.requirement == projectatlas_core::memory::MemoryRouteRequirement::Recommended
+        ),
+        "retiring issue-specific instructions changed the governing project route",
     )?;
     Ok(())
 }

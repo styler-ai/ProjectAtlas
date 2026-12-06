@@ -1056,8 +1056,9 @@ fn bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation() -> Result<(
     );
     if !ready_output.contains("Keep file and folder purposes current for the work you touch")
         || !ready_output.contains(
-            "curate missing low-scope purposes and review existing purposes when responsibility changes",
+            "Curate missing low-scope purposes and review existing purposes when responsibility changes",
         )
+        || !ready_output.contains("Follow the skill's read-only Memory Atlas recovery guidance")
     {
         return Err(io::Error::other(
             "the installed readiness hook omitted scoped purpose guidance",

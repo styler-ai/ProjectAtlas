@@ -733,6 +733,12 @@ an already-running subagent after compaction. After resuming without fresh guida
 skill and reselect the checkout before another Atlas call; hook delivery alone does not prove the
 skill was read.
 
+For Memory Atlas, the packaged Codex readiness reminder directs the agent to read-only recovery through the skill. Codex CLI 0.174.0 documents root `SessionStart` and `SubagentStart` context. Use the same manual recovery when hooks are disabled, untrusted, or missing after child compaction. Worktree selection and the parent assignment still require explicit admission. [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+
+Claude Code 2.1.201 provides a documented child identity and working directory at `SubagentStart`. The current ProjectAtlas package uses its generated MCP configuration and explicit recovery. [Claude Code hooks](https://code.claude.com/docs/en/hooks)
+
+OpenCode 1.18.10 provides child session identifiers through ACP. ProjectAtlas uses its generated MCP configuration and explicit recovery. The installation does not infer a verified parent assignment from ACP state. [OpenCode ACP](https://opencode.ai/docs/cli/acp/#child-sessions)
+
 The read-only database check verifies schema and selected-root binding without running a full
 integrity scan on every event; `projectatlas root verify` remains the explicit integrity check. A
 stale/missing layer reports `integration incomplete` with a versioned installer command; it never

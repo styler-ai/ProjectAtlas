@@ -2610,7 +2610,7 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         .args(["memory", "status"])
         .assert()
         .failure();
-    if absent.join(".projectatlas").exists() {
+    if absent.join(ATLAS_DIR_NAME).exists() {
         return Err(io::Error::other("memory status initialized an absent checkout").into());
     }
 
@@ -2780,6 +2780,145 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         return Err(
             io::Error::other("source refresh changed authored memory or did not publish").into(),
         );
+    }
+    command(&primary)?
+        .args(["symbols", "build"])
+        .assert()
+        .success();
+    require_json_string(&json_memory(&primary, &["status"])?, &["sequence"], "1")?;
+
+    let update_goal = |revision, summary| -> Result<(), Box<dyn Error>> {
+        let update = json!({
+            "scope":"shared_context", "expected_revision":revision, "upsert":[
+                {"key":"workspace-goal", "summary":summary, "review":"reviewed",
+                 "lifecycle":{"state":"current"}, "body":{"kind":"project_goal"}},
+            ],
+        });
+        command(&primary)?
+            .args(["memory", "update", "--input", "-"])
+            .write_stdin(update.to_string())
+            .assert()
+            .success();
+        Ok(())
+    };
+    update_goal("1", "Verified first project goal")?;
+    let read = json!({"scope":{"view":"shared_context"},"limit":1,"mode":"list"});
+    let first = command(&primary)?
+        .args(["--format", "json", "memory", "read", "--input", "-"])
+        .write_stdin(read.to_string())
+        .output()?;
+    if !first.status.success() {
+        return Err(io::Error::other("memory page request failed").into());
+    }
+    let first: Value = serde_json::from_slice(&first.stdout)?;
+    let cursor = first["next_cursor"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("memory list lost its continuation"))?;
+    update_goal("2", "Verified next project goal")?;
+    let continued =
+        json!({"scope":{"view":"shared_context"},"limit":1,"mode":"list","cursor":cursor});
+    command(&primary)?
+        .args(["--format", "json", "memory", "read", "--input", "-"])
+        .write_stdin(continued.to_string())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("continuation is stale"));
+    let current = json_memory(&primary, &["read"])?;
+    require_json_usize(&current, &["returned"], 2)?;
+    require_json_string(
+        &current,
+        &["outcome", "facts", "0", "fact", "summary"],
+        "Verified next project goal",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn memory_atlas_projects_active_assignments_and_explicit_handoffs() -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let command = || -> Result<Command, Box<dyn Error>> {
+        let mut command = Command::cargo_bin("projectatlas")?;
+        command
+            .current_dir(root.path())
+            .env("PROJECTATLAS_NO_TELEMETRY", "1")
+            .args(["--format", "json"]);
+        Ok(command)
+    };
+    command()?.args(["init", "--no-scan"]).assert().success();
+    let run = |args: &[&str], input: Option<&Value>| -> Result<Value, Box<dyn Error>> {
+        let mut cmd = command()?;
+        cmd.arg("memory").args(args);
+        if let Some(input) = input {
+            cmd.args(["--input", "-"]).write_stdin(input.to_string());
+        }
+        let output = cmd.assert().success();
+        Ok(serde_json::from_slice(&output.get_output().stdout)?)
+    };
+    let state = run(&["status"], None)?;
+    let target = json!({
+        "project_instance":state["project_instance"], "agent_instance":"storage-worker",
+        "assignment":"1-storage-review",
+    });
+    let admit = json!({
+        "scope":"assignment", "target":target, "expected_revision":"0",
+        "change":{"action":"admit", "terms":{"outcome":"Review storage",
+                   "constraints":"private-terms-canary", "completion":"Return evidence"}},
+    });
+    let admitted = run(&["update"], Some(&admit))?;
+    require_json_string(&admitted, &["status"], "changed")?;
+    let checkpoint = json!({
+        "scope":"checkpoint", "target":target, "expected_revision":"0",
+        "assignment_revision":admitted["revision"],
+        "change":{"action":"replace", "checkpoint":{
+            "progress":"private-progress-canary", "next_action":"Return evidence"
+        }, "handoff":{"summary":"Shared evidence from the storage review"}},
+    });
+    let saved = run(&["update"], Some(&checkpoint))?;
+    require_json_string(&saved, &["status"], "changed")?;
+    let assignment_list = run(&["read"], Some(&json!({"scope":{"view":"assignments"}})))?;
+    require_json_array_len(&assignment_list, &["outcome", "assignments"], 1)?;
+    let read = |view| {
+        run(
+            &["read"],
+            Some(&json!({"scope":{"view":view,"target":target}})),
+        )
+    };
+    let agent = read("agent")?;
+    require_json_string(
+        &agent,
+        &["outcome", "checkpoint", "checkpoint", "progress"],
+        "private-progress-canary",
+    )?;
+    let handoff = read("handoff")?;
+    let published = handoff["outcome"]["handoff"].to_string();
+    if !published.contains("Shared evidence from the storage review")
+        || published.contains("private-progress-canary")
+        || assignment_list.to_string().contains("private-terms-canary")
+    {
+        return Err(io::Error::other(
+            "shared scopes exposed private assignment or checkpoint data",
+        )
+        .into());
+    }
+
+    let completed = run(
+        &["update"],
+        Some(&json!({
+            "scope":"assignment", "target":target, "expected_revision":admitted["revision"],
+            "change":{"action":"complete"},
+        })),
+    )?;
+    require_json_string(&completed, &["status"], "changed")?;
+    let mut stale_checkpoint = checkpoint;
+    stale_checkpoint["assignment_revision"] = completed["revision"].clone();
+    stale_checkpoint["expected_revision"] = saved["revision"].clone();
+    require_json_string(
+        &run(&["update"], Some(&stale_checkpoint))?,
+        &["status"],
+        "assignment_unavailable",
+    )?;
+    if !read("handoff")?["outcome"]["handoff"].is_null() {
+        return Err(io::Error::other("completed assignment retained a live handoff").into());
     }
     Ok(())
 }
