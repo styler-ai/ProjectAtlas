@@ -4,6 +4,7 @@ mod atlas_map;
 #[cfg(feature = "derived-snapshot")]
 mod derived_snapshot_archive;
 mod mcp;
+mod memory;
 mod project_state;
 mod runtime;
 mod structural;
@@ -1132,6 +1133,12 @@ enum Command {
     },
     /// Print a repository overview.
     Overview,
+    /// Read or explicitly update worktree-local agent memory.
+    Memory {
+        /// Selected authored-memory operation.
+        #[command(subcommand)]
+        command: memory::MemoryCommand,
+    },
     /// Rank folders before inspecting files.
     Folders {
         /// Search query for path and purpose matching.
@@ -2848,6 +2855,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                 )?;
             }
         },
+        Command::Memory { command } => memory::run(cli, command)?,
         Command::Settings => {
             cli.preflight_implicit_project_root()?;
             let report = build_settings_report(&cli.db, cli.config.as_deref(), cli.format)?;
@@ -5862,6 +5870,7 @@ fn cli_command_name(command: &Command) -> &'static str {
         Command::Search { .. } => "search",
         Command::Slice { .. } => "slice",
         Command::Symbols { .. } => "symbols",
+        Command::Memory { .. } => "memory",
         Command::Settings => "settings",
         #[cfg(feature = "derived-snapshot")]
         Command::Snapshot { .. } => "snapshot",

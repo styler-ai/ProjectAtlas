@@ -11,7 +11,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Maximum age of terminal assignment packets before automatic reclamation.
-const TERMINAL_RETENTION: i64 = 7 * 24 * 60 * 60;
+pub(super) const TERMINAL_RETENTION: i64 = 7 * 24 * 60 * 60;
 /// Maximum elapsed time between a cleanup preview and its application.
 const CLEANUP_PREVIEW_TTL: u64 = 5 * 60;
 
@@ -217,6 +217,9 @@ impl AtlasStore {
             )?;
             if !cleanup.changed() {
                 return Ok(report(state, limits, cleanup.usage, evaluated_at, None));
+            }
+            if !fits(limits, cleanup.usage) {
+                return Err(DbError::MemoryCleanupPressure);
             }
             let revised = state.sequence.next()?;
             cleanup.apply(connection)?;

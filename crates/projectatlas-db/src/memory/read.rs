@@ -1,5 +1,6 @@
 //! Exact agent recovery and explicitly shareable worktree projections.
 
+use super::maintenance::TERMINAL_RETENTION;
 use super::write::lane::{
     AssignmentPrivate, AssignmentShareable, CheckpointPayload, HandoffPayload, assignment_status,
     decode_stored,
@@ -31,7 +32,8 @@ pub struct MemoryAgentStoreSnapshot {
 /// Direct primary-key lookup for private terms in the explicitly selected lane.
 const AGENT_ASSIGNMENT: &str = "
     SELECT status, assignment_revision, checkpoint_revision, updated_at, shareable, private_terms
-    FROM memory_atlas_assignments WHERE agent_instance = ?1 AND assignment_key = ?2";
+    FROM memory_atlas_assignments WHERE agent_instance = ?1 AND assignment_key = ?2
+      AND (status = 'active' OR updated_at > ?3)";
 /// Select only the current private checkpoint while the governing assignment remains active.
 const AGENT_CHECKPOINT: &str = "
     SELECT c.revision, c.assignment_revision, c.updated_at, c.payload
@@ -62,11 +64,16 @@ impl AtlasStore {
     pub fn memory_agent_snapshot(
         &self,
         target: &MemoryAssignmentSelector,
+        evaluated_at: u64,
     ) -> DbResult<MemoryAgentStoreSnapshot> {
+        let terminal_cutoff = i64::try_from(evaluated_at)
+            .map_err(|_range| MemoryContractError::InvalidLifecycle)?
+            .saturating_sub(TERMINAL_RETENTION);
         self.with_memory_snapshot(|connection, project_instance| {
             require_exact_target(project_instance, target)?;
             let state = load_state(connection, project_instance)?;
-            let (assignment, checkpoint_revision) = agent_terms(connection, target)?;
+            let (assignment, checkpoint_revision) =
+                agent_terms(connection, target, terminal_cutoff)?;
             let checkpoint = agent_checkpoint(connection, target)?;
             Ok(MemoryAgentStoreSnapshot {
                 state,
@@ -155,11 +162,13 @@ impl AtlasStore {
 fn agent_terms(
     connection: &Connection,
     target: &MemoryAssignmentSelector,
+    terminal_cutoff: i64,
 ) -> DbResult<(Option<MemoryAssignmentSnapshot>, MemoryRevision)> {
     let mut statement = connection.prepare_cached(AGENT_ASSIGNMENT)?;
     let mut rows = statement.query(params![
         target.agent_instance.as_str(),
-        target.assignment.as_str()
+        target.assignment.as_str(),
+        terminal_cutoff
     ])?;
     let Some(row) = rows.next()? else {
         return Ok((None, MemoryRevision::INITIAL));

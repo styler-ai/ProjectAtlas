@@ -5796,6 +5796,8 @@ pub(crate) struct SettingsReport {
     pub(crate) index: Option<SettingsIndexStats>,
     /// Content-free telemetry retention and maintenance state, when the index exists.
     pub(crate) telemetry: Option<TelemetryRetentionState>,
+    /// Content-free Memory Atlas capability, budgets, and revisions.
+    pub(crate) memory_atlas: crate::memory::MemorySettings,
     /// Read-only schema, publication, coverage, and `SQLite` operating diagnostics.
     pub(crate) database: DatabaseSettingsReport,
     /// Content-free language capability registry identity and derived counts.
@@ -5992,7 +5994,7 @@ pub(crate) fn build_settings_report(
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let database = database_settings_report(&absolute_db)?;
-    let (index, telemetry, file_text_fts, db_root_identity, db_root_matches_config) =
+    let (index, telemetry, file_text_fts, db_root_identity, db_root_matches_config, memory_state) =
         if database.schema.compatibility == DatabaseSchemaCompatibility::Current {
             let store = AtlasStore::open_read_only(&absolute_db)?;
             let db_root_identity = store.project_root_identity()?;
@@ -6000,6 +6002,9 @@ pub(crate) fn build_settings_report(
                 .as_ref()
                 .is_some_and(|config_root| store.project_root_identity_matches(config_root));
             let snapshot_publication = store.index_publication()?;
+            let memory_state = db_root_matches_config
+                .then(|| store.memory_store_state())
+                .transpose()?;
             if settings_publication_matches(
                 database.publication.as_ref(),
                 snapshot_publication.as_ref(),
@@ -6010,12 +6015,20 @@ pub(crate) fn build_settings_report(
                     Some(store.file_text_fts_state()?),
                     db_root_identity,
                     db_root_matches_config,
+                    memory_state,
                 )
             } else {
-                (None, None, None, db_root_identity, db_root_matches_config)
+                (
+                    None,
+                    None,
+                    None,
+                    db_root_identity,
+                    db_root_matches_config,
+                    memory_state,
+                )
             }
         } else {
-            (None, None, None, None, false)
+            (None, None, None, None, false, None)
         };
     let repo_root = config_root_identity
         .as_ref()
@@ -6111,6 +6124,7 @@ pub(crate) fn build_settings_report(
         watcher: watcher_status_report(false),
         index,
         telemetry,
+        memory_atlas: crate::memory::MemorySettings::from_state(config.memory_atlas, memory_state),
         database,
         language_registry: language_registry_report(),
         classified_navigation: classified_navigation_capabilities(),

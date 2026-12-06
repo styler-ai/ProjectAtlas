@@ -2,7 +2,7 @@
 
 use super::{
     MemoryAssignment, MemoryAssignmentSelector, MemoryCheckpoint, MemoryContractError, MemoryFact,
-    MemoryHandoff, MemoryIdentity, MemoryKind, MemoryRevision, MemoryText,
+    MemoryHandoff, MemoryIdentity, MemoryInitiative, MemoryKind, MemoryRevision, MemoryText,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::num::NonZeroU16;
@@ -184,6 +184,8 @@ pub struct MemoryRead {
     pub identity: Option<MemoryIdentity>,
     /// Optional filter on shared fact responsibilities.
     pub kind: Option<MemoryKind>,
+    /// Optional exact initiative for shared recovery. Agent recovery uses the admitted assignment.
+    pub initiative: Option<MemoryInitiative>,
     /// Optional task query used by ordinary recovery ranking.
     pub query: Option<MemoryText>,
     /// Also bind this read to the independently verified structural generation.

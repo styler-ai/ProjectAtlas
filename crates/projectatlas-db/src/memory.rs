@@ -6,6 +6,7 @@ use projectatlas_core::memory::{
     MemoryAttribution, MemoryBudgetLimits, MemoryFact, MemoryIdentity, MemoryInitiative,
     MemoryKind, MemoryRevision, MemoryUsage, StoredMemoryFact,
 };
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroU32;
@@ -53,6 +54,12 @@ const MEMORY_SCHEMA_SQL: &str = "
     CREATE INDEX idx_memory_facts_project
         ON memory_atlas_facts (kind, stable_key)
         WHERE reviewed = 1 AND initiative_key IS NULL;
+
+    CREATE UNIQUE INDEX idx_memory_facts_skill_identity
+        ON memory_atlas_facts (
+            COALESCE(initiative_key, ''), json_extract(payload, '$.fact.body.route.selector')
+        )
+        WHERE reviewed = 1 AND kind = 'skill_route';
     CREATE INDEX idx_memory_facts_initiative
         ON memory_atlas_facts (initiative_key, reviewed, kind, stable_key)
         WHERE initiative_key IS NOT NULL;
@@ -223,6 +230,70 @@ const EXACT_FACT_PAGE: &str = "
     WHERE kind = ?2 AND stable_key = ?3 AND reviewed = 1 AND (expires_at IS NULL OR expires_at > ?1)
     LIMIT 1";
 
+/// Filter exact scopes, select logical fact/skill keys and bound them before decoding payloads.
+const APPLICABLE_FACT_PAGE: &str = "
+    WITH eligible AS MATERIALIZED (
+        SELECT kind, stable_key, initiative_key FROM memory_atlas_facts
+        INDEXED BY idx_memory_facts_project
+        WHERE reviewed = 1 AND initiative_key IS NULL AND (expires_at IS NULL OR expires_at > ?1)
+          AND (?3 IS NULL OR kind = ?3) AND (?4 IS NULL OR stable_key = ?4)
+        UNION ALL
+        SELECT kind, stable_key, initiative_key FROM memory_atlas_facts
+        INDEXED BY idx_memory_facts_initiative
+        WHERE reviewed = 1 AND initiative_key = ?2 AND (expires_at IS NULL OR expires_at > ?1)
+          AND (?3 IS NULL OR kind = ?3) AND (?4 IS NULL OR stable_key = ?4)
+    ),
+    members AS MATERIALIZED (
+        SELECT e.kind, e.stable_key, e.initiative_key,
+               CASE WHEN ?5 AND e.kind = 'skill_route'
+                    THEN json_extract(f.payload, '$.fact.body.route.selector')
+                    ELSE e.stable_key END AS item,
+               CASE WHEN ?5 THEN CASE e.kind
+                    WHEN 'project_goal' THEN 0 WHEN 'project_scope' THEN 1 WHEN 'skill_route' THEN 2
+                    WHEN 'architecture' THEN 3 WHEN 'system_pattern' THEN 4 WHEN 'technical_context' THEN 5
+                    WHEN 'checkpoint' THEN 6 WHEN 'decision' THEN 7 WHEN 'workflow' THEN 8 ELSE 9 END
+                    ELSE 0 END AS priority,
+               CASE WHEN ?5 AND e.kind = 'skill_route'
+                    THEN (e.initiative_key IS NOT NULL) * 65536
+                         + json_extract(f.payload, '$.fact.body.route.read_order')
+                    WHEN ?5 AND ?6 IS NOT NULL
+                    THEN NOT atlas_memory_contains(json_extract(f.payload, '$.fact.summary'), ?6)
+                    ELSE 0 END AS relevance
+        FROM eligible AS e JOIN memory_atlas_facts AS f USING (kind, stable_key)
+    ),
+    selected AS MATERIALIZED (
+        SELECT kind, item, MIN(priority) AS priority, MIN(relevance) AS relevance
+        FROM members GROUP BY kind, item
+        ORDER BY priority, relevance, kind, item LIMIT ?7 OFFSET ?8
+    )
+    SELECT f.kind, f.stable_key, f.revision, f.updated_at, f.payload, s.item
+    FROM selected AS s JOIN members AS m USING (kind, item)
+    JOIN memory_atlas_facts AS f USING (kind, stable_key)
+    ORDER BY s.priority, s.relevance, s.kind, s.item, m.initiative_key, m.stable_key";
+
+/// Scope and ranking controls for an exact memory recovery or list query.
+#[derive(Clone, Copy)]
+pub struct MemoryFactPageSelection<'scope> {
+    /// Exact initiative permitted alongside project context, when applicable.
+    pub initiative: Option<&'scope MemoryInitiative>,
+    /// Explicit exact reviewed fact selector, when requested.
+    pub identity: Option<&'scope MemoryIdentity>,
+    /// Optional shared responsibility filter.
+    pub kind: Option<MemoryKind>,
+    /// Rank context and deduplicate applicable skill routes.
+    pub ranked: bool,
+    /// Case-folded query used by ranked recovery.
+    pub query: Option<&'scope str>,
+}
+
+/// Scoped logical page, with at most two payloads per merged skill route.
+pub struct MemoryApplicablePage {
+    /// Eligible payloads selected by the logical row limit.
+    pub facts: Vec<StoredMemoryFact>,
+    /// Whether a further logical item exists under the exact filters.
+    pub more: bool,
+}
+
 impl AtlasStore {
     /// Return content-free Memory Atlas metadata for the exact selected project.
     ///
@@ -267,6 +338,55 @@ impl AtlasStore {
         })
     }
 
+    /// Select a bounded logical page under the exact project and admitted initiative.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the root, query, SQLite connection, or selected records are invalid.
+    pub fn memory_applicable_page(
+        &self,
+        selection: MemoryFactPageSelection<'_>,
+        evaluated_at: u64,
+        offset: u32,
+        limit: NonZeroU32,
+    ) -> DbResult<MemoryApplicablePage> {
+        let time = i64::try_from(evaluated_at).map_err(|_range| DbError::MemoryStateInvalid)?;
+        let initiative = selection.initiative.map(initiative_key).transpose()?;
+        let kind = selection.identity.map(|id| id.kind).or(selection.kind);
+        let key = selection.identity.map(|id| id.key.as_str());
+        let limit = limit.get().min(MemoryBudgetLimits::MAXIMUM.recovery_rows);
+        let offset = offset.min(MemoryBudgetLimits::MAXIMUM.rows);
+        self.with_memory_snapshot(|connection, _project| {
+            register_memory_contains(connection)?;
+            let mut query = connection.prepare_cached(APPLICABLE_FACT_PAGE)?;
+            let mut rows = query.query(params![
+                time,
+                initiative,
+                kind.map(MemoryKind::as_str),
+                key,
+                selection.ranked,
+                selection.query,
+                limit + 1,
+                offset
+            ])?;
+            let mut facts = Vec::new();
+            let mut prior = None;
+            let mut returned = 0;
+            while let Some(row) = rows.next()? {
+                let identity = (row.get::<_, String>(0)?, row.get::<_, String>(5)?);
+                if prior.as_ref() != Some(&identity) {
+                    if returned == limit {
+                        return Ok(MemoryApplicablePage { facts, more: true });
+                    }
+                    returned += 1;
+                    prior = Some(identity);
+                }
+                facts.push(decode_fact(row)?);
+            }
+            Ok(MemoryApplicablePage { facts, more: false })
+        })
+    }
+
     /// Run under the active root-bound read snapshot, or open a standalone read transaction.
     fn with_memory_snapshot<T>(
         &self,
@@ -298,6 +418,21 @@ impl AtlasStore {
         transaction.commit()?;
         Ok(result)
     }
+}
+
+/// Install the recovery-local Unicode match without storing a second copy of authored prose.
+fn register_memory_contains(connection: &Connection) -> DbResult<()> {
+    connection.create_scalar_function(
+        "atlas_memory_contains",
+        2,
+        FunctionFlags::SQLITE_DETERMINISTIC | FunctionFlags::SQLITE_DIRECTONLY,
+        |context| {
+            let summary = context.get::<Option<String>>(0)?;
+            let query = context.get::<String>(1)?;
+            Ok(summary.is_some_and(|summary| summary.to_lowercase().contains(query.as_str())))
+        },
+    )?;
+    Ok(())
 }
 
 /// Read the singleton in the already admitted snapshot or write transaction.

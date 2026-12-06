@@ -8,8 +8,9 @@ mod hydration;
 mod legacy_relations;
 mod memory;
 pub use memory::{
-    MemoryAgentStoreSnapshot, MemoryCleanupReport, MemoryFactFilter, MemoryStorePage,
-    MemoryStoreState, MemoryValidationReport, MemoryWriteAuthority,
+    MemoryAgentStoreSnapshot, MemoryApplicablePage, MemoryCleanupReport, MemoryFactFilter,
+    MemoryFactPageSelection, MemoryStorePage, MemoryStoreState, MemoryValidationReport,
+    MemoryWriteAuthority,
 };
 mod project_identity;
 mod repository_graph;
@@ -198,6 +199,9 @@ pub enum DbError {
         /// Current authored sequence of the selected worktree.
         current: projectatlas_core::memory::MemoryRevision,
     },
+    /// Applying eligible deletions cannot fit the currently configured retained budgets.
+    #[error("memory cleanup cannot restore capacity; use the preview to review remaining pressure")]
+    MemoryCleanupPressure,
     /// A stored Memory Atlas row violates the authored storage contract.
     #[error("invalid persisted Memory Atlas state")]
     MemoryStateInvalid,

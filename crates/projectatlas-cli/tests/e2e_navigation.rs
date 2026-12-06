@@ -2584,6 +2584,207 @@ fn mcp_tools_list_preserves_frozen_contracts_without_index_state() -> Result<(),
 }
 
 #[test]
+fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let primary = fixture.path().join("primary");
+    let sibling = fixture.path().join("sibling");
+    let absent = fixture.path().join("absent");
+    for root in [&primary, &sibling, &absent] {
+        fs::create_dir(root)?;
+        fs::write(
+            root.join("lib.rs"),
+            "pub mod outer {\n  pub mod middle {\n    pub fn expired_declaration() {}\n  }\n}\n",
+        )?;
+    }
+    let command = |root: &Path| -> Result<Command, Box<dyn Error>> {
+        let mut command = Command::cargo_bin("projectatlas")?;
+        command
+            .current_dir(root)
+            .env("PROJECTATLAS_NO_TELEMETRY", "1");
+        Ok(command)
+    };
+    for root in [&primary, &sibling] {
+        command(root)?.arg("scan").assert().success();
+    }
+    command(&absent)?
+        .args(["memory", "status"])
+        .assert()
+        .failure();
+    if absent.join(".projectatlas").exists() {
+        return Err(io::Error::other("memory status initialized an absent checkout").into());
+    }
+
+    let symbol = {
+        let store =
+            AtlasStore::open_read_only_for_project(&primary.join(PROJECT_DATABASE_PATH), &primary)?;
+        let project = store
+            .project_instance_id()?
+            .ok_or_else(|| io::Error::other("memory fixture has no worktree identity"))?;
+        let page = store.repository_graph_entities_by_path(
+            project,
+            &RepositoryNodePath::new(Path::new("lib.rs"))?,
+            12,
+        )?;
+        page.rows
+            .iter()
+            .find_map(|entity| match entity.selector() {
+                EntitySelector::Symbol { symbol }
+                    if symbol.name.as_str() == "expired_declaration"
+                        && symbol.parent.as_ref().is_some_and(|parent| {
+                            parent.as_str().contains("outer") && parent.as_str().contains("middle")
+                        }) =>
+                {
+                    Some(symbol.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| io::Error::other("fixture did not publish the qualified symbol"))?
+    };
+    let authored = "Verified technical context for the selected worktree";
+    let write = json!({"scope":"shared_context", "expected_revision":"0", "upsert":[
+        {"key":"workspace", "summary":authored, "review":"reviewed",
+         "lifecycle":{"state":"current"}, "body":{"kind":"technical_context"},
+         "references":[{"kind":"symbol","path":symbol.file,"name":symbol.name,
+             "symbol_kind":symbol.kind,"parent":symbol.parent,"signature":symbol.signature}]},
+    ]});
+    command(&primary)?
+        .args(["memory", "update", "--input", "-"])
+        .write_stdin(write.to_string())
+        .assert()
+        .success();
+    let mut same = write.clone();
+    same["expected_revision"] = json!("1");
+    command(&primary)?
+        .args(["memory", "update", "--quiet", "--input", "-"])
+        .write_stdin(same.to_string())
+        .assert()
+        .success()
+        .stdout("");
+    let json_memory = |root: &Path, args: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let output = command(root)?
+            .args(["--format", "json", "memory"])
+            .args(args)
+            .assert()
+            .success();
+        Ok(serde_json::from_slice(&output.get_output().stdout)?)
+    };
+    let expected = json_memory(&primary, &["read"])?;
+    require_json_string(&expected, &["sequence"], "1")?;
+    require_json_usize(&expected, &["returned"], 1)?;
+    let source = json_memory(&primary, &["read", "--source"])?;
+    require_json_string(&source, &["navigation", "0", "state"], "current_symbol")?;
+    require_json_usize(&json_memory(&sibling, &["read"])?, &["returned"], 0)?;
+    let preview = json_memory(&primary, &["compact"])?;
+    let token = preview["preview_token"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("memory preview did not provide an apply token"))?;
+    let applied = json_memory(&primary, &["compact", "--apply", "--preview-token", token])?;
+    require_json_bool(&applied, &["applied"], false)?;
+    require_json_string(&json_memory(&primary, &["validate"])?, &["sequence"], "1")?;
+
+    let plain = json!({"compact":true, "project_path":primary});
+    let recovery = json!({
+        "compact":true, "project_path":primary, "recovery":{"scope":{"view":"shared_context"}},
+    });
+    let call = |id, name, arguments| {
+        json!({
+            "jsonrpc":"2.0", "id":id, "method":"tools/call",
+            "params":{"name":name, "arguments":arguments},
+        })
+    };
+    let messages = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2024-11-05","capabilities":{},
+            "clientInfo":{"name":"projectatlas-memory-e2e","version":"0.1.0"}
+        }}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        call(3, "atlas_session_brief", plain),
+        call(4, "atlas_session_brief", recovery),
+        call(5, "atlas_memory", json!({"project_path":primary})),
+        call(6, "atlas_memory", json!({"project_path":sibling})),
+        call(7, "atlas_memory_update", json!({"project_path":sibling,"request":write})),
+        call(8, "atlas_memory_update", json!({
+            "project_path":sibling, "request":{"scope":"bad","secret":"invalid-memory-input-canary"},
+        })),
+    ].map(|message| message.to_string());
+    let stdout = run_mcp_stdio_with_env(
+        &mcp_contract_executable(),
+        &primary,
+        &["mcp".to_owned()],
+        &messages,
+        &[("PROJECTATLAS_NO_TELEMETRY", Some("1"))],
+    )?;
+    let replies = stdout
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let response = |id| {
+        replies
+            .iter()
+            .find(|response| response["id"] == json!(id))
+            .ok_or_else(|| io::Error::other(format!("MCP response {id} missing")))
+    };
+    let inventory = response(2)?["result"]["tools"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("MCP inventory missing"))?;
+    if inventory.len() != 45
+        || ["atlas_memory", "atlas_memory_update"]
+            .iter()
+            .any(|name| !inventory.iter().any(|tool| tool["name"] == *name))
+    {
+        return Err(io::Error::other(
+            "MCP memory tool inventory differs from the accepted contract",
+        )
+        .into());
+    }
+    let from_mcp: Value = toon_format::decode_default(&mcp_tool_text(&stdout, 5)?)?;
+    let ordinary_brief = mcp_tool_text(&stdout, 3)?;
+    let recovery_brief = mcp_tool_text(&stdout, 4)?;
+    if !json_values_equivalent(&expected["outcome"], &from_mcp["outcome"])
+        || ordinary_brief.contains(authored)
+        || ordinary_brief.contains("omitted_for_recovery")
+        || !recovery_brief.contains(authored)
+        || !recovery_brief.contains("omitted_for_recovery")
+        || mcp_tool_text(&stdout, 6)?.contains(authored)
+        || !mcp_tool_text(&stdout, 7)?.contains("changed")
+        || response(8)?["result"]["isError"] != true
+        || mcp_tool_text(&stdout, 8)?.contains("invalid-memory-input-canary")
+    {
+        return Err(io::Error::other(
+            "MCP memory parity, explicit recovery or scope isolation failed",
+        )
+        .into());
+    }
+    require_json_string(&json_memory(&sibling, &["status"])?, &["sequence"], "1")?;
+
+    fs::write(primary.join("lib.rs"), "pub fn ready() -> bool { false }\n")?;
+    let stale = json_memory(&primary, &["read", "--source"])?;
+    require_json_string(&stale, &["sequence"], "1")?;
+    require_json_string(&stale, &["warnings", "0"], "source_refresh_required")?;
+    command(&primary)?
+        .args(["watch", "--once"])
+        .assert()
+        .success();
+    let fresh = json_memory(&primary, &["read", "--source"])?;
+    require_json_string(&fresh, &["sequence"], "1")?;
+    require_json_string(&fresh, &["navigation", "0", "state"], "unresolved_symbol")?;
+    require_json_string(
+        &fresh,
+        &["navigation", "0", "reference", "name"],
+        "expired_declaration",
+    )?;
+    if fresh["structural_generation"].as_u64().unwrap_or_default() == 0
+        || !json_values_equivalent(&expected["outcome"], &fresh["outcome"])
+    {
+        return Err(
+            io::Error::other("source refresh changed authored memory or did not publish").into(),
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn agent_efficiency_cli_mcp_contract_is_typed_read_only_and_isolated() -> Result<(), Box<dyn Error>>
 {
     let temp = tempfile::tempdir()?;

@@ -114,6 +114,12 @@ pub enum MemoryNavigationState {
     CurrentPath,
     /// A fresh structural generation does not contain the referenced path.
     MissingPath,
+    /// The current structural generation has one exact match for the stored symbol.
+    CurrentSymbol,
+    /// The file is present but the canonical graph does not contain the stored symbol identity.
+    UnresolvedSymbol,
+    /// The path or symbol exists; the prior line/column anchor needs current source verification.
+    SpanNeedsVerification,
     /// Source must be verified before trusting indexed path or symbol evidence.
     RefreshRequired,
     /// Structural verification was not part of this read.
@@ -130,6 +136,8 @@ pub struct MemoryNavigation {
     pub next_call: Option<NavigationNextCall>,
     /// Exact repository-relative path carried by the original reference.
     pub path: String,
+    /// Original portable source selector, including any symbol identity or exact span.
+    pub reference: MemoryReference,
 }
 
 /// Actionable recovery conditions without private content.

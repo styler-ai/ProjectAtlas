@@ -1,8 +1,8 @@
 //! Memory Atlas transaction, hydration, and query-plan contracts.
 
 use super::{
-    EXACT_FACT_PAGE, INITIATIVE_FACT_PAGE, KIND_FACT_PAGE, MemoryFactFilter, PROJECT_FACT_PAGE,
-    create_schema,
+    APPLICABLE_FACT_PAGE, EXACT_FACT_PAGE, INITIATIVE_FACT_PAGE, KIND_FACT_PAGE, MemoryFactFilter,
+    MemoryFactPageSelection, PROJECT_FACT_PAGE, create_schema, register_memory_contains,
 };
 use crate::{AtlasStore, MemoryWriteAuthority};
 use projectatlas_core::memory::{
@@ -150,8 +150,29 @@ fn shared_reflection_rolls_back_expiry_with_pressure_and_exhaustion() -> Result<
     let tight = MemoryBudgetLimits {
         rows: 2,
         recovery_rows: 2,
+        checkpoints: 2,
         ..defaults
     };
+    let too_tight = MemoryBudgetLimits {
+        rows: 1,
+        recovery_rows: 1,
+        checkpoints: 1,
+        ..defaults
+    };
+    let preview = store.preview_memory_cleanup(too_tight, 21)?;
+    let preview_token = preview
+        .preview_token
+        .as_deref()
+        .ok_or_else(|| io::Error::other("cleanup preview token missing"))?;
+    require(
+        preview.after.rows == 2
+            && matches!(
+                store.apply_memory_cleanup(too_tight, 21, preview_token),
+                Err(crate::DbError::MemoryCleanupPressure)
+            )
+            && store.memory_store_state()? == before,
+        "compaction applied a partial reclaim under protected pressure",
+    )?;
     let pressure = serde_json::json!({
         "scope": "shared_context", "expected_revision": revision, "upsert": [
             {"key":"release", "summary":"Release workflow", "review":"reviewed",
@@ -187,6 +208,24 @@ fn shared_reflection_rolls_back_expiry_with_pressure_and_exhaustion() -> Result<
         page.state.usage.rows == 1
             && matches!(page.facts.as_slice(), [row] if row.fact.key.as_str() == "latest"),
         "reflection did not apply exact removal, supersession, and eligible expiry together",
+    )?;
+    let locker = Connection::open(&database)?;
+    locker.execute_batch("BEGIN IMMEDIATE")?;
+    store.connection.busy_timeout(std::time::Duration::ZERO)?;
+    let busy = store.apply_memory_update(
+        proposed_goal(page.state.shared_revision, "Must not enter a locked store")?,
+        &actor,
+        defaults,
+        22,
+    );
+    locker.execute_batch("ROLLBACK")?;
+    require(
+        matches!(
+            busy,
+            Err(crate::DbError::Sqlite(rusqlite::Error::SqliteFailure(error, _)))
+                if error.code == rusqlite::ErrorCode::DatabaseBusy
+        ) && store.memory_store_state()? == page.state,
+        "busy SQLite writer partially changed the authored state",
     )?;
     store.connection.execute(
         "UPDATE memory_atlas_state SET sequence = ?1 WHERE singleton = 1",
@@ -301,6 +340,134 @@ fn bounded_shared_fact_queries_use_their_indexed_selection_shapes() -> Result<()
             "bounded indexed fact predicate failed",
         )?;
     }
+    register_memory_contains(&connection)?;
+    let mut ranked = connection.prepare(&format!("EXPLAIN QUERY PLAN {APPLICABLE_FACT_PAGE}"))?;
+    let ranked_plan = ranked
+        .query_map(
+            params![
+                20,
+                "fixture-issue",
+                None::<String>,
+                None::<String>,
+                true,
+                "fixture",
+                5,
+                0
+            ],
+            |row| row.get::<_, String>(3),
+        )?
+        .collect::<Result<Vec<_>, _>>()?;
+    for index in [
+        "idx_memory_facts_project",
+        "idx_memory_facts_initiative",
+        "PRIMARY KEY",
+    ] {
+        require(
+            ranked_plan.iter().any(|entry| entry.contains(index)),
+            "ranked plan lost an exact scope or key index",
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn ranked_recovery_only_decodes_selected_payloads() -> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().join("worktree");
+    fs::create_dir(&root)?;
+    let store = AtlasStore::open_for_project(&fixture.path().join("memory.db"), &root)?;
+    store.apply_memory_update(
+        proposed_goal(MemoryRevision::INITIAL, "Select this governing fact")?,
+        &MemoryWriteAuthority::LocalOperator,
+        MemoryBudgetLimits::default(),
+        1,
+    )?;
+    store.connection.execute_batch(
+        "INSERT INTO memory_atlas_facts
+           (kind, stable_key, reviewed, revision, updated_at, payload, retained_bytes)
+         VALUES ('architecture', 'unselected', 1, 1, 1, '{}', 2);",
+    )?;
+    let page = store.memory_applicable_page(
+        MemoryFactPageSelection {
+            initiative: None,
+            identity: None,
+            kind: None,
+            ranked: true,
+            query: Some("governing"),
+        },
+        2,
+        0,
+        NonZeroU32::MIN,
+    )?;
+    require(
+        page.more
+            && matches!(page.facts.as_slice(), [row] if row.fact.key.as_str() == "projectatlas"),
+        "ranked recovery decoded a payload outside the selected logical page",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn authored_memory_survives_publication_rollback_cleanup_and_same_root_restore()
+-> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path().join("worktree");
+    fs::create_dir(&root)?;
+    let database = fixture.path().join("memory.db");
+    let backup_path = fixture.path().join("backup.db");
+    let mut store = AtlasStore::open_for_project(&database, &root)?;
+    let limits = MemoryBudgetLimits::default();
+    let actor = MemoryWriteAuthority::LocalOperator;
+    store.apply_memory_update(
+        proposed_goal(
+            MemoryRevision::INITIAL,
+            "Preserved reviewed project direction",
+        )?,
+        &actor,
+        limits,
+        1,
+    )?;
+    let before = store.memory_fact_page(MemoryFactFilter::Project, 1, 0, NonZeroU32::MIN)?;
+    let project = before.state.project_instance;
+    let mut publication = store.begin_index_publication("memory-test-published")?;
+    publication.replace_repository_graph(project, &[], &[], &[], &[])?;
+    publication.complete()?;
+    let published = store.index_publication()?;
+    let mut interrupted = store.begin_index_publication("memory-test-rollback")?;
+    interrupted.replace_repository_graph(project, &[], &[], &[], &[])?;
+    drop(interrupted);
+    store.connection.execute_batch(
+        "INSERT INTO nodes(path, kind) VALUES('src/lib.rs', 'file');
+         INSERT INTO summaries(node_id, summary_level, subject, summary)
+           SELECT id, 'node', '', 'Derived source summary'
+           FROM nodes WHERE path = 'src/lib.rs';",
+    )?;
+    store.clear_source_index_for_path("src/lib.rs")?;
+    require(
+        store.index_publication()? == published
+            && store.memory_fact_page(MemoryFactFilter::Project, 1, 0, NonZeroU32::MIN)? == before,
+        "some derived lifecycle changed authored memory or the accepted publication",
+    )?;
+    let mut backup = Connection::open(&backup_path)?;
+    let backup_result = rusqlite::backup::Backup::new(&store.connection, &mut backup)?.step(-1)?;
+    require(
+        matches!(backup_result, rusqlite::backup::StepResult::Done),
+        "same-root online backup did not complete",
+    )?;
+    drop(backup);
+    store.apply_memory_update(
+        proposed_goal(before.state.shared_revision, "Newer direction after backup")?,
+        &actor,
+        limits,
+        2,
+    )?;
+    drop(store);
+    let restored = AtlasStore::open_current_for_memory(&backup_path, &root)?;
+    require(
+        restored.memory_fact_page(MemoryFactFilter::Project, 2, 0, NonZeroU32::MIN)? == before
+            && restored.index_publication()? == published,
+        "same-root restore did not recover exact authored state and its publication",
+    )?;
     Ok(())
 }
 
@@ -518,13 +685,16 @@ fn exact_agent_lanes_hold_independent_revisions_and_revoke_shared_progress()
     else {
         return Err(io::Error::other("parent revision failed").into());
     };
-    let current = store.memory_agent_snapshot(&target_a)?;
+    let current = store.memory_agent_snapshot(&target_a, 103)?;
     require(
         current.checkpoint.is_none() && store.memory_handoff_projection(&target_a)?.is_none(),
         "parent revision must revoke old live checkpoint and handoff",
     )?;
     require(
-        store.memory_agent_snapshot(&target_b)?.checkpoint_revision == checkpoint_b,
+        store
+            .memory_agent_snapshot(&target_b, 103)?
+            .checkpoint_revision
+            == checkpoint_b,
         "sibling checkpoint scope was changed by another parent revision",
     )?;
     let stale = store.apply_memory_update(
@@ -576,7 +746,7 @@ fn exact_agent_lanes_hold_independent_revisions_and_revoke_shared_progress()
     else {
         return Err(io::Error::other("assignment was not completed").into());
     };
-    let completed = store.memory_agent_snapshot(&target_a)?;
+    let completed = store.memory_agent_snapshot(&target_a, 105)?;
     require(
         completed
             .assignment
@@ -605,8 +775,21 @@ fn exact_agent_lanes_hold_independent_revisions_and_revoke_shared_progress()
         "latest revision does not reopen a terminal assignment",
     )?;
     require(
-        store.memory_agent_snapshot(&target_a)? == completed,
+        store.memory_agent_snapshot(&target_a, 106)? == completed,
         "terminal write attempt mutated the database",
+    )?;
+    let deadline = 105 + 7 * 24 * 60 * 60;
+    require(
+        store
+            .memory_agent_snapshot(&target_a, deadline - 1)?
+            .assignment
+            .is_some()
+            && store
+                .memory_agent_snapshot(&target_a, deadline)?
+                .assignment
+                .is_none()
+            && store.memory_store_state()? == completed.state,
+        "read-only recovery exposed an expired terminal packet or mutated the retained state",
     )?;
     Ok(())
 }
