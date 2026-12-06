@@ -24,6 +24,12 @@
       "references": [{"kind": "file", "path": "crates/projectatlas-db/src/lib.rs"}]
     },
     {
+      "key": "native-development-environment", "summary": "The native product uses a locked Rust workspace, embedded SQLite, optional parser packs, and one private atlas per checkout.",
+      "detail": "Use the repository's locked gates and supported local filesystem profile when validating durable storage.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "technical_context"},
+      "references": [{"kind": "file", "path": "Cargo.toml"}, {"kind": "file", "path": "docs/workflow.md"}]
+    },
+    {
       "key": "worktree-local-checkpoints", "summary": "Keep one independently revised checkpoint per agent assignment in the exact worktree's SQLite store.",
       "detail": "The parent owns assignment terms and the agent owns its checkpoint. Cross-agent context requires an explicit handoff with provenance.",
       "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "decision", "supersedes": null},

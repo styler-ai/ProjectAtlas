@@ -6,6 +6,11 @@ mod derived_snapshot;
 mod diagnostics;
 mod hydration;
 mod legacy_relations;
+mod memory;
+pub use memory::{
+    MemoryAgentStoreSnapshot, MemoryCleanupReport, MemoryFactFilter, MemoryStorePage,
+    MemoryStoreState, MemoryValidationReport, MemoryWriteAuthority,
+};
 mod project_identity;
 mod repository_graph;
 mod schema;
@@ -184,6 +189,18 @@ pub enum DbError {
     /// `SQLite` operation failed.
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// One Memory Atlas request violates a shared typed contract.
+    #[error(transparent)]
+    MemoryContract(#[from] projectatlas_core::memory::MemoryContractError),
+    /// A cleanup preview could not be authenticated against the current worktree, time or policy.
+    #[error("memory cleanup plan is stale at revision {current}; rerun the preview")]
+    MemoryCleanupStale {
+        /// Current authored sequence of the selected worktree.
+        current: projectatlas_core::memory::MemoryRevision,
+    },
+    /// A stored Memory Atlas row violates the authored storage contract.
+    #[error("invalid persisted Memory Atlas state")]
+    MemoryStateInvalid,
     /// A compatibility read could not establish a complete bounded result.
     #[error(
         "legacy relation read reached {limit:?}; use view detailed with an exact file anchor and continuation"
@@ -1180,6 +1197,8 @@ enum StoreInitializationPolicy {
     AllowFresh,
     /// Existing-state operations admit current or supported predecessor schemas only.
     ExistingSchema,
+    /// Memory updates require a compatible existing atlas and never migrate.
+    CurrentSchema,
 }
 
 impl ProjectIdentityRequirement {
@@ -1787,6 +1806,23 @@ impl AtlasStore {
         )
     }
 
+    /// Open current exact-root storage for an explicit Memory Atlas update.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error before schema creation or migration if the database is
+    /// absent, incompatible, or does not bind to the exact selected project.
+    pub fn open_current_for_memory(path: &Path, root: &Path) -> DbResult<Self> {
+        let expected = CanonicalProjectRoot::from_path(root)?;
+        Self::open_with_binding_requirement(
+            path,
+            None,
+            Some(&expected),
+            ProjectIdentityRequirement::Required,
+            StoreInitializationPolicy::CurrentSchema,
+        )
+    }
+
     /// Open with an optional source-owned project identity.
     fn open_with_project_root(path: &Path, expected_root: Option<&str>) -> DbResult<Self> {
         Self::open_with_binding_requirement(
@@ -1822,10 +1858,20 @@ impl AtlasStore {
         } else {
             schema::preflight(path, None)?
         };
-        if initialization == StoreInitializationPolicy::ExistingSchema
+        if initialization != StoreInitializationPolicy::AllowFresh
             && preflight.state == SchemaState::Fresh
         {
             return Err(DbError::InitializationRequired);
+        }
+        if initialization == StoreInitializationPolicy::CurrentSchema
+            && preflight.state != SchemaState::Current
+        {
+            return Err(DbError::SchemaVersion {
+                found: preflight
+                    .schema_version
+                    .ok_or(DbError::SchemaVersionMissing)?,
+                expected: schema::SCHEMA_VERSION,
+            });
         }
         if expected_identity.is_none()
             && identity_requirement.is_required()
@@ -1867,6 +1913,7 @@ impl AtlasStore {
         }
         let opened = (|| {
             if preflight.state == SchemaState::Current
+                && initialization != StoreInitializationPolicy::CurrentSchema
                 && let Some(identity) = expected_identity
             {
                 project_identity::ensure_project_root_identity(&connection, identity)?;
@@ -1914,6 +1961,11 @@ impl AtlasStore {
                                 expected_display.as_deref(),
                                 Some(expected_identity),
                             )?;
+                        }
+                        StoreInitializationPolicy::CurrentSchema => {
+                            return Err(DbError::SchemaPostcondition {
+                                expected: schema::SCHEMA_VERSION,
+                            });
                         }
                         StoreInitializationPolicy::ExistingSchema => {
                             schema::migrate_existing_with_project_root(

@@ -3,9 +3,11 @@
 use super::{
     MemoryAgentInstance, MemoryAssignment, MemoryAssignmentSelector, MemoryAssignmentStatus,
     MemoryAttribution, MemoryCheckpoint, MemoryCursor, MemoryHandoff, MemoryIdentity,
-    MemoryInitiative, MemoryPressure, MemoryReference, MemoryRevision, MemoryWriteScope,
+    MemoryInitiative, MemoryLogicalRoute, MemoryPressure, MemoryReference, MemoryRevision,
+    MemoryRouteRequirement, MemoryRouteResolution, MemorySkillScope, MemoryText, MemoryWriteScope,
     StoredMemoryFact,
 };
+use crate::{NavigationNextCall, graph::ProjectInstanceId};
 use serde::{Deserialize, Serialize};
 
 /// Exact assignment with only explicitly shareable metadata and scope.
@@ -20,6 +22,8 @@ pub struct MemoryAssignmentProjection {
     pub revision: MemoryRevision,
     /// Current assignment lifecycle.
     pub status: MemoryAssignmentStatus,
+    /// Provenance from the trusted operator or independently bound host actor.
+    pub attribution: MemoryAttribution,
     /// Optional permitted issue or specification task reference.
     pub initiative: Option<MemoryInitiative>,
     /// References explicitly authorized for the shared assignment projection.
@@ -76,6 +80,58 @@ pub struct MemoryHandoffProjection {
     pub handoff: MemoryHandoff,
 }
 
+/// Applicability retained when several reviewed facts refer to the same skill.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemorySkillApplicability {
+    /// Project-goal or exact active initiative scope.
+    pub scope: MemorySkillScope,
+    /// Reviewed explanation from that scope.
+    pub rationale: MemoryText,
+}
+
+/// One logical skill presented in the required recovery read order.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryEffectiveSkill {
+    /// Exact registry selector to resolve in the trusted host.
+    pub selector: MemoryLogicalRoute,
+    /// Strongest requirement among applicable routes.
+    pub requirement: MemoryRouteRequirement,
+    /// Earliest order in its governing applicability scope.
+    pub read_order: u16,
+    /// Recovery records the most conservative applicable resolution.
+    pub resolution: MemoryRouteResolution,
+    /// All selected scopes and applicability reasons, subject to the recovery bounds.
+    pub applicability: Vec<MemorySkillApplicability>,
+}
+
+/// Structural pointer truth established by the current recovery call.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryNavigationState {
+    /// Path is present in the selected fresh structural generation.
+    CurrentPath,
+    /// A fresh structural generation does not contain the referenced path.
+    MissingPath,
+    /// Source must be verified before trusting indexed path or symbol evidence.
+    RefreshRequired,
+    /// Structural verification was not part of this read.
+    Unverified,
+}
+
+/// Bounded bridge from a portable source reference into the existing navigation funnel.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryNavigation {
+    /// Whether this path should be refreshed or reselected before use.
+    pub state: MemoryNavigationState,
+    /// Existing folder/files or file/summary continuation, when usable.
+    pub next_call: Option<NavigationNextCall>,
+    /// Exact repository-relative path carried by the original reference.
+    pub path: String,
+}
+
 /// Actionable recovery conditions without private content.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -92,6 +148,10 @@ pub enum MemoryWarning {
     CheckpointUnavailable,
     /// No current shared handoff is available to this reader.
     HandoffUnavailable,
+    /// No current assignment matches the admitted lifecycle.
+    AssignmentUnavailable,
+    /// A complete item needs a larger explicit recovery-output budget.
+    OutputLimit,
 }
 
 /// Closed page outcomes prevent the assignment or handoff route from exposing private fields.
@@ -130,6 +190,8 @@ pub enum MemoryReadOutcome {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryRecoveryPage {
+    /// Exact worktree database identity observed by the read.
+    pub project_instance: ProjectInstanceId,
     /// Current sequence across authored scopes in this selected database.
     pub sequence: MemoryRevision,
     /// Revision of the admitted mutation scope when one is applicable.
@@ -142,6 +204,12 @@ pub struct MemoryRecoveryPage {
     pub pressure: MemoryPressure,
     /// Scoped recovery content.
     pub outcome: MemoryReadOutcome,
+    /// Applicable project and issue skill routes, deduplicated and ordered.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skill_routes: Vec<MemoryEffectiveSkill>,
+    /// Selected sparse source-navigation continuations with structural truth.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub navigation: Vec<MemoryNavigation>,
     /// Operational conditions and appropriate reader follow-ups.
     pub warnings: Vec<MemoryWarning>,
     /// Number of eligible rows returned on this page.
@@ -177,6 +245,11 @@ pub enum MemoryUpdateOutcome {
     },
     /// Assignment is terminal or unavailable for checkpointing.
     AssignmentUnavailable,
+    /// The proposed new lifecycle key did not use the next authored worktree sequence.
+    StaleAdmission {
+        /// Observed sequence for a fresh admission with independently checked authority.
+        sequence: MemoryRevision,
+    },
     /// No permitted cleanup could make the proposed write fit.
     Pressure {
         /// Content-free measurements of the proposed state.

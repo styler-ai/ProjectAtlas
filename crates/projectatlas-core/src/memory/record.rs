@@ -193,6 +193,8 @@ pub enum MemoryFactBody {
     Architecture,
     /// Accepted recurring pattern or critical path.
     SystemPattern,
+    /// Stack, supported environment, dependencies and technical constraints.
+    TechnicalContext,
     /// Accepted decision with optional explicit supersession.
     Decision {
         /// Prior decision key retired by this replacement.
@@ -230,6 +232,7 @@ impl MemoryFactBody {
             Self::ProjectScope => MemoryKind::ProjectScope,
             Self::Architecture => MemoryKind::Architecture,
             Self::SystemPattern => MemoryKind::SystemPattern,
+            Self::TechnicalContext => MemoryKind::TechnicalContext,
             Self::Decision { .. } => MemoryKind::Decision,
             Self::Workflow => MemoryKind::Workflow,
             Self::SkillRoute { .. } => MemoryKind::SkillRoute,

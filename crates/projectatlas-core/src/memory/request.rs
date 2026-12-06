@@ -160,18 +160,35 @@ pub enum MemoryReadScope {
     },
 }
 
+/// How the reader wants reviewed facts presented.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryReadMode {
+    /// Rank context for resuming work, preserving governing skill routes.
+    #[default]
+    Recover,
+    /// Read reviewed records in stable order with bounded continuation.
+    List,
+}
+
 /// One exact bounded read, optionally continued under the original snapshot.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryRead {
     /// Target visibility scope, independent of the selected root route.
     pub scope: MemoryReadScope,
+    /// Default recovery or explicit stable list.
+    #[serde(default)]
+    pub mode: MemoryReadMode,
     /// Optional exact shared record selector.
     pub identity: Option<MemoryIdentity>,
     /// Optional filter on shared fact responsibilities.
     pub kind: Option<MemoryKind>,
     /// Optional task query used by ordinary recovery ranking.
     pub query: Option<MemoryText>,
+    /// Also bind this read to the independently verified structural generation.
+    #[serde(default)]
+    pub source: bool,
     /// Optional smaller caller-imposed row bound.
     pub limit: Option<NonZeroU16>,
     /// Bounded opaque continuation to be validated by the owning service.

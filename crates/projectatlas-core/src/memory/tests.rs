@@ -230,6 +230,7 @@ fn volatile_facts_expire_only_at_their_capture_boundary() {
         MemoryKind::ProjectScope,
         MemoryKind::Architecture,
         MemoryKind::SystemPattern,
+        MemoryKind::TechnicalContext,
         MemoryKind::Decision,
         MemoryKind::Workflow,
         MemoryKind::SkillRoute,
@@ -445,12 +446,15 @@ fn a_minimum_recovery_budget_fits_its_complete_metadata_envelope()
         retained_bytes: limits.retained_bytes,
     };
     let page = MemoryRecoveryPage {
+        project_instance: crate::graph::ProjectInstanceId::from_bytes([1; 16])?,
         sequence: revision,
         scope_revision: Some(revision),
         structural_generation: Some(u64::MAX),
         evaluated_at: u64::MAX,
         pressure: limits.pressure(usage),
         outcome: MemoryReadOutcome::SharedContext { facts: Vec::new() },
+        skill_routes: Vec::new(),
+        navigation: Vec::new(),
         warnings: vec![
             MemoryWarning::Empty,
             MemoryWarning::Pressure,
@@ -458,6 +462,8 @@ fn a_minimum_recovery_budget_fits_its_complete_metadata_envelope()
             MemoryWarning::RouteUnresolved,
             MemoryWarning::CheckpointUnavailable,
             MemoryWarning::HandoffUnavailable,
+            MemoryWarning::AssignmentUnavailable,
+            MemoryWarning::OutputLimit,
         ],
         returned: 0,
         omitted: Some(limits.rows),

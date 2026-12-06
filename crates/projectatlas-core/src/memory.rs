@@ -25,12 +25,13 @@ pub use reference::{
 };
 pub use request::{
     MAX_MEMORY_CURSOR_BYTES, MAX_MEMORY_REQUEST_BYTES, MemoryAssignmentChange,
-    MemoryCheckpointChange, MemoryCursor, MemoryRead, MemoryReadScope, MemoryUpdate,
-    decode_memory_request,
+    MemoryCheckpointChange, MemoryCursor, MemoryRead, MemoryReadMode, MemoryReadScope,
+    MemoryUpdate, decode_memory_request,
 };
 pub use response::{
     MemoryAssignmentProjection, MemoryAssignmentSnapshot, MemoryCheckpointSnapshot,
-    MemoryHandoffProjection, MemoryReadOutcome, MemoryRecoveryPage, MemoryUpdateOutcome,
+    MemoryEffectiveSkill, MemoryHandoffProjection, MemoryNavigation, MemoryNavigationState,
+    MemoryReadOutcome, MemoryRecoveryPage, MemorySkillApplicability, MemoryUpdateOutcome,
     MemoryWarning,
 };
 
@@ -69,6 +70,12 @@ pub enum MemoryContractError {
     /// A continuation does not use the bounded opaque wire form.
     #[error("invalid Memory Atlas continuation token")]
     InvalidCursor,
+    /// Memory or structural context changed, or the cursor window elapsed.
+    #[error("Memory Atlas continuation is stale or expired; recover the current context")]
+    StaleCursor,
+    /// The request addresses a different worktree or does not own the chosen scope.
+    #[error("memory operation is not admitted for this worktree and actor scope")]
+    ScopeNotAdmitted,
     /// A portable briefing field is blank, oversized, or contains controls.
     #[error(
         "memory briefing field requires bounded, unpadded UTF-8 prose without control characters"
@@ -80,6 +87,15 @@ pub enum MemoryContractError {
     /// A configured budget cannot be honored within the compiled ceilings.
     #[error("memory budgets must be positive, within compiled ceilings, and internally compatible")]
     InvalidBudgets,
+    /// An agent recovery page must have room for its mandatory context and one pageable item.
+    #[error("agent memory recovery requires a row limit of at least {minimum}")]
+    ReadLimitTooSmall {
+        /// Required rows for the selected agent and its associated context.
+        minimum: u32,
+    },
+    /// The budget cannot represent the mandatory content of this selected view.
+    #[error("memory recovery output budget is too small for the selected view")]
+    ReadOutputTooSmall,
     /// A public documentation link is outside the supported URL shape.
     #[error(
         "memory public documentation requires a bounded HTTPS URL with a DNS host and no user credentials or query"
@@ -221,7 +237,7 @@ pub struct MemoryAssignmentSelector {
     pub project_instance: ProjectInstanceId,
     /// Opaque admitted instance key; display names can be reused.
     pub agent_instance: MemoryKey,
-    /// Assignment lifecycle key within the agent instance.
+    /// Exact lifecycle key. Admission uses the next worktree sequence, a hyphen, and a label.
     pub assignment: MemoryKey,
 }
 
@@ -255,6 +271,8 @@ pub enum MemoryKind {
     Architecture,
     /// Accepted system pattern or critical path.
     SystemPattern,
+    /// Stack, supported environment, dependencies and technical constraints.
+    TechnicalContext,
     /// Accepted project decision.
     Decision,
     /// Operating or release workflow.
@@ -265,6 +283,25 @@ pub enum MemoryKind {
     PluginRoute,
     /// Current project initiative or agent progress checkpoint.
     Checkpoint,
+}
+
+impl MemoryKind {
+    /// Return the stable serialized name used by durable lookup indexes.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ProjectGoal => "project_goal",
+            Self::ProjectScope => "project_scope",
+            Self::Architecture => "architecture",
+            Self::SystemPattern => "system_pattern",
+            Self::TechnicalContext => "technical_context",
+            Self::Decision => "decision",
+            Self::Workflow => "workflow",
+            Self::SkillRoute => "skill_route",
+            Self::PluginRoute => "plugin_route",
+            Self::Checkpoint => "checkpoint",
+        }
+    }
 }
 
 /// Replacement key of one fact within its mutation scope.
