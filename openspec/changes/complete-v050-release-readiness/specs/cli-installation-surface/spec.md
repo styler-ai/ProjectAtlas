@@ -19,6 +19,11 @@ The v0.6.0 npm package SHALL bind its exact version and source revision to the n
 - **WHEN** two processes materialize or repair the same generation, including after a lease expires
 - **THEN** a cache reader sees only a complete verified executable, and publication preserves earlier or foreign entries
 
+#### Scenario: Cache ownership and write authority
+- **WHEN** a supported host uses its normal per-user cache or a private relocated cache
+- **THEN** the adapter admits the directory chain before staging and admits each reused generation and its verified files before launch
+- **AND** a weaker principal's ability to replace a cache directory causes a typed refusal, while an unsafe existing generation is excluded from reuse and preserved for no-clobber repair
+
 #### Scenario: Release package and registry readback
 - **WHEN** the release owner publishes the npm distribution
 - **THEN** the registry version, integrity and provenance match the tarball consumed by all four installed smoke jobs, and its archive and executable digests match the verified GitHub release assets

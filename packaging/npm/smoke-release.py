@@ -1,6 +1,7 @@
 """Exercise the staged npm package against the official archive on this native host."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -174,6 +175,40 @@ def verify_mcp(command, cwd, env, version, source, interrupt=False):
                     process.kill()
 
 
+def grant_weak_cache_write(path, cwd, env):
+    if os.name == "nt":
+        icacls = Path(os.environ["SystemRoot"]) / "System32" / "icacls.exe"
+        run([icacls], path, "/grant", "*S-1-5-11:(M)", cwd=cwd, env=env)
+    elif sys.platform == "darwin":
+        right = "delete" if path.is_dir() else "write"
+        run(["/bin/chmod"], "+a", f"everyone allow {right}", path, cwd=cwd, env=env)
+    else:
+        path.chmod(path.stat().st_mode | 0o022)
+
+
+def verify_unsafe_cache(atlas, root, repository, env):
+    shared = root / "shared cache fixture"
+    shared.mkdir()
+    grant_weak_cache_write(shared, repository, env)
+    if os.name == "nt":
+        variable = "LOCALAPPDATA"
+        cache = shared / "projectatlas-npm"
+    elif sys.platform == "darwin":
+        variable = "HOME"
+        cache = shared / "Library"
+    else:
+        variable = "XDG_CACHE_HOME"
+        cache = shared / "projectatlas-npm"
+    result = run(atlas, "runtime-info", cwd=repository, env={**env, variable: str(shared)}, check=False)
+    assert result.returncode and not result.stdout and b"unsafe_cache_directory" in result.stderr, result
+    assert not cache.exists(), cache
+
+
+def executable_digest(path):
+    with path.open("rb") as executable:
+        return hashlib.file_digest(executable, "sha256").hexdigest()
+
+
 def verify_consumer(tarball, archive, version, root, npm_cli=None):
     consumer = root / "consumer fixture"
     repository = root / "source fixture"
@@ -205,10 +240,23 @@ def verify_consumer(tarball, archive, version, root, npm_cli=None):
     env.update(PROJECTATLAS_NPM_OFFLINE="1", PROJECTATLAS_NPM_ARCHIVE="")
     missing = run(atlas, "runtime-info", cwd=repository, env=env, check=False)
     assert missing.returncode and not missing.stdout and b"offline_cache_miss" in missing.stderr, missing
+    verify_unsafe_cache(atlas, root, repository, env)
     provided = {**env, "PROJECTATLAS_NPM_ARCHIVE": str(archive)}
-    materialized = run(npm, "explore", "projectatlas", "--", "npm", "run", "materialize", cwd=consumer, env=provided)
-    native = Path(materialized.stdout.decode("utf-8").strip().splitlines()[-1])
-    assert native.is_file() and native.is_relative_to(root), materialized.stdout
+
+    def materialize():
+        result = run(npm, "explore", "projectatlas", "--", "npm", "run", "materialize", cwd=consumer, env=provided)
+        native = Path(result.stdout.decode("utf-8").strip().splitlines()[-1])
+        assert native.is_file() and native.is_relative_to(root), result.stdout
+        return native
+
+    old_native = materialize()
+    old_digest = executable_digest(old_native)
+    grant_weak_cache_write(old_native, repository, env)
+    unsafe_executable = run(atlas, "runtime-info", cwd=repository, env=env, check=False)
+    assert unsafe_executable.returncode and not unsafe_executable.stdout, unsafe_executable
+    assert b"offline_cache_miss" in unsafe_executable.stderr, unsafe_executable
+    native = materialize()
+    assert not old_native.samefile(native) and executable_digest(old_native) == old_digest, native
     info = json.loads(run(atlas, "--format", "json", "runtime-info", cwd=repository, env=env).stdout)
     assert info["version"] == version and Path(info["executable"]).samefile(native), info
     version_output = run([native], "--version", cwd=repository, env=env).stdout
@@ -254,9 +302,10 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--npm-cli", type=Path)
     args = parser.parse_args()
-    # Keep the proof on the checkout's filesystem. A system temp directory can
-    # be tmpfs, which the native database intentionally refuses.
-    with tempfile.TemporaryDirectory(prefix="projectatlas-npm-", dir=Path.cwd()) as temporary:
+    # Use a private profile path on a native volume. A checkout can be shared
+    # and the system temp directory can use tmpfs, which the database rejects.
+    fixture_parent = Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else Path.home()
+    with tempfile.TemporaryDirectory(prefix="projectatlas-npm-", dir=fixture_parent) as temporary:
         verify_consumer(args.tarball.resolve(), args.archive.resolve(), args.version,
                         Path(temporary).resolve(), args.npm_cli.resolve() if args.npm_cli else None)
     print(f"Verified ProjectAtlas npm {args.version} on {os.name}")

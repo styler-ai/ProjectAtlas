@@ -153,11 +153,13 @@ flowchart TB
   aliases[atlas and projectatlas shims] --> select[Select the exact supported host tuple]
   explicit[Explicit materialize script] --> select
   manifest --> select
-  select --> cache{Verified cache slot available?}
+  select --> authority{Cache path has trusted write authority?}
+  authority -->|no| reject[Report typed failure]
+  authority -->|yes| cache{Trusted and verified cache slot available?}
   cache -->|yes| runtime[Verified native executable]
   cache -->|no| stage[Lock key and stage exact local or HTTPS archive]
   stage --> verify{Archive digest, executable digest and version valid?}
-  verify -->|no| reject[Report typed failure]
+  verify -->|no| reject
   verify -->|yes| publish[Reserve a slot and link executable without overwrite]
   publish --> runtime
   runtime --> cli[Forward CLI and MCP streams]

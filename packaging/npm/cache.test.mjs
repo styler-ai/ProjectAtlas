@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
+import { access, chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import test from 'node:test';
@@ -101,6 +101,44 @@ test('recovers damaged and interrupted slots without changing their existing con
   assert.notEqual(next, recovered);
   assert.equal(await readFile(next, 'utf8'), fixture);
   assert.equal(await materialize({ PROJECTATLAS_NPM_ARCHIVE: '' }), next);
+});
+
+test('rejects a private-looking POSIX cache below a shared non-sticky ancestor', {
+  skip: process.platform === 'win32' && 'This fixture uses POSIX directory modes.',
+}, async t => {
+  const { root, materialize } = await workspace(t);
+  const shared = join(root, 'shared');
+  await mkdir(shared);
+  await chmod(shared, 0o777);
+  const chosen = join(shared, 'selected');
+  await assert.rejects(materialize({ HOME: chosen, XDG_CACHE_HOME: chosen }),
+    /unsafe_cache_directory|private location controlled by the current user/);
+  await assert.rejects(access(chosen), { code: 'ENOENT' });
+});
+
+test('accepts a trusted symlink to a private absolute POSIX cache base', {
+  skip: process.platform === 'win32' && 'This fixture uses POSIX directory modes.',
+}, async t => {
+  const { root, materialize } = await workspace(t);
+  const target = join(root, 'private destination');
+  const selector = join(root, 'cache alias');
+  await mkdir(target, { mode: 0o700 });
+  await symlink(target, selector, 'dir');
+  const resolved = await materialize({ HOME: selector, XDG_CACHE_HOME: selector });
+  assert.equal(relative(await realpath(target), resolved).startsWith('..'), false);
+  assert.equal(await readFile(resolved, 'utf8'), fixture);
+});
+
+test('repairs a digest-matching executable with a shared POSIX write mode', {
+  skip: process.platform === 'win32' && 'This fixture uses POSIX executable permissions.',
+}, async t => {
+  const { materialize } = await workspace(t);
+  const initial = await materialize();
+  await chmod(initial, 0o777);
+  const repaired = await materialize();
+  assert.notEqual(repaired, initial);
+  assert.equal(await readFile(initial, 'utf8'), fixture);
+  assert.equal(await readFile(repaired, 'utf8'), fixture);
 });
 
 test('an expired writer resuming during repair preserves the succeeding writer’s executable', {

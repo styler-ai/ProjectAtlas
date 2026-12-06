@@ -8,6 +8,8 @@ To prepare the executable explicitly, run `npm explore projectatlas -- npm run m
 
 For offline use, set `PROJECTATLAS_NPM_OFFLINE=1`. On a cache miss, set `PROJECTATLAS_NPM_ARCHIVE` to the absolute path of the matching release archive. The adapter verifies its digest in either mode. It honors npm's HTTPS proxy, proxy exclusion, and CA file settings. The underlying Node process also supports the standard proxy environment and `NODE_EXTRA_CA_CERTS`.
 
+Use the operating system's per-user cache or a private absolute cache location. ProjectAtlas checks ownership and write permissions before staging or launching. On Windows this uses the inbox Windows PowerShell to check the ACLs on a local NTFS or ReFS path. Use the physical directory path for a relocated cache. On macOS, writable cache volumes must enforce ownership.
+
 Uninstalling removes npm's package and command shims. The verified executables remain in `projectatlas-npm` under the operating system's per-user cache directory. You can remove that directory, including abandoned staging files after an interruption, while its commands and MCP hosts are stopped.
 
 See the [installation and command guide](https://github.com/styler-ai/ProjectAtlas#readme).

@@ -1,11 +1,13 @@
 import { execFile } from 'node:child_process';
-import { link, lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, lstat, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { promisify } from 'node:util';
 import lockfile from 'proper-lockfile';
 import { acquireArchive } from './acquire.mjs';
 import { extractExecutable, verifyFile } from './archive.mjs';
+import { macCacheAuthority } from './cache-macos.mjs';
+import { admitWindowsCache } from './cache-windows.mjs';
 
 const execFileAsync = promisify(execFile);
 const lockStaleMs = 120_000;
@@ -45,8 +47,103 @@ async function optionalStat(path) {
   }
 }
 
+function privatePermissions(stat) {
+  return !process.getuid || (stat.uid === process.getuid() && !(stat.mode & 0o022));
+}
+
 function privateDirectory(stat) {
-  return stat?.isDirectory() && (!process.getuid || (stat.uid === process.getuid() && !(stat.mode & 0o022)));
+  return stat?.isDirectory() && privatePermissions(stat);
+}
+
+function unsafeCacheDirectory() {
+  return cacheError('unsafe_cache_directory',
+    'The ProjectAtlas cache must be in a private location controlled by the current user.');
+}
+
+async function makeDirectory(directory) {
+  try {
+    await mkdir(directory, { mode: 0o700 });
+  } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+  }
+}
+
+function trustedPosixOwner(stat, uid) {
+  return stat.uid === uid || stat.uid === 0;
+}
+
+function verifyPosixAncestor(stat, uid) {
+  // The macOS admin group and the system administrator are trusted principals.
+  const weakerWrites = process.platform === 'darwin' && stat.gid === 80 ? 0o002 : 0o022;
+  // A sticky directory owned by the user or root protects each trusted child
+  // from replacement while retaining ordinary per-user caches under /tmp.
+  if (!stat.isDirectory() || !trustedPosixOwner(stat, uid)
+    || ((stat.mode & weakerWrites) && !(stat.mode & 0o1000))) {
+    throw unsafeCacheDirectory();
+  }
+}
+
+async function privatePosixCacheBase(requested, macAuthority) {
+  const uid = process.getuid();
+  let followedLinks = 0;
+  const systemRoot = await lstat('/');
+  verifyPosixAncestor(systemRoot, uid);
+  if (macAuthority && !await macAuthority('/', systemRoot, false)) throw unsafeCacheDirectory();
+
+  async function resolveDirectory(directory, parts, createMissing) {
+    for (const component of parts) {
+      if (!component || component === '.') continue;
+      if (component === '..') {
+        directory = dirname(directory);
+        continue;
+      }
+
+      const path = join(directory, component);
+      let stat = await optionalStat(path);
+      if (!stat && createMissing) {
+        await makeDirectory(path);
+        stat = await lstat(path);
+      }
+      if (!stat || !trustedPosixOwner(stat, uid)
+        || (macAuthority && !await macAuthority(path, stat, false))) {
+        throw unsafeCacheDirectory();
+      }
+      if (stat.isSymbolicLink()) {
+        followedLinks += 1;
+        if (followedLinks > 32) throw unsafeCacheDirectory();
+        const target = await readlink(path);
+        directory = await resolveDirectory(
+          isAbsolute(target) ? '/' : directory, target.split('/'), false,
+        );
+        continue;
+      }
+      verifyPosixAncestor(stat, uid);
+      directory = path;
+    }
+    return directory;
+  }
+
+  return resolveDirectory('/', requested.split('/'), true);
+}
+
+async function admitCacheDirectory(env, key) {
+  const requested = cacheDirectory(env);
+  if (process.platform === 'win32') {
+    try {
+      return { root: requested, blocked: await admitWindowsCache(requested, key, env) };
+    } catch {
+      throw unsafeCacheDirectory();
+    }
+  }
+
+  const macAuthority = process.platform === 'darwin' ? macCacheAuthority() : undefined;
+  const root = join(await privatePosixCacheBase(dirname(requested), macAuthority), basename(requested));
+  await makeDirectory(root);
+  const rootStat = await lstat(root);
+  if (!privateDirectory(rootStat) || (macAuthority && !await macAuthority(root, rootStat, true))) {
+    throw unsafeCacheDirectory();
+  }
+  return { root, blocked: new Set(), macAuthority };
 }
 
 function receiptFor(asset) {
@@ -54,27 +151,35 @@ function receiptFor(asset) {
   return `${JSON.stringify({ version, target, sourceRevision, archiveSha256, executableSha256, executableBytes })}\n`;
 }
 
-async function verifiedExecutable(generation, executable, receipt, asset, signal) {
+async function verifiedExecutable(generation, executable, receipt, asset, signal, macAuthority) {
   const marker = join(generation, 'receipt.json');
   const markerStat = await optionalStat(marker);
-  if (!markerStat?.isFile() || markerStat.size !== Buffer.byteLength(receipt)
+  if (!markerStat?.isFile() || !privatePermissions(markerStat) || markerStat.size !== Buffer.byteLength(receipt)
+    || (macAuthority && !await macAuthority(marker, markerStat, true))
     || await readFile(marker, { encoding: 'utf8', signal }) !== receipt) {
     return false;
   }
 
+  const executableStat = await optionalStat(executable);
+  if (!executableStat?.isFile() || !privatePermissions(executableStat)
+    || (process.getuid && !(executableStat.mode & 0o100))
+    || (macAuthority && !await macAuthority(executable, executableStat, true))) {
+    return false;
+  }
   try {
     await verifyFile(executable, asset.executableBytes, asset.executableSha256, signal);
   } catch (error) {
     if (error.code === 'ENOENT' || error.code === 'asset_integrity_mismatch') return false;
     throw error;
   }
-  return process.platform === 'win32' || Boolean((await optionalStat(executable))?.mode & 0o100);
+  return true;
 }
 
-async function findGeneration(key, executableName, receipt, asset, signal) {
+async function findGeneration(key, executableName, receipt, asset, signal, blocked, macAuthority) {
   let freeDirectory;
   for (let slot = 0; slot < maxGenerations; slot += 1) {
     signal.throwIfAborted();
+    if (blocked.has(slot)) continue;
     const directory = slot === 0 ? key : `${key}.repair-${slot}`;
     const stat = await optionalStat(directory);
     if (!stat) {
@@ -83,7 +188,8 @@ async function findGeneration(key, executableName, receipt, asset, signal) {
     }
 
     const executable = join(directory, executableName);
-    if (privateDirectory(stat) && await verifiedExecutable(directory, executable, receipt, asset, signal)) {
+    if (privateDirectory(stat) && (!macAuthority || await macAuthority(directory, stat, true))
+      && await verifiedExecutable(directory, executable, receipt, asset, signal, macAuthority)) {
       return { executable };
     }
   }
@@ -105,7 +211,7 @@ async function proveRuntime(executable, stage, version, env, signal) {
   }
 }
 
-async function publishGeneration({ root, key, executableName, receipt, asset, env, signal }) {
+async function publishGeneration({ root, key, executableName, receipt, asset, env, signal, blocked, macAuthority }) {
   const stage = await mkdtemp(join(root, '.stage-'));
   try {
     const archive = join(stage, asset.archiveName);
@@ -123,7 +229,7 @@ async function publishGeneration({ root, key, executableName, receipt, asset, en
     // A resumed stale owner may still reach publication. Reserve a fresh slot and
     // publish only with no-clobber operations, so it cannot alter another result.
     while (true) {
-      const current = await findGeneration(key, executableName, receipt, asset, signal);
+      const current = await findGeneration(key, executableName, receipt, asset, signal, blocked, macAuthority);
       if (current.executable) return current.executable;
       try {
         await mkdir(current.directory, { mode: 0o700 });
@@ -143,14 +249,10 @@ async function publishGeneration({ root, key, executableName, receipt, asset, en
 }
 
 export async function materializeNative(asset, env = process.env) {
-  const root = cacheDirectory(env);
-  await mkdir(root, { mode: 0o700, recursive: true });
-  if (!privateDirectory(await lstat(root))) {
-    throw cacheError('unsafe_cache_directory', 'The ProjectAtlas cache directory must be owned and writable only by the current user.');
-  }
-
+  const keyName = `${asset.target}-${asset.version}-${asset.executableSha256}`;
+  const { root, blocked, macAuthority } = await admitCacheDirectory(env, keyName);
   const executableName = asset.executableMember.endsWith('.exe') ? 'projectatlas.exe' : 'projectatlas';
-  const key = join(root, `${asset.target}-${asset.version}-${asset.executableSha256}`);
+  const key = join(root, keyName);
   const receipt = receiptFor(asset);
   const lease = new AbortController();
   let release;
@@ -169,9 +271,9 @@ export async function materializeNative(asset, env = process.env) {
 
   try {
     const signal = AbortSignal.any([lease.signal, AbortSignal.timeout(acquisitionTimeoutMs)]);
-    const current = await findGeneration(key, executableName, receipt, asset, signal);
+    const current = await findGeneration(key, executableName, receipt, asset, signal, blocked, macAuthority);
     const executable = current.executable
-      || await publishGeneration({ root, key, executableName, receipt, asset, env, signal });
+      || await publishGeneration({ root, key, executableName, receipt, asset, env, signal, blocked, macAuthority });
     signal.throwIfAborted();
     return executable;
   } finally {
