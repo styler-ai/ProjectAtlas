@@ -6,11 +6,11 @@
 
 ## 2. Typed Memory Atlas model and measured budgets
 
-- [ ] 2.1 Add closed responsibility-named core types for Memory Atlas kinds, stable identities, attribution, reviewed/current lifecycle state, portable typed references, conditional revisions, pressure, warnings, recovery/update payloads, and project-goal/active-issue skill-route scope, requirement, read-order, rationale, and resolution fields. Define agent-instance, assignment, checkpoint and explicit shared-handoff scopes against validated worktree identity.
-- [ ] 2.2 Define validated project-relative folder/file/symbol/span, issue, OpenSpec, public-documentation, skill, and plugin selectors that reject copied bodies, machine-local paths, executable/install directives, invalid route scope/order metadata, and other cross-boundary content.
-- [ ] 2.3 Measure representative goal, scope, architecture, pattern, decision, workflow, route, and checkpoint fixtures; derive compatible configurable defaults below compiled per-record, row, retained-byte, checkpoint, recovery-row, and recovery-output maxima.
+- [x] 2.1 Add closed responsibility-named core types for Memory Atlas kinds, stable identities, attribution, reviewed/current lifecycle state, portable typed references, conditional revisions, pressure, warnings, recovery/update payloads, and project-goal/active-issue skill-route scope, requirement, read-order, rationale, and resolution fields. Define agent-instance, assignment, checkpoint and explicit shared-handoff scopes against validated worktree identity.
+- [x] 2.2 Define validated project-relative folder/file/symbol/span, issue, OpenSpec, public-documentation, skill, and plugin selectors that reject copied bodies, machine-local paths, executable/install directives, invalid route scope/order metadata, and other cross-boundary content.
+- [x] 2.3 Measure representative goal, scope, architecture, pattern, decision, workflow, route, and checkpoint fixtures; derive compatible configurable defaults below compiled per-record, row, retained-byte, checkpoint, recovery-row, and recovery-output maxima.
 - [ ] 2.4 Add shared core/config tests for positive and negative serialization, canonical stable keys and revision strings, Unicode byte accounting, lifecycle/expiry rules, scoped skill-route validation and ordering metadata, invalid selector/content rejection, exact limits, pressure thresholds, and backwards-compatible defaults.
-- [ ] 2.5 Before implementing tasks 2.1–2.4, confirm #310 is merged and closed. Revalidate #308's schema epoch, authored/derived publication boundary, freshness preflight, coherent read snapshot, selected-root behavior, `atlas_session_brief` extension point, and accepted CLI/MCP inventory on the accepted #310 merge baseline.
+- [x] 2.5 Before implementing tasks 2.1–2.4, confirm #310 is merged and closed. Revalidate #308's schema epoch, authored/derived publication boundary, freshness preflight, coherent read snapshot, selected-root behavior, `atlas_session_brief` extension point, and accepted CLI/MCP inventory on the accepted #310 merge baseline.
 
 ## 3. SQLite authored-state lifecycle
 

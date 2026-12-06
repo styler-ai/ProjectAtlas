@@ -106,6 +106,8 @@ Alternative rejected: an append-only event log. The product needs current orient
 
 Configuration defines per-record, total retained UTF-8 byte, row, checkpoint, recovery-row, and recovery-output budgets below compiled hard maxima. Defaults are selected from representative ProjectAtlas fixtures during implementation, not guessed or duplicated across code and docs.
 
+The [representative ProjectAtlas fixture](../../../crates/projectatlas-core/src/memory/fixtures/projectatlas-recovery.json) covers ten project facts, one assignment, its private checkpoint, and a separate published handoff. Its compact JSON input is about 6 KiB, with individual records under 1 KiB. Core tests pass the typed fixture through JSON and TOON. The defaults admit 4 KiB per record, 256 KiB and 128 retained rows per checkout, up to 32 checkpoints, and at most 20 rows and 16 KiB per recovery page. These limits leave room for several concurrent agent lanes while keeping the default recovery brief bounded. An output budget below 2 KiB cannot be configured. A separate boundary test encodes the complete recovery metadata, all distinct warning codes, and the maximum permitted continuation in both formats.
+
 Every successful update ends within all budgets. Cleanup order is deterministic:
 
 1. expired checkpoints;

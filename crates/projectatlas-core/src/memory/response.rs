@@ -1,0 +1,187 @@
+//! Bounded Memory Atlas recovery, publication, and update outcomes.
+
+use super::{
+    MemoryAgentInstance, MemoryAssignment, MemoryAssignmentSelector, MemoryAssignmentStatus,
+    MemoryAttribution, MemoryCheckpoint, MemoryCursor, MemoryHandoff, MemoryIdentity,
+    MemoryInitiative, MemoryPressure, MemoryReference, MemoryRevision, MemoryWriteScope,
+    StoredMemoryFact,
+};
+use serde::{Deserialize, Serialize};
+
+/// Exact assignment with only explicitly shareable metadata and scope.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryAssignmentProjection {
+    /// Worktree and agent lifecycle that own this assignment.
+    pub target: MemoryAssignmentSelector,
+    /// Verified parent relationship where available.
+    pub parent: Option<MemoryAgentInstance>,
+    /// Exact assignment revision.
+    pub revision: MemoryRevision,
+    /// Current assignment lifecycle.
+    pub status: MemoryAssignmentStatus,
+    /// Optional permitted issue or specification task reference.
+    pub initiative: Option<MemoryInitiative>,
+    /// References explicitly authorized for the shared assignment projection.
+    pub scope: Vec<MemoryReference>,
+}
+
+/// Private assignment shown only on the admitted agent recovery route.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryAssignmentSnapshot {
+    /// Exact assignment revision.
+    pub revision: MemoryRevision,
+    /// Current assignment lifecycle.
+    pub status: MemoryAssignmentStatus,
+    /// Authorship recorded by the admitted route.
+    pub attribution: MemoryAttribution,
+    /// Most recent accepted write time, measured in Unix seconds.
+    pub updated_at: u64,
+    /// Current assignment terms for this agent.
+    pub terms: MemoryAssignment,
+}
+
+/// Last accepted private checkpoint under a specific assignment revision.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryCheckpointSnapshot {
+    /// Conditional revision for the checkpoint lane.
+    pub revision: MemoryRevision,
+    /// Active assignment revision observed by the author.
+    pub assignment_revision: MemoryRevision,
+    /// Most recent accepted write time, measured in Unix seconds.
+    pub updated_at: u64,
+    /// Provenance recorded by the admitted write route.
+    pub attribution: MemoryAttribution,
+    /// Current private progress.
+    pub checkpoint: MemoryCheckpoint,
+}
+
+/// An explicitly published and currently available handoff with provenance.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryHandoffProjection {
+    /// Worktree and agent lifecycle owning the publication.
+    pub target: MemoryAssignmentSelector,
+    /// Current assignment revision that authorizes the publication.
+    pub assignment_revision: MemoryRevision,
+    /// Revision of the publication change in the checkpoint lane.
+    pub revision: MemoryRevision,
+    /// Publication time as Unix seconds.
+    pub published_at: u64,
+    /// Provenance recorded by the admitted publish route.
+    pub attribution: MemoryAttribution,
+    /// Only contents explicitly selected for sharing.
+    pub handoff: MemoryHandoff,
+}
+
+/// Actionable recovery conditions without private content.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryWarning {
+    /// No qualifying reviewed facts were available.
+    Empty,
+    /// Stored context is near or beyond one limit.
+    Pressure,
+    /// Source must be verified before trusting structural references.
+    SourceRefreshRequired,
+    /// One required route is stale or unavailable in the trusted registry.
+    RouteUnresolved,
+    /// The assignment's latest checkpoint is unavailable or has expired.
+    CheckpointUnavailable,
+    /// No current shared handoff is available to this reader.
+    HandoffUnavailable,
+}
+
+/// Closed page outcomes prevent the assignment or handoff route from exposing private fields.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "view", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MemoryReadOutcome {
+    /// Capability and pressure metadata only, as reported by the page fields.
+    Status,
+    /// Approved project facts selected for the requested scope.
+    SharedContext {
+        /// Current relevant shared facts.
+        facts: Vec<StoredMemoryFact>,
+    },
+    /// Approved project facts plus the exact agent's private assignment and checkpoint.
+    Agent {
+        /// Current applicable shared facts.
+        facts: Vec<StoredMemoryFact>,
+        /// Exact admitted assignment.
+        assignment: Box<MemoryAssignmentSnapshot>,
+        /// Agent checkpoint if available under this assignment revision.
+        checkpoint: Option<Box<MemoryCheckpointSnapshot>>,
+    },
+    /// Only explicitly shareable assignment metadata.
+    Assignments {
+        /// Bounded assignment projections.
+        assignments: Vec<MemoryAssignmentProjection>,
+    },
+    /// One publication or an unavailable result without private data.
+    Handoff {
+        /// Present only while this publication is still current and visible.
+        handoff: Option<Box<MemoryHandoffProjection>>,
+    },
+}
+
+/// Read response bound to one coherent database sequence and lifecycle evaluation time.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemoryRecoveryPage {
+    /// Current sequence across authored scopes in this selected database.
+    pub sequence: MemoryRevision,
+    /// Revision of the admitted mutation scope when one is applicable.
+    pub scope_revision: Option<MemoryRevision>,
+    /// Structural generation used to verify source evidence, if requested.
+    pub structural_generation: Option<u64>,
+    /// Effective lifecycle evaluation time from the first read, in Unix seconds.
+    pub evaluated_at: u64,
+    /// Applicable persistent pressure.
+    pub pressure: MemoryPressure,
+    /// Scoped recovery content.
+    pub outcome: MemoryReadOutcome,
+    /// Operational conditions and appropriate reader follow-ups.
+    pub warnings: Vec<MemoryWarning>,
+    /// Number of eligible rows returned on this page.
+    pub returned: u32,
+    /// Additional eligible rows, only when established by a bounded query.
+    pub omitted: Option<u32>,
+    /// Continuation when the owning read could establish remaining eligible rows.
+    pub next_cursor: Option<MemoryCursor>,
+}
+
+/// Scoped conditional update result with static failure states.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MemoryUpdateOutcome {
+    /// At least one scope changed and the database sequence advanced once.
+    Changed {
+        /// Current database sequence, also the stamp of the changed target.
+        revision: MemoryRevision,
+        /// Exact target changed by the operation.
+        scope: MemoryWriteScope,
+    },
+    /// The proposed state already matches the committed state.
+    Unchanged {
+        /// Preserved target revision.
+        revision: MemoryRevision,
+    },
+    /// One expected revision failed and no state changed.
+    Conflict {
+        /// Scope the caller must recover before proposing another write.
+        scope: MemoryWriteScope,
+        /// Current stamp for the conflicting scope.
+        revision: MemoryRevision,
+    },
+    /// Assignment is terminal or unavailable for checkpointing.
+    AssignmentUnavailable,
+    /// No permitted cleanup could make the proposed write fit.
+    Pressure {
+        /// Content-free measurements of the proposed state.
+        pressure: MemoryPressure,
+        /// Bounded shared identities the responsible operator may reconsider.
+        candidates: Vec<MemoryIdentity>,
+    },
+}
