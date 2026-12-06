@@ -1,0 +1,556 @@
+//! SQL object declarations with exact original name selectors.
+
+use std::{iter::Peekable, path::Path, str::CharIndices};
+
+use projectatlas_core::language::normalized_language_extension;
+use projectatlas_core::symbols::{
+    ParserKind, RelationKind, SymbolGraph, SymbolKind, SymbolSourceSelector,
+};
+use sqlparser::{
+    ast::{
+        ColumnOption, CreateTable, ObjectName, ObjectNamePart, Spanned, Statement, TableConstraint,
+    },
+    dialect::{
+        Dialect, GenericDialect, MsSqlDialect, MySqlDialect, OracleDialect, PostgreSqlDialect,
+        SQLiteDialect,
+    },
+    parser::Parser,
+    tokenizer::{Location, Token, Tokenizer},
+};
+
+use crate::{
+    SourceByteSpan, SourceDependencyFact, SourceSemanticFacts, check_parser_iteration, empty_graph,
+    mark_graph_fallback, push_relation_preserving_target, push_symbol_with_metadata,
+};
+
+/// Bound the work between checkpoints in the SQL parser's synchronous entry point.
+const MAX_SQL_PARSE_BYTES: usize = 256 * 1024;
+/// Bound the located token stream admitted to the AST parser.
+const MAX_SQL_TOKENS: usize = 32 * 1024;
+/// Bound the number of statements parsed from one source file.
+const MAX_SQL_STATEMENTS: usize = 4096;
+/// Bound nested syntax before the AST is materialized.
+const MAX_SQL_RECURSION: usize = 64;
+
+/// Extract exact table and view names from complete SQL statements.
+pub(crate) fn extract_graph<E>(
+    path: &str,
+    language: Option<&str>,
+    source: &str,
+    check: &mut impl FnMut() -> Result<(), E>,
+    mut semantics: Option<&mut SourceSemanticFacts>,
+) -> Result<Option<SymbolGraph>, E> {
+    if source.len() > MAX_SQL_PARSE_BYTES {
+        return Ok(None);
+    }
+    let extension = normalized_language_extension(Path::new(path));
+    let bare_begin_is_transaction = matches!(
+        extension.as_deref(),
+        Some(".postgresql" | ".psql" | ".sqlite" | ".mysql")
+    );
+    let dialect: &dyn Dialect = match extension.as_deref() {
+        Some(".postgresql" | ".psql") => &PostgreSqlDialect {},
+        Some(".sqlite") => &SQLiteDialect {},
+        Some(".mysql") => &MySqlDialect {},
+        Some(".mssql") => &MsSqlDialect {},
+        Some(".ora" | ".oracle") => &OracleDialect {},
+        Some(".sql" | ".ddl" | ".schema") => &GenericDialect {},
+        _ => return Ok(None),
+    };
+    check()?;
+    let tokens = Tokenizer::new(dialect, source).tokenize_with_location();
+    check()?;
+    let Ok(tokens) = tokens else {
+        return Ok(None);
+    };
+    if tokens.len() > MAX_SQL_TOKENS {
+        return Ok(None);
+    }
+    let mut parser = Parser::new(dialect)
+        .with_recursion_limit(MAX_SQL_RECURSION)
+        .with_tokens_with_locations(tokens);
+    let mut graph = empty_graph(path, language, ParserKind::Structural);
+    let mut positions = SqlSourcePositions::new(source);
+    let mut statement_count = 0;
+    let complete = loop {
+        check()?;
+        if parser.consume_token(&Token::SemiColon) {
+            continue;
+        }
+        if parser.peek_token().token == Token::EOF {
+            break true;
+        }
+        if statement_count >= MAX_SQL_STATEMENTS {
+            break false;
+        }
+        let statement = parser.parse_statement();
+        check()?;
+        let Ok(statement) = statement else {
+            break false;
+        };
+        // A bare BEGIN can start a procedural block. Some dialect adapters parse it
+        // as a simple transaction when the next token is a semicolon.
+        if matches!(
+            &statement,
+            Statement::StartTransaction {
+                begin: true,
+                transaction: None,
+                ..
+            }
+        ) && !bare_begin_is_transaction
+        {
+            break false;
+        }
+        // A complete statement ends at EOF or a delimiter consumed at the next iteration.
+        // Do not invoke the parser again after an error or skip unverified tokens.
+        if !matches!(parser.peek_token().token, Token::SemiColon | Token::EOF) {
+            break false;
+        }
+        if !record_declared_object(&statement, source, &mut positions, &mut graph, check)? {
+            break false;
+        }
+        if let Statement::CreateTable(table) = &statement
+            && !record_foreign_keys(
+                table,
+                extension.as_deref() != Some(".mysql"),
+                source,
+                &mut positions,
+                &mut graph,
+                semantics.as_deref_mut(),
+                check,
+            )?
+        {
+            break false;
+        }
+        statement_count += 1;
+    };
+    if !complete {
+        if graph.symbols.is_empty() {
+            return Ok(None);
+        }
+        mark_graph_fallback(&mut graph);
+    }
+    Ok(Some(graph))
+}
+
+/// Publish table dependencies only for AST-proven `REFERENCES` target names.
+fn record_foreign_keys<E>(
+    table: &CreateTable,
+    include_inline: bool,
+    source: &str,
+    positions: &mut SqlSourcePositions<'_>,
+    graph: &mut SymbolGraph,
+    mut semantics: Option<&mut SourceSemanticFacts>,
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<bool, E> {
+    let owner = graph.symbols.len().checked_sub(1);
+    let mut targets = Vec::new();
+    for constraint in &table.constraints {
+        check()?;
+        if let TableConstraint::ForeignKey(key) = constraint {
+            targets.push(&key.foreign_table);
+        }
+    }
+    if include_inline {
+        for column in &table.columns {
+            check()?;
+            for option in &column.options {
+                check()?;
+                if let ColumnOption::ForeignKey(key) = &option.option {
+                    targets.push(&key.foreign_table);
+                }
+            }
+        }
+    }
+    targets.sort_unstable_by_key(|name| name.span().start);
+    let table_name = table.name.to_string();
+    for name in targets {
+        check()?;
+        if !is_named_object(name) {
+            return Ok(false);
+        }
+        let span = name.span();
+        let start = positions.byte_at(span.start, check)?;
+        let end = positions.byte_at(span.end, check)?;
+        let Some((start, end)) = start.zip(end).filter(|(start, end)| start < end) else {
+            return Ok(false);
+        };
+        let Ok(line) = usize::try_from(span.start.line) else {
+            return Ok(false);
+        };
+        let relation = graph.relations.len();
+        push_relation_preserving_target(
+            graph,
+            &table_name,
+            &name.to_string(),
+            RelationKind::DependsOn,
+            line,
+            &source[start..end],
+        );
+        if graph.relations.len() == relation {
+            return Ok(false);
+        }
+        if let Some(facts) = semantics.as_deref_mut() {
+            facts.dependencies.push(SourceDependencyFact {
+                relation,
+                span: SourceByteSpan { start, end },
+                source_span: None,
+                owner,
+            });
+        }
+    }
+    Ok(true)
+}
+
+/// Record one static relational object with its verified name span.
+fn record_declared_object<E>(
+    statement: &Statement,
+    source: &str,
+    positions: &mut SqlSourcePositions<'_>,
+    graph: &mut SymbolGraph,
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<bool, E> {
+    let (name, detail) = match statement {
+        Statement::CreateTable(table) => (&table.name, "sql-table"),
+        Statement::CreateView(view) => (&view.name, "sql-view"),
+        _ => return Ok(true),
+    };
+    if !is_named_object(name) {
+        return Ok(false);
+    }
+    let span = name.span();
+    let start = positions.byte_at(span.start, check)?;
+    let end = positions.byte_at(span.end, check)?;
+    let Some((start, end)) = start.zip(end).filter(|(start, end)| start < end) else {
+        return Ok(false);
+    };
+    let (Ok(start_line), Ok(end_line), Ok(column_start), Ok(column_end)) = (
+        usize::try_from(span.start.line),
+        usize::try_from(span.end.line),
+        usize::try_from(span.start.column.saturating_sub(1)),
+        usize::try_from(span.end.column.saturating_sub(1)),
+    ) else {
+        return Ok(false);
+    };
+    if !push_symbol_with_metadata(
+        graph,
+        &name.to_string(),
+        SymbolKind::Struct,
+        start_line,
+        end_line,
+        None,
+        Some(detail),
+        &source[start..end],
+        false,
+        None,
+    ) {
+        return Ok(false);
+    }
+    if let Some(symbol) = graph.symbols.last_mut() {
+        symbol.source_selector = Some(SymbolSourceSelector {
+            byte_start: start,
+            byte_end: end,
+            column_start,
+            column_end,
+        });
+    }
+    Ok(true)
+}
+
+/// Require source-owned name parts for a durable object declaration.
+fn is_named_object(name: &ObjectName) -> bool {
+    name.0
+        .iter()
+        .all(|part| matches!(part, ObjectNamePart::Identifier(_)))
+}
+
+/// Translate ordered tokenizer locations with a single traversal of the original source.
+struct SqlSourcePositions<'a> {
+    /// Original UTF-8 byte stream and scalar values.
+    characters: Peekable<CharIndices<'a>>,
+    /// Source size for a location at the end of the last token.
+    bytes: usize,
+    /// One-based location of the next scalar value.
+    location: Location,
+}
+
+impl<'a> SqlSourcePositions<'a> {
+    /// Start at the same origin as the SQL tokenizer.
+    fn new(source: &'a str) -> Self {
+        Self {
+            characters: source.char_indices().peekable(),
+            bytes: source.len(),
+            location: Location { line: 1, column: 1 },
+        }
+    }
+
+    /// Return the exact byte offset for a location that does not precede the cursor.
+    fn byte_at<E>(
+        &mut self,
+        target: Location,
+        check: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<usize>, E> {
+        let mut advanced = 0;
+        while self.location < target {
+            let Some((_, character)) = self.characters.next() else {
+                return Ok(None);
+            };
+            check_parser_iteration(advanced, check)?;
+            advanced += 1;
+            if character == '\n' {
+                self.location.line += 1;
+                self.location.column = 1;
+            } else {
+                self.location.column += 1;
+            }
+        }
+        Ok((self.location == target)
+            .then(|| self.characters.peek().map_or(self.bytes, |(byte, _)| *byte)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::convert::Infallible;
+
+    use super::*;
+
+    fn parse(path: &str, source: &str) -> Option<SymbolGraph> {
+        extract_graph(
+            path,
+            Some("sql"),
+            source,
+            &mut || Ok::<(), Infallible>(()),
+            None,
+        )
+        .unwrap_or_else(|never| match never {})
+    }
+
+    #[test]
+    fn sql_objects_slice_exact_quoted_multibyte_names_and_crlf_lines() {
+        let source = "-- déclaration\r\n/* λ */ CREATE TABLE sales.\"Données\"(id int);\r\nCREATE VIEW \"Résumé\" AS SELECT id FROM sales.\"Données\";";
+        let graph =
+            parse("schema.sql", source).unwrap_or_else(|| panic!("expected structural SQL"));
+        assert_eq!(graph.parser, ParserKind::Structural);
+        assert_eq!(graph.symbols.len(), 2);
+        for (symbol, (expected, line, column, detail)) in graph.symbols.iter().zip([
+            ("sales.\"Données\"", 2, 21, "sql-table"),
+            ("\"Résumé\"", 3, 12, "sql-view"),
+        ]) {
+            let selector = symbol
+                .source_selector
+                .unwrap_or_else(|| panic!("missing SQL selector"));
+            assert_eq!(symbol.name, expected);
+            assert_eq!(symbol.detail.as_deref(), Some(detail));
+            assert_eq!((symbol.line_start, symbol.line_end), (line, line));
+            assert_eq!(selector.column_start, column);
+            assert_eq!(selector.column_end, column + expected.chars().count());
+            assert_eq!(&source[selector.byte_start..selector.byte_end], expected);
+        }
+        assert!(graph.relations.is_empty());
+    }
+
+    #[test]
+    fn vendor_suffixes_admit_named_objects_and_ambiguous_suffixes_retain_fallback() {
+        for (path, source, expected) in [
+            (
+                "schema.postgresql",
+                "CREATE TABLE public.item (id SERIAL);",
+                "public.item",
+            ),
+            (
+                "schema.sqlite",
+                "CREATE TABLE item (id INTEGER PRIMARY KEY AUTOINCREMENT);",
+                "item",
+            ),
+            (
+                "schema.mysql",
+                "CREATE TABLE `item` (id INT AUTO_INCREMENT);",
+                "`item`",
+            ),
+            (
+                "schema.mssql",
+                "CREATE TABLE [dbo].[Item] (id INT IDENTITY);",
+                "[dbo].[Item]",
+            ),
+            (
+                "schema.oracle",
+                "CREATE TABLE item (id NUMBER(10));",
+                "item",
+            ),
+        ] {
+            let graph =
+                parse(path, source).unwrap_or_else(|| panic!("expected structural SQL for {path}"));
+            assert_eq!(graph.symbols.len(), 1, "{path}");
+            assert_eq!(graph.symbols[0].name, expected, "{path}");
+        }
+        for path in [
+            "schema.sparql",
+            "schema.cypher",
+            "schema.cql",
+            "schema.sql.bak",
+        ] {
+            assert!(
+                parse(path, "CREATE TABLE item (id INT);").is_none(),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn unconsumed_malformed_and_oversized_sql_cannot_publish_structural_declarations() {
+        let unconsumed = "CREATE TABLE valid (id int) END CREATE TABLE ignored (id int);";
+        let dialect = GenericDialect {};
+        let mut parser = Parser::new(&dialect)
+            .try_with_sql(unconsumed)
+            .unwrap_or_else(|error| panic!("expected a located SQL token stream: {error}"));
+        let parsed_prefix = parser
+            .parse_statements()
+            .unwrap_or_else(|error| panic!("this upstream parser accepts the prefix: {error}"));
+        assert_eq!(parsed_prefix.len(), 1);
+        assert_ne!(parser.peek_token().token, Token::EOF);
+        for source in [
+            unconsumed,
+            "CREATE TABLE valid (id int); SELECT 'unterminated",
+        ] {
+            assert!(parse("schema.sql", source).is_none(), "{source}");
+        }
+        let oversized = " ".repeat(MAX_SQL_PARSE_BYTES + 1);
+        assert!(parse("schema.sql", &oversized).is_none());
+        let excessive_tokens = " ".repeat(MAX_SQL_TOKENS + 1);
+        assert!(parse("schema.sql", &excessive_tokens).is_none());
+        let excessive_statements = "SELECT 1;".repeat(MAX_SQL_STATEMENTS + 1);
+        assert!(parse("schema.sql", &excessive_statements).is_none());
+    }
+
+    #[test]
+    fn sql_partial_coverage_retains_only_the_validated_statement_prefix() {
+        let prefix = "CREATE TABLE retained (id int);";
+        let unsupported = format!("{prefix} CREATE TABLE broken (; CREATE TABLE ignored (id int);");
+        let too_many = format!(
+            "{prefix}{}CREATE TABLE ignored (id int);",
+            "SELECT 1;".repeat(MAX_SQL_STATEMENTS - 1),
+        );
+        for source in [&unsupported, &too_many] {
+            let graph = parse("schema.sql", source)
+                .unwrap_or_else(|| panic!("expected a trustworthy SQL statement prefix"));
+            assert_eq!(graph.parser, ParserKind::Fallback);
+            assert_eq!(graph.symbols.len(), 1);
+            assert_eq!(graph.symbols[0].name, "retained");
+            assert_eq!(graph.symbols[0].parser, ParserKind::Fallback);
+            let selector = graph.symbols[0]
+                .source_selector
+                .unwrap_or_else(|| panic!("missing validated SQL name selector"));
+            assert_eq!(&source[selector.byte_start..selector.byte_end], "retained");
+        }
+    }
+
+    #[test]
+    fn sql_ambiguous_begin_does_not_promote_inner_declarations() {
+        let dialect = MsSqlDialect {};
+        let mut parser = Parser::new(&dialect)
+            .try_with_sql("BEGIN; CREATE TABLE inner_table (id INT); END;")
+            .unwrap_or_else(|error| panic!("expected a located SQL token stream: {error}"));
+        let parsed = parser
+            .parse_statement()
+            .unwrap_or_else(|error| panic!("expected the upstream bare BEGIN result: {error}"));
+        assert!(matches!(
+            parsed,
+            Statement::StartTransaction {
+                begin: true,
+                transaction: None,
+                has_end_keyword: false,
+                ..
+            }
+        ));
+
+        let source = "CREATE TABLE kept (id INT); BEGIN; CREATE TABLE inner_table (id INT); END;";
+        for path in ["schema.sql", "schema.mssql", "schema.oracle"] {
+            let graph = parse(path, source)
+                .unwrap_or_else(|| panic!("expected retained prefix for {path}"));
+            assert_eq!(graph.parser, ParserKind::Fallback, "{path}");
+            assert_eq!(graph.symbols.len(), 1, "{path}");
+            assert_eq!(graph.symbols[0].name, "kept", "{path}");
+        }
+        for (path, source) in [
+            (
+                "schema.mssql",
+                "BEGIN TRANSACTION; CREATE TABLE kept (id INT); COMMIT;",
+            ),
+            (
+                "schema.sqlite",
+                "BEGIN; CREATE TABLE kept (id INT); COMMIT;",
+            ),
+            ("schema.mysql", "BEGIN; CREATE TABLE kept (id INT); COMMIT;"),
+            (
+                "schema.postgresql",
+                "BEGIN; CREATE TABLE kept (id INT); COMMIT;",
+            ),
+        ] {
+            let graph = parse(path, source)
+                .unwrap_or_else(|| panic!("expected declared transaction for {path}"));
+            assert_eq!(graph.parser, ParserKind::Structural, "{path}");
+            assert_eq!(graph.symbols.len(), 1, "{path}");
+            assert_eq!(graph.symbols[0].name, "kept", "{path}");
+        }
+    }
+
+    #[test]
+    fn sql_foreign_key_occurrences_keep_exact_spans_and_declaring_table_ordinals() {
+        let source = "CREATE TABLE \"café\".\"p.arent\" (id INT);\r\n\
+                      CREATE TABLE child (\r\n\
+                        first INT REFERENCES \"café\".\"p.arent\"(id),\r\n\
+                        CONSTRAINT fk FOREIGN KEY (first) REFERENCES \"café\".\"p.arent\"(id),\r\n\
+                        second INT REFERENCES \"café\".\"p.arent\"(id),\r\n\
+                        label VARCHAR(32) DEFAULT 'REFERENCES distractor');\r\n";
+        let mut facts = SourceSemanticFacts::default();
+        let mut check = || Ok::<(), Infallible>(());
+        let mut graph = extract_graph(
+            "schema.postgresql",
+            Some("sql"),
+            source,
+            &mut check,
+            Some(&mut facts),
+        )
+        .unwrap_or_else(|never| match never {})
+        .unwrap_or_else(|| panic!("expected structural SQL"));
+        facts
+            .bind_source_spans(source, &mut check)
+            .unwrap_or_else(|never| match never {});
+        facts.bind_source(&graph, source);
+        assert!(facts.matches_graph(&graph));
+        assert_eq!(facts.dependencies().len(), 3);
+        for (index, fact) in facts.dependencies().iter().enumerate() {
+            assert_eq!(fact.relation, index);
+            assert_eq!(fact.owner, Some(1));
+            assert_eq!(
+                &source[fact.span.start..fact.span.end],
+                "\"café\".\"p.arent\""
+            );
+            assert_eq!(graph.relations[index].kind, RelationKind::DependsOn);
+            assert_eq!(graph.relations[index].line, index + 3);
+            assert_eq!(graph.relations[index].source_name, "child");
+        }
+        facts
+            .retain_graph_facts(&mut graph, &[true, false], &[false, true, true])
+            .unwrap_or_else(|error| panic!("expected remapped dependency spans: {error}"));
+        assert!(facts.matches_graph(&graph));
+        assert_eq!(facts.dependencies().len(), 2);
+        assert!(
+            facts
+                .dependencies()
+                .iter()
+                .all(|fact| fact.owner.is_none() && fact.source_span.is_some())
+        );
+        assert_eq!(facts.dependencies()[1].relation, 1);
+    }
+
+    #[test]
+    fn sql_mysql_does_not_publish_ignored_inline_references() {
+        let source = "CREATE TABLE child (a INT REFERENCES inline_ignored(id), b INT, FOREIGN KEY (b) REFERENCES table_dependency(id));";
+        let graph =
+            parse("schema.mysql", source).unwrap_or_else(|| panic!("expected MySQL source"));
+        assert_eq!(graph.relations.len(), 1);
+        assert_eq!(graph.relations[0].target_name, "table_dependency");
+    }
+}

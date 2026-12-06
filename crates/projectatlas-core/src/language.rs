@@ -13,11 +13,14 @@ use std::sync::OnceLock;
 /// Version of the generated language registry contract.
 pub const LANGUAGE_CAPABILITY_REGISTRY_VERSION: u32 = 5;
 
+/// Pinned SQL syntax parser package version used by the language registry.
+const SQLPARSER_VERSION: &str = "0.64.0";
+
 /// Version of the direct and embedded semantic-provider projection.
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 25;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 26;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -179,6 +182,10 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V24_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST: &str =
     "608c482bc6efeb2b54d917340c69955f2927e6af3a963a4b83cfd692314ff3d4";
 
+/// Acceptance seal for structural SQL table and view declarations.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST: &str =
+    "1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -207,6 +214,7 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V23_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V24_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
@@ -461,6 +469,8 @@ pub enum SymbolParserOwner {
     Vue,
     /// `ProjectAtlas` `PowerShell` extraction.
     PowerShell,
+    /// SQL object declarations from a pinned vendor-aware structural parser.
+    Sql,
     /// `ProjectAtlas` Markdown heading and explicit-reference extraction.
     Markdown,
     /// Bounded PDF and DOCX text and evidence extraction.
@@ -592,6 +602,8 @@ pub enum CapabilityProvenance {
     ProjectAtlas,
     /// A pinned Cargo Tree-sitter grammar dependency.
     TreeSitter(TreeSitterGrammar),
+    /// A pinned native SQL syntax parser dependency.
+    SqlParser,
     /// ProjectAtlas-accepted detection metadata from the pinned optional catalog.
     ///
     /// This does not claim that the corresponding grammar binary, its subtree
@@ -605,6 +617,7 @@ impl CapabilityProvenance {
     pub const fn license(self) -> &'static str {
         match self {
             Self::ProjectAtlas | Self::TreeSitter(_) | Self::PinnedOptionalCatalog => "MIT",
+            Self::SqlParser => "Apache-2.0",
         }
     }
 
@@ -614,6 +627,7 @@ impl CapabilityProvenance {
         match self {
             Self::ProjectAtlas => "projectatlas",
             Self::TreeSitter(grammar) => grammar.package(),
+            Self::SqlParser => "sqlparser",
             Self::PinnedOptionalCatalog => OPTIONAL_GRAMMAR_CATALOG,
         }
     }
@@ -624,6 +638,7 @@ impl CapabilityProvenance {
         match self {
             Self::ProjectAtlas => env!("CARGO_PKG_VERSION"),
             Self::TreeSitter(grammar) => grammar.version(),
+            Self::SqlParser => SQLPARSER_VERSION,
             Self::PinnedOptionalCatalog => OPTIONAL_GRAMMAR_CATALOG_VERSION,
         }
     }
@@ -1230,7 +1245,7 @@ define_language_registry! {
         "mustache" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.mustache", negative: "fixture.mustache.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "liquid" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.liquid", negative: "fixture.liquid.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "erb" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.erb", negative: "fixture.erb.bak", provenance: CapabilityProvenance::ProjectAtlas },
-        "sql" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.sql", negative: "fixture.sql.bak", provenance: CapabilityProvenance::ProjectAtlas },
+        "sql" => { aliases: [], parser_support: Structural, symbol_parser: SymbolParserOwner::Sql, structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.sql", negative: "fixture.sql.bak", provenance: CapabilityProvenance::SqlParser },
         "graphql" => { aliases: ["gql"], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.gql", negative: "fixture.gql.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "config" => { aliases: [], classification: ContentClassification::ConfigurationData, parser_support: Structural, symbol_parser: SymbolParserOwner::Unavailable, structural_summary: Some(StructuralSummaryOwner::ConfigText), support: SUPPORTED_STRUCTURAL, positive: "fixture.ini", negative: "fixture.ini.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "ruby" => { aliases: ["rb"], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Ruby), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Ruby, positive: "fixture.rb", negative: "fixture.rb.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Ruby) },
@@ -1558,6 +1573,7 @@ pub fn tree_sitter_grammar(language: &str) -> Option<TreeSitterGrammar> {
         SymbolParserOwner::CargoManifest
         | SymbolParserOwner::Vue
         | SymbolParserOwner::PowerShell
+        | SymbolParserOwner::Sql
         | SymbolParserOwner::Markdown
         | SymbolParserOwner::Document
         | SymbolParserOwner::Fallback
@@ -2052,6 +2068,7 @@ fn symbol_parser_label(owner: SymbolParserOwner) -> String {
         SymbolParserOwner::CargoManifest => "projectatlas:cargo-manifest".to_string(),
         SymbolParserOwner::Vue => "projectatlas:vue".to_string(),
         SymbolParserOwner::PowerShell => "projectatlas:powershell".to_string(),
+        SymbolParserOwner::Sql => format!("sqlparser@{SQLPARSER_VERSION}"),
         SymbolParserOwner::Markdown => "projectatlas:markdown".to_string(),
         SymbolParserOwner::Document => "projectatlas:documents".to_string(),
         SymbolParserOwner::Fallback => "projectatlas:fallback".to_string(),
@@ -2368,6 +2385,7 @@ pub fn validate_language_registry() -> Result<(), LanguageRegistryError> {
                 | SymbolParserOwner::CargoManifest
                 | SymbolParserOwner::Vue
                 | SymbolParserOwner::PowerShell
+                | SymbolParserOwner::Sql
                 | SymbolParserOwner::Markdown
                 | SymbolParserOwner::Document,
             ) => {}

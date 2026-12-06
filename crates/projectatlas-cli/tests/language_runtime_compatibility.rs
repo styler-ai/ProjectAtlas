@@ -153,6 +153,7 @@ fn core_pipeline(capability: &LanguageCapability) -> LanguagePipeline {
             SymbolParserOwner::CargoManifest => "manifest",
             SymbolParserOwner::Vue => "vue-structural",
             SymbolParserOwner::PowerShell => "powershell-structural",
+            SymbolParserOwner::Sql => "sql-structural",
             SymbolParserOwner::Markdown => "markdown-structural",
             SymbolParserOwner::Document => "documents",
             SymbolParserOwner::Fallback => "fallback",
@@ -257,6 +258,15 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
         assert_eq!(ruby.symbol_adapter, "tree-sitter");
         ruby.support = "fallback".to_string();
         ruby.symbol_adapter = "fallback".to_string();
+    }
+    if let Some(sql) = historical_pipelines
+        .iter_mut()
+        .find(|pipeline| pipeline.language == "sql")
+    {
+        assert_eq!(sql.support, "structural");
+        assert_eq!(sql.symbol_adapter, "sql-structural");
+        sql.support = "fallback".to_string();
+        sql.symbol_adapter = "fallback".to_string();
     }
     assert_eq!(historical_pipelines, fixture.language_pipelines);
     assert!(pipelines.iter().any(|pipeline| {
@@ -391,5 +401,22 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
             "{}",
             row.case_id
         );
+    }
+}
+
+#[test]
+fn structural_sql_requires_an_admitted_suffix_and_sql_language() {
+    let source = "CREATE TABLE sales.item (id INT);";
+    for (path, supplied, parser) in [
+        ("schema.sql", Some("sql"), "structural"),
+        ("schema.sparql", Some("sql"), "fallback"),
+        ("schema.sql", Some("swift"), "fallback"),
+    ] {
+        let graph = extract_symbol_graph(path, supplied, source);
+        assert_eq!(graph.parser.to_string(), parser, "{path}: {supplied:?}");
+        if parser == "structural" {
+            assert_eq!(graph.symbols.len(), 1);
+            assert_eq!(graph.symbols[0].name, "sales.item");
+        }
     }
 }

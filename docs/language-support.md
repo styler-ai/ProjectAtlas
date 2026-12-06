@@ -2,11 +2,11 @@
 
 This document is generated from the versioned Rust language capability registry. Do not edit the capability table or totals by hand. Canonical rows count once; aliases and extensions never increase a capability total.
 
-Registry version: `5`. Accepted capability-set version: `25`. Detection policy version: `1`. Registry digest: `608c482bc6efeb2b54d917340c69955f2927e6af3a963a4b83cfd692314ff3d4`. Accepted-set digest: `608c482bc6efeb2b54d917340c69955f2927e6af3a963a4b83cfd692314ff3d4`. Semantic-provider digest: `b389256907ebada1c8cf64b314825b98bcf75efae5d01cbfa9ab04951e414e69`.
+Registry version: `5`. Accepted capability-set version: `26`. Detection policy version: `1`. Registry digest: `1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d`. Accepted-set digest: `1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d`. Semantic-provider digest: `b389256907ebada1c8cf64b314825b98bcf75efae5d01cbfa9ab04951e414e69`.
 
 Optional catalog input: `tree-sitter-language-pack@1.13.2` revision `6258abac30304283763a0d2dc8a48cb87fbcf438` under `MIT` metadata license. This catalog identity is not a grammar-license or runtime-support claim.
 
-The registry contains **273** canonical rows: **66** default-core rows and **207** optional-pack candidates. Detection is supported for 273 rows. Parsing is supported for 35, fallback for 238, and unavailable for 0. Symbols are supported for 26, fallback for 238, and unavailable for 9. Semantic resolution and benchmark coverage are reported independently.
+The registry contains **273** canonical rows: **66** default-core rows and **207** optional-pack candidates. Detection is supported for 273 rows. Parsing is supported for 36, fallback for 237, and unavailable for 0. Symbols are supported for 27, fallback for 237, and unavailable for 9. Semantic resolution and benchmark coverage are reported independently.
 
 Rows marked `broad-parser` are detected and, when explicitly admitted to the scan policy, remain usable through the conservative default-core fallback while the optional pack is absent. Catalog recognition alone does not add these extensions to the default scan surface. The pinned catalog is provenance for detection metadata only. A row becomes grammar-backed parsed support only after its exact grammar binary, subtree license, ABI/export, fixtures, and every accepted optional-pack target pass the separate acceptance gates. The v0.4 optional-pack targets are Linux x86-64 and Windows x86-64; macOS keeps the full built-in surface and reports `unsupported_containment` for optional-pack activation. Built-in owners always retain precedence.
 
@@ -60,7 +60,7 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 | `mustache` | `source` | — | `.mustache` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `liquid` | `source` | — | `.liquid` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `erb` | `source` | — | `.erb` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
-| `sql` | `source` | — | `.sql`, `.ddl`, `.dml`, `.mysql`, `.postgresql`, `.psql`, `.sqlite`, `.mssql`, `.oracle`, `.ora`, `.db2`, `.proc`, `.procedure`, `.func`, `.function`, `.view`, `.trigger`, `.index`, `.migration`, `.seed`, `.fixture`, `.schema`, `.cql`, `.cypher`, `.sparql`, `.liquibase`, `.flyway` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
+| `sql` | `source` | — | `.sql`, `.ddl`, `.dml`, `.mysql`, `.postgresql`, `.psql`, `.sqlite`, `.mssql`, `.oracle`, `.ora`, `.db2`, `.proc`, `.procedure`, `.func`, `.function`, `.view`, `.trigger`, `.index`, `.migration`, `.seed`, `.fixture`, `.schema`, `.cql`, `.cypher`, `.sparql`, `.liquibase`, `.flyway` | sqlparser@0.64.0 | supported | supported | unavailable | — | unavailable | — | `sqlparser@0.64.0` | `Apache-2.0` |
 | `graphql` | `source` | `gql` | `.gql` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `config` | `configuration_data` | — | `.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.gitignore`, `.dockerignore`, `.editorconfig` | unavailable | supported | unavailable | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `ruby` | `source` | `rb` | `.rb`, shebang `ruby` | tree-sitter-ruby@0.23.1 | supported | supported | supported (ruby) | — | unavailable | — | `tree-sitter-ruby@0.23.1` | `MIT` |
@@ -290,7 +290,7 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 
 ## Language & Ecosystem Support
 
-Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `f7cda200529e9de5160076865794ad32e39367fcce65eb250068f7f92f8b7a95`.
+Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `d20326caf16b8aa3ef95c3ed0959e039c6f329fc172c9e570cdbb1ac84dbaba8`.
 
 `Complete` means conformance to the fixed ProjectAtlas navigation contract, not compiler, build-system, runtime, or whole-language completeness. Final v0.4 MCP navigation revalidation retained every runtime candidate at its achieved detected/parsed/symbol/semantic/benchmarked tier: none has the complete schema-bound capability and agent-navigation evidence required for promotion.
 
@@ -389,7 +389,7 @@ The `legacy-modernization` tag identifies source where trustworthy dependency an
 
 | Profile | Kind | Host | Assessment | Dialect evidence | Tags |
 | --- | --- | --- | --- | --- | --- |
-| SQL (unqualified) | `language` | — | candidate: detected supported, parsed fallback, symbols fallback, semantic unavailable, benchmarked unavailable | — | — |
+| SQL (unqualified) | `language` | — | candidate: detected supported, parsed supported, symbols supported, semantic unavailable, benchmarked unavailable | — | — |
 | Oracle PL/SQL | `dialect` | sql | unavailable: missing-independent-dialect-evidence | content-signature | — |
 | PostgreSQL PL/pgSQL | `dialect` | sql | unavailable: missing-independent-dialect-evidence | content-signature | — |
 | T-SQL | `dialect` | sql | unavailable: missing-independent-dialect-evidence | content-signature | — |

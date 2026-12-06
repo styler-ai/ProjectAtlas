@@ -19,7 +19,7 @@ use std::sync::Arc;
 /// Maximum canonical keys emitted for one source, symbol, or relation fact.
 pub const MAX_RESOLUTION_KEYS_PER_FACT: usize = 64;
 /// Version of the currently implemented semantic relation-resolution contract.
-pub const SEMANTIC_RESOLUTION_CONTRACT_VERSION: u32 = 25;
+pub const SEMANTIC_RESOLUTION_CONTRACT_VERSION: u32 = 26;
 /// Disjoint ECMAScript lookup namespaces for explicit files and inferred modules.
 const ECMA_FILE_SCOPE: &str = "file:";
 /// Legacy extensionless and package-entry aliases never identify an explicit file.
@@ -186,6 +186,8 @@ pub struct ResolutionKeyProjection {
     source_calls: Option<Vec<SourceCallFact>>,
     /// Exact admitted occurrence coordinates by raw relation ordinal.
     source_spans: BTreeMap<usize, SourceSpan>,
+    /// Exact declaration owners for source-declared dependencies.
+    source_dependency_owners: BTreeMap<usize, Option<usize>>,
     /// Native Rust import outcomes; absent metadata retains graph-only compatibility.
     rust_toolchain_imports: Option<BTreeMap<usize, Option<ImportReference>>>,
 }
@@ -448,6 +450,7 @@ impl ResolutionKeyProjection {
             )
             .saturating_add(self.source_calls_retained_bytes())
             .saturating_add(self.source_spans_retained_bytes())
+            .saturating_add(self.source_dependency_owners_retained_bytes())
             .saturating_add(self.rust_toolchain_imports_retained_bytes())
     }
 
@@ -463,6 +466,7 @@ impl ResolutionKeyProjection {
             relations: Vec::new(),
             source_calls: None,
             source_spans: BTreeMap::new(),
+            source_dependency_owners: BTreeMap::new(),
             rust_toolchain_imports: None,
         }
     }
@@ -529,12 +533,23 @@ impl ResolutionKeyProjection {
         self.source_spans.get(&relation).copied()
     }
 
+    /// Return the dependency's exact owner, including a filtered declaration's explicit absence.
+    #[must_use]
+    pub fn source_dependency_owner(&self, relation: usize) -> Option<Option<usize>> {
+        self.source_dependency_owners.get(&relation).copied()
+    }
+
     /// Account conservative retained coordinate map rows, excluding inline map metadata.
     #[must_use]
     pub fn source_spans_retained_bytes(&self) -> u64 {
         (self.source_spans.len() as u64).saturating_mul(
             (std::mem::size_of::<(usize, SourceSpan)>() + 4 * std::mem::size_of::<usize>()) as u64,
         )
+    }
+
+    /// Account conservatively for retained dependency-owner lookup rows.
+    fn source_dependency_owners_retained_bytes(&self) -> u64 {
+        (self.source_dependency_owners.len() as u64).saturating_mul(128)
     }
 
     /// Borrow source-proven Rust import ownership, including explicit non-toolchain rows.
@@ -947,6 +962,7 @@ pub fn derive_resolution_keys_with_context(
     }
     let source_calls = context.source_semantics.map(|facts| facts.calls().to_vec());
     let mut source_spans = BTreeMap::new();
+    let mut source_dependency_owners = BTreeMap::new();
     if let Some(facts) = context.source_semantics {
         for (relation, span) in facts
             .calls()
@@ -955,6 +971,12 @@ pub fn derive_resolution_keys_with_context(
             .chain(
                 facts
                     .imports()
+                    .iter()
+                    .map(|fact| (fact.relation, fact.source_span)),
+            )
+            .chain(
+                facts
+                    .dependencies()
                     .iter()
                     .map(|fact| (fact.relation, fact.source_span)),
             )
@@ -968,6 +990,16 @@ pub fn derive_resolution_keys_with_context(
                     budget.reserve(128)?;
                     source_spans.insert(relation, span);
                 }
+            }
+        }
+        for dependency in facts.dependencies() {
+            budget.check()?;
+            budget.reserve(128)?;
+            if source_dependency_owners
+                .insert(dependency.relation, dependency.owner)
+                .is_some()
+            {
+                return Err(ResolutionProjectionError::SourceEvidenceMismatch);
             }
         }
     }
@@ -1002,6 +1034,7 @@ pub fn derive_resolution_keys_with_context(
             relations: Vec::new(),
             source_calls,
             source_spans,
+            source_dependency_owners,
             rust_toolchain_imports,
         });
     };
@@ -1014,6 +1047,7 @@ pub fn derive_resolution_keys_with_context(
             relations: Vec::new(),
             source_calls,
             source_spans,
+            source_dependency_owners,
             rust_toolchain_imports,
         });
     };
@@ -1715,6 +1749,7 @@ pub fn derive_resolution_keys_with_context(
         relations: relation_keys,
         source_calls,
         source_spans,
+        source_dependency_owners,
         rust_toolchain_imports,
     };
     if contract_failures.failures.is_empty() {
@@ -2962,7 +2997,7 @@ mod tests {
         const PRE_MODULE_CALLBACK_DIGEST: &str =
             "487625adf2f9ec76f98034d4ef5667e707960b6b8afd280b213021cb64a0f10f";
         let first = semantic_resolution_contract_digest();
-        assert_eq!(SEMANTIC_RESOLUTION_CONTRACT_VERSION, 25);
+        assert_eq!(SEMANTIC_RESOLUTION_CONTRACT_VERSION, 26);
         assert_eq!(first.len(), 64);
         assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(first, semantic_resolution_contract_digest());

@@ -23,9 +23,9 @@ pub use rust_binding_source::{
     cargo_automatic_target_directory, cargo_root_cohort_key, cargo_target_inventory_key,
 };
 pub use source_semantics::{
-    SourceByteSpan, SourceCallBinding, SourceCallFact, SourceExportBinding, SourceExportFact,
-    SourceExportNamespace, SourceExtraction, SourceImportFact, SourceSemanticFacts,
-    SourceSemanticRemapError,
+    SourceByteSpan, SourceCallBinding, SourceCallFact, SourceDependencyFact, SourceExportBinding,
+    SourceExportFact, SourceExportNamespace, SourceExtraction, SourceImportFact,
+    SourceSemanticFacts, SourceSemanticRemapError,
 };
 
 pub use configured_modules::{
@@ -227,6 +227,15 @@ fn extract_symbol_graph_with_semantics_checked<E>(
         }
         SymbolParserOwner::PowerShell => {
             return extract_powershell_graph_checked(path, language, parse_content.as_ref(), check)
+                .map(|graph| (graph.parser, graph));
+        }
+        SymbolParserOwner::Sql => {
+            if let Some(graph) =
+                languages::sql::extract_graph(path, language, content, check, semantics)?
+            {
+                return Ok((graph.parser, graph));
+            }
+            return extract_fallback_graph_checked(path, language, parse_content.as_ref(), check)
                 .map(|graph| (graph.parser, graph));
         }
         SymbolParserOwner::Markdown => {

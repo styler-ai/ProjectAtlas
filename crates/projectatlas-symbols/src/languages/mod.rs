@@ -7,6 +7,7 @@ mod gradle;
 mod kotlin;
 mod objective_c;
 pub(super) mod ruby;
+pub(super) mod sql;
 mod zig;
 
 use projectatlas_core::symbols::{RelationKind, SymbolGraph, SymbolKind};
