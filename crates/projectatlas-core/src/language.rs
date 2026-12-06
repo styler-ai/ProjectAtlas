@@ -17,7 +17,7 @@ pub const LANGUAGE_CAPABILITY_REGISTRY_VERSION: u32 = 5;
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 23;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 25;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -171,6 +171,14 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V23_DIGEST: &str =
     "18705f570aacbda9c57781bacfc6ccb8619a712104fda6e6ceb2abc48e21b803";
 
+/// Acceptance seal for built-in Fortran source recognition and declarations.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V24_DIGEST: &str =
+    "61374b5c1597792e558fd360202b98e4352025fb038c689d08e99a5ea31a235d";
+
+/// Acceptance seal for source-proven repository Fortran module dependencies.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST: &str =
+    "608c482bc6efeb2b54d917340c69955f2927e6af3a963a4b83cfd692314ff3d4";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -197,6 +205,8 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V23_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V24_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
@@ -212,8 +222,8 @@ pub const OPTIONAL_GRAMMAR_CATALOG_VERSION: &str = "1.13.2";
 pub const OPTIONAL_GRAMMAR_CATALOG_RELEASE_REVISION: &str =
     "6258abac30304283763a0d2dc8a48cb87fbcf438";
 
-/// Minimum additional non-built-in grammars required for the broad-pack claim.
-pub const OPTIONAL_PACK_MINIMUM_ADDITIONAL_GRAMMARS: usize = 150;
+/// Minimum additional non-built-in grammars after Fortran moved into the native runtime.
+pub const OPTIONAL_PACK_MINIMUM_ADDITIONAL_GRAMMARS: usize = 149;
 
 /// Stable owner identity for the one logical optional broad parser pack.
 pub const BROAD_PARSER_PACK_ID: &str = "broad-parser";
@@ -374,6 +384,8 @@ pub enum TreeSitterGrammar {
     Php,
     /// Ruby grammar.
     Ruby,
+    /// Fortran grammar.
+    Fortran,
 }
 
 impl TreeSitterGrammar {
@@ -394,6 +406,7 @@ impl TreeSitterGrammar {
         Self::Cpp,
         Self::Php,
         Self::Ruby,
+        Self::Fortran,
     ];
 
     /// Return the exact Cargo package that provides this built-in grammar.
@@ -414,6 +427,7 @@ impl TreeSitterGrammar {
             Self::Cpp => "tree-sitter-cpp",
             Self::Php => "tree-sitter-php",
             Self::Ruby => "tree-sitter-ruby",
+            Self::Fortran => "tree-sitter-fortran",
         }
     }
 
@@ -423,6 +437,7 @@ impl TreeSitterGrammar {
         match self {
             Self::Rust | Self::C | Self::Php => "0.24.2",
             Self::Ruby => "0.23.1",
+            Self::Fortran => "0.6.0",
             Self::Python | Self::JavaScript | Self::Go => "0.25.0",
             Self::TypeScript | Self::Tsx => "0.23.2",
             Self::Java | Self::CSharp => "0.23.5",
@@ -468,6 +483,8 @@ pub enum SemanticProviderOwner {
     Python,
     /// Ruby source-relative import paths.
     Ruby,
+    /// Fortran module declarations and `USE` references.
+    Fortran,
     /// Cargo package and dependency identities.
     Cargo,
     /// No independently validated project-wide semantic provider is available.
@@ -483,6 +500,7 @@ impl SemanticProviderOwner {
             Self::EcmaScript => "ecma-script",
             Self::Python => "python",
             Self::Ruby => "ruby",
+            Self::Fortran => "fortran",
             Self::Cargo => "cargo",
             Self::Unavailable => "unavailable",
         }
@@ -500,6 +518,7 @@ impl SemanticProviderOwner {
             Self::EcmaScript => Some("ecmascript"),
             Self::Python => Some("python"),
             Self::Ruby => Some("ruby"),
+            Self::Fortran => Some("fortran"),
             Self::Cargo => Some("cargo"),
             Self::Unavailable => None,
         }
@@ -1016,6 +1035,7 @@ macro_rules! define_language_registry {
         exact_filenames { $($exact:literal => $exact_language:literal),* $(,)? }
         compound_extensions { $($compound:literal => $compound_language:literal),* $(,)? }
         broad_extensions { $($extension:literal => $extension_language:literal),* $(,)? }
+        native_extensions { $($native:literal => $native_language:literal),* $(,)? }
         additional_extensions { $($additional:literal => $additional_language:literal),* $(,)? }
         content_interpreters {
             $(
@@ -1083,9 +1103,13 @@ macro_rules! define_language_registry {
         /// Broad source extensions supported by the 0.3.26 scanner contract.
         pub const BROAD_SOURCE_EXTENSIONS: &[&str] = &[$($extension),*];
 
+        /// Native extension additions outside the frozen historical broad source list.
+        pub const ADDITIONAL_NATIVE_SOURCE_EXTENSIONS: &[&str] = &[$($native),*];
+
         /// Complete registry-known extension projection, including recognition-only pack rows.
         pub const DETECTED_SOURCE_EXTENSIONS: &[&str] = &[
             $($extension,)*
+            $($native,)*
             $($optional_extension, $($($optional_alternate,)*)?)*
         ];
 
@@ -1106,6 +1130,7 @@ macro_rules! define_language_registry {
                 LanguageDetectionRule { value: $optional_extension, language: $optional_id },
                 $($(LanguageDetectionRule { value: $optional_alternate, language: $optional_id },)*)?
             )*
+            $(LanguageDetectionRule { value: $native, language: $native_language },)*
             $(LanguageDetectionRule { value: $additional, language: $additional_language }),*
         ];
 
@@ -1129,6 +1154,7 @@ macro_rules! define_language_registry {
             match extension {
                 $($extension => Some($extension_language),)*
                 $($optional_extension $($(| $optional_alternate)*)? => Some($optional_id),)*
+                $($native => Some($native_language),)*
                 $($additional => Some($additional_language),)*
                 _ => None,
             }
@@ -1209,6 +1235,7 @@ define_language_registry! {
         "config" => { aliases: [], classification: ContentClassification::ConfigurationData, parser_support: Structural, symbol_parser: SymbolParserOwner::Unavailable, structural_summary: Some(StructuralSummaryOwner::ConfigText), support: SUPPORTED_STRUCTURAL, positive: "fixture.ini", negative: "fixture.ini.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "ruby" => { aliases: ["rb"], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Ruby), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Ruby, positive: "fixture.rb", negative: "fixture.rb.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Ruby) },
         "php" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Php), structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.php", negative: "fixture.php.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Php) },
+        "fortran" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Fortran), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Fortran, positive: "fixture.f90", negative: "fixture.f90.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Fortran) },
         "swift" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.swift", negative: "fixture.swift.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "scala" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.scala", negative: "fixture.scala.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "shell" => { aliases: ["sh"], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.sh", negative: "fixture.sh.bak", provenance: CapabilityProvenance::ProjectAtlas },
@@ -1290,7 +1317,6 @@ define_language_registry! {
         "firrtl" => { aliases: [], extension: ".fir" },
         "fish" => { aliases: [], extension: ".fish" },
         "forth" => { aliases: [], extension: ".fth" },
-        "fortran" => { aliases: [], extension: ".f90" },
         "fsharp_signature" => { aliases: [], extension: ".fsi" },
         "func" => { aliases: [], extension: ".fc" },
         "gap" => { aliases: [], extension: ".g" },
@@ -1445,8 +1471,12 @@ define_language_registry! {
     broad_extensions {
         ".py" => "python", ".pyw" => "python", ".js" => "javascript", ".jsx" => "javascript", ".ts" => "typescript", ".tsx" => "tsx", ".mjs" => "javascript", ".cjs" => "javascript", ".d.ts" => "typescript", ".java" => "java", ".c" => "c", ".cpp" => "cpp", ".h" => "h", ".hpp" => "hpp", ".cxx" => "cpp", ".cc" => "cpp", ".hxx" => "hpp", ".hh" => "hpp", ".cs" => "csharp", ".go" => "go", ".m" => "objective-c", ".mm" => "objective-c", ".rb" => "ruby", ".php" => "php", ".swift" => "swift", ".kt" => "kotlin", ".kts" => "kotlin", ".rs" => "rust", ".scala" => "scala", ".sh" => "shell", ".bash" => "shell", ".zsh" => "shell", ".ps1" => "powershell", ".psm1" => "powershell", ".psd1" => "powershell", ".bat" => "batch", ".cmd" => "batch", ".r" => "r", ".R" => "r", ".pl" => "perl", ".pm" => "perl", ".lua" => "lua", ".dart" => "dart", ".hs" => "haskell", ".ml" => "ocaml", ".mli" => "ocaml", ".fs" => "fsharp", ".fsx" => "fsharp", ".clj" => "clojure", ".cljs" => "clojure", ".vim" => "vim", ".zig" => "zig", ".zon" => "zig", ".html" => "html", ".htm" => "html", ".css" => "css", ".scss" => "css", ".sass" => "css", ".less" => "css", ".stylus" => "css", ".styl" => "css", ".md" => "markdown", ".mdx" => "markdown", ".json" => "json", ".jsonc" => "json", ".xml" => "xml", ".yml" => "yaml", ".yaml" => "yaml", ".toml" => "toml", ".toon" => "toon", ".txt" => "text", ".ini" => "config", ".cfg" => "config", ".conf" => "config", ".vue" => "vue", ".svelte" => "svelte", ".astro" => "astro", ".jsp" => "jsp", ".jspx" => "jsp", ".jspf" => "jsp", ".tag" => "jsp-tag", ".tagx" => "jsp-tag", ".gsp" => "gsp", ".properties" => "config", ".gradle" => "groovy", ".groovy" => "groovy", ".proto" => "protobuf", ".hbs" => "handlebars", ".handlebars" => "handlebars", ".ejs" => "ejs", ".pug" => "pug", ".ftl" => "freemarker", ".mustache" => "mustache", ".liquid" => "liquid", ".erb" => "erb", ".sql" => "sql", ".ddl" => "sql", ".dml" => "sql", ".mysql" => "sql", ".postgresql" => "sql", ".psql" => "sql", ".sqlite" => "sql", ".mssql" => "sql", ".oracle" => "sql", ".ora" => "sql", ".db2" => "sql", ".proc" => "sql", ".procedure" => "sql", ".func" => "sql", ".function" => "sql", ".view" => "sql", ".trigger" => "sql", ".index" => "sql", ".migration" => "sql", ".seed" => "sql", ".fixture" => "sql", ".schema" => "sql", ".cql" => "sql", ".cypher" => "sql", ".sparql" => "sql", ".gql" => "graphql", ".liquibase" => "sql", ".flyway" => "sql"
     }
+    native_extensions {
+        ".pdf" => "pdf", ".docx" => "docx",
+        ".f" => "fortran", ".for" => "fortran", ".ftn" => "fortran", ".f90" => "fortran", ".f95" => "fortran", ".f03" => "fortran", ".f08" => "fortran"
+    }
     additional_extensions {
-        ".env" => "config", ".gitignore" => "config", ".dockerignore" => "config", ".editorconfig" => "config", ".pdf" => "pdf", ".docx" => "docx"
+        ".env" => "config", ".gitignore" => "config", ".dockerignore" => "config", ".editorconfig" => "config"
     }
     content_interpreters {
         "python" => { language: "python", version_suffix: true },
@@ -2356,6 +2386,7 @@ pub fn validate_language_registry() -> Result<(), LanguageRegistryError> {
                 | SemanticProviderOwner::EcmaScript
                 | SemanticProviderOwner::Python
                 | SemanticProviderOwner::Ruby
+                | SemanticProviderOwner::Fortran
                 | SemanticProviderOwner::Cargo,
             ) => {}
             (support, owner) => {

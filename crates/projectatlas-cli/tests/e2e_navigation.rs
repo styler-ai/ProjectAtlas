@@ -3631,6 +3631,175 @@ fn ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch() -> Result
 }
 
 #[test]
+fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
+{
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let source = "program Consumer\n  use, NON_INTRINSIC :: ISO_C_BINDING, only: fixture_value\nend program Consumer\n\
+                  program ImplicitNature\n  use ISO_C_BINDING\nend program ImplicitNature\n\
+                  program IntrinsicNature\n  use, INTRINSIC :: ISO_C_BINDING\nend program IntrinsicNature\n";
+    let module = "module iso_c_binding\n  integer, parameter :: fixture_value = 1\nend module iso_c_binding\n";
+    fs::write(repo.join("consumer.F90"), source)?;
+    fs::write(repo.join("repository.f90"), module)?;
+    let executable = mcp_contract_executable();
+    run_scan(&repo, &database)?;
+
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        for expected in ["resolved", "ambiguous", "unresolved", "resolved"] {
+            let duplicate = repo.join("duplicate.f90");
+            let provider = repo.join("repository.f90");
+            match expected {
+                "ambiguous" => fs::write(duplicate, module.to_ascii_uppercase())?,
+                "unresolved" => {
+                    fs::remove_file(duplicate)?;
+                    fs::write(&provider, module.replace("iso_c_binding", "renamed_module"))?;
+                }
+                _ => fs::write(&provider, module)?,
+            }
+            run_watch_once(&repo, &database)?;
+
+            for (symbol, status) in [
+                ("Consumer", expected),
+                ("ImplicitNature", "unresolved"),
+                ("IntrinsicNature", "unresolved"),
+            ] {
+                let cli: Value = run_packaged_cli_json(
+                    &executable,
+                    &repo,
+                    &database,
+                    &[
+                        "symbols",
+                        "relations",
+                        "--file",
+                        "consumer.F90",
+                        "--symbol",
+                        symbol,
+                        "--relation",
+                        "imports",
+                    ],
+                )?;
+                let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                    "atlas_symbol_relations",
+                    &json!({"file": "consumer.F90", "symbol": symbol, "relation": "imports"}),
+                )?)?;
+                for response in [&cli, &wire] {
+                    let rows = &response["symbol_relations"]["rows"];
+                    require_json_array_len(rows, &[], 1)?;
+                    require_json_string(rows, &["0", "relation", "resolution", "status"], status)?;
+                    if status == "resolved" {
+                        require_json_string(
+                            rows,
+                            &["0", "target", "entity", "selector", "symbol", "file"],
+                            "repository.f90",
+                        )?;
+                    } else if status == "ambiguous" {
+                        require_json_usize(
+                            rows,
+                            &["0", "relation", "resolution", "candidates"],
+                            2,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn fortran_direct_calls_keep_scope_and_fixed_form_positions() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let free = "program driver\n  implicit none\n  call wRiTe_It()\n  block\n    procedure(write_it), pointer :: routine\n    routine => write_it\n    call routine()\n  end block\ncontains\n  subroutine write_it()\n  end subroutine\nend program\nsubroutine write_it()\nend subroutine\n";
+    let fixed = "      PROGRAM LEGACY\n      CALL REPORT\n      CONTAINS\n      SUBROUTINE REPORT\n      END SUBROUTINE REPORT\n      END PROGRAM LEGACY\n";
+    fs::write(repo.join("driver.F90"), free)?;
+    fs::write(repo.join("legacy.FOR"), fixed)?;
+    run_scan(&repo, &database)?;
+
+    let executable = mcp_contract_executable();
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        for (file, host, occurrence_line, target_status) in [
+            ("driver.F90", "driver", 3, "resolved"),
+            ("legacy.FOR", "LEGACY", 2, "resolved"),
+            ("driver.F90", "driver", 3, "unresolved"),
+        ] {
+            if target_status == "unresolved" {
+                fs::write(
+                    repo.join(file),
+                    free.replace("  subroutine write_it()", "  subroutine another_name()"),
+                )?;
+                run_watch_once(&repo, &database)?;
+            }
+            let cli = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &[
+                    "symbols",
+                    "relations",
+                    "--file",
+                    file,
+                    "--symbol",
+                    host,
+                    "--relation",
+                    "calls",
+                    "--include-occurrences",
+                ],
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbol_relations",
+                &json!({"file": file, "symbol": host, "relation": "calls", "include_occurrences": true}),
+            )?)?;
+            for response in [&cli, &wire] {
+                let relation_rows = &response["symbol_relations"]["rows"];
+                let expected_rows = if file == "driver.F90" { 2 } else { 1 };
+                require_json_array_len(relation_rows, &[], expected_rows)?;
+                let rows = relation_rows
+                    .as_array()
+                    .ok_or_else(|| io::Error::other("Fortran calls omitted relation rows"))?;
+                let call = rows
+                    .iter()
+                    .find(|row| row["occurrences"][0]["span"]["start_line"] == occurrence_line)
+                    .ok_or_else(|| io::Error::other("Fortran call omitted its physical line"))?;
+                require_json_string(call, &["relation", "resolution", "status"], target_status)?;
+                if target_status == "resolved" {
+                    require_json_string(
+                        call,
+                        &["target", "entity", "selector", "symbol", "parent"],
+                        host,
+                    )?;
+                }
+                if file == "driver.F90" {
+                    let pointer = rows
+                        .iter()
+                        .find(|row| row["occurrences"][0]["span"]["start_line"] == 7)
+                        .ok_or_else(|| {
+                            io::Error::other("Fortran pointer call omitted its source")
+                        })?;
+                    require_json_string(
+                        pointer,
+                        &["relation", "resolution", "status"],
+                        "unresolved",
+                    )?;
+                } else {
+                    require_json_usize(call, &["occurrences", "0", "span", "start_column"], 6)?;
+                    require_json_usize(call, &["occurrences", "0", "span", "end_column"], 17)?;
+                }
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
 fn parenthesized_python_imports_resolve_and_converge_after_refresh() -> Result<(), Box<dyn Error>> {
     let require = |condition: bool, message: &str| -> Result<(), io::Error> {
         if condition {

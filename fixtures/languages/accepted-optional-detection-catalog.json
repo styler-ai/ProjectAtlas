@@ -16,7 +16,7 @@
     "eex=.eex", "elisp=.el", "elixir=.ex", "elm=.elm", "elsa=.lc",
     "elvish=.elv", "enforce=.enforce", "erlang=.erl", "facility=.fsd", "faust=.dsp",
     "fennel=.fnl", "fidl=.fidl", "firrtl=.fir", "fish=.fish", "forth=.fth",
-    "fortran=.f90", "fsharp_signature=.fsi", "func=.fc", "gap=.g", "gdscript=.gd",
+    "fsharp_signature=.fsi", "func=.fc", "gap=.g", "gdscript=.gd",
     "gdshader=.gdshader", "gherkin=.feature", "gitattributes=.gitattributes", "gleam=.gleam", "glsl=.glsl",
     "gn=.gn", "gnuplot=.gp", "godot_resource=.tres", "gomod=.mod", "gotmpl=.gotmpl",
     "gren=.gren", "hack=.hack", "hare=.hare", "haxe=.hx", "hcl=.hcl",

@@ -98,7 +98,7 @@ An example dashboard snapshot. The report separates observed source compression 
 
 Built-in navigation covers Rust, Python, JavaScript, TypeScript, Java, Kotlin, C#, Go, C/C++, Objective-C, Zig, PHP, and PowerShell, with language-specific levels of parsing, symbols, and resolution. Vue and documentation have dedicated handling too.
 
-The optional parser pack contains **150 grammars**, including COBOL and Fortran, for Linux x64 and Windows x64. Grammar availability, symbol extraction, and semantic resolution are separate capabilities. The generated [language matrix](docs/language-support.md) and [relation matrix](docs/relation-support.md) show the exact coverage.
+The published v0.5.1 optional parser pack contains **150 grammars** for Linux x64 and Windows x64. In the current source, the native runtime provides Fortran and the optional pack retains the other **149 grammars**, including COBOL. Grammar availability, symbol extraction, and semantic resolution are separate capabilities. The generated [language matrix](docs/language-support.md) and [relation matrix](docs/relation-support.md) show the exact coverage.
 
 Broader ABAP, COBOL, Fortran, Ruby, and SQL navigation is planned for [0.6.0](https://github.com/styler-ai/ProjectAtlas/issues/563).
 

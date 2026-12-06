@@ -511,7 +511,9 @@ pub(super) fn bind_calls<E>(
         TreeSitterGrammar::Zig => "zig",
         TreeSitterGrammar::C => "c",
         TreeSitterGrammar::Cpp => "cpp",
-        TreeSitterGrammar::Php | TreeSitterGrammar::Ruby => return Ok(()),
+        TreeSitterGrammar::Php | TreeSitterGrammar::Ruby | TreeSitterGrammar::Fortran => {
+            return Ok(());
+        }
     };
     let bindings_incomplete = facts.bindings_incomplete;
     let mut collector = LexicalCollector {

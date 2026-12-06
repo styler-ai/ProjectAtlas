@@ -2106,49 +2106,6 @@
       }
     },
     {
-      "language_id": "fortran",
-      "source": {
-        "repository": "https://github.com/stadelmanma/tree-sitter-fortran",
-        "revision": "7edacd2b21aa80057d9725384a1304a1c758e0f8",
-        "subdirectory": null,
-        "compile_input_digest_algorithm": "sha256-file-tree-v1",
-        "compile_input_digest": "b52df55d3d3b37d893c30a86ba99b608049e06b6e80667bf9ebb103e0f9d5a0f",
-        "compile_files": 5
-      },
-      "license_label": "MIT",
-      "licenses": [
-        {
-          "source_path": "LICENSE",
-          "source_blob": "d13cc4b26a53906de87bb29eb6c1ab82b1ef91fe",
-          "byte_length": 1046,
-          "sha256": "c0fc02a86ae2b179c4729694c523bbf42da674e5136ed8e12e3cb2f26556ea9f",
-          "text": "The MIT License (MIT)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
-        }
-      ],
-      "abi": 15,
-      "export_symbol": "tree_sitter_fortran",
-      "library_stem": "tree_sitter_fortran",
-      "fixtures": {
-        "positive": {
-          "origin": "upstream-tree-sitter-corpus",
-          "source_path": "test/corpus/cudafortran.txt",
-          "case_name": "Variable declaration (with attributes)",
-          "source": "program test\n    real, constant :: alpha\n    integer :: i\n    attributes(device) :: i\nend program test\n",
-          "source_sha256": "26f1fc485e660ed74f95e55e0ce02aa67065309c8d293a6b04691d4c1a8b1324",
-          "expected_tree": "(translation_unit\n  (program\n    (program_statement\n      (name))\n    (variable_declaration\n      (intrinsic_type)\n      (type_qualifier)\n      (identifier))\n    (variable_declaration\n      (intrinsic_type)\n      (identifier))\n    (variable_modification\n      (variable_attributes)\n      (identifier))\n    (end_program_statement\n      (name))))\n",
-          "expected_tree_sha256": "f52e4fef579deb9c4553c03c66b9f43307222f5653e0bc2846bdc461a49b1149"
-        },
-        "negative": {
-          "origin": "projectatlas-incomplete-upstream-case",
-          "source_path": "test/corpus/cudafortran.txt",
-          "case_name": "Variable declaration (with attributes) incomplete",
-          "source": "program test\n    real, constant :: alpha\n    integer :: i\n    attributes(\n",
-          "source_sha256": "d2dbebf5d3f9578ceba864c92aa318e231a2b04aa53e4dc4b6ad55b40b7343ae",
-          "expected_error": true
-        }
-      }
-    },
-    {
       "language_id": "fsharp_signature",
       "source": {
         "repository": "https://github.com/ionide/tree-sitter-fsharp",

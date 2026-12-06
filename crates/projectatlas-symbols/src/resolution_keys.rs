@@ -10,7 +10,7 @@ use projectatlas_core::graph::{
     ProjectInstanceId, ResolutionKeyDomain, SourceSpan,
 };
 use projectatlas_core::language::{LANGUAGE_CAPABILITIES, SemanticProviderOwner};
-use projectatlas_core::symbols::{RelationKind, SymbolGraph, SymbolKind};
+use projectatlas_core::symbols::{ParserKind, RelationKind, SymbolGraph, SymbolKind};
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
 use std::fmt;
@@ -19,7 +19,7 @@ use std::sync::Arc;
 /// Maximum canonical keys emitted for one source, symbol, or relation fact.
 pub const MAX_RESOLUTION_KEYS_PER_FACT: usize = 64;
 /// Version of the currently implemented semantic relation-resolution contract.
-pub const SEMANTIC_RESOLUTION_CONTRACT_VERSION: u32 = 23;
+pub const SEMANTIC_RESOLUTION_CONTRACT_VERSION: u32 = 25;
 /// Disjoint ECMAScript lookup namespaces for explicit files and inferred modules.
 const ECMA_FILE_SCOPE: &str = "file:";
 /// Legacy extensionless and package-entry aliases never identify an explicit file.
@@ -1183,6 +1183,30 @@ pub fn derive_resolution_keys_with_context(
                     keys.push(key);
                 }
             }
+            SymbolKind::Module
+                if provider_owner == SemanticProviderOwner::Fortran
+                    && graph.parser == ParserKind::TreeSitter
+                    && symbol.parser == ParserKind::TreeSitter
+                    && symbol.parent.is_none()
+                    && symbol.detail.as_deref() == Some("module") =>
+            {
+                if let Some(key) = retain_derived_key(
+                    canonical_key(
+                        project,
+                        ResolutionKeyDomain::Module,
+                        &provider,
+                        &language,
+                        None,
+                        None,
+                        RelationKind::Imports,
+                        &symbol.name.to_ascii_lowercase(),
+                    ),
+                    ResolutionProjectionFact::Symbol(symbol_index),
+                    &mut contract_failures,
+                ) {
+                    keys.push(key);
+                }
+            }
             SymbolKind::Dependency | SymbolKind::Import | SymbolKind::Workspace => {}
             _ if emits_source_module_keys
                 && context
@@ -1499,6 +1523,31 @@ pub fn derive_resolution_keys_with_context(
     for (relation_index, relation) in graph.relations.iter().enumerate() {
         contract_failures.budget.check()?;
         let mut keys = match relation.kind {
+            RelationKind::Imports if provider_owner == SemanticProviderOwner::Fortran => {
+                source_import_index
+                    .as_ref()
+                    .filter(|_| graph.parser == ParserKind::TreeSitter)
+                    .and_then(|imports| imports.get(&relation_index))
+                    .and_then(|fact| fact.module.as_deref())
+                    .and_then(|module| {
+                        retain_derived_key(
+                            canonical_key(
+                                project,
+                                ResolutionKeyDomain::Module,
+                                &provider,
+                                &language,
+                                None,
+                                None,
+                                RelationKind::Imports,
+                                module,
+                            ),
+                            ResolutionProjectionFact::Relation(relation_index),
+                            &mut contract_failures,
+                        )
+                    })
+                    .into_iter()
+                    .collect()
+            }
             RelationKind::Imports if semantic::supports_source_dependencies(provider_owner) => {
                 if provider_owner == SemanticProviderOwner::EcmaScript
                     && let Some(module) = source_import_index
@@ -2913,7 +2962,7 @@ mod tests {
         const PRE_MODULE_CALLBACK_DIGEST: &str =
             "487625adf2f9ec76f98034d4ef5667e707960b6b8afd280b213021cb64a0f10f";
         let first = semantic_resolution_contract_digest();
-        assert_eq!(SEMANTIC_RESOLUTION_CONTRACT_VERSION, 23);
+        assert_eq!(SEMANTIC_RESOLUTION_CONTRACT_VERSION, 25);
         assert_eq!(first.len(), 64);
         assert!(first.bytes().all(|byte| byte.is_ascii_hexdigit()));
         assert_eq!(first, semantic_resolution_contract_digest());

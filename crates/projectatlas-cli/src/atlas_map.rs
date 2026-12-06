@@ -4,7 +4,9 @@ use blake3::Hasher;
 use projectatlas_core::memory::{MemoryBudgetLimits, MemoryContractError};
 use projectatlas_core::{
     CanonicalProjectRoot, Node, NodeKind,
-    language::{BROAD_SOURCE_EXTENSIONS, canonical_language_id},
+    language::{
+        ADDITIONAL_NATIVE_SOURCE_EXTENSIONS, BROAD_SOURCE_EXTENSIONS, canonical_language_id,
+    },
     validated_repo_file_key,
 };
 use projectatlas_db::AtlasStore;
@@ -51,9 +53,8 @@ const OVERVIEW_KEYS: &[&str] = &[
 ];
 /// Source extensions scanned for Purpose metadata by default.
 const DEFAULT_SOURCE_EXTENSIONS: &[&str] = BROAD_SOURCE_EXTENSIONS;
-/// Document extensions admitted by the bounded document parser in addition to
-/// the frozen v0.3.26 broad-source compatibility set.
-const DOCUMENT_SOURCE_EXTENSIONS: &[&str] = &[".pdf", ".docx"];
+/// Document suffixes appended to the generated v0.5.1 source list.
+const V051_DOCUMENT_SOURCE_EXTENSIONS: &[&str] = &[".pdf", ".docx"];
 /// Directory names excluded from scans even when config is hand-edited.
 const REQUIRED_EXCLUDE_DIR_NAMES: &[&str] = &[".git", ".projectatlas"];
 /// Directory names excluded from scans by default.
@@ -1463,12 +1464,7 @@ fn normalize_config(
             .unwrap_or_else(|| DEFAULT_LEGACY_PURPOSE_FILENAME.to_string()),
         source_extensions: normalize_set(
             scan.source_extensions
-                .filter(|extensions| {
-                    !extensions
-                        .iter()
-                        .map(String::as_str)
-                        .eq(DEFAULT_SOURCE_EXTENSIONS.iter().copied())
-                })
+                .filter(|extensions| !is_legacy_default_source_extension_list(extensions))
                 .unwrap_or_else(default_source_extensions),
         ),
         exclude_dir_names: exclude_dir_name_set(scan.exclude_dir_names),
@@ -3223,11 +3219,19 @@ fn default_config_text_with_root(root_value: &str) -> String {
     .join("\n")
 }
 
-/// Return the normal source-extension defaults plus supported document files.
+/// Recognize the exact lists written by earlier default configurations.
+fn is_legacy_default_source_extension_list(extensions: &[String]) -> bool {
+    let configured = extensions.iter().map(String::as_str);
+    let historical = DEFAULT_SOURCE_EXTENSIONS.iter().copied();
+    configured.clone().eq(historical.clone())
+        || configured.eq(historical.chain(V051_DOCUMENT_SOURCE_EXTENSIONS.iter().copied()))
+}
+
+/// Return the normal source-extension defaults and current built-in additions.
 fn default_source_extensions() -> Vec<String> {
     DEFAULT_SOURCE_EXTENSIONS
         .iter()
-        .chain(DOCUMENT_SOURCE_EXTENSIONS)
+        .chain(ADDITIONAL_NATIVE_SOURCE_EXTENSIONS)
         .map(ToString::to_string)
         .collect()
 }
@@ -4016,10 +4020,19 @@ root = "."
         let legacy = super::DEFAULT_SOURCE_EXTENSIONS.to_vec();
         let mut reordered = legacy.clone();
         reordered.reverse();
-        for (extensions, documents) in [
+        let published_v051 = legacy
+            .iter()
+            .copied()
+            .chain([".pdf", ".docx"])
+            .collect::<Vec<_>>();
+        let mut custom = published_v051.clone();
+        custom.push(".custom");
+        for (extensions, built_in_defaults) in [
             (legacy, true),
+            (published_v051, true),
             (vec![".rs"], false),
             (reordered, false),
+            (custom, false),
             (Vec::new(), false),
         ] {
             let text = format!(
@@ -4027,17 +4040,17 @@ root = "."
                 serde_json::to_string(&extensions)?
             );
             let config = load_atlas_config_from_text(&path, &text)?;
-            if config.source_extensions.contains(".pdf") != documents
-                || config.source_extensions.contains(".docx") != documents
-                || (!documents
-                    && config.source_extensions
-                        != extensions
-                            .iter()
-                            .map(|value| value.to_ascii_lowercase())
-                            .collect())
-            {
+            let expected = if built_in_defaults {
+                super::normalize_set(super::default_source_extensions())
+            } else {
+                extensions
+                    .iter()
+                    .map(|value| value.to_ascii_lowercase())
+                    .collect()
+            };
+            if config.source_extensions != expected {
                 return Err(io::Error::other(format!(
-                    "legacy defaults or custom extension policy changed incorrectly: documents={documents}, input={extensions:?}, actual={:?}", config.source_extensions,
+                    "source extension policy changed incorrectly: defaults={built_in_defaults}, input={extensions:?}, actual={:?}", config.source_extensions,
                 ))
                 .into());
             }

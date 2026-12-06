@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source_manifest_sha256": "5e99567bfac525f155a5af9e9f0b246c9f0abb3daf07024e4997d0915fd78ac8",
+  "source_manifest_sha256": "8c8059c836eaad895e07f28fdceaa47a343abbed88cf605d10b48f3da0aa167b",
   "rows": [
     {
       "language_id": "abl",
@@ -1054,28 +1054,6 @@
           "case_name": "Check word symbols incomplete",
           "source": "x,y\ntest:parse\nmaybe?\nvar@\nsave!\n#num\n:",
           "source_sha256": "6e25e715b8a6acb02ab707827d0312dece490146a27505e9eb41214b3bad2f80",
-          "expected_error": true
-        }
-      }
-    },
-    {
-      "language_id": "fortran",
-      "fixtures": {
-        "positive": {
-          "origin": "upstream-tree-sitter-corpus",
-          "source_path": "test/corpus/cudafortran.txt",
-          "case_name": "Variable declaration (with attributes)",
-          "source": "program test\n    real, constant :: alpha\n    integer :: i\n    attributes(device) :: i\nend program test\n",
-          "source_sha256": "26f1fc485e660ed74f95e55e0ce02aa67065309c8d293a6b04691d4c1a8b1324",
-          "expected_tree": "(translation_unit\n  (program\n    (program_statement\n      (name))\n    (variable_declaration\n      (intrinsic_type)\n      (type_qualifier)\n      (identifier))\n    (variable_declaration\n      (intrinsic_type)\n      (identifier))\n    (variable_modification\n      (variable_attributes)\n      (identifier))\n    (end_program_statement\n      (name))))\n",
-          "expected_tree_sha256": "f52e4fef579deb9c4553c03c66b9f43307222f5653e0bc2846bdc461a49b1149"
-        },
-        "negative": {
-          "origin": "projectatlas-incomplete-upstream-case",
-          "source_path": "test/corpus/cudafortran.txt",
-          "case_name": "Variable declaration (with attributes) incomplete",
-          "source": "program test\n    real, constant :: alpha\n    integer :: i\n    attributes(\n",
-          "source_sha256": "d2dbebf5d3f9578ceba864c92aa318e231a2b04aa53e4dc4b6ad55b40b7343ae",
           "expected_error": true
         }
       }

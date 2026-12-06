@@ -240,7 +240,8 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
         .map(core_pipeline)
         .collect::<Vec<_>>();
     let mut historical_pipelines = pipelines.clone();
-    historical_pipelines.retain(|pipeline| !matches!(pipeline.language.as_str(), "pdf" | "docx"));
+    historical_pipelines
+        .retain(|pipeline| !matches!(pipeline.language.as_str(), "pdf" | "docx" | "fortran"));
     if let Some(markdown) = historical_pipelines
         .iter_mut()
         .find(|pipeline| pipeline.language == "markdown")

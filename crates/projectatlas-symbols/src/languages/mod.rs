@@ -1,6 +1,8 @@
 //! Language-specific symbol graph augmenters.
 
 mod c_family;
+pub(super) mod fortran;
+mod fortran_source;
 mod gradle;
 mod kotlin;
 mod objective_c;
