@@ -1,0 +1,83 @@
+{
+  "facts": [
+    {
+      "key": "projectatlas", "summary": "Help coding agents orient quickly in a selected repository or worktree using current source, reviewed purpose and bounded graph evidence.",
+      "detail": "Keep the installed CLI and MCP surfaces useful offline and preserve reviewed context across source refresh and tool upgrades.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "project_goal"},
+      "references": [{"kind": "public_documentation", "url": "https://styler-ai.github.io/ProjectAtlas/"}]
+    },
+    {
+      "key": "local-source-navigation", "summary": "ProjectAtlas serves local repository orientation, exact source navigation and worktree routing over the CLI and MCP.",
+      "detail": "Git owns checkout lifecycle, GitHub and OpenSpec own issue state, and host agents own their transcripts and private memory.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "project_scope"},
+      "references": [{"kind": "file", "path": "README.md"}]
+    },
+    {
+      "key": "rust-workspace-boundaries", "summary": "Core owns shared contracts, database owns SQLite lifecycle, service composes scoped operations and CLI owns transport and host integration.",
+      "detail": "The filesystem and symbols crates obtain source and parse evidence for each exact root. Preserve the direction of dependencies when adding Memory Atlas operations.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "architecture"},
+      "references": [{"kind": "file", "path": "docs/projectatlas-3-architecture.md"}, {"kind": "folder", "path": "crates/projectatlas-db"}, {"kind": "folder", "path": "crates/projectatlas-service"}]
+    },
+    {
+      "key": "generation-bound-reads", "summary": "A composed source read uses one publication snapshot and labels stale structural evidence independently of authored record revisions.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "system_pattern"},
+      "references": [{"kind": "file", "path": "crates/projectatlas-db/src/lib.rs"}]
+    },
+    {
+      "key": "native-development-environment", "summary": "The native product uses a locked Rust workspace, embedded SQLite, optional parser packs, and one private atlas per checkout.",
+      "detail": "Use the repository's locked gates and supported local filesystem profile when validating durable storage.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "technical_context"},
+      "references": [{"kind": "file", "path": "Cargo.toml"}, {"kind": "file", "path": "docs/workflow.md"}]
+    },
+    {
+      "key": "worktree-local-checkpoints", "summary": "Keep one independently revised checkpoint per agent assignment in the exact worktree's SQLite store.",
+      "detail": "The parent owns assignment terms and the agent owns its checkpoint. Cross-agent context requires an explicit handoff with provenance.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "decision", "supersedes": null},
+      "references": [{"kind": "open_spec", "change": "persist-agent-project-context", "task": "2.5"}, {"kind": "issue", "issue": {"number": 314, "repository": {"owner": "styler-ai", "name": "ProjectAtlas"}}}]
+    },
+    {
+      "key": "one-issue-at-a-time", "summary": "Implement in the assigned worktree, align OpenSpec and GitHub evidence, run locked checks, then request independent read-only review.",
+      "detail": "Close the issue after verified merge and issue state readback before rotating to its dependent owner.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "workflow"},
+      "references": [{"kind": "file", "path": "docs/workflow.md"}]
+    },
+    {
+      "key": "rust-project-goal", "summary": "Read the current Rust engineering skill before changing a native crate.",
+      "review": "reviewed", "lifecycle": {"state": "current"},
+      "body": {"kind": "skill_route", "route": {"scope": {"scope": "project_goal"}, "requirement": "required", "read_order": 1, "rationale": "ProjectAtlas uses Rust-native ownership, explicit typed errors and workspace lint gates.", "selector": "rust", "resolution": "current"}}
+    },
+    {
+      "key": "sqlite-memory-issue", "summary": "Read the SQLite storage guidance before editing the Memory Atlas migration and conditional writer.",
+      "review": "reviewed", "lifecycle": {"state": "current"},
+      "body": {"kind": "skill_route", "route": {"scope": {"scope": "active_issue", "target": {"kind": "issue", "issue": {"number": 314}}}, "requirement": "required", "read_order": 1, "rationale": "The new authored rows need independent revision, bounded reads, and SQLite query-plan proof.", "selector": "sqlite-database-engineering", "resolution": "current"}}
+    },
+    {
+      "key": "projectatlas-orientation", "summary": "Use the installed ProjectAtlas integration for exact selected-root orientation and bounded source evidence.",
+      "review": "reviewed", "lifecycle": {"state": "current"}, "body": {"kind": "plugin_route", "selector": "projectatlas:projectatlas", "resolution": "current"}
+    },
+    {
+      "key": "issue-314", "summary": "The installed route prerequisite is closed. Work on the Memory Atlas typed model before advancing the database schema.",
+      "review": "reviewed", "lifecycle": {"state": "volatile", "expires_at": 1797000000},
+      "body": {"kind": "checkpoint", "issue": {"number": 314}, "next_action": "Measure representative recovery fixtures and verify the shared contracts against the issue."},
+      "references": [{"kind": "open_spec", "change": "persist-agent-project-context", "task": "2.3"}]
+    }
+  ],
+  "assignment": {
+    "outcome": "Review the scope-conditional checkpoint and assignment contract in the selected checkout.",
+    "initiative": {"kind": "issue", "issue": {"number": 314}},
+    "scope": [{"kind": "folder", "path": "crates/projectatlas-core/src/memory"}, {"kind": "open_spec", "change": "persist-agent-project-context", "task": "2.1"}],
+    "constraints": "Review read-only. Report findings with source evidence. Keep the worktree and its authored state untouched.",
+    "completion": "Explain whether a stale checkpoint or unknown source selector can bypass the expected allocation of authority."
+  },
+  "checkpoint": {
+    "progress": "Checked canonical revision strings and portable selector behavior, including the source file mémoire.rs and differing tracker spellings.",
+    "blocker": "An unfiltered transport decoder can expose rejected field values in its error text.",
+    "next_action": "Verify that the adapter and the store report redacted failures for malformed input.",
+    "scope_change": "Include one test for a legacy worktree with default settings.",
+    "evidence": [{"kind": "file", "path": "crates/projectatlas-core/src/memory/tests.rs"}]
+  },
+  "handoff": {
+    "summary": "Identity and selector review completed. Preserve tracker spelling and convert decoding failures into a static diagnostic.",
+    "references": [{"kind": "issue", "issue": {"number": 314}}]
+  }
+}

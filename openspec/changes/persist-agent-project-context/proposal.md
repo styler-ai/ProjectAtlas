@@ -14,6 +14,8 @@ Agent harnesses can preserve a recent transcript, compact a long conversation, r
 - Preserve Memory Atlas rows as authored state across source scans, graph publication, supported migrations, repair, backup/restore, and rollback.
 - Package truthful host guidance that uses documented lifecycle hooks when available and a visible manual fallback otherwise. Automatic recovery is read-only and quiet; harness-owned background maintenance may submit the same explicit conflict-safe reflection batch at meaningful checkpoints, but the Rust runtime never crawls, summarizes, or mutates context on its own.
 
+Memory Atlas carries product purpose and scope, project goals, architecture and patterns, technical context, decisions, workflows, and links to current skills or plugins. The selected assignment and current agent checkpoint provide active context and progress. Use the existing SQLite database of the exact checkout. Frequent reflection replaces stable facts and retires explicitly obsolete context; bounded deterministic reclamation removes eligible history and terminal assignment packets. The skill and short CLI use the same read, update, status, validate, and compaction workflow.
+
 ### Non-goals
 
 - Chat transcripts, chain-of-thought, tool logs, arbitrary documents, credentials, secrets, personal profiles, global cross-project memory, embeddings, vector search, or network summarization.

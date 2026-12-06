@@ -1290,6 +1290,7 @@
       "map",
       "scan",
       "overview",
+      "memory",
       "folders",
       "files",
       "next",
@@ -1356,6 +1357,13 @@
         "list",
         "relations",
         "slice"
+      ],
+      "memory": [
+        "read",
+        "status",
+        "validate",
+        "compact",
+        "update"
       ]
     },
     "actions": {

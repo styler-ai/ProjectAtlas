@@ -34,7 +34,7 @@ pub(crate) fn schema_inspection_count() -> usize {
 }
 
 /// Current `SQLite` schema version supported by this crate.
-pub(crate) const SCHEMA_VERSION: i64 = 23;
+pub(crate) const SCHEMA_VERSION: i64 = MEMORY_SCHEMA_VERSION;
 /// Released 0.3.26 schema accepted by the migration inventory.
 pub(crate) const PREVIOUS_SCHEMA_VERSION: i64 = 8;
 /// First internal schema with explicit publication invalidation.
@@ -67,6 +67,8 @@ const GRAPH_IDENTITY_REJECTION_SCHEMA_VERSION: i64 = 21;
 const GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION: i64 = 22;
 /// First schema with lossless native identities for registered worktrees.
 const WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION: i64 = 23;
+/// First schema with independently revised authored Memory Atlas state.
+const MEMORY_SCHEMA_VERSION: i64 = 24;
 /// Metadata key for the durable schema version.
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
 /// Metadata key for the owning project root.
@@ -112,6 +114,14 @@ pub(crate) struct SchemaPreflight {
     /// the singleton. This is captured in the same read-only snapshot so
     /// transition reporting never infers it from migrated state.
     pub(crate) project_instance_id: Option<ProjectInstanceId>,
+}
+
+impl SchemaPreflight {
+    /// Whether the admitted schema owns a lossless native root identity.
+    pub(crate) fn has_native_root_identity(&self) -> bool {
+        self.schema_version
+            .is_some_and(|version| version >= CANONICAL_ROOT_SCHEMA_VERSION)
+    }
 }
 
 /// One append-only supported schema transition.
@@ -200,6 +210,11 @@ const MIGRATIONS: &[Migration] = &[
         from: GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION,
         to: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
         apply: migrate_22_to_23,
+    },
+    Migration {
+        from: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
+        to: MEMORY_SCHEMA_VERSION,
+        apply: crate::memory::create_schema,
     },
 ];
 
@@ -347,6 +362,8 @@ static GRAPH_IDENTITY_REJECTION_SCHEMA_CONTRACT: OnceLock<SchemaContract> = Once
 /// Immutable expected schema-22 contract before native worktree identities.
 static WORKTREE_NATIVE_IDENTITY_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaContract> =
     OnceLock::new();
+/// Frozen schema contract immediately before Memory Atlas storage.
+static MEMORY_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaContract> = OnceLock::new();
 
 /// Immutable physical schema emitted by the released 0.3.26 runtime.
 #[cfg(test)]
@@ -1608,12 +1625,7 @@ pub(crate) fn preflight_for_project(
     let has_native_identity_table =
         object_kind(&connection, "project_root_identity")?.as_deref() == Some("table");
     if has_native_identity_table {
-        let found = crate::project_identity::load_project_root_identity(&connection)?
-            .ok_or(DbError::ProjectRootIdentityMissing)?;
-        crate::project_identity::prove_existing_root_equivalence(
-            expected_root.as_path(),
-            found.as_path(),
-        )?;
+        verify_native_root_binding(&connection, expected_root)?;
     } else if preflight.state == SchemaState::Current {
         let legacy =
             read_metadata(&connection, PROJECT_ROOT_KEY)?.ok_or(DbError::ProjectRootMissing)?;
@@ -1878,29 +1890,48 @@ pub(crate) fn verify_current_integrity_for_project(
     path: &Path,
     expected_root: &CanonicalProjectRoot,
 ) -> DbResult<()> {
-    let (preflight, _) = preflight_with_integrity(path, None, true)?;
-    if preflight.state != SchemaState::Current {
-        return match preflight.state {
-            SchemaState::Fresh => Err(DbError::SchemaVersion {
-                found: 0,
-                expected: SCHEMA_VERSION,
-            }),
-            SchemaState::UpgradeRequired => Err(DbError::SchemaVersion {
-                found: PREVIOUS_SCHEMA_VERSION,
-                expected: SCHEMA_VERSION,
-            }),
-            SchemaState::Current => unreachable!("current schema state was checked above"),
-        };
-    }
     let location = inspect_database_location(path)?;
+    if !location.database_exists {
+        return Err(DbError::SchemaVersion {
+            found: 0,
+            expected: SCHEMA_VERSION,
+        });
+    }
     let connection = open_read_only_connection(path, &location)?;
-    let found = crate::project_identity::load_project_root_identity(&connection)?
+    connection.execute_batch("BEGIN DEFERRED")?;
+    let result = inspect_current(&connection, Some(expected_root), true)
+        .and_then(|_| verify_native_root_binding(&connection, expected_root));
+    match result {
+        Ok(()) => {
+            connection.execute_batch("ROLLBACK")?;
+            Ok(())
+        }
+        Err(error) => {
+            let error = if matches!(error, DbError::InitializationRequired) {
+                DbError::SchemaVersion {
+                    found: 0,
+                    expected: SCHEMA_VERSION,
+                }
+            } else {
+                error
+            };
+            Err(rollback_after_error(&connection, error))
+        }
+    }
+}
+
+/// Validate the native root through the already-admitted SQLite snapshot.
+fn verify_native_root_binding(
+    connection: &Connection,
+    expected_root: &CanonicalProjectRoot,
+) -> DbResult<()> {
+    let found = crate::project_identity::load_project_root_identity(connection)?
         .ok_or(DbError::ProjectRootIdentityMissing)?;
     crate::project_identity::prove_existing_root_equivalence(
         expected_root.as_path(),
         found.as_path(),
-    )?;
-    Ok(())
+    )
+    .map(|_| ())
 }
 
 /// Inspect one stable read snapshot with caller-selected integrity depth.
@@ -2078,12 +2109,12 @@ pub(crate) fn configure_writable(connection: &Connection) -> DbResult<()> {
 /// Open and validate one current read-only snapshot.
 pub(crate) fn open_current_read_only(
     path: &Path,
-    expected_root: Option<&str>,
+    expected_root: Option<&CanonicalProjectRoot>,
 ) -> DbResult<(Connection, SchemaPreflight)> {
     let location = inspect_database_location(path)?;
     let connection = open_read_only_connection(path, &location)?;
     connection.execute_batch("BEGIN DEFERRED")?;
-    match inspect_current(&connection, expected_root) {
+    match inspect_current(&connection, expected_root, false) {
         Ok(preflight) => {
             verify_current_read_profile(&connection)?;
             Ok((connection, preflight))
@@ -2295,22 +2326,30 @@ pub(crate) fn validate_binding_completeness(
 /// Return the validated current schema state from an active transaction.
 fn inspect_current(
     connection: &Connection,
-    expected_root: Option<&str>,
+    expected_root: Option<&CanonicalProjectRoot>,
+    run_integrity_check: bool,
 ) -> DbResult<SchemaPreflight> {
-    let preflight = inspect_connection(connection, expected_root, false)?;
+    let preflight = inspect_connection(connection, None, run_integrity_check)?;
     if preflight.state == SchemaState::Fresh {
         return Err(DbError::InitializationRequired);
     }
     if preflight.state != SchemaState::Current {
+        if preflight.has_native_root_identity()
+            && let Some(expected_root) = expected_root
+        {
+            verify_native_root_binding(connection, expected_root)?;
+        }
         return Err(DbError::SchemaVersion {
-            found: stored_schema_version(connection)?,
+            found: preflight
+                .schema_version
+                .ok_or(DbError::SchemaVersionMissing)?,
             expected: SCHEMA_VERSION,
         });
     }
     Ok(preflight)
 }
 
-/// Read a current native root from the same snapshot that admitted its schema.
+/// Read a native root from the same snapshot that admitted its current or predecessor schema.
 pub(crate) fn read_project_root_identity(path: &Path) -> DbResult<Option<CanonicalProjectRoot>> {
     let location = inspect_database_location(path)?;
     if !location.database_exists {
@@ -2320,11 +2359,17 @@ pub(crate) fn read_project_root_identity(path: &Path) -> DbResult<Option<Canonic
     connection.execute_batch("BEGIN DEFERRED")?;
     let result = (|| {
         let preflight = inspect_connection(&connection, None, false)?;
-        if preflight.state != SchemaState::Current {
+        if !preflight.has_native_root_identity() {
             return Ok(None);
         }
-        verify_current_read_profile(&connection)?;
-        crate::project_identity::load_project_root_identity(&connection)
+        if preflight.state == SchemaState::Current {
+            verify_current_read_profile(&connection)?;
+        }
+        let identity = crate::project_identity::load_project_root_identity(&connection)?;
+        if preflight.state == SchemaState::UpgradeRequired && identity.is_none() {
+            return Err(DbError::ProjectRootIdentityMissing);
+        }
+        Ok(identity)
     })();
     match result {
         Ok(identity) => {
@@ -2497,6 +2542,22 @@ fn create_fresh(
     expected_root: Option<&str>,
     expected_identity: Option<&CanonicalProjectRoot>,
 ) -> DbResult<()> {
+    create_native_worktree_schema(connection)?;
+    crate::memory::create_schema(connection)?;
+    set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
+    set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
+    crate::telemetry::initialize_empty_storage(connection)?;
+    if let Some(root) = expected_root {
+        set_metadata(connection, PROJECT_ROOT_KEY, root)?;
+    }
+    if let Some(identity) = expected_identity {
+        crate::project_identity::set_project_root_identity(connection, identity)?;
+    }
+    set_metadata(connection, SCHEMA_VERSION_KEY, &SCHEMA_VERSION.to_string())
+}
+
+/// Create the schema shared by the released native-worktree epoch and its successor.
+fn create_native_worktree_schema(connection: &Connection) -> DbResult<()> {
     connection.execute_batch(BASE_SCHEMA_SQL)?;
     add_symbol_source_selector_storage(connection)?;
     connection.execute_batch(SOURCE_PARSE_PROVENANCE_SCHEMA_SQL)?;
@@ -2513,16 +2574,7 @@ fn create_fresh(
     connection.execute_batch(WORKTREE_NATIVE_IDENTITY_INDEX_SCHEMA_SQL)?;
     connection.execute_batch(PROJECT_ROOT_IDENTITY_SCHEMA_SQL)?;
     connection.execute_batch(GRAPH_IDENTITY_REJECTION_SCHEMA_SQL)?;
-    set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
-    set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
-    crate::telemetry::initialize_empty_storage(connection)?;
-    if let Some(root) = expected_root {
-        set_metadata(connection, PROJECT_ROOT_KEY, root)?;
-    }
-    if let Some(identity) = expected_identity {
-        crate::project_identity::set_project_root_identity(connection, identity)?;
-    }
-    set_metadata(connection, SCHEMA_VERSION_KEY, &SCHEMA_VERSION.to_string())
+    Ok(())
 }
 
 /// Apply the fixed migration path without skipping or synthesizing versions.
@@ -2905,16 +2957,30 @@ fn legacy_worktree_native_identity(
     CanonicalProjectRoot::from_persisted_path(path).map_err(DbError::from)
 }
 
-/// Remove the worktree identity extension from test fixtures that model a
-/// released schema 19, 20, or 22 database.
+/// Remove the worktree identity extension and subsequent authored memory
+/// tables when projecting a fresh fixture onto a released predecessor.
 #[cfg(test)]
 pub(crate) fn drop_worktree_native_identity_schema(connection: &Connection) -> DbResult<()> {
+    drop_memory_atlas_schema(connection)?;
     connection.execute_batch(
         "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
          DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
          ALTER TABLE worktree_registrations DROP COLUMN git_common_directory_identity;
          ALTER TABLE worktree_registrations DROP COLUMN git_administrative_directory_identity;
          ALTER TABLE worktree_registrations DROP COLUMN last_root_identity;",
+    )?;
+    Ok(())
+}
+
+/// Project a fresh fixture onto the schema before Memory Atlas existed.
+#[cfg(test)]
+pub(crate) fn drop_memory_atlas_schema(connection: &Connection) -> DbResult<()> {
+    connection.execute_batch(
+        "DROP TABLE IF EXISTS memory_atlas_handoffs;
+         DROP TABLE IF EXISTS memory_atlas_checkpoints;
+         DROP TABLE IF EXISTS memory_atlas_assignments;
+         DROP TABLE IF EXISTS memory_atlas_facts;
+         DROP TABLE IF EXISTS memory_atlas_state;",
     )?;
     Ok(())
 }
@@ -3049,6 +3115,7 @@ fn validate_schema_shape(connection: &Connection, state: SchemaState) -> DbResul
                 GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION => {
                     worktree_native_identity_predecessor_schema_contract()?
                 }
+                WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION => memory_predecessor_schema_contract()?,
                 found => {
                     return Err(DbError::SchemaVersion {
                         found,
@@ -3429,24 +3496,21 @@ fn schema_contract() -> DbResult<&'static SchemaContract> {
         return Ok(contract);
     }
     let connection = Connection::open_in_memory()?;
-    connection.execute_batch(BASE_SCHEMA_SQL)?;
-    add_symbol_source_selector_storage(&connection)?;
-    connection.execute_batch(SOURCE_PARSE_PROVENANCE_SCHEMA_SQL)?;
-    create_graph_schema(&connection, GraphSchemaShape::Current)?;
-    create_coverage_discovery_schema(&connection)?;
-    connection.execute_batch(RESOLUTION_KEY_SCHEMA_SQL)?;
-    connection.execute_batch(TELEMETRY_STORAGE_SCHEMA_SQL)?;
-    connection.execute_batch(CURRENT_USAGE_SCHEMA_SQL)?;
-    connection.execute_batch(FILE_TEXT_FTS_SCHEMA_SQL)?;
-    connection.execute_batch(SYMBOL_RELATION_LOOKUP_SCHEMA_SQL)?;
-    connection.execute_batch(FILE_CONTENT_CLASSIFICATION_SCHEMA_SQL)?;
-    connection.execute_batch(WORKTREE_CONTROL_SCHEMA_SQL)?;
-    add_worktree_native_identity_columns(&connection)?;
-    connection.execute_batch(WORKTREE_NATIVE_IDENTITY_INDEX_SCHEMA_SQL)?;
-    connection.execute_batch(PROJECT_ROOT_IDENTITY_SCHEMA_SQL)?;
-    connection.execute_batch(GRAPH_IDENTITY_REJECTION_SCHEMA_SQL)?;
+    create_native_worktree_schema(&connection)?;
+    crate::memory::create_schema(&connection)?;
     let contract = read_schema_contract(&connection)?;
     Ok(SCHEMA_CONTRACT.get_or_init(|| contract))
+}
+
+/// Build the frozen schema-23 contract immediately before Memory Atlas.
+fn memory_predecessor_schema_contract() -> DbResult<&'static SchemaContract> {
+    if let Some(contract) = MEMORY_PREDECESSOR_SCHEMA_CONTRACT.get() {
+        return Ok(contract);
+    }
+    let connection = Connection::open_in_memory()?;
+    create_native_worktree_schema(&connection)?;
+    let contract = read_schema_contract(&connection)?;
+    Ok(MEMORY_PREDECESSOR_SCHEMA_CONTRACT.get_or_init(|| contract))
 }
 
 /// Build the schema-20 contract before identity rejection provenance storage.
@@ -4188,6 +4252,211 @@ mod tests {
             schema_objects,
             tables,
         })
+    }
+
+    #[test]
+    fn native_predecessor_read_admission_verifies_the_root_before_migration_guidance()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("bound-root");
+        let other = temp.path().join("other-root");
+        fs::create_dir(&root)?;
+        fs::create_dir(&other)?;
+        let identity = CanonicalProjectRoot::from_path(&root)?;
+        let other_identity = CanonicalProjectRoot::from_path(&other)?;
+        for version in CANONICAL_ROOT_SCHEMA_VERSION..=WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+            let database = temp.path().join(format!("native-predecessor-{version}.db"));
+            let store = AtlasStore::open_for_project(&database, &root)?;
+            if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+                drop_memory_atlas_schema(&store.connection)?;
+            } else {
+                drop_worktree_native_identity_schema(&store.connection)?;
+            }
+            if version < GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION {
+                store
+                    .connection
+                    .execute_batch("DROP TABLE graph_identity_rejections;")?;
+                if version == GRAPH_IDENTITY_REJECTION_SCHEMA_VERSION {
+                    store
+                        .connection
+                        .execute_batch(GRAPH_IDENTITY_REJECTION_SCHEMA_V21_SQL)?;
+                }
+            }
+            set_metadata(&store.connection, SCHEMA_VERSION_KEY, &version.to_string())?;
+            drop(store);
+
+            let before = fs::read(&database)?;
+            for result in [
+                AtlasStore::open_read_only_for_project(&database, &root).map(|_| ()),
+                verify_current_integrity_for_project(&database, &identity),
+            ] {
+                if !matches!(
+                    result,
+                    Err(DbError::SchemaVersion { found, expected: SCHEMA_VERSION }) if found == version
+                ) {
+                    return Err(io::Error::other(format!(
+                        "valid schema {version} did not receive its exact migration handoff: {result:?}"
+                    ))
+                    .into());
+                }
+            }
+            for result in [
+                AtlasStore::open_read_only_for_project(&database, &other).map(|_| ()),
+                verify_current_integrity_for_project(&database, &other_identity),
+            ] {
+                if !matches!(result, Err(DbError::ProjectRootMismatch { .. })) {
+                    return Err(io::Error::other(format!(
+                        "schema {version} ignored the wrong native root: {result:?}"
+                    ))
+                    .into());
+                }
+            }
+            if fs::read(&database)? != before {
+                return Err(
+                    io::Error::other("native predecessor admission wrote database bytes").into(),
+                );
+            }
+
+            Connection::open(&database)?.execute_batch(
+                "UPDATE project_root_identity SET root = X'000000' WHERE singleton = 1;",
+            )?;
+            let malformed_before = fs::read(&database)?;
+            if !matches!(
+                AtlasStore::open_read_only_for_project(&database, &root),
+                Err(DbError::ProjectRootIdentity(_))
+            ) || !matches!(
+                verify_current_integrity_for_project(&database, &identity),
+                Err(DbError::ProjectRootIdentity(_))
+            ) || fs::read(&database)? != malformed_before
+            {
+                return Err(io::Error::other(
+                    "schema admission accepted or changed a malformed native root",
+                )
+                .into());
+            }
+
+            Connection::open(&database)?.execute_batch("DELETE FROM project_root_identity;")?;
+            let missing_before = fs::read(&database)?;
+            if !matches!(
+                AtlasStore::open_read_only_for_project(&database, &root),
+                Err(DbError::ProjectRootIdentityMissing)
+            ) || !matches!(
+                verify_current_integrity_for_project(&database, &identity),
+                Err(DbError::ProjectRootIdentityMissing)
+            ) || fs::read(&database)? != missing_before
+            {
+                return Err(io::Error::other(
+                    "schema admission accepted or changed a missing native root",
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn memory_migration_from_native_worktree_schema_is_atomic_and_preserves_generation()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("worktree");
+        fs::create_dir(&root)?;
+        let database = temp.path().join("native-worktree-predecessor.db");
+        let store = AtlasStore::open_for_project(&database, &root)?;
+        let project_instance = store.project_instance_id()?;
+        store.connection.execute_batch(
+            "INSERT INTO nodes(path, kind) VALUES('src/lib.rs', 'file');
+             INSERT INTO purposes(node_id, purpose, source, status, updated_by)
+                 SELECT id, 'Reviewed worktree ownership', 'agent', 'approved', 'migration-fixture'
+                 FROM nodes WHERE path = 'src/lib.rs';
+             UPDATE project_identity SET active_generation = 3 WHERE singleton = 1;",
+        )?;
+        for (key, value) in [
+            (INDEX_PUBLICATION_STATE_KEY, "complete"),
+            (
+                INDEX_PUBLICATION_FINGERPRINT_KEY,
+                "memory-migration-fixture",
+            ),
+            (INDEX_PUBLICATION_GENERATION_KEY, "3"),
+        ] {
+            set_metadata(&store.connection, key, value)?;
+        }
+        drop_memory_atlas_schema(&store.connection)?;
+        set_metadata(
+            &store.connection,
+            SCHEMA_VERSION_KEY,
+            &WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION.to_string(),
+        )?;
+        drop(store);
+        let before_open = fs::read(&database)?;
+        if read_project_root_identity(&database)? != Some(CanonicalProjectRoot::from_path(&root)?)
+            || crate::read_legacy_project_root_candidate_read_only(&database)?.is_some()
+            || fs::read(&database)? != before_open
+        {
+            return Err(io::Error::other(
+                "native predecessor root discovery lost its authority or changed storage",
+            )
+            .into());
+        }
+        let attempted = AtlasStore::open_current_for_memory(&database, &root);
+        if !matches!(
+            attempted,
+            Err(DbError::SchemaVersion {
+                found: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
+                expected: MEMORY_SCHEMA_VERSION
+            })
+        ) || fs::read(&database)? != before_open
+        {
+            return Err(io::Error::other(
+                "an explicit memory write open migrated or changed the predecessor",
+            )
+            .into());
+        }
+        let missing = temp.path().join("absent-memory-atlas.db");
+        if !matches!(
+            AtlasStore::open_current_for_memory(&missing, &root),
+            Err(DbError::InitializationRequired)
+        ) || missing.exists()
+        {
+            return Err(io::Error::other("a memory write open initialized absent state").into());
+        }
+        let connection = Connection::open(&database)?;
+        configure_writable(&connection)?;
+        let expected = normalize_native_path_display(&root);
+        let before = current_schema_snapshot(&connection)?;
+        connection.execute_batch(
+            "CREATE TEMP TRIGGER fail_memory_schema_commit
+                 BEFORE UPDATE OF value ON metadata WHEN OLD.key = 'schema_version'
+                 BEGIN SELECT RAISE(ABORT, 'fixture migration commit refused'); END;",
+        )?;
+        let failed = initialize(&connection, Some(&expected));
+        if !matches!(failed, Err(DbError::Sqlite(_)))
+            || current_schema_snapshot(&connection)? != before
+        {
+            return Err(io::Error::other(
+                "failed Memory Atlas migration changed predecessor state",
+            )
+            .into());
+        }
+        connection.execute_batch("DROP TRIGGER fail_memory_schema_commit")?;
+        initialize(&connection, Some(&expected))?;
+        drop(connection);
+        let ready = AtlasStore::open_read_only_for_project(&database, &root)?;
+        let authored = ready.memory_store_state()?;
+        let purpose_retained: bool = ready.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM purposes WHERE purpose = 'Reviewed worktree ownership')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !purpose_retained
+            || ready.project_instance_id()? != project_instance
+            || read_metadata(&ready.connection, INDEX_PUBLICATION_GENERATION_KEY)?.as_deref()
+                != Some("3")
+            || authored.sequence != projectatlas_core::memory::MemoryRevision::INITIAL
+            || authored.usage != projectatlas_core::memory::MemoryUsage::default()
+        {
+            return Err(io::Error::other("Memory Atlas migration failed to preserve authored purpose or structural authority").into());
+        }
+        Ok(())
     }
 
     #[test]
@@ -6566,8 +6835,8 @@ mod tests {
         connection.execute_batch(
             "CREATE TEMP TRIGGER fail_schema_twenty_rejection_table
              BEFORE UPDATE OF value ON metadata
-             WHEN OLD.key = 'schema_version' AND NEW.value = '23'
-             BEGIN SELECT RAISE(ABORT, 'injected schema-23 rejection-table failure'); END;",
+             WHEN OLD.key = 'schema_version'
+             BEGIN SELECT RAISE(ABORT, 'injected rejection-table migration commit failure'); END;",
         )?;
         let failed = initialize(&connection, Some(&expected_root));
         if !matches!(failed, Err(DbError::Sqlite(_))) {
@@ -6626,7 +6895,7 @@ mod tests {
                 ))
             },
         )?;
-        if migrated != ("23".to_string(), 4, 1, 1, 1)
+        if migrated != (SCHEMA_VERSION.to_string(), 4, 1, 1, 1)
             || read_schema_contract(&connection)? != *schema_contract()?
         {
             return Err(io::Error::other(format!(
@@ -6657,7 +6926,7 @@ mod tests {
             || read_schema_contract(&reopened.connection)? != *schema_contract()?
         {
             return Err(io::Error::other(
-                "reopened schema-23 state did not retain generation or current contract",
+                "reopened state did not retain generation or current contract",
             )
             .into());
         }
@@ -6711,7 +6980,7 @@ mod tests {
         connection.execute_batch(
             "CREATE TEMP TRIGGER fail_schema_twentyone_rejection_migration
              BEFORE UPDATE OF value ON metadata
-             WHEN OLD.key = 'schema_version' AND NEW.value = '23'
+             WHEN OLD.key = 'schema_version'
              BEGIN SELECT RAISE(ABORT, 'injected schema-21 migration failure'); END;",
         )?;
         let failed = initialize(&connection, Some(&normalize_native_path_display(&root)));
@@ -6775,7 +7044,7 @@ mod tests {
                 ))
             },
         )?;
-        if migrated_state != ("23".to_string(), 0, 0, 1) {
+        if migrated_state != (SCHEMA_VERSION.to_string(), 0, 0, 1) {
             return Err(io::Error::other(format!(
                 "schema-21 migration retained unreconstructable state: {migrated_state:?}"
             ))
@@ -7039,7 +7308,7 @@ mod tests {
                 ))
             },
         )?;
-        if migrated_state != ("23".to_string(), 7, 1, 1, 0, 1)
+        if migrated_state != (SCHEMA_VERSION.to_string(), 7, 1, 1, 0, 1)
             || migrated.project_root_identity()? != Some(expected_identity.clone())
         {
             return Err(io::Error::other(format!(
