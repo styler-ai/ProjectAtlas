@@ -24,6 +24,8 @@ ABAP, COBOL, Fortran, Ruby, and SQL are the minimum 0.6.0 commitment. Start with
 
 Audit Rust, Python, JavaScript/TypeScript, Java, C/C++, C#, Go, Kotlin, PHP, and PowerShell against the same feature matrix. Repair material gaps and add other major or legacy languages when evidence, licensing, and maintainability support them. Do not substitute a large grammar count for completing the required set.
 
+The COBOL detector recognizes `.cobol`, `.cob`, `.cbl`, and `.cpy`, including uppercase extensions. The `.cobol` fixture remains the primary detector witness for the existing optional grammar. Alternate extensions use the same language identity and current optional-admission policy in full and incremental scans. Detecting a copybook path establishes its source language. COPY resolution and default all-platform navigation require their own implementation and proof. [GnuCOBOL compiler manual](https://gnucobol.sourceforge.io/doc/gnucobol.html) · [GnuCOBOL copybook search order](https://gnucobol.sourceforge.io/faq/)
+
 ### Preserve source and publication authority
 
 Use current saved bytes and exact root/database bindings. Wrong-root, missing-index, stale-selector, malformed-source, and unsupported-encoding states remain typed and bounded. Language indexing cannot mutate source or transfer authored purposes on rename. Failed or cancelled work leaves the last complete generation readable.
