@@ -317,11 +317,30 @@ impl<'target> MemoryTarget<'target> {
     }
 }
 
+/// MCP already owns the parsed value. Bound the encoded copy before decoding it.
+#[derive(Default)]
+struct MemoryRequestBytes(Vec<u8>);
+
+impl Write for MemoryRequestBytes {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        if bytes.len() > MAX_MEMORY_REQUEST_BYTES - self.0.len() {
+            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
+        }
+        self.0.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Parse a JSON value from the host adapter with content-free input errors.
 pub(crate) fn decode_value<T: DeserializeOwned>(input: &serde_json::Value) -> Result<T, CliError> {
-    let content = serde_json::to_vec(input)
+    let mut content = MemoryRequestBytes::default();
+    serde_json::to_writer(&mut content, input)
         .map_err(|_private_wire| DbError::from(MemoryContractError::InvalidRequest))?;
-    Ok(decode_memory_request(&content).map_err(DbError::from)?)
+    Ok(decode_memory_request(&content.0).map_err(DbError::from)?)
 }
 
 /// Read at most one bounded input from trusted operator stdin or an explicit file.
@@ -369,4 +388,22 @@ fn now() -> Result<u64, CliError> {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .map_err(|_time_error| DbError::from(MemoryContractError::InvalidLifecycle).into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_MEMORY_REQUEST_BYTES, MemoryRequestBytes};
+    use serde_json::Value;
+
+    #[test]
+    fn memory_mcp_encoding_stops_at_the_exact_request_limit() {
+        let exact = Value::String("x".repeat(MAX_MEMORY_REQUEST_BYTES - 2));
+        let oversized = Value::String("x".repeat(MAX_MEMORY_REQUEST_BYTES - 1));
+        let mut accepted = MemoryRequestBytes::default();
+        assert!(serde_json::to_writer(&mut accepted, &exact).is_ok());
+        assert_eq!(accepted.0.len(), MAX_MEMORY_REQUEST_BYTES);
+        let mut rejected = MemoryRequestBytes::default();
+        assert!(serde_json::to_writer(&mut rejected, &oversized).is_err());
+        assert!(rejected.0.len() <= MAX_MEMORY_REQUEST_BYTES);
+    }
 }

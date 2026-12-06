@@ -124,6 +124,8 @@ The database change sequence and structural generation are independent. Continua
 
 ### Expose two Memory Atlas tools and enrich session brief
 
+The shared decoder admits requests up to 128 KiB. CLI reads enforce the limit for files and stdin. The native MCP host applies its normal message limit, and the Memory Atlas adapter bounds its encoded copy before typed decoding.
+
 The agent MCP surface gains only:
 
 - `atlas_memory`: bounded status/list/detail retrieval with kind/key/task filters, pressure, stable identities, and revision-bound pagination;
