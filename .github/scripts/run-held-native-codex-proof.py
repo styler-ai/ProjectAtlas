@@ -31,8 +31,36 @@ def manifest(path: Path) -> dict[str, str]:
     return result
 
 
+def marketplace_environment(workspace: Path, runner_temp: Path) -> dict[str, str]:
+    """Present exact release refs to Codex without publishing the held candidate."""
+    predecessor_git = runner_temp / "projectatlas-published-predecessor" / "plugin.git"
+    predecessor = subprocess.check_output(
+        ["git", "--git-dir", predecessor_git, "rev-parse", "FETCH_HEAD^{commit}"],
+        text=True, timeout=30,
+    ).strip()
+    candidate = os.environ["HELD_REVISION"]
+    mirror = runner_temp / "projectatlas-proof-marketplace.git"
+    subprocess.run(
+        ["git", "init", "--quiet", "--bare", "--initial-branch=main", mirror],
+        cwd=workspace, check=True, timeout=30,
+    )
+    subprocess.run(
+        ["git", "--git-dir", mirror, "fetch", "--quiet", "--no-tags",
+         "--no-recurse-submodules", str(workspace), f"{predecessor}:refs/tags/v0.4.5",
+         f"{candidate}:refs/tags/v0.6.0-rc1", f"{candidate}:refs/heads/main"],
+        cwd=workspace, check=True, timeout=120,
+    )
+    return {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": f"url.{mirror.as_uri()}.insteadOf",
+        "GIT_CONFIG_VALUE_0": "https://github.com/styler-ai/ProjectAtlas.git",
+        "GIT_ALLOW_PROTOCOL": "file",
+    }
+
+
 def main() -> None:
     workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+    runner_temp = Path(os.environ["RUNNER_TEMP"]).resolve()
     target = os.environ["PROOF_TARGET"]
     windows = os.name == "nt"
     extension = "zip" if windows else "tar.gz"
@@ -43,7 +71,7 @@ def main() -> None:
     expected = manifest(contract / f"{name}.sha256")
     if digest(archive) != expected[name]:
         raise ValueError(f"Held {target} archive digest mismatch")
-    runtime = Path(os.environ["RUNNER_TEMP"]) / Path(member).name
+    runtime = runner_temp / Path(member).name
     with runtime.open("xb") as destination:
         if windows:
             with zipfile.ZipFile(archive) as source, source.open(member) as stream:
@@ -67,6 +95,7 @@ def main() -> None:
 
     tool_env = {
         **os.environ,
+        **marketplace_environment(workspace, runner_temp),
         "PROJECTATLAS_MCP_CONTRACT_EXECUTABLE": str(runtime),
         "PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT": str(workspace / "plugins" / "projectatlas"),
     }
