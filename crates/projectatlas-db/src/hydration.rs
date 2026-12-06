@@ -497,7 +497,7 @@ fn validated_target_database(target_root: &Path, destination_database: &Path) ->
     Ok(parent.join(file_name))
 }
 
-/// Remove source telemetry, control registry, and transient health state in one target write.
+/// Remove source telemetry, private Memory Atlas, and transient state in one target write.
 fn clear_nontransferable_state(
     target: &AtlasStore,
     source_project: ProjectInstanceId,
@@ -518,6 +518,7 @@ fn clear_nontransferable_state(
              DELETE FROM health_resolutions;",
         )?;
         crate::telemetry::reset_usage_storage_for_hydration(connection)?;
+        crate::memory::clear_for_hydration(connection)?;
         set_metadata(
             connection,
             HYDRATION_SOURCE_PROJECT_KEY,
@@ -727,6 +728,28 @@ mod tests {
         let source_identity = source
             .project_instance_id()?
             .ok_or_else(|| io::Error::other("source identity missing after seed"))?;
+        let active_assignment = serde_json::json!({
+            "scope": "assignment", "expected_revision": "0",
+            "target": {"project_instance": source_identity, "agent_instance": "source-agent", "assignment": "1-source-checkpoint"},
+            "change": {"action": "admit", "terms": {"outcome": "Source-private assignment", "completion": "Finish in the source checkout"}},
+        });
+        let request = projectatlas_core::memory::decode_memory_request(&serde_json::to_vec(
+            &active_assignment,
+        )?)?;
+        let authored = source.apply_memory_update(
+            request,
+            &crate::MemoryWriteAuthority::LocalOperator,
+            projectatlas_core::memory::MemoryBudgetLimits::default(),
+            1,
+        )?;
+        require(
+            matches!(
+                authored,
+                projectatlas_core::memory::MemoryUpdateOutcome::Changed { .. }
+            ),
+            "source memory assignment must exist before hydration",
+        )?;
+        let source_memory = source.memory_store_state()?;
         let control = IndexWorkControl::new(IndexCancellation::new(), None);
 
         let unreconciled =
@@ -773,6 +796,14 @@ mod tests {
         )?;
         {
             let mut target = AtlasStore::open_for_project(&candidate_path, &target_root)?;
+            let target_memory = target.memory_store_state()?;
+            require(
+                target_memory.project_instance == target_identity
+                    && target_memory.sequence == projectatlas_core::memory::MemoryRevision::INITIAL
+                    && target_memory.usage.rows == 0
+                    && source.memory_store_state()? == source_memory,
+                "hydration must start a new Memory Atlas without changing source-authored state",
+            )?;
             let copied = target.connection.query_row(
                 "SELECT
                     (SELECT purpose FROM purposes JOIN nodes ON nodes.id = purposes.node_id

@@ -15,8 +15,26 @@ use std::sync::OnceLock;
 #[cfg(test)]
 use projectatlas_core::normalize_native_path_display;
 
+#[cfg(test)]
+thread_local! {
+    /// Complete schema admissions performed by this synchronous test thread.
+    static SCHEMA_INSPECTIONS: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(0)
+    };
+    /// Complete owned schema captures performed by this synchronous test thread.
+    static SCHEMA_CONTRACT_READS: std::cell::Cell<usize> = const {
+        std::cell::Cell::new(0)
+    };
+}
+
+/// Observe real schema admissions without relying on process-global cache state.
+#[cfg(test)]
+pub(crate) fn schema_inspection_count() -> usize {
+    SCHEMA_INSPECTIONS.with(std::cell::Cell::get)
+}
+
 /// Current `SQLite` schema version supported by this crate.
-pub(crate) const SCHEMA_VERSION: i64 = 23;
+pub(crate) const SCHEMA_VERSION: i64 = MEMORY_SCHEMA_VERSION;
 /// Released 0.3.26 schema accepted by the migration inventory.
 pub(crate) const PREVIOUS_SCHEMA_VERSION: i64 = 8;
 /// First internal schema with explicit publication invalidation.
@@ -49,6 +67,8 @@ const GRAPH_IDENTITY_REJECTION_SCHEMA_VERSION: i64 = 21;
 const GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION: i64 = 22;
 /// First schema with lossless native identities for registered worktrees.
 const WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION: i64 = 23;
+/// First schema with independently revised authored Memory Atlas state.
+const MEMORY_SCHEMA_VERSION: i64 = 24;
 /// Metadata key for the durable schema version.
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
 /// Metadata key for the owning project root.
@@ -94,6 +114,14 @@ pub(crate) struct SchemaPreflight {
     /// the singleton. This is captured in the same read-only snapshot so
     /// transition reporting never infers it from migrated state.
     pub(crate) project_instance_id: Option<ProjectInstanceId>,
+}
+
+impl SchemaPreflight {
+    /// Whether the admitted schema owns a lossless native root identity.
+    pub(crate) fn has_native_root_identity(&self) -> bool {
+        self.schema_version
+            .is_some_and(|version| version >= CANONICAL_ROOT_SCHEMA_VERSION)
+    }
 }
 
 /// One append-only supported schema transition.
@@ -182,6 +210,11 @@ const MIGRATIONS: &[Migration] = &[
         from: GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION,
         to: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
         apply: migrate_22_to_23,
+    },
+    Migration {
+        from: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
+        to: MEMORY_SCHEMA_VERSION,
+        apply: crate::memory::create_schema,
     },
 ];
 
@@ -329,6 +362,8 @@ static GRAPH_IDENTITY_REJECTION_SCHEMA_CONTRACT: OnceLock<SchemaContract> = Once
 /// Immutable expected schema-22 contract before native worktree identities.
 static WORKTREE_NATIVE_IDENTITY_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaContract> =
     OnceLock::new();
+/// Frozen schema contract immediately before Memory Atlas storage.
+static MEMORY_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaContract> = OnceLock::new();
 
 /// Immutable physical schema emitted by the released 0.3.26 runtime.
 #[cfg(test)]
@@ -1590,12 +1625,7 @@ pub(crate) fn preflight_for_project(
     let has_native_identity_table =
         object_kind(&connection, "project_root_identity")?.as_deref() == Some("table");
     if has_native_identity_table {
-        let found = crate::project_identity::load_project_root_identity(&connection)?
-            .ok_or(DbError::ProjectRootIdentityMissing)?;
-        crate::project_identity::prove_existing_root_equivalence(
-            expected_root.as_path(),
-            found.as_path(),
-        )?;
+        verify_native_root_binding(&connection, expected_root)?;
     } else if preflight.state == SchemaState::Current {
         let legacy =
             read_metadata(&connection, PROJECT_ROOT_KEY)?.ok_or(DbError::ProjectRootMissing)?;
@@ -1762,14 +1792,14 @@ fn adopt_legacy_project_root_on_connection(
     }
 }
 
-/// Bind recovery to the opened Unix database rather than a replacement pathname.
+/// Verify the opened Unix database against its VFS pathname, not only a path stat.
 /// Windows SQLite opens without delete sharing, preventing replacement while open.
 #[cfg(unix)]
 #[allow(
     unsafe_code,
     reason = "SQLite exposes opened-file identity only through its VFS control"
 )]
-fn validate_legacy_adoption_handle(connection: &Connection) -> DbResult<()> {
+pub(crate) fn opened_database_still_at_path(connection: &Connection) -> bool {
     let mut moved: std::ffi::c_int = 1;
     // SAFETY: the borrowed connection remains live and exclusively used by this
     // synchronous operation. SQLite borrows the main schema name and writable
@@ -1782,10 +1812,17 @@ fn validate_legacy_adoption_handle(connection: &Connection) -> DbResult<()> {
             std::ptr::from_mut(&mut moved).cast(),
         )
     };
-    if result != rusqlite::ffi::SQLITE_OK || moved != 0 {
-        return Err(DbError::LegacyRootAdoptionUnavailable);
+    result == rusqlite::ffi::SQLITE_OK && moved == 0
+}
+
+/// Preserve legacy adoption's typed refusal when opened-file authority is unavailable.
+#[cfg(unix)]
+fn validate_legacy_adoption_handle(connection: &Connection) -> DbResult<()> {
+    if opened_database_still_at_path(connection) {
+        Ok(())
+    } else {
+        Err(DbError::LegacyRootAdoptionUnavailable)
     }
-    Ok(())
 }
 
 /// Revalidate a predecessor's legacy root against the caller's native root.
@@ -1853,29 +1890,48 @@ pub(crate) fn verify_current_integrity_for_project(
     path: &Path,
     expected_root: &CanonicalProjectRoot,
 ) -> DbResult<()> {
-    let (preflight, _) = preflight_with_integrity(path, None, true)?;
-    if preflight.state != SchemaState::Current {
-        return match preflight.state {
-            SchemaState::Fresh => Err(DbError::SchemaVersion {
-                found: 0,
-                expected: SCHEMA_VERSION,
-            }),
-            SchemaState::UpgradeRequired => Err(DbError::SchemaVersion {
-                found: PREVIOUS_SCHEMA_VERSION,
-                expected: SCHEMA_VERSION,
-            }),
-            SchemaState::Current => unreachable!("current schema state was checked above"),
-        };
-    }
     let location = inspect_database_location(path)?;
+    if !location.database_exists {
+        return Err(DbError::SchemaVersion {
+            found: 0,
+            expected: SCHEMA_VERSION,
+        });
+    }
     let connection = open_read_only_connection(path, &location)?;
-    let found = crate::project_identity::load_project_root_identity(&connection)?
+    connection.execute_batch("BEGIN DEFERRED")?;
+    let result = inspect_current(&connection, Some(expected_root), true)
+        .and_then(|_| verify_native_root_binding(&connection, expected_root));
+    match result {
+        Ok(()) => {
+            connection.execute_batch("ROLLBACK")?;
+            Ok(())
+        }
+        Err(error) => {
+            let error = if matches!(error, DbError::InitializationRequired) {
+                DbError::SchemaVersion {
+                    found: 0,
+                    expected: SCHEMA_VERSION,
+                }
+            } else {
+                error
+            };
+            Err(rollback_after_error(&connection, error))
+        }
+    }
+}
+
+/// Validate the native root through the already-admitted SQLite snapshot.
+fn verify_native_root_binding(
+    connection: &Connection,
+    expected_root: &CanonicalProjectRoot,
+) -> DbResult<()> {
+    let found = crate::project_identity::load_project_root_identity(connection)?
         .ok_or(DbError::ProjectRootIdentityMissing)?;
     crate::project_identity::prove_existing_root_equivalence(
         expected_root.as_path(),
         found.as_path(),
-    )?;
-    Ok(())
+    )
+    .map(|_| ())
 }
 
 /// Inspect one stable read snapshot with caller-selected integrity depth.
@@ -2053,12 +2109,12 @@ pub(crate) fn configure_writable(connection: &Connection) -> DbResult<()> {
 /// Open and validate one current read-only snapshot.
 pub(crate) fn open_current_read_only(
     path: &Path,
-    expected_root: Option<&str>,
+    expected_root: Option<&CanonicalProjectRoot>,
 ) -> DbResult<(Connection, SchemaPreflight)> {
     let location = inspect_database_location(path)?;
     let connection = open_read_only_connection(path, &location)?;
     connection.execute_batch("BEGIN DEFERRED")?;
-    match inspect_current(&connection, expected_root) {
+    match inspect_current(&connection, expected_root, false) {
         Ok(preflight) => {
             verify_current_read_profile(&connection)?;
             Ok((connection, preflight))
@@ -2270,19 +2326,58 @@ pub(crate) fn validate_binding_completeness(
 /// Return the validated current schema state from an active transaction.
 fn inspect_current(
     connection: &Connection,
-    expected_root: Option<&str>,
+    expected_root: Option<&CanonicalProjectRoot>,
+    run_integrity_check: bool,
 ) -> DbResult<SchemaPreflight> {
-    let preflight = inspect_connection(connection, expected_root, false)?;
+    let preflight = inspect_connection(connection, None, run_integrity_check)?;
     if preflight.state == SchemaState::Fresh {
         return Err(DbError::InitializationRequired);
     }
     if preflight.state != SchemaState::Current {
+        if preflight.has_native_root_identity()
+            && let Some(expected_root) = expected_root
+        {
+            verify_native_root_binding(connection, expected_root)?;
+        }
         return Err(DbError::SchemaVersion {
-            found: stored_schema_version(connection)?,
+            found: preflight
+                .schema_version
+                .ok_or(DbError::SchemaVersionMissing)?,
             expected: SCHEMA_VERSION,
         });
     }
     Ok(preflight)
+}
+
+/// Read a native root from the same snapshot that admitted its current or predecessor schema.
+pub(crate) fn read_project_root_identity(path: &Path) -> DbResult<Option<CanonicalProjectRoot>> {
+    let location = inspect_database_location(path)?;
+    if !location.database_exists {
+        return Ok(None);
+    }
+    let connection = open_read_only_connection(path, &location)?;
+    connection.execute_batch("BEGIN DEFERRED")?;
+    let result = (|| {
+        let preflight = inspect_connection(&connection, None, false)?;
+        if !preflight.has_native_root_identity() {
+            return Ok(None);
+        }
+        if preflight.state == SchemaState::Current {
+            verify_current_read_profile(&connection)?;
+        }
+        let identity = crate::project_identity::load_project_root_identity(&connection)?;
+        if preflight.state == SchemaState::UpgradeRequired && identity.is_none() {
+            return Err(DbError::ProjectRootIdentityMissing);
+        }
+        Ok(identity)
+    })();
+    match result {
+        Ok(identity) => {
+            connection.execute_batch("ROLLBACK")?;
+            Ok(identity)
+        }
+        Err(error) => Err(rollback_after_error(&connection, error)),
+    }
 }
 
 /// Read the existing project identity without mutating or migrating the database.
@@ -2309,6 +2404,8 @@ fn inspect_connection(
     expected_root: Option<&str>,
     run_integrity_check: bool,
 ) -> DbResult<SchemaPreflight> {
+    #[cfg(test)]
+    SCHEMA_INSPECTIONS.with(|count| count.set(count.get().saturating_add(1)));
     if run_integrity_check {
         validate_integrity(connection)?;
     }
@@ -2409,8 +2506,10 @@ fn schema_state(connection: &Connection) -> DbResult<SchemaState> {
     let metadata_kind = object_kind(connection, "metadata")?;
     match metadata_kind.as_deref() {
         None => {
+            // The underscore in SQLite's reserved namespace is literal, not
+            // LIKE's single-character wildcard. Keep user lookalikes visible.
             let user_objects = connection.query_row(
-                "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'",
+                "SELECT COUNT(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite!_%' ESCAPE '!'",
                 [],
                 |row| row.get::<_, i64>(0),
             )?;
@@ -2443,6 +2542,22 @@ fn create_fresh(
     expected_root: Option<&str>,
     expected_identity: Option<&CanonicalProjectRoot>,
 ) -> DbResult<()> {
+    create_native_worktree_schema(connection)?;
+    crate::memory::create_schema(connection)?;
+    set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
+    set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
+    crate::telemetry::initialize_empty_storage(connection)?;
+    if let Some(root) = expected_root {
+        set_metadata(connection, PROJECT_ROOT_KEY, root)?;
+    }
+    if let Some(identity) = expected_identity {
+        crate::project_identity::set_project_root_identity(connection, identity)?;
+    }
+    set_metadata(connection, SCHEMA_VERSION_KEY, &SCHEMA_VERSION.to_string())
+}
+
+/// Create the schema shared by the released native-worktree epoch and its successor.
+fn create_native_worktree_schema(connection: &Connection) -> DbResult<()> {
     connection.execute_batch(BASE_SCHEMA_SQL)?;
     add_symbol_source_selector_storage(connection)?;
     connection.execute_batch(SOURCE_PARSE_PROVENANCE_SCHEMA_SQL)?;
@@ -2459,16 +2574,7 @@ fn create_fresh(
     connection.execute_batch(WORKTREE_NATIVE_IDENTITY_INDEX_SCHEMA_SQL)?;
     connection.execute_batch(PROJECT_ROOT_IDENTITY_SCHEMA_SQL)?;
     connection.execute_batch(GRAPH_IDENTITY_REJECTION_SCHEMA_SQL)?;
-    set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
-    set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
-    crate::telemetry::initialize_empty_storage(connection)?;
-    if let Some(root) = expected_root {
-        set_metadata(connection, PROJECT_ROOT_KEY, root)?;
-    }
-    if let Some(identity) = expected_identity {
-        crate::project_identity::set_project_root_identity(connection, identity)?;
-    }
-    set_metadata(connection, SCHEMA_VERSION_KEY, &SCHEMA_VERSION.to_string())
+    Ok(())
 }
 
 /// Apply the fixed migration path without skipping or synthesizing versions.
@@ -2851,16 +2957,30 @@ fn legacy_worktree_native_identity(
     CanonicalProjectRoot::from_persisted_path(path).map_err(DbError::from)
 }
 
-/// Remove the worktree identity extension from test fixtures that model a
-/// released schema 19, 20, or 22 database.
+/// Remove the worktree identity extension and subsequent authored memory
+/// tables when projecting a fresh fixture onto a released predecessor.
 #[cfg(test)]
 pub(crate) fn drop_worktree_native_identity_schema(connection: &Connection) -> DbResult<()> {
+    drop_memory_atlas_schema(connection)?;
     connection.execute_batch(
         "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
          DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
          ALTER TABLE worktree_registrations DROP COLUMN git_common_directory_identity;
          ALTER TABLE worktree_registrations DROP COLUMN git_administrative_directory_identity;
          ALTER TABLE worktree_registrations DROP COLUMN last_root_identity;",
+    )?;
+    Ok(())
+}
+
+/// Project a fresh fixture onto the schema before Memory Atlas existed.
+#[cfg(test)]
+pub(crate) fn drop_memory_atlas_schema(connection: &Connection) -> DbResult<()> {
+    connection.execute_batch(
+        "DROP TABLE IF EXISTS memory_atlas_handoffs;
+         DROP TABLE IF EXISTS memory_atlas_checkpoints;
+         DROP TABLE IF EXISTS memory_atlas_assignments;
+         DROP TABLE IF EXISTS memory_atlas_facts;
+         DROP TABLE IF EXISTS memory_atlas_state;",
     )?;
     Ok(())
 }
@@ -2995,6 +3115,7 @@ fn validate_schema_shape(connection: &Connection, state: SchemaState) -> DbResul
                 GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION => {
                     worktree_native_identity_predecessor_schema_contract()?
                 }
+                WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION => memory_predecessor_schema_contract()?,
                 found => {
                     return Err(DbError::SchemaVersion {
                         found,
@@ -3009,58 +3130,136 @@ fn validate_schema_shape(connection: &Connection, state: SchemaState) -> DbResul
             });
         }
     };
-    let found = read_schema_contract(connection)?;
     let released_schema_eight = stored_version == Some(PREVIOUS_SCHEMA_VERSION);
-    let tables_match = if released_schema_eight {
-        released_schema_tables_match(&expected.tables, &found.tables)
-    } else {
-        expected.tables == found.tables
+    validate_schema_tables(connection, expected, released_schema_eight)?;
+    validate_schema_foreign_keys(connection, expected)?;
+    validate_schema_indexes(connection, expected, released_schema_eight)?;
+    validate_extension_objects(connection)?;
+    Ok(())
+}
+
+/// Compare complete fresh tables through one ordered schema cursor.
+fn validate_schema_tables(
+    connection: &Connection,
+    expected: &SchemaContract,
+    released_schema_eight: bool,
+) -> DbResult<()> {
+    let tables_match = {
+        let mut statement = connection.prepare(
+            "SELECT name, sql FROM sqlite_schema \
+             WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut matches = true;
+        for required in &expected.tables {
+            let Some(row) = rows.next()? else {
+                matches = false;
+                break;
+            };
+            let name = row.get::<_, String>(0)?;
+            if name != required.name {
+                matches = false;
+                break;
+            }
+            let definition = row.get::<_, String>(1)?;
+            let actual = TableContract {
+                definition: normalize_table_definition(&definition),
+                columns: table_columns(connection, &name)?,
+                name,
+            };
+            matches = if released_schema_eight {
+                released_schema_tables_match(
+                    std::slice::from_ref(required),
+                    std::slice::from_ref(&actual),
+                )
+            } else {
+                required == &actual
+            };
+            if !matches {
+                break;
+            }
+        }
+        matches && rows.next()?.is_none()
     };
-    if !tables_match {
-        return Err(schema_shape_error(
+    if tables_match {
+        Ok(())
+    } else {
+        // Keep the established complete, bounded diagnostic on a refusal. The
+        // successful hot path never retains all inspected table contracts.
+        let found = read_schema_contract(connection)?;
+        Err(schema_shape_error(
             "tables",
             &expected.tables,
             &found.tables,
-        ));
+        ))
     }
-    if expected.foreign_keys != found.foreign_keys {
-        return Err(schema_shape_error(
-            "foreign_keys",
-            &expected.foreign_keys,
-            &found.foreign_keys,
-        ));
-    }
-    for required in &expected.indexes {
-        let Some(actual) = found
-            .indexes
+}
+
+/// Compare fresh foreign keys by table without retaining the full schema's rows.
+fn validate_schema_foreign_keys(
+    connection: &Connection,
+    expected: &SchemaContract,
+) -> DbResult<()> {
+    for table in &expected.tables {
+        let found = table_foreign_keys(connection, &table.name)?;
+        if !expected
+            .foreign_keys
             .iter()
-            .find(|index| index.name == required.name)
-        else {
-            return Err(schema_shape_error(&required.name, required, &"missing"));
-        };
-        let index_matches = if released_schema_eight {
-            released_schema_index_matches(required, actual)
-        } else {
-            actual == required
-        };
-        if !index_matches {
-            return Err(schema_shape_error(&required.name, required, actual));
-        }
-    }
-    for extra in found
-        .indexes
-        .iter()
-        .filter(|index| !expected.indexes.iter().any(|item| item.name == index.name))
-    {
-        if !is_compatible_extension_index(extra) {
+            .filter(|key| key.table == table.name)
+            .eq(found.iter())
+        {
+            drop(found);
+            let found = read_schema_contract(connection)?;
             return Err(schema_shape_error(
-                &extra.name,
-                &"optional non-unique full index over declared columns",
-                extra,
+                "foreign_keys",
+                &expected.foreign_keys,
+                &found.foreign_keys,
             ));
         }
     }
-    validate_extension_objects(connection)?;
+    Ok(())
+}
+
+/// Validate complete required and extension index metadata one table at a time.
+fn validate_schema_indexes(
+    connection: &Connection,
+    expected: &SchemaContract,
+    released_schema_eight: bool,
+) -> DbResult<()> {
+    for table in &expected.tables {
+        let found = table_indexes(connection, &table.name)?;
+        for required in expected
+            .indexes
+            .iter()
+            .filter(|index| index.table == table.name)
+        {
+            let Some(actual) = found.iter().find(|index| index.name == required.name) else {
+                return Err(schema_shape_error(&required.name, required, &"missing"));
+            };
+            let matches = if released_schema_eight {
+                released_schema_index_matches(required, actual)
+            } else {
+                required == actual
+            };
+            if !matches {
+                return Err(schema_shape_error(&required.name, required, actual));
+            }
+        }
+        for extra in found.iter().filter(|index| {
+            expected
+                .indexes
+                .binary_search_by(|required| required.name.cmp(&index.name))
+                .is_err()
+        }) {
+            if !is_compatible_extension_index(extra) {
+                return Err(schema_shape_error(
+                    &extra.name,
+                    &"optional non-unique full index over declared columns",
+                    extra,
+                ));
+            }
+        }
+    }
     Ok(())
 }
 
@@ -3297,24 +3496,21 @@ fn schema_contract() -> DbResult<&'static SchemaContract> {
         return Ok(contract);
     }
     let connection = Connection::open_in_memory()?;
-    connection.execute_batch(BASE_SCHEMA_SQL)?;
-    add_symbol_source_selector_storage(&connection)?;
-    connection.execute_batch(SOURCE_PARSE_PROVENANCE_SCHEMA_SQL)?;
-    create_graph_schema(&connection, GraphSchemaShape::Current)?;
-    create_coverage_discovery_schema(&connection)?;
-    connection.execute_batch(RESOLUTION_KEY_SCHEMA_SQL)?;
-    connection.execute_batch(TELEMETRY_STORAGE_SCHEMA_SQL)?;
-    connection.execute_batch(CURRENT_USAGE_SCHEMA_SQL)?;
-    connection.execute_batch(FILE_TEXT_FTS_SCHEMA_SQL)?;
-    connection.execute_batch(SYMBOL_RELATION_LOOKUP_SCHEMA_SQL)?;
-    connection.execute_batch(FILE_CONTENT_CLASSIFICATION_SCHEMA_SQL)?;
-    connection.execute_batch(WORKTREE_CONTROL_SCHEMA_SQL)?;
-    add_worktree_native_identity_columns(&connection)?;
-    connection.execute_batch(WORKTREE_NATIVE_IDENTITY_INDEX_SCHEMA_SQL)?;
-    connection.execute_batch(PROJECT_ROOT_IDENTITY_SCHEMA_SQL)?;
-    connection.execute_batch(GRAPH_IDENTITY_REJECTION_SCHEMA_SQL)?;
+    create_native_worktree_schema(&connection)?;
+    crate::memory::create_schema(&connection)?;
     let contract = read_schema_contract(&connection)?;
     Ok(SCHEMA_CONTRACT.get_or_init(|| contract))
+}
+
+/// Build the frozen schema-23 contract immediately before Memory Atlas.
+fn memory_predecessor_schema_contract() -> DbResult<&'static SchemaContract> {
+    if let Some(contract) = MEMORY_PREDECESSOR_SCHEMA_CONTRACT.get() {
+        return Ok(contract);
+    }
+    let connection = Connection::open_in_memory()?;
+    create_native_worktree_schema(&connection)?;
+    let contract = read_schema_contract(&connection)?;
+    Ok(MEMORY_PREDECESSOR_SCHEMA_CONTRACT.get_or_init(|| contract))
 }
 
 /// Build the schema-20 contract before identity rejection provenance storage.
@@ -3561,6 +3757,8 @@ fn predecessor_schema_contract() -> DbResult<&'static SchemaContract> {
 
 /// Read all behavior-relevant schema state through `SQLite` introspection.
 fn read_schema_contract(connection: &Connection) -> DbResult<SchemaContract> {
+    #[cfg(test)]
+    SCHEMA_CONTRACT_READS.with(|reads| reads.set(reads.get().saturating_add(1)));
     let table_names = user_table_names(connection)?;
     let mut tables = Vec::with_capacity(table_names.len());
     let mut indexes = Vec::new();
@@ -3587,19 +3785,22 @@ fn read_schema_contract(connection: &Connection) -> DbResult<SchemaContract> {
 
 /// Return a whitespace-normalized table definition from the durable schema.
 fn table_definition(connection: &Connection, table: &str) -> DbResult<String> {
-    let definition = connection.query_row(
-        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?1",
-        [table],
-        |row| row.get::<_, String>(0),
-    )?;
-    Ok(definition.split_whitespace().collect::<Vec<_>>().join(" "))
+    let mut statement = connection
+        .prepare_cached("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ?1")?;
+    let definition = statement.query_row([table], |row| row.get::<_, String>(0))?;
+    Ok(normalize_table_definition(&definition))
+}
+
+/// Preserve the established whitespace-only normalization of table definitions.
+fn normalize_table_definition(definition: &str) -> String {
+    definition.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Return exact user table names in deterministic order.
 fn user_table_names(connection: &Connection) -> DbResult<Vec<String>> {
     let mut statement = connection.prepare(
         "SELECT name FROM sqlite_schema \
-         WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+         WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY name",
     )?;
     let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
     rows.collect::<Result<Vec<_>, _>>().map_err(Into::into)
@@ -3607,7 +3808,7 @@ fn user_table_names(connection: &Connection) -> DbResult<Vec<String>> {
 
 /// Return complete columns for one `SQLite`-validated table name.
 fn table_columns(connection: &Connection, table: &str) -> DbResult<Vec<ColumnContract>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT cid, name, type, \"notnull\", dflt_value, pk, hidden \
          FROM pragma_table_xinfo(?1) ORDER BY cid",
     )?;
@@ -3627,7 +3828,7 @@ fn table_columns(connection: &Connection, table: &str) -> DbResult<Vec<ColumnCon
 
 /// Return complete logical indexes for one table.
 fn table_indexes(connection: &Connection, table: &str) -> DbResult<Vec<IndexContract>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT name, \"unique\", origin, partial FROM pragma_index_list(?1) ORDER BY name",
     )?;
     let rows = statement.query_map([table], |row| {
@@ -3649,7 +3850,7 @@ fn index_columns(
     connection: &Connection,
     index: &str,
 ) -> rusqlite::Result<Vec<IndexColumnContract>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT seqno, cid, name, \"desc\", coll, key \
          FROM pragma_index_xinfo(?1) ORDER BY seqno",
     )?;
@@ -3668,7 +3869,7 @@ fn index_columns(
 
 /// Return complete foreign-key behavior for one table.
 fn table_foreign_keys(connection: &Connection, table: &str) -> DbResult<Vec<ForeignKeyContract>> {
-    let mut statement = connection.prepare(
+    let mut statement = connection.prepare_cached(
         "SELECT id, seq, \"table\", \"from\", \"to\", on_update, on_delete, match \
          FROM pragma_foreign_key_list(?1) ORDER BY id, seq",
     )?;
@@ -3692,7 +3893,7 @@ fn table_foreign_keys(connection: &Connection, table: &str) -> DbResult<Vec<Fore
 fn validate_extension_objects(connection: &Connection) -> DbResult<()> {
     let mut statement = connection.prepare(
         "SELECT type, name, tbl_name, sql FROM sqlite_schema \
-         WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name",
+         WHERE name NOT LIKE 'sqlite!_%' ESCAPE '!' ORDER BY type, name",
     )?;
     let objects = statement.query_map([], |row| {
         Ok((
@@ -4020,13 +4221,13 @@ mod tests {
             connection,
             "SELECT type, name, tbl_name, sql
              FROM sqlite_master
-             WHERE name NOT LIKE 'sqlite_%'
+             WHERE name NOT LIKE 'sqlite!_%' ESCAPE '!'
              ORDER BY type, name",
         )?;
         let table_names = query_all_values(
             connection,
             "SELECT name FROM sqlite_master
-             WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+             WHERE type = 'table' AND name NOT LIKE 'sqlite!_%' ESCAPE '!'
              ORDER BY name",
         )?;
         let mut tables = Vec::with_capacity(table_names.len());
@@ -4051,6 +4252,211 @@ mod tests {
             schema_objects,
             tables,
         })
+    }
+
+    #[test]
+    fn native_predecessor_read_admission_verifies_the_root_before_migration_guidance()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("bound-root");
+        let other = temp.path().join("other-root");
+        fs::create_dir(&root)?;
+        fs::create_dir(&other)?;
+        let identity = CanonicalProjectRoot::from_path(&root)?;
+        let other_identity = CanonicalProjectRoot::from_path(&other)?;
+        for version in CANONICAL_ROOT_SCHEMA_VERSION..=WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+            let database = temp.path().join(format!("native-predecessor-{version}.db"));
+            let store = AtlasStore::open_for_project(&database, &root)?;
+            if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+                drop_memory_atlas_schema(&store.connection)?;
+            } else {
+                drop_worktree_native_identity_schema(&store.connection)?;
+            }
+            if version < GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION {
+                store
+                    .connection
+                    .execute_batch("DROP TABLE graph_identity_rejections;")?;
+                if version == GRAPH_IDENTITY_REJECTION_SCHEMA_VERSION {
+                    store
+                        .connection
+                        .execute_batch(GRAPH_IDENTITY_REJECTION_SCHEMA_V21_SQL)?;
+                }
+            }
+            set_metadata(&store.connection, SCHEMA_VERSION_KEY, &version.to_string())?;
+            drop(store);
+
+            let before = fs::read(&database)?;
+            for result in [
+                AtlasStore::open_read_only_for_project(&database, &root).map(|_| ()),
+                verify_current_integrity_for_project(&database, &identity),
+            ] {
+                if !matches!(
+                    result,
+                    Err(DbError::SchemaVersion { found, expected: SCHEMA_VERSION }) if found == version
+                ) {
+                    return Err(io::Error::other(format!(
+                        "valid schema {version} did not receive its exact migration handoff: {result:?}"
+                    ))
+                    .into());
+                }
+            }
+            for result in [
+                AtlasStore::open_read_only_for_project(&database, &other).map(|_| ()),
+                verify_current_integrity_for_project(&database, &other_identity),
+            ] {
+                if !matches!(result, Err(DbError::ProjectRootMismatch { .. })) {
+                    return Err(io::Error::other(format!(
+                        "schema {version} ignored the wrong native root: {result:?}"
+                    ))
+                    .into());
+                }
+            }
+            if fs::read(&database)? != before {
+                return Err(
+                    io::Error::other("native predecessor admission wrote database bytes").into(),
+                );
+            }
+
+            Connection::open(&database)?.execute_batch(
+                "UPDATE project_root_identity SET root = X'000000' WHERE singleton = 1;",
+            )?;
+            let malformed_before = fs::read(&database)?;
+            if !matches!(
+                AtlasStore::open_read_only_for_project(&database, &root),
+                Err(DbError::ProjectRootIdentity(_))
+            ) || !matches!(
+                verify_current_integrity_for_project(&database, &identity),
+                Err(DbError::ProjectRootIdentity(_))
+            ) || fs::read(&database)? != malformed_before
+            {
+                return Err(io::Error::other(
+                    "schema admission accepted or changed a malformed native root",
+                )
+                .into());
+            }
+
+            Connection::open(&database)?.execute_batch("DELETE FROM project_root_identity;")?;
+            let missing_before = fs::read(&database)?;
+            if !matches!(
+                AtlasStore::open_read_only_for_project(&database, &root),
+                Err(DbError::ProjectRootIdentityMissing)
+            ) || !matches!(
+                verify_current_integrity_for_project(&database, &identity),
+                Err(DbError::ProjectRootIdentityMissing)
+            ) || fs::read(&database)? != missing_before
+            {
+                return Err(io::Error::other(
+                    "schema admission accepted or changed a missing native root",
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn memory_migration_from_native_worktree_schema_is_atomic_and_preserves_generation()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("worktree");
+        fs::create_dir(&root)?;
+        let database = temp.path().join("native-worktree-predecessor.db");
+        let store = AtlasStore::open_for_project(&database, &root)?;
+        let project_instance = store.project_instance_id()?;
+        store.connection.execute_batch(
+            "INSERT INTO nodes(path, kind) VALUES('src/lib.rs', 'file');
+             INSERT INTO purposes(node_id, purpose, source, status, updated_by)
+                 SELECT id, 'Reviewed worktree ownership', 'agent', 'approved', 'migration-fixture'
+                 FROM nodes WHERE path = 'src/lib.rs';
+             UPDATE project_identity SET active_generation = 3 WHERE singleton = 1;",
+        )?;
+        for (key, value) in [
+            (INDEX_PUBLICATION_STATE_KEY, "complete"),
+            (
+                INDEX_PUBLICATION_FINGERPRINT_KEY,
+                "memory-migration-fixture",
+            ),
+            (INDEX_PUBLICATION_GENERATION_KEY, "3"),
+        ] {
+            set_metadata(&store.connection, key, value)?;
+        }
+        drop_memory_atlas_schema(&store.connection)?;
+        set_metadata(
+            &store.connection,
+            SCHEMA_VERSION_KEY,
+            &WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION.to_string(),
+        )?;
+        drop(store);
+        let before_open = fs::read(&database)?;
+        if read_project_root_identity(&database)? != Some(CanonicalProjectRoot::from_path(&root)?)
+            || crate::read_legacy_project_root_candidate_read_only(&database)?.is_some()
+            || fs::read(&database)? != before_open
+        {
+            return Err(io::Error::other(
+                "native predecessor root discovery lost its authority or changed storage",
+            )
+            .into());
+        }
+        let attempted = AtlasStore::open_current_for_memory(&database, &root);
+        if !matches!(
+            attempted,
+            Err(DbError::SchemaVersion {
+                found: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
+                expected: MEMORY_SCHEMA_VERSION
+            })
+        ) || fs::read(&database)? != before_open
+        {
+            return Err(io::Error::other(
+                "an explicit memory write open migrated or changed the predecessor",
+            )
+            .into());
+        }
+        let missing = temp.path().join("absent-memory-atlas.db");
+        if !matches!(
+            AtlasStore::open_current_for_memory(&missing, &root),
+            Err(DbError::InitializationRequired)
+        ) || missing.exists()
+        {
+            return Err(io::Error::other("a memory write open initialized absent state").into());
+        }
+        let connection = Connection::open(&database)?;
+        configure_writable(&connection)?;
+        let expected = normalize_native_path_display(&root);
+        let before = current_schema_snapshot(&connection)?;
+        connection.execute_batch(
+            "CREATE TEMP TRIGGER fail_memory_schema_commit
+                 BEFORE UPDATE OF value ON metadata WHEN OLD.key = 'schema_version'
+                 BEGIN SELECT RAISE(ABORT, 'fixture migration commit refused'); END;",
+        )?;
+        let failed = initialize(&connection, Some(&expected));
+        if !matches!(failed, Err(DbError::Sqlite(_)))
+            || current_schema_snapshot(&connection)? != before
+        {
+            return Err(io::Error::other(
+                "failed Memory Atlas migration changed predecessor state",
+            )
+            .into());
+        }
+        connection.execute_batch("DROP TRIGGER fail_memory_schema_commit")?;
+        initialize(&connection, Some(&expected))?;
+        drop(connection);
+        let ready = AtlasStore::open_read_only_for_project(&database, &root)?;
+        let authored = ready.memory_store_state()?;
+        let purpose_retained: bool = ready.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM purposes WHERE purpose = 'Reviewed worktree ownership')",
+            [],
+            |row| row.get(0),
+        )?;
+        if !purpose_retained
+            || ready.project_instance_id()? != project_instance
+            || read_metadata(&ready.connection, INDEX_PUBLICATION_GENERATION_KEY)?.as_deref()
+                != Some("3")
+            || authored.sequence != projectatlas_core::memory::MemoryRevision::INITIAL
+            || authored.usage != projectatlas_core::memory::MemoryUsage::default()
+        {
+            return Err(io::Error::other("Memory Atlas migration failed to preserve authored purpose or structural authority").into());
+        }
+        Ok(())
     }
 
     #[test]
@@ -4213,15 +4619,12 @@ mod tests {
         )?;
         let vm_steps = Arc::new(AtomicUsize::new(0));
         let observed_steps = Arc::clone(&vm_steps);
-        store.connection.progress_handler(
-            1,
-            Some(move || {
-                observed_steps.fetch_add(1, Ordering::Relaxed);
-                false
-            }),
-        )?;
+        let progress = crate::SqliteReadProgressGuard::install(&store.connection, 1, move || {
+            observed_steps.fetch_add(1, Ordering::Relaxed);
+            false
+        })?;
         let result = inspect_connection(&store.connection, None, false);
-        store.connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(progress);
         let Err(error) = result else {
             return Err(io::Error::other("newer schema unexpectedly passed inspection").into());
         };
@@ -4324,6 +4727,121 @@ mod tests {
                 return Err(io::Error::other("invalid schema metadata unexpectedly opened").into());
             }
             require_unchanged(temp.path(), &db_path, &database_before, &inventory_before)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn foreign_internal_prefix_lookalikes_are_not_initialized() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        for (name, view_only) in [
+            ("sqlitex_foreign_view", true),
+            ("ordinary_foreign", false),
+            ("sqlitex_foreign", false),
+            ("SQLITEX_foreign", false),
+            ("sqlite☃foreign", false),
+            ("sqlite!foreign", false),
+        ] {
+            let database = temp.path().join(format!("{name}.db"));
+            {
+                let connection = Connection::open(&database)?;
+                let schema = if view_only {
+                    format!("CREATE VIEW \"{name}\" AS SELECT 'preserve foreign data' AS value;")
+                } else {
+                    format!(
+                        "CREATE TABLE \"{name}\" (value TEXT);\n\
+                         INSERT INTO \"{name}\" VALUES ('preserve foreign data');"
+                    )
+                };
+                connection.execute_batch(&schema)?;
+            }
+            let before = fs::read(&database)?;
+            let inventory = directory_entry_names(temp.path())?;
+            if !matches!(
+                AtlasStore::open(&database),
+                Err(DbError::SchemaShape { .. })
+            ) {
+                return Err(io::Error::other(format!(
+                    "foreign database {name} was not refused before initialization"
+                ))
+                .into());
+            }
+            if !matches!(
+                read_project_root(&database),
+                Err(DbError::SchemaShape { .. })
+            ) {
+                return Err(io::Error::other("foreign database selected a project root").into());
+            }
+            require_unchanged(temp.path(), &database, &before, &inventory)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn schema_admission_rejects_internal_prefix_lookalike_objects() -> Result<(), Box<dyn Error>> {
+        let layouts: [(&str, fn(&Connection) -> DbResult<()>); 3] = [
+            ("current", |connection| initialize(connection, None)),
+            ("released", create_released_schema_eight),
+            ("evolved", create_evolved_released_schema_eight),
+        ];
+        let changes = [
+            "CREATE TABLE sqlitex_extra (value TEXT);",
+            "CREATE TABLE SQLITEX_extra (value TEXT);",
+            "CREATE TABLE \"sqlite☃extra\" (value TEXT);",
+            "CREATE VIEW sqlitex_view AS SELECT 1 AS value;",
+            "CREATE TRIGGER sqlitex_trigger AFTER INSERT ON nodes BEGIN SELECT 1; END;",
+        ];
+        let temp = tempfile::tempdir()?;
+        for (layout, create) in layouts {
+            for (case, change) in changes.iter().enumerate() {
+                let directory = temp.path().join(format!("{layout}-{case}"));
+                fs::create_dir(&directory)?;
+                let database = directory.join("index.db");
+                {
+                    let connection = Connection::open(&database)?;
+                    create(&connection)?;
+                    connection.execute_batch(change)?;
+                }
+                let before = fs::read(&database)?;
+                let inventory = directory_entry_names(&directory)?;
+                if !matches!(
+                    AtlasStore::open(&database),
+                    Err(DbError::SchemaShape { .. })
+                ) {
+                    return Err(io::Error::other(format!(
+                        "{layout} admitted an incompatible lookalike object: {change}"
+                    ))
+                    .into());
+                }
+                require_unchanged(&directory, &database, &before, &inventory)?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn internal_prefix_filter_preserves_statistics_and_compatible_indexes()
+    -> Result<(), Box<dyn Error>> {
+        let connection = Connection::open_in_memory()?;
+        connection.execute_batch("ANALYZE;")?;
+        if schema_state(&connection)? != SchemaState::Fresh {
+            return Err(
+                io::Error::other("SQLite internal objects prevented initialization").into(),
+            );
+        }
+        initialize(&connection, None)?;
+        connection.execute_batch(
+            "CREATE INDEX sqlitex_optional_index ON nodes(path);\n\
+             ANALYZE;",
+        )?;
+        validate_schema_shape(&connection, SchemaState::Current)?;
+        let snapshot = current_schema_snapshot(&connection)?;
+        if !snapshot
+            .schema_objects
+            .iter()
+            .any(|row| row.get(1) == Some(&Value::Text("sqlitex_optional_index".to_string())))
+        {
+            return Err(io::Error::other("snapshot omitted a user extension index").into());
         }
         Ok(())
     }
@@ -4526,6 +5044,139 @@ mod tests {
                 .into());
             }
             require_unchanged(&case, &db_path, &database_before, &inventory_before)?;
+        }
+        Ok(())
+    }
+
+    /// Ordinary admission validates fresh metadata without retaining an owned full schema.
+    #[test]
+    fn current_schema_validation_does_not_materialize_whole_contract() -> Result<(), Box<dyn Error>>
+    {
+        let connection = Connection::open_in_memory()?;
+        initialize(&connection, None)?;
+        schema_contract()?;
+        let before = SCHEMA_CONTRACT_READS.with(std::cell::Cell::get);
+        validate_schema_shape(&connection, SchemaState::Current)?;
+        let after = SCHEMA_CONTRACT_READS.with(std::cell::Cell::get);
+        if after != before {
+            return Err(io::Error::other(format!(
+                "current admission materialized the complete schema: {before} -> {after}"
+            ))
+            .into());
+        }
+
+        connection.execute_batch("ALTER TABLE nodes ADD COLUMN unexpected TEXT;")?;
+        if !matches!(
+            validate_schema_shape(&connection, SchemaState::Current),
+            Err(DbError::SchemaShape { .. })
+        ) {
+            return Err(io::Error::other("changed schema passed current admission").into());
+        }
+        Ok(())
+    }
+
+    /// Parameterized metadata queries reuse preparation, never the inspected schema facts.
+    #[test]
+    fn schema_metadata_reuses_preparation_and_rechecks_changed_shapes() -> Result<(), Box<dyn Error>>
+    {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+
+        let mut connection = Connection::open_in_memory()?;
+        for index in 0..16 {
+            connection.execute_batch(&format!(
+                "CREATE TABLE inspected_{index} (
+                     id INTEGER PRIMARY KEY,
+                     parent INTEGER REFERENCES inspected_0(id),
+                     value TEXT NOT NULL
+                 );
+                 CREATE INDEX inspected_{index}_value ON inspected_{index}(value DESC);"
+            ))?;
+        }
+        let preparations: Arc<[AtomicUsize; 5]> =
+            Arc::new(std::array::from_fn(|_| AtomicUsize::new(0)));
+        let observed = Arc::clone(&preparations);
+        // SQLite authorizes these virtual-table reads when preparing SQL, not
+        // on every execution with a different table/index parameter.
+        connection.authorizer(Some(move |context: AuthContext<'_>| {
+            let slot = match context.action {
+                AuthAction::Read {
+                    table_name: "pragma_table_xinfo",
+                    column_name: "name",
+                } => Some(0),
+                AuthAction::Read {
+                    table_name: "pragma_index_list",
+                    column_name: "name",
+                } => Some(1),
+                AuthAction::Read {
+                    table_name: "pragma_index_xinfo",
+                    column_name: "name",
+                } => Some(2),
+                AuthAction::Read {
+                    table_name: "pragma_foreign_key_list",
+                    column_name: "from",
+                } => Some(3),
+                AuthAction::Read {
+                    table_name: "sqlite_schema" | "sqlite_master",
+                    column_name: "sql",
+                } => Some(4),
+                _ => None,
+            };
+            if let Some(slot) = slot {
+                observed[slot].fetch_add(1, Ordering::Relaxed);
+            }
+            Authorization::Allow
+        }))?;
+        let inspected = read_schema_contract(&connection)?;
+        connection.authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+        let counts = preparations
+            .each_ref()
+            .map(|count| count.load(Ordering::Relaxed));
+        if counts
+            .iter()
+            .any(|count| *count == 0 || *count >= inspected.tables.len())
+        {
+            return Err(io::Error::other(format!(
+                "schema metadata preparation scaled with table count: {counts:?} for {} tables",
+                inspected.tables.len()
+            ))
+            .into());
+        }
+        // Cache-disabled execution must inspect exactly the same tables,
+        // columns, index ordinals/collations and foreign-key definitions.
+        connection.set_prepared_statement_cache_capacity(0);
+        let uncached = read_schema_contract(&connection)?;
+        if inspected != uncached {
+            return Err(io::Error::other("metadata statement reuse changed schema facts").into());
+        }
+        connection.set_prepared_statement_cache_capacity(16);
+        let _warm = read_schema_contract(&connection)?;
+        connection.execute_batch(
+            "ALTER TABLE inspected_0 ADD COLUMN added TEXT DEFAULT 'fresh';
+             DROP INDEX inspected_1_value;
+             CREATE UNIQUE INDEX inspected_1_parent ON inspected_1(parent) WHERE parent IS NOT NULL;
+             DROP TABLE inspected_2;
+             CREATE TABLE inspected_2 (replacement INTEGER PRIMARY KEY);",
+        )?;
+        let changed = read_schema_contract(&connection)?;
+        connection.set_prepared_statement_cache_capacity(0);
+        if changed != read_schema_contract(&connection)? || changed == inspected {
+            return Err(io::Error::other("statement reuse retained stale schema facts").into());
+        }
+        if !changed.tables.iter().any(|table| {
+            table.name == "inspected_0" && table.columns.iter().any(|column| column.name == "added")
+        }) || !changed
+            .indexes
+            .iter()
+            .any(|index| index.name == "inspected_1_parent" && index.partial)
+            || changed
+                .foreign_keys
+                .iter()
+                .any(|key| key.table == "inspected_2")
+        {
+            return Err(io::Error::other(
+                "schema inspection missed changed column/index/key shape",
+            )
+            .into());
         }
         Ok(())
     }
@@ -5616,13 +6267,10 @@ mod tests {
 
         let prefix_steps = Arc::new(AtomicUsize::new(0));
         let observed_prefix_steps = Arc::clone(&prefix_steps);
-        connection.progress_handler(
-            1,
-            Some(move || {
-                observed_prefix_steps.fetch_add(1, Ordering::Relaxed);
-                false
-            }),
-        )?;
+        let prefix_progress = crate::SqliteReadProgressGuard::install(&connection, 1, move || {
+            observed_prefix_steps.fetch_add(1, Ordering::Relaxed);
+            false
+        })?;
         connection.execute_batch("BEGIN IMMEDIATE")?;
         let prefix_result = (|| -> DbResult<()> {
             let inspected = inspect_connection(&connection, Some(&expected_root), false)?;
@@ -5636,7 +6284,7 @@ mod tests {
             Ok(())
         })();
         connection.execute_batch("ROLLBACK")?;
-        connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(prefix_progress);
         prefix_result?;
 
         let interrupt_after = prefix_steps
@@ -5645,14 +6293,12 @@ mod tests {
             .max(1);
         let interrupted_steps = Arc::new(AtomicUsize::new(0));
         let observed_interrupted_steps = Arc::clone(&interrupted_steps);
-        connection.progress_handler(
-            1,
-            Some(move || {
+        let interrupted_progress =
+            crate::SqliteReadProgressGuard::install(&connection, 1, move || {
                 observed_interrupted_steps.fetch_add(1, Ordering::Relaxed) == interrupt_after
-            }),
-        )?;
+            })?;
         let interrupted_failure = initialize(&connection, Some(&expected_root));
-        connection.progress_handler(0, None::<fn() -> bool>)?;
+        drop(interrupted_progress);
         let interrupted_error = match interrupted_failure {
             Err(DbError::Sqlite(error)) => error,
             Err(error) => {
@@ -6189,8 +6835,8 @@ mod tests {
         connection.execute_batch(
             "CREATE TEMP TRIGGER fail_schema_twenty_rejection_table
              BEFORE UPDATE OF value ON metadata
-             WHEN OLD.key = 'schema_version' AND NEW.value = '23'
-             BEGIN SELECT RAISE(ABORT, 'injected schema-23 rejection-table failure'); END;",
+             WHEN OLD.key = 'schema_version'
+             BEGIN SELECT RAISE(ABORT, 'injected rejection-table migration commit failure'); END;",
         )?;
         let failed = initialize(&connection, Some(&expected_root));
         if !matches!(failed, Err(DbError::Sqlite(_))) {
@@ -6249,7 +6895,7 @@ mod tests {
                 ))
             },
         )?;
-        if migrated != ("23".to_string(), 4, 1, 1, 1)
+        if migrated != (SCHEMA_VERSION.to_string(), 4, 1, 1, 1)
             || read_schema_contract(&connection)? != *schema_contract()?
         {
             return Err(io::Error::other(format!(
@@ -6280,7 +6926,7 @@ mod tests {
             || read_schema_contract(&reopened.connection)? != *schema_contract()?
         {
             return Err(io::Error::other(
-                "reopened schema-23 state did not retain generation or current contract",
+                "reopened state did not retain generation or current contract",
             )
             .into());
         }
@@ -6334,7 +6980,7 @@ mod tests {
         connection.execute_batch(
             "CREATE TEMP TRIGGER fail_schema_twentyone_rejection_migration
              BEFORE UPDATE OF value ON metadata
-             WHEN OLD.key = 'schema_version' AND NEW.value = '23'
+             WHEN OLD.key = 'schema_version'
              BEGIN SELECT RAISE(ABORT, 'injected schema-21 migration failure'); END;",
         )?;
         let failed = initialize(&connection, Some(&normalize_native_path_display(&root)));
@@ -6398,7 +7044,7 @@ mod tests {
                 ))
             },
         )?;
-        if migrated_state != ("23".to_string(), 0, 0, 1) {
+        if migrated_state != (SCHEMA_VERSION.to_string(), 0, 0, 1) {
             return Err(io::Error::other(format!(
                 "schema-21 migration retained unreconstructable state: {migrated_state:?}"
             ))
@@ -6662,7 +7308,7 @@ mod tests {
                 ))
             },
         )?;
-        if migrated_state != ("23".to_string(), 7, 1, 1, 0, 1)
+        if migrated_state != (SCHEMA_VERSION.to_string(), 7, 1, 1, 0, 1)
             || migrated.project_root_identity()? != Some(expected_identity.clone())
         {
             return Err(io::Error::other(format!(
@@ -7169,7 +7815,7 @@ mod tests {
             )?;
             drop(replacement_connection);
             let replacement_before = fs::read(&replacement)?;
-            let opened = Connection::open(&database)?;
+            let mut opened = Connection::open(&database)?;
             configure_writable(&opened)?;
             let captured = inspect_connection(&opened, None, true)?;
             ADOPTION_COMMIT_REPLACEMENT.set(Some(AdoptionCommitReplacement {
@@ -7182,10 +7828,13 @@ mod tests {
             opened.trace_v2(
                 rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
                 Some(replace_legacy_database_at_commit),
-            );
+            )?;
             let result =
                 adopt_legacy_project_root_on_connection(&opened, &database, &race_root, &captured);
-            opened.trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
+            opened.trace_v2(
+                rusqlite::trace::TraceEventCodes::empty(),
+                None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+            )?;
             let replacement_result = ADOPTION_COMMIT_REPLACEMENT
                 .take()
                 .and_then(|replacement| replacement.result)

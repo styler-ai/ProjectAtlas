@@ -1,16 +1,87 @@
 #!/usr/bin/env python3
-"""Keep full benchmark campaigns out of automated validation and release paths."""
+"""Keep campaigns and original-artifact resource inspection explicitly selected."""
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
 import tempfile
+import textwrap
 from pathlib import Path, PurePosixPath
 
-CAMPAIGN_ENTRYPOINTS = ("agent_navigation.py", "system_scale.py")
+CAMPAIGN_ENTRYPOINTS = ("agent_navigation.py", "system_scale.py", "indexing_acceptance.py", "indexing_navigation_resources.py", "native_navigation_memory.py")
 MAX_TRACKED_RAW_BENCHMARK_BYTES = 4 * 1024 * 1024
+INDEXING_MEASUREMENT_PLATFORMS = (
+    "all", "linux-x64-posix", "windows-x64", "macos-x64-posix", "macos-arm64-posix",
+)
+
+
+def indexing_platform_input_is_closed(event: str) -> bool:
+    """Require the unchanged all-platform default and the closed measurement choices."""
+    option = re.search(
+        r"^      indexing_performance_platform:\n((?:^        [^\n]*\n)+)",
+        event + "\n", re.MULTILINE,
+    )
+    return (option is not None and "        default: all\n" in option[1]
+            and "        type: choice\n" in option[1]
+            and tuple(re.findall(r"^          - ([a-z0-9-]+)$", option[1], re.MULTILINE))
+            == INDEXING_MEASUREMENT_PLATFORMS)
+
+
+def indexing_platform_guard(*, windows: bool = False) -> str:
+    """Describe only the selected measurement platform, never the native job matrix."""
+    target = "'windows-x64'" if windows else "matrix.label"
+    return ("(inputs.indexing_performance_platform == 'all' || "
+            f"inputs.indexing_performance_platform == {target})")
+
+
+def indexing_diagnostic_guard(*, supplemental: bool, windows: bool = False) -> str:
+    """Keep manual scope and platform admission shared by execution and upload."""
+    conditions = "always() && " if supplemental else ""
+    conditions += "inputs.prepublish_only && inputs.run_indexing_performance"
+    if supplemental:
+        conditions += " && inputs.indexing_performance_scope == 'full' && matrix.label == 'macos-arm64-posix'"
+    return "        if: ${{ " + conditions + " && " + indexing_platform_guard(windows=windows) + " }}"
+
+
+def assert_supplemental_upload_guard(source: str) -> None:
+    """Require the artifact consumer to keep its full-campaign producer guard."""
+    marker = "      - name: Upload supplemental native navigation resources\n"
+    assert source.count(marker) == 1, "Expected one supplemental navigation upload step"
+    block = source.split(marker, 1)[1].split("      - name:", 1)[0]
+    assert indexing_diagnostic_guard(supplemental=True) in block.splitlines(), (
+        "Supplemental navigation upload must retain its full-only manual/platform guard"
+    )
+
+
+def assert_release_measurement_input_validation(source: str) -> None:
+    """Exercise the actual workflow's input guard without packaging or measurements."""
+    step = source.split("      - name: Validate explicit performance diagnostic\n", 1)[1].split("      - name:", 1)[0]
+    program = textwrap.dedent(step.split("          python3 - <<'PYTHON'\n", 1)[1].split("          PYTHON", 1)[0])
+    cases = [(platform, "true", "true", version, True)
+             for version in ("v0.5.1", "v0.5.1-rc1")
+             for platform in INDEXING_MEASUREMENT_PLATFORMS]
+    cases += [("all", "false", "false", "v0.5.1-rc1", True),
+              ("all", "true", "true", "v0.5.0", True)]
+    cases += [(platform, "true", "true", "v0.5.1-rc1", False)
+              for platform in ("", "unknown", "MACOS-ARM64-POSIX")]
+    cases += [(platform, "false", "true", "v0.5.1-rc1", False)
+              for platform in INDEXING_MEASUREMENT_PLATFORMS[1:]]
+    cases += [(platform, "true", "false", version, False)
+              for version in ("v0.5.1", "v0.5.1-rc1")
+              for platform in INDEXING_MEASUREMENT_PLATFORMS]
+    cases += [("all", "true", "true", version, False)
+              for version in ("v0.5.1-rc0", "v0.5.2", "v9.9.9")]
+    for platform, enabled, prepublish, version, allowed in cases:
+        environment = os.environ.copy()
+        environment.update(REQUESTED_PERFORMANCE_PLATFORM=platform,
+                           REQUESTED_PERFORMANCE=enabled, PREPUBLISH_ONLY=prepublish,
+                           RELEASE_VERSION=version)
+        result = subprocess.run([sys.executable, "-c", program], env=environment,
+                                capture_output=True, timeout=10, check=False)
+        assert (result.returncode == 0) == allowed, (platform, enabled, prepublish, version)
 
 
 def is_oversized_tracked_raw_result(
@@ -68,6 +139,66 @@ def campaign_entrypoint(line: str) -> bool:
     )
 
 
+def explicit_indexing_diagnostic(relative: str, lines: list[str], position: int) -> bool:
+    """Admit separately guarded manual measurement or original-artifact inspection."""
+    if "native_navigation_memory.py" in lines[position]:
+        return explicit_navigation_memory_diagnostic(relative, lines, position)
+    supplemental = "indexing_navigation_resources.py" in lines[position]
+    if relative != ".github/workflows/release.yml" or not ("indexing_acceptance.py" in lines[position] or supplemental):
+        return False
+    if any(name in lines[position] for name in ("system_scale.py", "agent_navigation.py")):
+        return False
+    source = "\n".join(lines)
+    event = re.search(r"^on:\n(.*?)(?=^\S)", source, re.MULTILINE | re.DOTALL)
+    if event is None or re.findall(r"^  ([\w-]+):", event[1], re.MULTILINE) != ["workflow_dispatch"]:
+        return False
+    option = re.search(
+        r"^      run_indexing_performance:\n((?:^        [^\n]*\n)+)",
+        event[1] + "\n", re.MULTILINE,
+    )
+    if option is None or "        default: false\n" not in option[1] or "        type: boolean\n" not in option[1]:
+        return False
+    if not indexing_platform_input_is_closed(event[1]):
+        return False
+    job = next((line for line in reversed(lines[:position])
+                if re.fullmatch(r"  [\w-]+:", line)), "")
+    guard = indexing_diagnostic_guard(
+        supplemental=supplemental, windows=job == "  prepublish-installer-smoke-windows:",
+    )
+    for start in range(position, -1, -1):
+        if lines[start].startswith("      - name:"):
+            return guard in lines[start:position]
+    return False
+
+
+def explicit_navigation_memory_diagnostic(relative: str, lines: list[str], position: int) -> bool:
+    """Keep original-artifact composition inspection off ordinary CI events."""
+    if relative != ".github/workflows/ci.yml":
+        return False
+    source = "\n".join(lines)
+    event = re.search(r"^on:\n(.*?)(?=^\S)", source, re.MULTILINE | re.DOTALL)
+    if event is None or "  workflow_dispatch:\n" not in event[1]:
+        return False
+    option = re.search(r"^      navigation_memory_run_id:\n((?:^        [^\n]*\n)+)", event[1] + "\n", re.MULTILINE)
+    if option is None or '        default: ""\n' not in option[1] or "        type: string\n" not in option[1]:
+        return False
+    isolation = "!(github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '')"
+    source_event = "github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null"
+    plan = re.search(r"^  plan:\n(.*?)(?=^  [\w-]+:|\Z)", source, re.MULTILINE | re.DOTALL)
+    verify = re.search(r"^  verify:\n(.*?)(?=^  [\w-]+:|\Z)", source, re.MULTILINE | re.DOTALL)
+    if (plan is None or f"    if: ({source_event}) && {isolation}" not in plan[1].splitlines()
+            or verify is None or f"    if: ${{{{ always() && {isolation} }}}}" not in verify[1].splitlines()):
+        return False
+    for start in range(position, -1, -1):
+        if re.fullmatch(r"  [\w-]+:", lines[start]):
+            body = lines[start:position]
+            return (lines[start] == "  navigation-resource-diagnostics:"
+                    and "    if: ${{ github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '' }}" in body
+                    and "    runs-on: ubuntu-latest" in body
+                    and "    timeout-minutes: 10" in body)
+    return False
+
+
 def self_test() -> None:
     """Protect the narrow raw-trace boundary and its allowed false positives."""
 
@@ -75,6 +206,119 @@ def self_test() -> None:
         "docs/benchmarks/v0.4-agent-navigation-results.json",
         MAX_TRACKED_RAW_BENCHMARK_BYTES + 1,
     )
+    diagnostic = [
+        "on:", "  workflow_dispatch:", "    inputs:",
+        "      run_indexing_performance:", "        default: false", "        type: boolean",
+        "      indexing_performance_platform:", "        default: all", "        type: choice",
+        "        options:", *("          - " + platform for platform in INDEXING_MEASUREMENT_PLATFORMS),
+        "permissions:", "  contents: read", "jobs:", "  smoke:", "    steps:",
+        "      - name: Explicit diagnostic",
+        "        if: ${{ inputs.prepublish_only && inputs.run_indexing_performance && " + indexing_platform_guard() + " }}",
+        "        run: python docs/benchmarks/harness/indexing_acceptance.py",
+    ]
+    route = ".github/workflows/release.yml"
+    assert explicit_indexing_diagnostic(route, diagnostic, len(diagnostic) - 1)
+    for before, after in [
+        ("        default: false", "        default: true"),
+        ("        type: boolean", "        type: string"),
+        ("  workflow_dispatch:", "  push:"),
+        (diagnostic[-2], "        if: ${{ always() }}"),
+        ("        default: all", "        default: macos-arm64-posix"),
+        ("        type: choice", "        type: string"),
+        ("          - windows-x64", "          - unknown"),
+        (diagnostic[-2], diagnostic[-2].replace(" && " + indexing_platform_guard(), "")),
+    ]:
+        changed = [after if line == before else line for line in diagnostic]
+        assert not explicit_indexing_diagnostic(route, changed, len(changed) - 1)
+    windows = [line.replace("  smoke:", "  prepublish-installer-smoke-windows:")
+               .replace(indexing_platform_guard(), indexing_platform_guard(windows=True))
+               for line in diagnostic]
+    assert explicit_indexing_diagnostic(route, windows, len(windows) - 1)
+    wrong_windows = [line.replace(indexing_platform_guard(windows=True), indexing_platform_guard())
+                     for line in windows]
+    assert not explicit_indexing_diagnostic(route, wrong_windows, len(wrong_windows) - 1)
+    source = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
+    assert_release_measurement_input_validation(source)
+    assert_supplemental_upload_guard(source)
+    upload_marker = "      - name: Upload supplemental native navigation resources\n"
+    upload = upload_marker + source.split(upload_marker, 1)[1].split("      - name:", 1)[0]
+    for before, after in [
+        (" && inputs.indexing_performance_scope == 'full'", ""),
+        ("inputs.indexing_performance_scope == 'full'", "inputs.indexing_performance_scope == 'semantic-upgrade'"),
+        (" && inputs.prepublish_only", ""),
+        (" && inputs.run_indexing_performance", ""),
+        (" && matrix.label == 'macos-arm64-posix'", ""),
+        (" && " + indexing_platform_guard(), ""),
+    ]:
+        assert before in upload
+        changed_upload = upload.replace(before, after, 1)
+        changed_source = source.replace(upload, changed_upload, 1)
+        try:
+            assert_supplemental_upload_guard(changed_source)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("Supplemental upload accepted removal/change of " + before)
+    for before in ("if platform not in platforms:",
+                   'if platform != "all" and os.environ["REQUESTED_PERFORMANCE"] != "true":'):
+        assert before in source
+        try:
+            assert_release_measurement_input_validation(source.replace(before, "if False:", 1))
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError("Input validator accepted removal of " + before)
+    native = [
+        "on:", "  pull_request:", "  workflow_dispatch:", "    inputs:",
+        "      navigation_memory_run_id:", '        default: ""', "        type: string",
+        "permissions:", "  contents: read", "jobs:", "  navigation-resource-diagnostics:",
+        "    if: ${{ github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '' }}",
+        "    runs-on: ubuntu-latest", "    timeout-minutes: 10", "    steps:",
+        "      - run: python3 docs/benchmarks/harness/native_navigation_memory.py",
+    ]
+    source_event = "github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null"
+    plan_if = f"    if: ({source_event}) && !(github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '')"
+    verify_if = "    if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '') }}"
+    native[10:10] = ["  plan:", plan_if, "  verify:", verify_if]
+    assert campaign_entrypoint(native[-1])
+    assert explicit_indexing_diagnostic(".github/workflows/ci.yml", native, len(native) - 1)
+    assert not explicit_indexing_diagnostic(route, native, len(native) - 1)
+    for before, after in [
+        ('        default: ""', '        default: "17"'),
+        ("        type: string", "        type: boolean"),
+        ("  navigation-resource-diagnostics:", "  ordinary-job:"),
+        ("    if: ${{ github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '' }}", "    if: always()"),
+        ("    runs-on: ubuntu-latest", "    runs-on: windows-latest"),
+        ("    if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '') }}", "    if: always()"),
+        (plan_if, "    if: ordinary_source"),
+        (plan_if, plan_if + " || true"),
+        (verify_if, verify_if + " || true"),
+        (plan_if, plan_if.replace("if: ", "if: true || ", 1)),
+        (verify_if, verify_if.replace("if: ", "if: true || ", 1)),
+    ]:
+        changed = [after if line == before else line for line in native]
+        assert not explicit_indexing_diagnostic(".github/workflows/ci.yml", changed, len(changed) - 1)
+    for entrypoint in ("indexing_acceptance.py", "indexing_navigation_resources.py", "system_scale.py", "agent_navigation.py"):
+        changed = [line.replace("native_navigation_memory.py", entrypoint) for line in native]
+        assert not explicit_indexing_diagnostic(".github/workflows/ci.yml", changed, len(changed) - 1)
+    assert not explicit_indexing_diagnostic(".github/workflows/ci.yml", diagnostic, len(diagnostic) - 1)
+    supplemental = diagnostic.copy()
+    supplemental[-2] = "        if: ${{ always() && inputs.prepublish_only && inputs.run_indexing_performance && inputs.indexing_performance_scope == 'full' && matrix.label == 'macos-arm64-posix' && " + indexing_platform_guard() + " }}"
+    supplemental[-1] = "        run: python docs/benchmarks/harness/indexing_navigation_resources.py"
+    assert campaign_entrypoint(supplemental[-1])
+    assert explicit_indexing_diagnostic(route, supplemental, len(supplemental) - 1)
+    assert not explicit_indexing_diagnostic(".github/workflows/ci.yml", supplemental, len(supplemental) - 1)
+    for before, after in [
+        (" && inputs.prepublish_only", ""),
+        (" && inputs.run_indexing_performance", ""),
+        (" && inputs.indexing_performance_scope == 'full'", ""),
+        ("inputs.indexing_performance_scope == 'full'", "inputs.indexing_performance_scope == 'semantic-upgrade'"),
+        (" && matrix.label == 'macos-arm64-posix'", ""),
+        ("        default: false", "        default: true"),
+        ("  workflow_dispatch:", "  push:"),
+    ]:
+        changed = [line.replace(before, after) for line in supplemental]
+        assert not explicit_indexing_diagnostic(route, changed, len(changed) - 1)
     assert not is_oversized_tracked_raw_result(
         "docs/benchmarks/fixtures/generated.jsonl",
         MAX_TRACKED_RAW_BENCHMARK_BYTES + 1,
@@ -152,6 +396,8 @@ def self_test() -> None:
 
 def main() -> int:
     self_test()
+    if campaign_entrypoint("python3 -m unittest discover -s docs/benchmarks/harness -p test_indexing_acceptance.py"):
+        raise RuntimeError("indexing arithmetic unit tests must remain allowed")
     if campaign_entrypoint("python docs/benchmarks/harness/test_agent_navigation.py"):
         raise RuntimeError("benchmark unit tests must remain allowed")
     if not campaign_entrypoint(
@@ -175,10 +421,9 @@ def main() -> int:
     violations: list[str] = []
     for path in automated_routes:
         relative_path = path.relative_to(root).as_posix()
-        for line_number, line in enumerate(
-            path.read_text(encoding="utf-8").splitlines(), start=1
-        ):
-            if campaign_entrypoint(line):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for line_number, line in enumerate(lines, start=1):
+            if campaign_entrypoint(line) and not explicit_indexing_diagnostic(relative_path, lines, line_number - 1):
                 violations.append(f"{relative_path}:{line_number}")
 
     if violations:

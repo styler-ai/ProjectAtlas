@@ -63,7 +63,7 @@ use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read as IoRead, Write as IoWrite};
+use std::io::{self, BufRead, BufReader, Write as IoWrite};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command as StdCommand, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -863,7 +863,7 @@ fn entrypoint_analysis_cli_and_mcp_share_profile_result_and_rejections()
             ))
             .into());
         }
-        let invalid_mcp = session.call_tool(
+        let invalid_mcp = session.call_tool_error(
             "atlas_symbol_relations",
             &serde_json::json!({
                 "project_path": repo,
@@ -1001,7 +1001,8 @@ fn impact_analysis_deadline_and_mcp_cancellation_release_resources() -> Result<(
     };
     let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
     let mcp_started = Instant::now();
-    let deadline_text = session.call_tool("atlas_symbol_relations", &impact_arguments(1_u64))?;
+    let deadline_text =
+        session.call_tool_error("atlas_symbol_relations", &impact_arguments(1_u64))?;
     let deadline_payload: Value = toon_format::decode_default(&deadline_text)?;
     if mcp_started.elapsed() > Duration::from_secs(5)
         || deadline_payload
@@ -1056,7 +1057,7 @@ fn impact_analysis_deadline_and_mcp_cancellation_release_resources() -> Result<(
         .into());
     }
     Connection::open(&database)?.execute_batch("BEGIN IMMEDIATE; ROLLBACK;")?;
-    session.shutdown()
+    session.shutdown().map(|_report| ())
 }
 
 #[test]
@@ -2578,6 +2579,346 @@ fn mcp_tools_list_preserves_frozen_contracts_without_index_state() -> Result<(),
             "tools/list created project index state while advertising schemas",
         )
         .into());
+    }
+    Ok(())
+}
+
+#[test]
+fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let primary = fixture.path().join("primary");
+    let sibling = fixture.path().join("sibling");
+    let absent = fixture.path().join("absent");
+    for root in [&primary, &sibling, &absent] {
+        fs::create_dir(root)?;
+        fs::write(
+            root.join("lib.rs"),
+            "pub mod outer {\n  pub mod middle {\n    pub fn expired_declaration() {}\n  }\n}\n",
+        )?;
+    }
+    let command = |root: &Path| -> Result<Command, Box<dyn Error>> {
+        let mut command = Command::cargo_bin("projectatlas")?;
+        command
+            .current_dir(root)
+            .env("PROJECTATLAS_NO_TELEMETRY", "1");
+        Ok(command)
+    };
+    for root in [&primary, &sibling] {
+        command(root)?.arg("scan").assert().success();
+    }
+    command(&absent)?
+        .args(["memory", "status"])
+        .assert()
+        .failure();
+    if absent.join(ATLAS_DIR_NAME).exists() {
+        return Err(io::Error::other("memory status initialized an absent checkout").into());
+    }
+
+    let symbol = {
+        let store =
+            AtlasStore::open_read_only_for_project(&primary.join(PROJECT_DATABASE_PATH), &primary)?;
+        let project = store
+            .project_instance_id()?
+            .ok_or_else(|| io::Error::other("memory fixture has no worktree identity"))?;
+        let page = store.repository_graph_entities_by_path(
+            project,
+            &RepositoryNodePath::new(Path::new("lib.rs"))?,
+            12,
+        )?;
+        page.rows
+            .iter()
+            .find_map(|entity| match entity.selector() {
+                EntitySelector::Symbol { symbol }
+                    if symbol.name.as_str() == "expired_declaration"
+                        && symbol.parent.as_ref().is_some_and(|parent| {
+                            parent.as_str().contains("outer") && parent.as_str().contains("middle")
+                        }) =>
+                {
+                    Some(symbol.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| io::Error::other("fixture did not publish the qualified symbol"))?
+    };
+    let authored = "Verified technical context for the selected worktree";
+    let write = json!({"scope":"shared_context", "expected_revision":"0", "upsert":[
+        {"key":"workspace", "summary":authored, "review":"reviewed",
+         "lifecycle":{"state":"current"}, "body":{"kind":"technical_context"},
+         "references":[{"kind":"symbol","path":symbol.file,"name":symbol.name,
+             "symbol_kind":symbol.kind,"parent":symbol.parent,"signature":symbol.signature}]},
+    ]});
+    command(&primary)?
+        .args(["memory", "update", "--input", "-"])
+        .write_stdin(write.to_string())
+        .assert()
+        .success();
+    let mut same = write.clone();
+    same["expected_revision"] = json!("1");
+    command(&primary)?
+        .args(["memory", "update", "--quiet", "--input", "-"])
+        .write_stdin(same.to_string())
+        .assert()
+        .success()
+        .stdout("");
+    let json_memory = |root: &Path, args: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let output = command(root)?
+            .args(["--format", "json", "memory"])
+            .args(args)
+            .assert()
+            .success();
+        Ok(serde_json::from_slice(&output.get_output().stdout)?)
+    };
+    let expected = json_memory(&primary, &["read"])?;
+    require_json_string(&expected, &["sequence"], "1")?;
+    require_json_usize(&expected, &["returned"], 1)?;
+    let source = json_memory(&primary, &["read", "--source"])?;
+    require_json_string(&source, &["navigation", "0", "state"], "current_symbol")?;
+    require_json_usize(&json_memory(&sibling, &["read"])?, &["returned"], 0)?;
+    let preview = json_memory(&primary, &["compact"])?;
+    let token = preview["preview_token"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("memory preview did not provide an apply token"))?;
+    let applied = json_memory(&primary, &["compact", "--apply", "--preview-token", token])?;
+    require_json_bool(&applied, &["applied"], false)?;
+    require_json_string(&json_memory(&primary, &["validate"])?, &["sequence"], "1")?;
+
+    let plain = json!({"compact":true, "project_path":primary});
+    let recovery = json!({
+        "compact":true, "project_path":primary, "recovery":{"scope":{"view":"shared_context"}},
+    });
+    let call = |id, name, arguments| {
+        json!({
+            "jsonrpc":"2.0", "id":id, "method":"tools/call",
+            "params":{"name":name, "arguments":arguments},
+        })
+    };
+    let messages = [
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2024-11-05","capabilities":{},
+            "clientInfo":{"name":"projectatlas-memory-e2e","version":"0.1.0"}
+        }}),
+        json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
+        call(3, "atlas_session_brief", plain),
+        call(4, "atlas_session_brief", recovery),
+        call(5, "atlas_memory", json!({"project_path":primary})),
+        call(6, "atlas_memory", json!({"project_path":sibling})),
+        call(7, "atlas_memory_update", json!({"project_path":sibling,"request":write})),
+        call(8, "atlas_memory_update", json!({
+            "project_path":sibling, "request":{"scope":"bad","secret":"invalid-memory-input-canary"},
+        })),
+    ].map(|message| message.to_string());
+    let stdout = run_mcp_stdio_with_env(
+        &mcp_contract_executable(),
+        &primary,
+        &["mcp".to_owned()],
+        &messages,
+        &[("PROJECTATLAS_NO_TELEMETRY", Some("1"))],
+    )?;
+    let replies = stdout
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let response = |id| {
+        replies
+            .iter()
+            .find(|response| response["id"] == json!(id))
+            .ok_or_else(|| io::Error::other(format!("MCP response {id} missing")))
+    };
+    let inventory = response(2)?["result"]["tools"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("MCP inventory missing"))?;
+    if inventory.len() != 45
+        || ["atlas_memory", "atlas_memory_update"]
+            .iter()
+            .any(|name| !inventory.iter().any(|tool| tool["name"] == *name))
+    {
+        return Err(io::Error::other(
+            "MCP memory tool inventory differs from the accepted contract",
+        )
+        .into());
+    }
+    let from_mcp: Value = toon_format::decode_default(&mcp_tool_text(&stdout, 5)?)?;
+    let ordinary_brief = mcp_tool_text(&stdout, 3)?;
+    let recovery_brief = mcp_tool_text(&stdout, 4)?;
+    if !json_values_equivalent(&expected["outcome"], &from_mcp["outcome"])
+        || ordinary_brief.contains(authored)
+        || ordinary_brief.contains("omitted_for_recovery")
+        || !recovery_brief.contains(authored)
+        || !recovery_brief.contains("omitted_for_recovery")
+        || mcp_tool_text(&stdout, 6)?.contains(authored)
+        || !mcp_tool_text(&stdout, 7)?.contains("changed")
+        || response(8)?["result"]["isError"] != true
+        || mcp_tool_text(&stdout, 8)?.contains("invalid-memory-input-canary")
+    {
+        return Err(io::Error::other(
+            "MCP memory parity, explicit recovery or scope isolation failed",
+        )
+        .into());
+    }
+    require_json_string(&json_memory(&sibling, &["status"])?, &["sequence"], "1")?;
+
+    fs::write(primary.join("lib.rs"), "pub fn ready() -> bool { false }\n")?;
+    let stale = json_memory(&primary, &["read", "--source"])?;
+    require_json_string(&stale, &["sequence"], "1")?;
+    require_json_string(&stale, &["warnings", "0"], "source_refresh_required")?;
+    command(&primary)?
+        .args(["watch", "--once"])
+        .assert()
+        .success();
+    let fresh = json_memory(&primary, &["read", "--source"])?;
+    require_json_string(&fresh, &["sequence"], "1")?;
+    require_json_string(&fresh, &["navigation", "0", "state"], "unresolved_symbol")?;
+    require_json_string(
+        &fresh,
+        &["navigation", "0", "reference", "name"],
+        "expired_declaration",
+    )?;
+    if fresh["structural_generation"].as_u64().unwrap_or_default() == 0
+        || !json_values_equivalent(&expected["outcome"], &fresh["outcome"])
+    {
+        return Err(
+            io::Error::other("source refresh changed authored memory or did not publish").into(),
+        );
+    }
+    command(&primary)?
+        .args(["symbols", "build"])
+        .assert()
+        .success();
+    require_json_string(&json_memory(&primary, &["status"])?, &["sequence"], "1")?;
+
+    let update_goal = |revision, summary| -> Result<(), Box<dyn Error>> {
+        let update = json!({
+            "scope":"shared_context", "expected_revision":revision, "upsert":[
+                {"key":"workspace-goal", "summary":summary, "review":"reviewed",
+                 "lifecycle":{"state":"current"}, "body":{"kind":"project_goal"}},
+            ],
+        });
+        command(&primary)?
+            .args(["memory", "update", "--input", "-"])
+            .write_stdin(update.to_string())
+            .assert()
+            .success();
+        Ok(())
+    };
+    update_goal("1", "Verified first project goal")?;
+    let read = json!({"scope":{"view":"shared_context"},"limit":1,"mode":"list"});
+    let first = command(&primary)?
+        .args(["--format", "json", "memory", "read", "--input", "-"])
+        .write_stdin(read.to_string())
+        .output()?;
+    if !first.status.success() {
+        return Err(io::Error::other("memory page request failed").into());
+    }
+    let first: Value = serde_json::from_slice(&first.stdout)?;
+    let cursor = first["next_cursor"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("memory list lost its continuation"))?;
+    update_goal("2", "Verified next project goal")?;
+    let continued =
+        json!({"scope":{"view":"shared_context"},"limit":1,"mode":"list","cursor":cursor});
+    command(&primary)?
+        .args(["--format", "json", "memory", "read", "--input", "-"])
+        .write_stdin(continued.to_string())
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("continuation is stale"));
+    let current = json_memory(&primary, &["read"])?;
+    require_json_usize(&current, &["returned"], 2)?;
+    require_json_string(
+        &current,
+        &["outcome", "facts", "0", "fact", "summary"],
+        "Verified next project goal",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn memory_atlas_projects_active_assignments_and_explicit_handoffs() -> Result<(), Box<dyn Error>> {
+    let root = tempfile::tempdir()?;
+    let command = || -> Result<Command, Box<dyn Error>> {
+        let mut command = Command::cargo_bin("projectatlas")?;
+        command
+            .current_dir(root.path())
+            .env("PROJECTATLAS_NO_TELEMETRY", "1")
+            .args(["--format", "json"]);
+        Ok(command)
+    };
+    command()?.args(["init", "--no-scan"]).assert().success();
+    let run = |args: &[&str], input: Option<&Value>| -> Result<Value, Box<dyn Error>> {
+        let mut cmd = command()?;
+        cmd.arg("memory").args(args);
+        if let Some(input) = input {
+            cmd.args(["--input", "-"]).write_stdin(input.to_string());
+        }
+        let output = cmd.assert().success();
+        Ok(serde_json::from_slice(&output.get_output().stdout)?)
+    };
+    let state = run(&["status"], None)?;
+    let target = json!({
+        "project_instance":state["project_instance"], "agent_instance":"storage-worker",
+        "assignment":"1-storage-review",
+    });
+    let admit = json!({
+        "scope":"assignment", "target":target, "expected_revision":"0",
+        "change":{"action":"admit", "terms":{"outcome":"Review storage",
+                   "constraints":"private-terms-canary", "completion":"Return evidence"}},
+    });
+    let admitted = run(&["update"], Some(&admit))?;
+    require_json_string(&admitted, &["status"], "changed")?;
+    let checkpoint = json!({
+        "scope":"checkpoint", "target":target, "expected_revision":"0",
+        "assignment_revision":admitted["revision"],
+        "change":{"action":"replace", "checkpoint":{
+            "progress":"private-progress-canary", "next_action":"Return evidence"
+        }, "handoff":{"summary":"Shared evidence from the storage review"}},
+    });
+    let saved = run(&["update"], Some(&checkpoint))?;
+    require_json_string(&saved, &["status"], "changed")?;
+    let assignment_list = run(&["read"], Some(&json!({"scope":{"view":"assignments"}})))?;
+    require_json_array_len(&assignment_list, &["outcome", "assignments"], 1)?;
+    let read = |view| {
+        run(
+            &["read"],
+            Some(&json!({"scope":{"view":view,"target":target}})),
+        )
+    };
+    let agent = read("agent")?;
+    require_json_string(
+        &agent,
+        &["outcome", "checkpoint", "checkpoint", "progress"],
+        "private-progress-canary",
+    )?;
+    let handoff = read("handoff")?;
+    let published = handoff["outcome"]["handoff"].to_string();
+    if !published.contains("Shared evidence from the storage review")
+        || published.contains("private-progress-canary")
+        || assignment_list.to_string().contains("private-terms-canary")
+    {
+        return Err(io::Error::other(
+            "shared scopes exposed private assignment or checkpoint data",
+        )
+        .into());
+    }
+
+    let completed = run(
+        &["update"],
+        Some(&json!({
+            "scope":"assignment", "target":target, "expected_revision":admitted["revision"],
+            "change":{"action":"complete"},
+        })),
+    )?;
+    require_json_string(&completed, &["status"], "changed")?;
+    let mut stale_checkpoint = checkpoint;
+    stale_checkpoint["assignment_revision"] = completed["revision"].clone();
+    stale_checkpoint["expected_revision"] = saved["revision"].clone();
+    require_json_string(
+        &run(&["update"], Some(&stale_checkpoint))?,
+        &["status"],
+        "assignment_unavailable",
+    )?;
+    if !read("handoff")?["outcome"]["handoff"].is_null() {
+        return Err(io::Error::other("completed assignment retained a live handoff").into());
     }
     Ok(())
 }
@@ -4958,7 +5299,7 @@ fn classified_document_navigation_agrees_across_cli_and_mcp() -> Result<(), Box<
         )?;
 
         let before_invalid_mcp = mcp_database_snapshot(&database)?;
-        let invalid_mcp = session.call_tool(
+        let invalid_mcp = session.call_tool_error(
             "atlas_files",
             &serde_json::json!({
                 "project_path": repo.as_path(),
@@ -9180,7 +9521,7 @@ struct McpContractSession {
     stdin: Option<ChildStdin>,
     responses: Receiver<io::Result<String>>,
     stdout_reader: Option<thread::JoinHandle<()>>,
-    stderr_reader: Option<thread::JoinHandle<io::Result<Vec<u8>>>>,
+    stderr_reader: Option<thread::JoinHandle<io::Result<support::McpStderrCapture>>>,
     next_request_id: u64,
 }
 
@@ -9243,7 +9584,7 @@ impl McpContractSession {
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("MCP contract stdout was not piped"))?;
-        let mut stderr = child
+        let stderr = child
             .stderr
             .take()
             .ok_or_else(|| io::Error::other("MCP contract stderr was not piped"))?;
@@ -9266,11 +9607,7 @@ impl McpContractSession {
                 }
             }
         });
-        let stderr_reader = thread::spawn(move || {
-            let mut output = Vec::new();
-            stderr.read_to_end(&mut output)?;
-            Ok(output)
-        });
+        let stderr_reader = thread::spawn(move || support::McpStderrCapture::read(stderr));
         let mut session = Self {
             child: Some(child),
             stdin: Some(stdin),
@@ -9313,6 +9650,25 @@ impl McpContractSession {
         self.call_tool_text(name, arguments, true)
     }
 
+    /// Admit either successful data or the explicitly tested refresh refusal.
+    fn call_tool_with_refresh_recovery(
+        &mut self,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<Value, Box<dyn Error>> {
+        let (is_error, text) = self.call_tool_reply(name, arguments)?;
+        let value: Value = toon_format::decode_default(&text)?;
+        if is_error {
+            require_json_string(&value, &["error", "kind"], "refresh_required")?;
+        } else if value.get("error").is_some() {
+            return Err(io::Error::other(format!(
+                "MCP {name} wrapped an error in a success result"
+            ))
+            .into());
+        }
+        Ok(value)
+    }
+
     /// Call one real MCP tool and require the expected `isError` state.
     fn call_tool_text(
         &mut self,
@@ -9320,6 +9676,21 @@ impl McpContractSession {
         arguments: &Value,
         expected_error: bool,
     ) -> Result<String, Box<dyn Error>> {
+        let (is_error, text) = self.call_tool_reply(name, arguments)?;
+        if is_error != expected_error {
+            return Err(io::Error::other(format!(
+                "MCP contract tool {name} returned isError={is_error}, expected {expected_error}: {text}"
+            )).into());
+        }
+        Ok(text)
+    }
+
+    /// Retain the native MCP result flag alongside the text it describes.
+    fn call_tool_reply(
+        &mut self,
+        name: &str,
+        arguments: &Value,
+    ) -> Result<(bool, String), Box<dyn Error>> {
         let response = self.request(
             "tools/call",
             &serde_json::json!({"name": name, "arguments": arguments}),
@@ -9339,12 +9710,6 @@ impl McpContractSession {
                     "MCP contract tool {name} omitted boolean result.isError: {response}"
                 ))
             })?;
-        if is_error != expected_error {
-            return Err(io::Error::other(format!(
-                "MCP contract tool {name} returned isError={is_error}, expected {expected_error}: {response}"
-            ))
-            .into());
-        }
         response
             .get("result")
             .and_then(|result| result.get("content"))
@@ -9352,7 +9717,7 @@ impl McpContractSession {
             .and_then(|content| content.first())
             .and_then(|content| content.get("text"))
             .and_then(Value::as_str)
-            .map(ToOwned::to_owned)
+            .map(|text| (is_error, text.to_owned()))
             .ok_or_else(|| {
                 io::Error::other(format!("MCP contract tool {name} returned no text")).into()
             })
@@ -9525,11 +9890,12 @@ impl McpContractSession {
     }
 
     /// Close stdin and require a clean bounded process exit.
-    fn shutdown(mut self) -> Result<(), Box<dyn Error>> {
+    fn shutdown(mut self) -> Result<support::McpShutdownReport, Box<dyn Error>> {
         self.stdin.take();
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(10))
             .ok_or_else(|| io::Error::other("MCP contract shutdown deadline overflowed"))?;
+        let mut timed_out = false;
         let status = loop {
             let child = self
                 .child
@@ -9540,16 +9906,13 @@ impl McpContractSession {
             }
             if Instant::now() >= deadline {
                 child.kill()?;
-                let _status = child.wait()?;
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "MCP contract server did not exit after stdin closed",
-                )
-                .into());
+                timed_out = true;
+                break child.wait()?;
             }
             thread::sleep(Duration::from_millis(25));
         };
         self.child.take();
+        support::disconnect_mcp_test_responses(&mut self.responses);
         if let Some(reader) = self.stdout_reader.take() {
             reader
                 .join()
@@ -9561,14 +9924,17 @@ impl McpContractSession {
             .ok_or_else(|| io::Error::other("MCP contract stderr reader was consumed"))?
             .join()
             .map_err(|_panic| io::Error::other("MCP contract stderr reader panicked"))??;
-        if !status.success() {
-            return Err(io::Error::other(format!(
-                "MCP contract server failed: {}",
-                String::from_utf8_lossy(&stderr)
-            ))
-            .into());
+        if timed_out || !status.success() {
+            let kind = if timed_out {
+                io::ErrorKind::TimedOut
+            } else {
+                io::ErrorKind::Other
+            };
+            return Err(io::Error::new(kind, format!(
+                "MCP contract server completion: shutdown_timed_out={timed_out}, child_status={status}, {stderr}"
+            )).into());
         }
-        Ok(())
+        Ok(support::McpShutdownReport { status, stderr })
     }
 }
 
@@ -9581,6 +9947,7 @@ impl Drop for McpContractSession {
             drop(child.wait());
         }
         self.child.take();
+        support::disconnect_mcp_test_responses(&mut self.responses);
         if let Some(reader) = self.stdout_reader.take() {
             drop(reader.join());
         }
@@ -9685,7 +10052,11 @@ fn assert_frozen_mcp_surfaces_compatible(stdout: &str) -> Result<(), Box<dyn Err
             let normalized = current_description.to_lowercase();
             for fragment in [
                 "cooperative indexing-work budget",
-                "30-minute default and ceiling",
+                "automatic work-based default",
+                "30-minute ceiling",
+                "unknown-work fallback",
+                "explicit values take precedence",
+                "zero refuses",
                 "clamped",
                 "fail closed",
                 "setup after work-control creation",
@@ -12201,7 +12572,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
             ))
             .into());
         }
-        let wrong_mcp = session.call_tool("atlas_search", &json!({
+        let wrong_mcp = session.call_tool_error("atlas_search", &json!({
             "project_path": wrong_root, "pattern": "DOCX evidence marker", "file_pattern": "docs/guide.docx"
         }))?;
         if !wrong_mcp.contains("project_mismatch")
@@ -12307,21 +12678,22 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
         ],
     )?;
     require_json_string(&rotated_slice, &["content"], "First Second")?;
-    let mcp_pdf_slice = || -> Result<Value, Box<dyn Error>> {
+    let mcp_pdf_slice = |expected_error| -> Result<Value, Box<dyn Error>> {
         let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
-        let result = session.call_tool(
+        let result = session.call_tool_text(
             "atlas_slice",
             &json!({
                 "project_path": repo.as_path(), "file": "docs/guide.pdf",
                 "symbol": "document-block-2", "content_selection": "documentation"
             }),
+            expected_error,
         );
         let shutdown = session.shutdown();
         let text = result?;
         shutdown?;
         Ok(toon_format::decode_default(&text)?)
     };
-    require_json_string(&mcp_pdf_slice()?, &["slice", "content"], "Next")?;
+    require_json_string(&mcp_pdf_slice(false)?, &["slice", "content"], "Next")?;
     for (content, expected) in [
         (
             "0 1 -1 0 612 0 cm\nBT /F1 12 Tf 72 600 Td (Prefix) Tj ET BT /F6 12 Tf 72 500 Td <0001> Tj 18.006 0 Td <0001> Tj ET",
@@ -12365,7 +12737,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
             ],
         )?;
         require_json_string(&slice, &["content"], expected)?;
-        require_json_string(&mcp_pdf_slice()?, &["slice", "content"], expected)?;
+        require_json_string(&mcp_pdf_slice(false)?, &["slice", "content"], expected)?;
     }
     let before_unsupported_pdf = mcp_database_snapshot(&database)?;
     for (unsupported_content, diagnostic, structure_replacement) in [
@@ -12448,7 +12820,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
                 io::Error::other("unsupported PDF replaced the complete publication").into(),
             );
         }
-        require_json_contains(&mcp_pdf_slice()?, &["error", "message"], diagnostic)?;
+        require_json_contains(&mcp_pdf_slice(true)?, &["error", "message"], diagnostic)?;
         if before_unsupported_pdf.authoritative != mcp_database_snapshot(&database)?.authoritative {
             return Err(
                 io::Error::other("unsupported PDF navigation changed authoritative state").into(),
@@ -12611,18 +12983,21 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
         .into());
     }
 
-    let mcp_docx_search =
-        |marker: &str| -> Result<String, Box<dyn Error>> {
-            let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
-            let result = session.call_tool("atlas_search", &json!({
-            "project_path": repo.as_path(), "pattern": marker,
-            "file_pattern": "docs/guide.docx", "content_selection": "documentation", "limit": 10
-        }));
-            let shutdown = session.shutdown();
-            let text = result?;
-            shutdown?;
-            Ok(text)
-        };
+    let mcp_docx_search = |marker: &str, expected_error| -> Result<String, Box<dyn Error>> {
+        let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
+        let result = session.call_tool_text(
+            "atlas_search",
+            &json!({
+                "project_path": repo.as_path(), "pattern": marker,
+                "file_pattern": "docs/guide.docx", "content_selection": "documentation", "limit": 10
+            }),
+            expected_error,
+        );
+        let shutdown = session.shutdown();
+        let text = result?;
+        shutdown?;
+        Ok(text)
+    };
 
     let before_failed_refresh = mcp_database_snapshot(&database)?;
     for (xml, message) in [
@@ -12682,7 +13057,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
             .into());
         }
         let unsupported: Value =
-            toon_format::decode_default(&mcp_docx_search("DOCX replacement marker")?)?;
+            toon_format::decode_default(&mcp_docx_search("DOCX replacement marker", true)?)?;
         require_json_contains(&unsupported, &["error", "message"], message)?;
         if before_failed_refresh.authoritative != mcp_database_snapshot(&database)?.authoritative {
             return Err(io::Error::other(
@@ -12792,7 +13167,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
     // MCP refreshes stale input before navigation; the malformed replacement must
     // fail without advertising stale evidence or replacing the stored generation.
     let retained: Value =
-        toon_format::decode_default(&mcp_docx_search("DOCX replacement marker")?)?;
+        toon_format::decode_default(&mcp_docx_search("DOCX replacement marker", true)?)?;
     require_json_string(&retained, &["error", "kind"], "error")?;
     require_json_contains(
         &retained,
@@ -12831,7 +13206,7 @@ endcmap CMapName currentdict /CMap defineresource pop end end";
         ))
         .into());
     }
-    let repaired_mcp = mcp_docx_search("DOCX repaired marker")?;
+    let repaired_mcp = mcp_docx_search("DOCX repaired marker", false)?;
     if !repaired_mcp.contains("docs/guide.docx")
         || !repaired_mcp.contains("DOCX repaired marker")
         || repaired_mcp.contains("DOCX replacement marker")
@@ -13176,10 +13551,9 @@ fn relation_defaults_and_legacy_limits_hold_at_real_adapter_boundaries()
             .pointer_mut("/binding/root_digest/0")
             .ok_or_else(|| io::Error::other("cursor omitted selected-root binding"))?;
         *root_digest = json!(root_digest.as_u64().unwrap_or_default() ^ 1);
-        let wrong_root = session.call_tool_text(
+        let wrong_root = session.call_tool_error(
             "atlas_symbol_relations",
             &json!({"file": RELATION_FIXTURE_FILE, "cursor": serde_json::to_string(&wrong_root_cursor)?}),
-            false,
         )?;
         if !wrong_root.contains("cursor is stale for project root") {
             return Err(io::Error::other("MCP accepted a different root digest").into());
@@ -13220,8 +13594,7 @@ fn relation_defaults_and_legacy_limits_hold_at_real_adapter_boundaries()
                 false,
             ),
         ] {
-            let error =
-                session.call_tool_text("atlas_symbol_relations", &arguments, resource_error)?;
+            let error = session.call_tool_error("atlas_symbol_relations", &arguments)?;
             let decoded: Value = toon_format::decode_default(&error)?;
             if resource_error {
                 require_json_string(&decoded, &["error", "kind"], "legacy_relation_limit")?;
@@ -13257,10 +13630,9 @@ fn relation_defaults_and_legacy_limits_hold_at_real_adapter_boundaries()
         )?;
         fs::write(other.join(RELATION_FIXTURE_FILE), &source)?;
         run_scan(&other, &other.join(ATLAS_DIR_NAME).join("projectatlas.db"))?;
-        let replay = session.call_tool_text(
+        let replay = session.call_tool_error(
             "atlas_symbol_relations",
             &json!({"project_path": other, "file": RELATION_FIXTURE_FILE, "cursor": first_cursor}),
-            false,
         )?;
         if !replay.contains("cursor is stale for project identity") {
             return Err(io::Error::other("MCP accepted another selected project's cursor").into());
@@ -13437,8 +13809,9 @@ fn external_git_exclusions_agree_across_cli_mcp_and_refresh() -> Result<(), Box<
             toon_format::decode_default(&session.call_tool("atlas_symbol_relations", &arguments)?)?;
         verify(&value, 3, 0)?;
         fs::write(&rules, "global.rs\n")?;
-        let refusal: Value =
-            toon_format::decode_default(&session.call_tool("atlas_symbol_relations", &arguments)?)?;
+        let refusal: Value = toon_format::decode_default(
+            &session.call_tool_error("atlas_symbol_relations", &arguments)?,
+        )?;
         require_json_string(&refusal, &["error", "kind"], "refresh_required")?;
         if AtlasStore::open_read_only(&database)?.index_publication()? != initial {
             return Err(io::Error::other("stale document read mutated publication").into());
@@ -13613,12 +13986,12 @@ fn approved_purposes(
         .collect())
 }
 
-/// Query one persistent observer's fixture document relation without refreshing it.
+/// Observe document relations and admit the typed refusal while refresh is pending.
 fn observed_document_relations(session: &mut McpContractSession) -> Result<Value, Box<dyn Error>> {
-    Ok(toon_format::decode_default(&session.call_tool(
+    session.call_tool_with_refresh_recovery(
         "atlas_symbol_relations",
         &json!({"view":"detailed", "file":"README.md", "direction":"outbound", "relation":"documents", "content_selection":"documentation", "limit":10}),
-    )?)?)
+    )
 }
 
 /// Keep a distinct source name observable even when its target is the selected database.
@@ -13881,7 +14254,7 @@ fn observed_mcp_reconciles_document_only_target_changes() -> Result<(), Box<dyn 
 // flood reproduction. Shared fence/control units run on every native platform.
 #[cfg(target_os = "linux")]
 #[test]
-fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(), Box<dyn Error>> {
+fn continuous_cli_policy_flood_preserves_refresh_and_later_edits() -> Result<(), Box<dyn Error>> {
     use std::os::unix::fs::PermissionsExt;
     use std::sync::{
         Arc,
@@ -13907,9 +14280,9 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
     /// intervening capture must finish before an edit can be admitted here.
     fn during_watch_wait(
         child: &mut Child,
-        polling: bool,
+        required_polling: Option<bool>,
         edit: impl FnOnce() -> Result<(), Box<dyn Error>>,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<bool, Box<dyn Error>> {
         fn has_inotify(descriptors: &Path) -> io::Result<bool> {
             for entry in fs::read_dir(descriptors)? {
                 match fs::read_link(entry?.path()) {
@@ -13929,25 +14302,69 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
         let syscall = process.join("syscall");
         let status = process.join("status");
         let deadline = Instant::now() + Duration::from_secs(60);
-        loop {
-            if child.try_wait()?.is_some() || Instant::now() >= deadline {
-                return Err(io::Error::other("watch did not reach its required idle phase").into());
-            }
-            let is_wait = |channel: &str| {
-                if polling {
-                    channel.trim() == "hrtimer_nanosleep"
-                } else {
-                    channel.trim().starts_with("futex")
-                }
+        let mut observed_wait = None;
+        // Kernel wait-channel symbols can be unavailable or change spelling.
+        // Match the actual target ABI call; keep wchan only as diagnostics.
+        let is_wait = |snapshot: &str, polling: bool| {
+            let mut arguments = snapshot.split_whitespace();
+            let Some(number) = arguments
+                .next()
+                .and_then(|number| number.parse::<nix::libc::c_long>().ok())
+            else {
+                return false;
             };
-            if has_inotify(&descriptors)? == polling
-                || !is_wait(&fs::read_to_string(&wait_channel)?)
-            {
+            if polling {
+                let sleeping = number == nix::libc::SYS_clock_nanosleep;
+                // The x86 ABIs also expose nanosleep directly;
+                // aarch64 instead provides clock_nanosleep as its sleep ABI.
+                #[cfg(any(target_arch = "x86", target_arch = "x86_64"))]
+                let sleeping = sleeping || number == nix::libc::SYS_nanosleep;
+                sleeping
+            } else {
+                // An untimed channel park is idle; a timed debounce or worker
+                // join is not proof that reconciliation has finished.
+                let mut argument = || {
+                    arguments
+                        .next()
+                        .and_then(|value| value.strip_prefix("0x"))
+                        .and_then(|value| u64::from_str_radix(value, 16).ok())
+                };
+                let _address = argument();
+                let operation = argument();
+                let expected = argument();
+                let timeout = argument();
+                number == nix::libc::SYS_futex
+                    && operation.is_some_and(|operation| {
+                        let command = operation & 0x7f;
+                        command == nix::libc::FUTEX_WAIT as u64
+                            || command == nix::libc::FUTEX_WAIT_BITSET as u64
+                    })
+                    && expected == Some(u64::from(u32::MAX))
+                    && timeout == Some(0)
+            }
+        };
+        loop {
+            let exit = child.try_wait()?;
+            if exit.is_some() {
+                return Ok(false);
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::other(format!(
+                    "watch did not reach its required idle phase: required_polling={required_polling:?}, exit={exit:?}, last_wait={observed_wait:?}"
+                )).into());
+            }
+            let inotify = has_inotify(&descriptors)?;
+            let polling = !inotify;
+            let channel = fs::read_to_string(&wait_channel)
+                .unwrap_or_else(|error| format!("unavailable: {error}"));
+            let sampled_syscall = fs::read_to_string(&syscall)?;
+            let waiting = is_wait(&sampled_syscall, polling);
+            observed_wait = Some((inotify, channel, sampled_syscall.clone()));
+            if required_polling.is_some_and(|required| required != polling) || !waiting {
                 thread::sleep(Duration::from_millis(10));
                 continue;
             }
-            let sampled_syscall = fs::read_to_string(&syscall)?;
-            if !is_wait(&fs::read_to_string(&wait_channel)?) {
+            if fs::read_to_string(&syscall)? != sampled_syscall {
                 continue;
             }
             signal(child, "-STOP", signal_program)?;
@@ -13970,7 +14387,8 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
                     let result = edit();
                     let resumed = signal(child, "-CONT", signal_program);
                     result?;
-                    return resumed;
+                    resumed?;
+                    return Ok(true);
                 }
                 result => {
                     let resumed = signal(child, "-CONT", signal_program);
@@ -13979,6 +14397,41 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
                 }
             }
         }
+    }
+
+    fn stop_noise(
+        stop: &AtomicBool,
+        actor: &mut Option<thread::JoinHandle<io::Result<usize>>>,
+    ) -> io::Result<usize> {
+        stop.store(true, Ordering::Release);
+        actor.take().map_or(Ok(0), |actor| {
+            actor
+                .join()
+                .map_err(|_panic| io::Error::other("policy flood actor panicked"))?
+        })
+    }
+
+    fn await_source(
+        child: &mut Child,
+        database: &Path,
+        path: &str,
+    ) -> Result<bool, Box<dyn Error>> {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while AtlasStore::open_read_only(database)?
+            .load_node_by_path(path)?
+            .is_none()
+        {
+            if child.try_wait()?.is_some() {
+                return Ok(false);
+            }
+            if Instant::now() >= deadline {
+                return Err(
+                    io::Error::other(format!("watch did not publish source edit {path}")).into(),
+                );
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(true)
     }
 
     // The witness never signals a PID, even on the unguarded regression path.
@@ -13999,7 +14452,7 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
         "signal command ran after the child was reaped",
     )?;
 
-    for later_handoff in [false, true] {
+    for later_noise in [false, true] {
         let temp = tempfile::tempdir()?;
         let directory = temp.path().canonicalize()?;
         let root = directory.join(TEST_REPO_DIR);
@@ -14009,8 +14462,8 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
             root.join("README.md"),
             "# Watch\n[source](src/file0000.rs)\n[later](src/later.rs)\n",
         )?;
-        // Enough ordinary source work to overlap native ingress without sleeps
-        // or a production hook inside reconciliation.
+        // Keep the original representative source corpus. Native callback/fence
+        // overlap is schedule-dependent; the shared-runner unit forces it.
         for ordinal in 0..512 {
             fs::write(
                 root.join(format!("src/file{ordinal:04}.rs")),
@@ -14044,7 +14497,7 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
             .timeout(Duration::from_secs(60))
             .assert()
             .success();
-        let (identity, purposes, revision, generation) = {
+        let (identity, purposes, revision) = {
             let store = AtlasStore::open_for_project(&database, &root)?;
             store.set_purpose(
                 "README.md",
@@ -14060,14 +14513,12 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
                 store.project_instance_id()?,
                 mcp_database_snapshot(&database)?.authored_purposes,
                 store.authored_purpose_revision()?,
-                store.index_publication()?,
             )
         };
-        if later_handoff {
-            fs::write(root.join("src/ready.rs"), "pub fn ready() {}\n")?;
-        }
+        fs::write(root.join("src/ready.rs"), "pub fn ready() {}\n")?;
         let stop = Arc::new(AtomicBool::new(false));
         let start_noise = || {
+            stop.store(false, Ordering::Release);
             let stop = Arc::clone(&stop);
             let noise = directory.join("λ-sibling");
             let (sender, ready) = mpsc::sync_channel(1);
@@ -14086,11 +14537,12 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
             (actor, ready)
         };
         let mut actor = None;
+        let mut writes = 0;
         let mut watch = None;
         let operation = (|| -> Result<(), Box<dyn Error>> {
-            if !later_handoff {
-                // Establish noise before spawning the CLI, so a descheduled
-                // test thread cannot accidentally exercise only a later fence.
+            if !later_noise {
+                // Exercise noise before startup as well as after a quiet
+                // native capture, without assuming callbacks overlap a fence.
                 let (spawned, ready) = start_noise();
                 actor = Some(spawned);
                 ready.recv_timeout(Duration::from_secs(60))?;
@@ -14107,33 +14559,44 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
             let child = watch
                 .as_mut()
                 .ok_or_else(|| io::Error::other("watch child missing"))?;
-            if later_handoff {
-                let deadline = Instant::now() + Duration::from_secs(60);
-                while AtlasStore::open_read_only(&database)?.index_publication()? == generation {
-                    if child.try_wait()?.is_some() || Instant::now() >= deadline {
-                        return Err(io::Error::other(
-                            "native watch did not publish its initial cycle",
-                        )
-                        .into());
-                    }
-                    thread::sleep(Duration::from_millis(10));
-                }
-                // Publication precedes the final ingress fence. Confirm the
-                // main thread has returned to native receive before flooding.
-                during_watch_wait(child, false, || Ok(()))?;
+            rust_binding_require(
+                await_source(child, &database, "src/ready.rs")?,
+                "watch exited before its initial source publication",
+            )?;
+            writes += stop_noise(&stop, &mut actor)?;
+            // Publication precedes the final fence. Quiesce the producer and
+            // verify the owned child is idle before authoring the next edit.
+            // A quiet startup must be native; noisy startup may already poll.
+            let edited = during_watch_wait(child, later_noise.then_some(false), || {
                 let (spawned, ready) = start_noise();
                 actor = Some(spawned);
                 ready.recv_timeout(Duration::from_secs(60))?;
-                fs::write(root.join("src/trigger.rs"), "pub fn trigger() {}\n")?;
-            }
-            // Native observation must be released and the immediate polling
-            // capture complete before operator edits. Keep sibling noise active
-            // throughout, and retain the production refusal for capture drift.
-            during_watch_wait(child, true, || {
                 fs::write(&rules, "src/file0000.rs\n")?;
                 fs::write(root.join("src/later.rs"), "pub fn later() {}\n")?;
                 Ok(())
             })?;
+            rust_binding_require(edited, "watch exited before its required later edits")?;
+            rust_binding_require(
+                await_source(child, &database, "src/later.rs")?,
+                "watch exited before publishing its required later edits",
+            )?;
+            writes += stop_noise(&stop, &mut actor)?;
+            // Native mode counts refreshes, including conservative rechecks;
+            // polling also counts no-op samples. Drive any remaining cycles,
+            // allowing the bounded command to finish before these extra edits.
+            for ordinal in 0..2 {
+                let path = format!("src/progress_{ordinal}.rs");
+                let edited = during_watch_wait(child, None, || {
+                    fs::write(
+                        root.join(&path),
+                        format!("pub fn progress_{ordinal}() {{}}\n"),
+                    )?;
+                    Ok(())
+                })?;
+                if !edited || !await_source(child, &database, &path)? {
+                    break;
+                }
+            }
             let deadline = Instant::now() + Duration::from_secs(60);
             while child.try_wait()?.is_none() {
                 if Instant::now() >= deadline {
@@ -14146,14 +14609,7 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
             }
             Ok(())
         })();
-        stop.store(true, Ordering::Release);
-        let writes = match actor {
-            Some(actor) => actor
-                .join()
-                .map_err(|_panic| io::Error::other("policy flood actor panicked"))
-                .and_then(|result| result),
-            None => Ok(0),
-        };
+        let remaining_writes = stop_noise(&stop, &mut actor);
         let output = match watch {
             Some(mut child) => {
                 if child.try_wait()?.is_none() {
@@ -14163,17 +14619,42 @@ fn continuous_cli_policy_flood_preserves_polling_and_later_edits() -> Result<(),
             }
             None => None,
         };
-        operation?;
+        if let Err(source) = operation {
+            return Err(WatchFixtureCommandError {
+                operation: if later_noise {
+                    "continuous watch later policy flood"
+                } else {
+                    "continuous watch initial policy flood"
+                },
+                source,
+                stdout: output.as_ref().map_or_else(String::new, |output| {
+                    String::from_utf8_lossy(&output.stdout).into_owned()
+                }),
+                stderr: output.as_ref().map_or_else(String::new, |output| {
+                    String::from_utf8_lossy(&output.stderr).into_owned()
+                }),
+            }
+            .into());
+        }
         let output = output.ok_or_else(|| io::Error::other("watch output missing"))?;
-        rust_binding_require(writes? > 0, "native policy flood produced no callbacks")?;
+        writes += remaining_writes?;
+        rust_binding_require(writes > 0, "policy flood actor produced no sibling writes")?;
         rust_binding_require(
             output.status.success(),
             &format!("watch failed: {}", String::from_utf8_lossy(&output.stderr)),
         )?;
         let report: Value = serde_json::from_slice(&output.stdout)?;
-        require_json_string(&report, &["mode"], "portable-polling")?;
         require_json_usize(&report, &["cycles"], 4)?;
-        require_json_contains(&report, &["fallback_reason"], "bounded native refresh")?;
+        match report["mode"].as_str() {
+            Some("notify") => rust_binding_require(
+                report["fallback_reason"].is_null(),
+                "native watch unexpectedly reported a fallback",
+            )?,
+            Some("portable-polling") => {
+                require_json_contains(&report, &["fallback_reason"], "bounded native refresh")?;
+            }
+            mode => return Err(io::Error::other(format!("unexpected watch mode {mode:?}")).into()),
+        }
         let relations = Command::from_std(command())
             .args([
                 "symbols",
@@ -14588,8 +15069,9 @@ fn source_root_replacement_preserves_cli_mcp_external_bindings() -> Result<(), B
                     }
                     let before = AtlasStore::open_read_only(&database)?.index_publication()?;
                     let summary_arguments = json!({"file": path, "limit": 10});
-                    let mut admitted: Value = toon_format::decode_default(
-                        &session.call_tool("atlas_file_summary", &summary_arguments)?,
+                    let mut admitted = session.call_tool_with_refresh_recovery(
+                        "atlas_file_summary",
+                        &summary_arguments,
                     )?;
                     if admitted.pointer("/error/kind").and_then(Value::as_str)
                         == Some("refresh_required")
@@ -14699,8 +15181,8 @@ fn external_policy_ancestor_restart_preserves_cli_mcp_observation() -> Result<()
         let arguments =
             json!({"view":"detailed", "file":"README.md", "relation":"documents", "limit":10});
         let before = AtlasStore::open_read_only(database)?.index_publication()?;
-        let mut value: Value =
-            toon_format::decode_default(&session.call_tool("atlas_symbol_relations", &arguments)?)?;
+        let mut value =
+            session.call_tool_with_refresh_recovery("atlas_symbol_relations", &arguments)?;
         if value.pointer("/error/kind").and_then(Value::as_str) == Some("refresh_required") {
             rust_binding_equal(
                 &AtlasStore::open_read_only(database)?.index_publication()?,

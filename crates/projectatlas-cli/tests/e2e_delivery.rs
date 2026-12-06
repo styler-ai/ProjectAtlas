@@ -173,7 +173,7 @@ const WORKFLOW_DOC_FILE_NAME: &str = "workflow.md";
 
 const DOCS_WORKFLOW_FILE_NAME: &str = "04-docs.yml";
 
-const FILTERED_CUSTOM_HARNESS_COMMAND: &str = "cargo test --locked -p projectatlas-cli --all-features task_errors_classify_only_typed_cancellation_as_canceled";
+const FILTERED_CUSTOM_HARNESS_COMMAND: &str = "cargo test --locked -p projectatlas-cli --all-features --test parser_supervisor_adversarial task_errors_classify_only_typed_cancellation_as_canceled";
 
 const CODEX_CONFIG_DIR: &str = ".codex";
 const AGENT_INSTRUCTIONS_RELATIVE_PATH: &str = "hooks/agent-instructions.txt";
@@ -490,7 +490,9 @@ const SHORT_CLI_FILE_NAME: &str = "short-cli.md";
 
 const MCP_CONTRACT_PLUGIN_ROOT_ENV: &str = "PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT";
 
-const MCP_TOOLS_SHA256: &str = "70218bfe77a40085c88eb14e0f09dc06dac566ec4345f5f816bb494286f0be19";
+const CURRENT_MCP_TOOL_COUNT: usize = 45;
+const CURRENT_CLI_CONTRACT: &str = "v0.6.0-rc1";
+const MCP_TOOLS_SHA256: &str = "f9ede53c7a4e38cd65b553bfc8eed151f3fc8f78d434e55c3760360ea22b4aaf";
 
 const WRONG_PROJECT_OWNER_DIR_NAME: &str = "wrong-owner";
 
@@ -573,7 +575,7 @@ const CLI_E2E_SELECTORS_BEFORE_MOVE_DIGEST: &str =
     "cc3a43c320d863ce3f42e42488959b8e2195b28504835289174c7544f1869689";
 
 const CLI_E2E_SUPPORT_SHA256: &str =
-    "2fa4b160266cd041d808e8709f70c3ffe9e9052cd7275fd2986dadb41df3258e";
+    "432ece2b99e132be18514d9e0e524441e8c6bafef6dac607c9fd20bb7e9faf8e";
 const CLI_E2E_INVENTORY_LIST_SEPARATOR: &str = "\u{1d}";
 
 const CLI_E2E_SOURCE_PATHS: &[&str] = &[
@@ -584,13 +586,18 @@ const CLI_E2E_SOURCE_PATHS: &[&str] = &[
     "crates/projectatlas-cli/tests/e2e_worktrees.rs",
 ];
 
+const NATIVE_PROJECT_STATE_CONTRACTS_PATH: &str =
+    ".github/scripts/native-project-state-contracts.sh";
+
 const CLI_E2E_WORKFLOW_PATHS: &[&str] = &[
     ".github/workflows/ci.yml",
+    NATIVE_PROJECT_STATE_CONTRACTS_PATH,
     RELEASE_WORKFLOW_PATH,
     ".github/workflows/optional-parser-pack.yml",
 ];
 
-const CLI_E2E_SELECTOR_PREFIXES: &[&str] = &["--test e2e", "--test=e2e"];
+const CLI_E2E_SELECTOR_PREFIXES: &[&str] =
+    &["--test e2e", "--test=e2e", "run_lifecycle", "run_worktrees"];
 
 /// Return one `SQLite` sidecar path for exact no-mutation assertions.
 fn sqlite_sidecar_path(path: &Path, suffix: &str) -> PathBuf {
@@ -607,7 +614,19 @@ enum McpSqliteEffect {
     DerivedSourceAdvance,
     DerivedGraphAdvance,
     PurposeAdvance(&'static str),
+    MemoryReflection,
     HealthResolution,
+}
+
+/// One shared-context write used by the packaged CLI and MCP effect contracts.
+fn memory_contract_reflection() -> Value {
+    json!({
+        "scope":"shared_context", "expected_revision":"0", "upsert":[
+            {"key":"workspace", "summary":"Reviewed packaged workspace context",
+             "review":"reviewed", "lifecycle":{"state":"current"},
+             "body":{"kind":"technical_context"}},
+        ],
+    })
 }
 
 struct McpToolContractCase {
@@ -1620,6 +1639,23 @@ fn cli_e2e_inventory_contract_rejects_source_and_selector_drift() -> Result<(), 
     )?;
     fs::write(&ci_path, &ci_source)?;
 
+    let native_path = fixture.path().join(NATIVE_PROJECT_STATE_CONTRACTS_PATH);
+    let native_source = fs::read_to_string(&native_path)?;
+    let weakened_native = native_source.replacen(
+        "run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation",
+        "run_lifecycle omitted_automatic_state_admission",
+        1,
+    );
+    if weakened_native == native_source {
+        return Err(io::Error::other("native selector tamper did not change its owner").into());
+    }
+    fs::write(&native_path, weakened_native)?;
+    require_cli_e2e_contract_rejection(
+        assert_cli_e2e_inventory_contract(fixture.path()),
+        "workflow selector drift",
+    )?;
+    fs::write(&native_path, native_source)?;
+
     let legacy_spaced_selector_source = format!("{ci_source}\n    cargo test --test e2e\n");
     fs::write(&ci_path, legacy_spaced_selector_source)?;
     require_cli_e2e_contract_rejection(
@@ -1751,6 +1787,99 @@ fn cli_e2e_inventory_contract_rejects_frozen_metadata_and_support_drift()
         assert_cli_e2e_inventory_contract(fixture.path()),
         "shared support source digest drifted",
     )?;
+    Ok(())
+}
+
+const README_MARKETPLACE_INSTALL_PREFIX: &str =
+    "codex plugin marketplace add styler-ai/ProjectAtlas --ref ";
+const README_CARGO_INSTALL_PREFIX: &str =
+    "cargo install --git https://github.com/styler-ai/ProjectAtlas --tag ";
+const README_RELEASE_URL_PREFIX: &str = "https://github.com/styler-ai/ProjectAtlas/releases/tag/";
+
+fn readme_stable_install_tag<'a>(readme: &'a str, workspace_version: &str) -> io::Result<&'a str> {
+    let mut marketplace_pins = readme
+        .lines()
+        .filter_map(|line| line.strip_prefix(README_MARKETPLACE_INSTALL_PREFIX));
+    let published_tag = marketplace_pins.next().ok_or_else(|| {
+        io::Error::other("README is missing the published stable marketplace pin")
+    })?;
+    if marketplace_pins.any(|pin| pin != published_tag) {
+        return Err(io::Error::other(
+            "README contains conflicting stable marketplace pins",
+        ));
+    }
+    let stable_components = |version: &str| {
+        let mut parts = version.split('.');
+        let components = [
+            parts.next()?.parse::<u64>().ok()?,
+            parts.next()?.parse::<u64>().ok()?,
+            parts.next()?.parse::<u64>().ok()?,
+        ];
+        parts.next().is_none().then_some(components)
+    };
+    let published = published_tag
+        .strip_prefix('v')
+        .and_then(stable_components)
+        .ok_or_else(|| io::Error::other("README marketplace pin must identify a stable release"))?;
+    let [major, minor, patch] = published;
+    if published_tag != format!("v{major}.{minor}.{patch}") {
+        return Err(io::Error::other(
+            "README marketplace release tag is not canonical",
+        ));
+    }
+    let workspace_base = workspace_version
+        .split_once('-')
+        .map_or(workspace_version, |(base, _)| base);
+    let candidate = stable_components(workspace_base)
+        .ok_or_else(|| io::Error::other("workspace release version is invalid"))?;
+    if published > candidate
+        || published < candidate
+            && (!readme.contains(&format!(
+                "stable installation default remains `{published_tag}`"
+            )) || !readme.contains(&format!("releases/tag/v{workspace_base}-rc")))
+    {
+        return Err(io::Error::other(
+            "README stable installation pin must match published workspace documentation or its explicit candidate boundary",
+        ));
+    }
+    Ok(published_tag)
+}
+
+fn assert_readme_stable_install_routes(readme: &str, tag: &str) -> io::Result<()> {
+    let archive_url = format!("{README_RELEASE_URL_PREFIX}{tag}");
+    let badge_link = format!("href=\"{archive_url}\"");
+    let badge = format!("badge/release-{}-", tag.trim_start_matches('v'));
+    let mut badges = readme
+        .lines()
+        .filter(|line| line.contains("badge/release-"));
+    if !badges
+        .next()
+        .is_some_and(|line| line.contains(&badge_link) && line.contains(&badge))
+        || badges.next().is_some()
+    {
+        return Err(io::Error::other(
+            "README release badge does not match the stable marketplace pin",
+        ));
+    }
+    let native_cli = readme
+        .lines()
+        .find(|line| line.starts_with("| Native CLI |"))
+        .ok_or_else(|| io::Error::other("README native CLI installation route is missing"))?;
+    if !native_cli.contains(&format!("]({archive_url})"))
+        || native_cli.matches(README_RELEASE_URL_PREFIX).count() != 1
+    {
+        return Err(io::Error::other(
+            "README native CLI link does not match the stable marketplace pin",
+        ));
+    }
+    let mut cargo_pins = readme
+        .match_indices(README_CARGO_INSTALL_PREFIX)
+        .filter_map(|(offset, prefix)| readme[offset + prefix.len()..].split_whitespace().next());
+    if cargo_pins.next() != Some(tag) || cargo_pins.any(|pin| pin != tag) {
+        return Err(io::Error::other(
+            "README Cargo installation does not match the stable marketplace pin",
+        ));
+    }
     Ok(())
 }
 
@@ -2123,21 +2252,27 @@ fn plugin_installers_require_matching_runtime_version() -> Result<(), Box<dyn Er
                 .into());
             }
         }
-    } else {
-        for required in [
-            format!("releases/tag/{release_tag}"),
-            format!("badge/release-{}-", env!("CARGO_PKG_VERSION")),
-            format!("--ref {release_tag}"),
-            format!("--tag {release_tag}"),
-            format!("docs/{release_tag}-release-notes.md"),
-        ] {
-            if !readme.contains(&required) {
-                return Err(io::Error::other(format!(
-                    "README release/install docs are missing current version reference {required:?}"
-                ))
-                .into());
-            }
-        }
+    }
+    let published_tag = readme_stable_install_tag(&readme, env!("CARGO_PKG_VERSION"))?;
+    assert_readme_stable_install_routes(&readme, published_tag)?;
+    let published_notes = format!("docs/{published_tag}-release-notes.md");
+    if !readme.contains(&published_notes) || !workspace_root.join(published_notes).is_file() {
+        return Err(io::Error::other("README published stable release notes are missing").into());
+    }
+    let marketplace_fixture = format!("{README_MARKETPLACE_INSTALL_PREFIX}v0.5.0");
+    let conflicting_marketplace = format!("{readme}\n{README_MARKETPLACE_INSTALL_PREFIX}v9.9.9");
+    let conflicting_cargo =
+        format!("{readme}\n{README_CARGO_INSTALL_PREFIX}v9.9.9 projectatlas-cli --locked");
+    if readme_stable_install_tag(&marketplace_fixture, "0.5.0")? != "v0.5.0"
+        || readme_stable_install_tag(&marketplace_fixture, "0.5.1").is_ok()
+        || readme_stable_install_tag(&format!("{marketplace_fixture}-rc1"), "0.5.0").is_ok()
+        || readme_stable_install_tag(&conflicting_marketplace, env!("CARGO_PKG_VERSION")).is_ok()
+        || assert_readme_stable_install_routes(&conflicting_cargo, published_tag).is_ok()
+    {
+        return Err(io::Error::other(
+            "README stable install routes ignored their publication boundary",
+        )
+        .into());
     }
     for (job, expected, forbidden) in [
         (
@@ -3256,7 +3391,12 @@ fn git_success(root: &Path, arguments: &[&str]) -> Result<(), Box<dyn Error>> {
 
 #[test]
 fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box<dyn Error>> {
-    let release_version = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let workspace_version = env!("CARGO_PKG_VERSION");
+    let workspace_base = workspace_version
+        .split_once('-')
+        .map_or(workspace_version, |(base, _)| base);
+    let stable_version = format!("v{workspace_base}");
+    let candidate_version = format!("{stable_version}-rc1");
     #[cfg(windows)]
     assert_windows_packaged_digest_admission()?;
     #[cfg(not(windows))]
@@ -3732,7 +3872,6 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         "cargo deny --locked --all-features check -D warnings",
         "test-optional-parser-proof-inputs.py",
         "--issue-map openspec/issue-map.json",
-        "if: always()",
         "needs: [plan, repository, rust, e2e-smoke, windows-security-diagnostics]",
         "WINDOWS_SECURITY_RESULT: ${{ needs.windows-security-diagnostics.result }}",
         "if [[ \"$WINDOWS_SECURITY_RESULT\" != \"$windows_security_expected\" ]]; then",
@@ -3755,10 +3894,14 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         .into());
     }
     let source_event = "github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null";
+    let diagnostic_event =
+        "github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != ''";
     let plan_job = workflow_job_block(&ci, "plan")?;
-    if !plan_job.contains(&format!("if: {source_event}")) {
+    if !plan_job.contains(&format!(
+        "    if: ({source_event}) && !({diagnostic_event})\n"
+    )) {
         return Err(io::Error::other(
-            "source planning must rerun for a base retarget and skip metadata-only edits",
+            "source planning must preserve source events and skip metadata-only edits or explicit diagnostics",
         )
         .into());
     }
@@ -3775,9 +3918,10 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         .into());
     }
     let verify_job = workflow_job_block(&ci, "verify")?;
+    let verify_condition = format!("    if: ${{{{ always() && !({diagnostic_event}) }}}}\n");
     for required in [
         "    name: verify\n",
-        "    if: always()\n",
+        verify_condition.as_str(),
         "      actions: read\n",
     ] {
         if !verify_job.contains(required) {
@@ -3786,6 +3930,13 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
             ))
             .into());
         }
+    }
+    let diagnostic_job = workflow_job_block(&ci, "navigation-resource-diagnostics")?;
+    if !diagnostic_job.contains(&format!("    if: ${{{{ {diagnostic_event} }}}}\n")) {
+        return Err(io::Error::other(
+            "navigation resource inspection must require the explicit manual diagnostic event",
+        )
+        .into());
     }
     let metadata_event = "github.event_name == 'pull_request' && github.event.action == 'edited' && github.event.changes.base == null";
     let metadata_step =
@@ -4212,10 +4363,19 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
     } else {
         PathBuf::from("bash")
     };
-    for repair in [false, true] {
-        for ready in [false, true] {
-            let script = format!(
-                r#"set -euo pipefail
+    for (release_version, prerelease) in [
+        (stable_version.as_str(), false),
+        (candidate_version.as_str(), true),
+    ] {
+        for repair in [false, true] {
+            for (ready, matching_workflow_head, matching_release_refs, expected_status) in [
+                (false, true, true, 41),
+                (true, false, true, 1),
+                (true, true, false, 44),
+                (true, true, true, 0),
+            ] {
+                let script = format!(
+                    r#"set -euo pipefail
 gate_status=0
 python3() {{
   case "$1" in
@@ -4223,50 +4383,78 @@ python3() {{
       [[ "$*" == *'--publication-version {release_version}'* ]] || return 42
       echo gate >> calls
       return "$gate_status" ;;
+    .github/scripts/release_version.py)
+      [[ "$#" == 4 && "$2" == "$RELEASE_VERSION" && "$3" == '--require-release-refs-at' && "$4" == "$GITHUB_SHA" ]] || return 43
+      echo refs >> calls
+      return {refs_status} ;;
     .github/scripts/verify-main-atlas-seed-release-assets.py) return 0 ;;
     *) return 43 ;;
   esac
 }}
-git() {{ return 2; }}
+git() {{
+  if [[ "$*" == 'rev-parse HEAD^{{commit}}' ]]; then
+    echo "$FIXTURE_CHECKED_OUT_HEAD"
+    return
+  fi
+  return 2
+}}
 gh() {{ echo "$*" >> mutations; }}
 {verification}
 gate_status={gate_status}
 {publication}
 "#,
-                gate_status = if ready { 0 } else { 41 },
-                release_version = release_version,
-            );
-            fs::write(&calls_path, "")?;
-            fs::write(&mutations_path, "")?;
-            let output = StdCommand::new(&shell)
-                .args(["--noprofile", "--norc", "-c", &script])
-                .current_dir(fixture.path())
-                .env("GITHUB_REPOSITORY", "fixture/repository")
-                .env("GITHUB_SHA", "1111111111111111111111111111111111111111")
-                .env("RELEASE_VERSION", &release_version)
-                .env("EXPECTED_RELEASE_PRERELEASE", "true")
-                .env("EXPECTED_STABLE_TAG", "v0.5.0")
-                .env("PROJECTATLAS_RELEASE_EXISTS", repair.to_string())
-                .env("RUNNER_TEMP", ".")
-                .output()?;
-            let calls = fs::read_to_string(&calls_path)?;
-            let mutations = fs::read_to_string(&mutations_path)?;
-            let mutation = if repair {
-                "release upload "
-            } else {
-                "release create "
-            };
-            if calls.lines().count() != 2
-                || output.status.code() != Some(if ready { 0 } else { 41 })
-                || (ready && (mutations.lines().count() != 1 || !mutations.starts_with(mutation)))
-                || (!ready && !mutations.is_empty())
-            {
-                return Err(io::Error::other(format!(
-                    "publication readiness failed for repair={repair}, ready={ready}: calls={calls:?}, mutations={mutations:?}, status={}, stderr={}",
-                    output.status,
-                    String::from_utf8_lossy(&output.stderr),
-                ))
-                .into());
+                    gate_status = if ready { 0 } else { 41 },
+                    refs_status = if matching_release_refs { 0 } else { 44 },
+                );
+                fs::write(&calls_path, "")?;
+                fs::write(&mutations_path, "")?;
+                let expected_head = "1111111111111111111111111111111111111111";
+                let checkout_head = if matching_workflow_head {
+                    expected_head
+                } else {
+                    "2222222222222222222222222222222222222222"
+                };
+                let output = StdCommand::new(&shell)
+                    .args(["--noprofile", "--norc", "-c", &script])
+                    .current_dir(fixture.path())
+                    .env("GITHUB_REPOSITORY", "fixture/repository")
+                    .env("GITHUB_SHA", expected_head)
+                    .env("FIXTURE_CHECKED_OUT_HEAD", checkout_head)
+                    .env("RELEASE_VERSION", release_version)
+                    .env("EXPECTED_RELEASE_PRERELEASE", prerelease.to_string())
+                    .env("EXPECTED_STABLE_TAG", &stable_version)
+                    .env("PROJECTATLAS_RELEASE_EXISTS", repair.to_string())
+                    .env("RUNNER_TEMP", ".")
+                    .output()?;
+                let calls = fs::read_to_string(&calls_path)?;
+                let mutations = fs::read_to_string(&mutations_path)?;
+                let expected_calls = if ready && matching_workflow_head {
+                    "gate\ngate\nrefs\n"
+                } else {
+                    "gate\ngate\n"
+                };
+                let valid_mutation = if expected_status != 0 {
+                    mutations.is_empty()
+                } else if repair {
+                    mutations.lines().count() == 1 && mutations.starts_with("release upload ")
+                } else {
+                    mutations.lines().count() == 1
+                        && mutations.starts_with("release create ")
+                        && mutations
+                            .split_whitespace()
+                            .any(|arg| arg == "--verify-tag")
+                };
+                if calls != expected_calls
+                    || output.status.code() != Some(expected_status)
+                    || !valid_mutation
+                {
+                    return Err(io::Error::other(format!(
+                        "publication readiness failed for prerelease={prerelease}, repair={repair}, ready={ready}, matching_workflow_head={matching_workflow_head}, matching_release_refs={matching_release_refs}: calls={calls:?}, mutations={mutations:?}, status={}, stderr={}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr),
+                    ))
+                    .into());
+                }
             }
         }
     }
@@ -4381,17 +4569,21 @@ gate_status={gate_status}
             .into());
         }
     }
-    let exact_main_gate = release
-        .split("      - name: Require exact main head for publication")
-        .nth(1)
-        .and_then(|tail| tail.split("\n      - name:").next())
-        .ok_or_else(|| io::Error::other("release omitted the exact-main publication step"))?;
-    if !exact_main_gate.contains(prepublish_guard)
-        || !exact_main_gate.contains("git fetch --force origin main:refs/remotes/origin/main")
-        || !exact_main_gate.contains("refs/remotes/origin/main^{commit}")
+    let exact_main_gate = workflow_job_step(
+        &release,
+        "verify",
+        "Require exact main head and release tag for publication",
+    )?;
+    let exact_refs = exact_main_gate["run"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("release omitted the exact-ref publication script"))?;
+    if exact_main_gate["if"].as_str() != Some("${{ !inputs.prepublish_only }}")
+        || !exact_refs.contains("git rev-parse HEAD^{commit}")
+        || !exact_refs.contains("Release publication requires the exact workflow head")
+        || !exact_refs.contains(r#"--require-release-refs-at "$head_commit""#)
     {
         return Err(io::Error::other(
-            "exact-main publication admission must preserve branch prepublication proof",
+            "exact-ref publication admission must check the workflow head and preserve branch prepublication proof",
         )
         .into());
     }
@@ -5146,15 +5338,47 @@ gate_status={gate_status}
         )
         .into());
     }
-    if release
-        .matches("cargo test --locked --release --all-features -p projectatlas-cli")
-        .count()
-        != 2
-    {
-        return Err(io::Error::other(
-            "Unix and Windows packaged contract runners must compile all feature-gated contracts",
-        )
-        .into());
+    for job in ["package-unix", "package-windows"] {
+        let commands = workflow_job_block(&release, job)?.replace("\\\n", " ");
+        let builds = commands
+            .lines()
+            .filter(|line| line.contains("cargo test") && line.contains("--no-run"))
+            .collect::<Vec<_>>();
+        let integration_builds = builds
+            .iter()
+            .filter(|line| line.contains("--test e2e_delivery"))
+            .count();
+        let unit_builds = builds
+            .iter()
+            .filter(|line| {
+                line.contains("--bin projectatlas") && line.contains("--message-format=json")
+            })
+            .count();
+        if builds.len() != 2
+            || integration_builds != 1
+            || unit_builds != 1
+            || builds.iter().any(|line| {
+                !line.contains("cargo test --locked --release --all-features -p projectatlas-cli")
+            })
+        {
+            return Err(io::Error::other(format!(
+                "{job} must compile all feature-gated integration and unit contract owners"
+            ))
+            .into());
+        }
+    }
+    for mode in ["ownership", "macos-volumes"] {
+        let invocation = format!("bash {NATIVE_PROJECT_STATE_CONTRACTS_PATH} {mode}");
+        if !ci.contains(&invocation)
+            || !release.contains(&format!(
+                "{invocation} --contract-bin contract-artifacts/bin"
+            ))
+        {
+            return Err(io::Error::other(format!(
+                "source CI and installed release acceptance must invoke native cohort {mode}"
+            ))
+            .into());
+        }
     }
     let declared_channel = toolchain
         .lines()
@@ -6699,6 +6923,91 @@ exit 0
 fn macos_all_features_warning_gate_contract_is_exact() -> Result<(), Box<dyn Error>> {
     let workspace_root = workspace_root()?;
     let ci = fs::read_to_string(workspace_root.join(".github/workflows/ci.yml"))?;
+    // Construct the independent unit-test executable before its execution budget.
+    let validate_current_read = |workflow: &str| -> Result<(), Box<dyn Error>> {
+        let build = workflow_job_step(
+            workflow,
+            "e2e-smoke",
+            "Compile optimized native current-read proof",
+        )?;
+        let execute = workflow_job_step(
+            workflow,
+            "e2e-smoke",
+            "Optimized native current-read stage attribution",
+        )?;
+        let condition = "contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')";
+        let command = "cargo test --release --locked -p projectatlas-cli --bin projectatlas";
+        if build["if"].as_str() != Some(condition)
+            || execute["if"].as_str() != Some(condition)
+            || build["shell"].as_str() != Some("bash")
+            || execute["shell"].as_str() != Some("bash")
+            || (build["continue-on-error"] != Yaml::BadValue
+                && build["continue-on-error"] != Yaml::Boolean(false))
+            || (execute["continue-on-error"] != Yaml::BadValue
+                && execute["continue-on-error"] != Yaml::Boolean(false))
+            || build["timeout-minutes"].as_str()
+                != Some("${{ matrix.label == 'macos-x64' && 30 || 10 }}")
+            || execute["timeout-minutes"].as_i64() != Some(10)
+            || build["run"].as_str().map(str::trim)
+                != Some(format!("{command} --no-run").as_str())
+            || execute["run"].as_str().map(str::trim)
+                != Some(format!("set -euo pipefail\n{command} runtime::source_observation::tests::native_current_read_preserves_publication_with_stage_attribution -- --exact --nocapture 2>&1 | tee \"$RUNNER_TEMP/native-current-read-optimized-attribution.log\"").as_str())
+        {
+            return Err(io::Error::other("current-read construction and execution contracts drifted").into());
+        }
+        let mut previous = None;
+        for name in [
+            "Document resource proof",
+            "Compile optimized native current-read proof",
+            "Optimized native current-read stage attribution",
+            "Upload optimized native current-read stage attribution",
+        ] {
+            let position = workflow
+                .find(&format!("      - name: {name}\n"))
+                .ok_or_else(|| io::Error::other("current-read proof stage missing"))?;
+            if previous.is_some_and(|before| position <= before) {
+                return Err(io::Error::other("current-read proof stages reordered").into());
+            }
+            previous = Some(position);
+        }
+        Ok(())
+    };
+    validate_current_read(&ci)?;
+    for (before, after) in [
+        (
+            "${{ matrix.label == 'macos-x64' && 30 || 10 }}",
+            "${{ matrix.label == 'macos-arm64' && 30 || 10 }}",
+        ),
+        ("${{ matrix.label == 'macos-x64' && 30 || 10 }}", "30"),
+        (
+            "      - name: Compile optimized native current-read proof\n",
+            "      - name: Compile optimized native current-read proof\n        continue-on-error: true\n",
+        ),
+        (
+            "      - name: Optimized native current-read stage attribution\n",
+            "      - name: Optimized native current-read stage attribution\n        continue-on-error: true\n",
+        ),
+        (
+            "cargo test --release --locked -p projectatlas-cli --bin projectatlas --no-run",
+            "cargo test --release --locked -p projectatlas-cli --bin projectatlas --no-run || true",
+        ),
+        (
+            "# This test-only owner profile is diagnostic, not installed acceptance.\n        timeout-minutes: 10",
+            "# This test-only owner profile is diagnostic, not installed acceptance.\n        timeout-minutes: 30",
+        ),
+        (
+            "--exact --nocapture 2>&1 | tee \"$RUNNER_TEMP/native-current-read-optimized-attribution.log\"",
+            "--exact --nocapture 2>&1 | tee \"$RUNNER_TEMP/native-current-read-optimized-attribution.log\" || true",
+        ),
+    ] {
+        let changed = ci.replacen(before, after, 1);
+        if changed == ci || validate_current_read(&changed).is_ok() {
+            return Err(io::Error::other(format!(
+                "current-read weakened construction proof accepted: {before:?}"
+            ))
+            .into());
+        }
+    }
     let planner = fs::read_to_string(workspace_root.join(".github/scripts/affected-ci-proof.py"))?;
     let e2e_smoke = workflow_job_block(&ci, "e2e-smoke")?;
     for required in [
@@ -6960,7 +7269,52 @@ fn plugin_installer_writes_real_harness_configs() -> Result<(), Box<dyn Error>> 
         permissions.set_mode(0o755);
         fs::set_permissions(&runtime, permissions)?;
     }
-    let installer_output = run_projectatlas_plugin_installer(&workspace_root, &repo, &runtime)?;
+    require(
+        projectatlas_plugin_installer_command_with_optional_path_and_home(
+            &workspace_root,
+            &repo,
+            &runtime,
+            None,
+            None,
+        )
+        .is_err(),
+        "installer fixture must reject inherited host home before spawning",
+    )?;
+    let home = temp.path().join(TEST_ISOLATED_HOME_DIR_NAME);
+    let isolated_command = projectatlas_plugin_installer_command_with_optional_path_and_home(
+        &workspace_root,
+        &repo,
+        &runtime,
+        None,
+        Some(&home),
+    )?;
+    let environment = isolated_command.get_envs().collect::<BTreeMap<_, _>>();
+    for (name, expected) in [
+        ("HOME", home.clone()),
+        ("USERPROFILE", home.clone()),
+        ("CODEX_HOME", home.join(CODEX_CONFIG_DIR)),
+        ("APPDATA", home.join("AppData").join("Roaming")),
+        ("LOCALAPPDATA", home.join("AppData").join("Local")),
+        ("XDG_DATA_HOME", home.join(TEST_XDG_DATA_DIR)),
+        ("XDG_CONFIG_HOME", home.join(TEST_XDG_CONFIG_DIR)),
+        ("XDG_CACHE_HOME", home.join(TEST_XDG_CACHE_DIR)),
+        ("XDG_STATE_HOME", home.join(TEST_XDG_STATE_DIR)),
+    ] {
+        require(
+            environment.get(OsStr::new(name)).copied().flatten() == Some(expected.as_os_str()),
+            format!("installer fixture inherited its host location for {name}"),
+        )?;
+    }
+    require(
+        environment
+            .get(OsStr::new("PROJECTATLAS_SKIP_USER_PATH_UPDATE"))
+            .copied()
+            .flatten()
+            == Some(OsStr::new("1")),
+        "installer fixture must preserve the operator's persistent user PATH",
+    )?;
+    let installer_output =
+        run_projectatlas_plugin_installer(&workspace_root, &repo, &runtime, &home)?;
     let installer_output_text = format!(
         "{}{}",
         String::from_utf8_lossy(&installer_output.stdout),
@@ -10382,7 +10736,8 @@ fn posix_installer_accepts_symlinked_runtime_path() -> Result<(), Box<dyn Error>
     )?;
 
     fs::remove_file(&forwarder)?;
-    let repaired_output = run_projectatlas_plugin_installer(&workspace_root, &repo, &runtime_link)?;
+    let repaired_output =
+        run_projectatlas_plugin_installer(&workspace_root, &repo, &runtime_link, &home)?;
     require(
         repaired_output.status.success() && forwarder.is_file(),
         format!(
@@ -10398,6 +10753,10 @@ fn posix_installer_accepts_symlinked_runtime_path() -> Result<(), Box<dyn Error>
         .arg("--uninstall")
         .arg(&repo)
         .env("HOME", &home)
+        .env("XDG_DATA_HOME", home.join(TEST_XDG_DATA_DIR))
+        .env("XDG_CONFIG_HOME", home.join(TEST_XDG_CONFIG_DIR))
+        .env("XDG_CACHE_HOME", home.join(TEST_XDG_CACHE_DIR))
+        .env("XDG_STATE_HOME", home.join(TEST_XDG_STATE_DIR))
         .env("PROJECTATLAS_RUNTIME_PATH", &runtime_link)
         .env("PROJECTATLAS_SKIP_USER_PATH_UPDATE", "1")
         .env("PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE", "1")
@@ -10660,6 +11019,7 @@ fn windows_release_binary_installer_uses_versioned_runtime_when_stable_mirror_is
 
     let test_result = (|| -> Result<(), Box<dyn Error>> {
         let release_archive = create_windows_release_archive(temp.path(), &runtime)?;
+        let archive_module_path = windows_release_archive_module_path(temp.path())?;
         let workspace_root = workspace_root()?;
         let installer = workspace_root
             .join("plugins")
@@ -10688,7 +11048,13 @@ fn windows_release_binary_installer_uses_versioned_runtime_when_stable_mirror_is
                 .arg("-ReleaseBaseUrl")
                 .arg(&release_base_url)
                 .arg("-ReleaseBinaryOnly")
+                .env("PSModulePath", &archive_module_path)
                 .env("HOME", &isolated_home)
+                .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+                .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+                .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+                .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+                .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
                 .env("USERPROFILE", &isolated_home)
                 .env("APPDATA", &app_data)
                 .env("LOCALAPPDATA", &local_app_data)
@@ -10918,6 +11284,11 @@ fn windows_release_binary_installer_uses_versioned_runtime_when_stable_mirror_is
             .arg(&versioned_runtime)
             .env_remove("PROJECTATLAS_VERSION")
             .env("HOME", &isolated_home)
+            .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+            .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+            .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+            .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+            .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
             .env("USERPROFILE", &isolated_home)
             .env("APPDATA", &app_data)
             .env("LOCALAPPDATA", &local_app_data)
@@ -11058,6 +11429,11 @@ fn windows_release_binary_installer_uses_versioned_runtime_when_stable_mirror_is
             .arg(&versioned_runtime)
             .env_remove("PROJECTATLAS_VERSION")
             .env("HOME", &isolated_home)
+            .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+            .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+            .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+            .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+            .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
             .env("USERPROFILE", &isolated_home)
             .env("APPDATA", &app_data)
             .env("LOCALAPPDATA", &local_app_data)
@@ -11167,6 +11543,11 @@ exit $exitCode
                 )
                 .env("PROJECTATLAS_TEST_RUNTIME", &versioned_runtime)
                 .env("HOME", &isolated_home)
+                .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+                .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+                .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+                .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+                .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
                 .env("USERPROFILE", &isolated_home)
                 .env("APPDATA", &app_data)
                 .env("LOCALAPPDATA", &local_app_data)
@@ -11304,6 +11685,11 @@ exit $exitCode
             .arg("-RuntimePath")
             .arg(&versioned_runtime)
             .env("HOME", &isolated_home)
+            .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+            .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+            .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+            .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+            .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
             .env("USERPROFILE", &isolated_home)
             .env("APPDATA", &app_data)
             .env("LOCALAPPDATA", &local_app_data)
@@ -11398,6 +11784,11 @@ exit $exitCode
             .arg("-RuntimePath")
             .arg(&versioned_runtime)
             .env("HOME", &isolated_home)
+            .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+            .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+            .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+            .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+            .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
             .env("USERPROFILE", &isolated_home)
             .env("APPDATA", &app_data)
             .env("LOCALAPPDATA", &local_app_data)
@@ -15093,6 +15484,7 @@ fn plugin_update_replaces_stale_runtime_configs_and_launches_new_mcp() -> Result
                     isolated_home.join(TEST_WINDOWS_LOCAL_APPDATA_DIR),
                 )
                 .env("CODEX_HOME", &codex_dir)
+                .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
                 .env("PROJECTATLAS_FAKE_CODEX_LOG", &fake_codex_log)
                 .env(
                     "PROJECTATLAS_FAKE_CODEX_STATE",
@@ -18654,6 +19046,11 @@ fn windows_installer_without_codex_reports_clean_skip() -> Result<(), Box<dyn Er
         .arg("-RuntimePath")
         .arg(isolated_installer_runtime(temp.path())?)
         .env("HOME", &isolated_home)
+        .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+        .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+        .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+        .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+        .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
         .env("USERPROFILE", &isolated_home)
         .env("APPDATA", &app_data)
         .env("LOCALAPPDATA", &local_app_data)
@@ -18819,6 +19216,11 @@ fn windows_release_binary_installer_repairs_stale_mirror_without_registering_it(
             .arg(&release_base_url)
             .arg("-ReleaseBinaryOnly")
             .env("HOME", &isolated_home)
+            .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+            .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+            .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+            .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+            .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
             .env("USERPROFILE", &isolated_home)
             .env("APPDATA", &app_data)
             .env("LOCALAPPDATA", &local_app_data)
@@ -18951,6 +19353,11 @@ fn windows_release_binary_installer_repairs_stale_mirror_without_registering_it(
         .arg("-RuntimePath")
         .arg(&versioned_runtime)
         .env("HOME", &isolated_home)
+        .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+        .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+        .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+        .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+        .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
         .env("USERPROFILE", &isolated_home)
         .env("APPDATA", &app_data)
         .env("LOCALAPPDATA", &local_app_data)
@@ -19098,6 +19505,11 @@ fn windows_release_binary_installer_rejects_checksum_mismatch() -> Result<(), Bo
         .arg(&release_base_url)
         .arg("-ReleaseBinaryOnly")
         .env("HOME", &isolated_home)
+        .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+        .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+        .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+        .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+        .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
         .env("USERPROFILE", &isolated_home)
         .env("APPDATA", &app_data)
         .env("LOCALAPPDATA", &local_app_data)
@@ -19164,6 +19576,7 @@ fn windows_release_binary_only_rejects_invalid_runtime_without_fallback()
         b"this is not a valid ProjectAtlas Windows executable",
     )?;
     let release_archive = create_windows_release_archive(temp.path(), &invalid_runtime)?;
+    let archive_module_path = windows_release_archive_module_path(temp.path())?;
     let workspace_root = workspace_root()?;
     let installer = workspace_root
         .join("plugins")
@@ -19187,7 +19600,13 @@ fn windows_release_binary_only_rejects_invalid_runtime_without_fallback()
         .arg("-ReleaseBaseUrl")
         .arg(&release_base_url)
         .arg("-ReleaseBinaryOnly")
+        .env("PSModulePath", &archive_module_path)
         .env("HOME", &isolated_home)
+        .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+        .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+        .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+        .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+        .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
         .env("USERPROFILE", &isolated_home)
         .env("APPDATA", &app_data)
         .env("LOCALAPPDATA", &local_app_data)
@@ -19261,6 +19680,19 @@ fn posix_release_binary_installer_rejects_checksum_mismatch() -> Result<(), Box<
         .env("PROJECTATLAS_RELEASE_BASE_URL", &release_base_url)
         .env("PROJECTATLAS_RELEASE_BINARY_ONLY", "1")
         .env("HOME", &isolated_home)
+        .env("CODEX_HOME", isolated_home.join(CODEX_CONFIG_DIR))
+        .env("XDG_DATA_HOME", isolated_home.join(TEST_XDG_DATA_DIR))
+        .env("XDG_CONFIG_HOME", isolated_home.join(TEST_XDG_CONFIG_DIR))
+        .env("XDG_CACHE_HOME", isolated_home.join(TEST_XDG_CACHE_DIR))
+        .env("XDG_STATE_HOME", isolated_home.join(TEST_XDG_STATE_DIR))
+        .env("USERPROFILE", &isolated_home)
+        .env("APPDATA", isolated_home.join(TEST_WINDOWS_APPDATA_DIR))
+        .env(
+            "LOCALAPPDATA",
+            isolated_home.join(TEST_WINDOWS_LOCAL_APPDATA_DIR),
+        )
+        .env("PROJECTATLAS_SKIP_USER_PATH_UPDATE", "1")
+        .env("PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE", "1")
         .env("PROJECTATLAS_SKIP_CODEX_MCP_REGISTRY_UPDATE", "1")
         .env("PROJECTATLAS_NO_TELEMETRY", "1");
     let installer_result =
@@ -20559,9 +20991,9 @@ fn packaged_cli_surface_preserves_frozen_routes_and_defaults() -> Result<(), Box
     let executable = mcp_contract_executable();
     assert_mcp_contract_runtime_and_skill(&executable)?;
     let fixture: Value = serde_json::from_str(include_str!("fixtures/cli-surfaces.json"))?;
-    let current_key = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let current_key = CURRENT_CLI_CONTRACT;
     let current = fixture
-        .get(&current_key)
+        .get(current_key)
         .ok_or_else(|| io::Error::other(format!("CLI fixture omitted {current_key}")))?;
     let current_commands = cli_surface_strings(current, &["commands"])?;
     let root_help = cli_help_surface(&executable, "")?;
@@ -20820,6 +21252,13 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         CliContractCase {
             name: "overview",
             arguments: vec!["overview".to_string()],
+            output: CliContractOutput::JsonObject,
+            effect: McpSqliteEffect::None,
+            expected_exit_code: 0,
+        },
+        CliContractCase {
+            name: "memory",
+            arguments: vec!["memory".to_string(), "status".to_string()],
             output: CliContractOutput::JsonObject,
             effect: McpSqliteEffect::None,
             expected_exit_code: 0,
@@ -21093,9 +21532,8 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         },
     ];
     let fixture: Value = serde_json::from_str(include_str!("fixtures/cli-surfaces.json"))?;
-    let current_key = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let expected_commands =
-        cli_surface_strings(json_at(&fixture, &[&current_key])?, &["commands"])?;
+    let current_key = CURRENT_CLI_CONTRACT;
+    let expected_commands = cli_surface_strings(json_at(&fixture, &[current_key])?, &["commands"])?;
     let tested_commands = cases
         .iter()
         .map(|case| case.name.to_string())
@@ -21128,7 +21566,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         let filesystem_before = repository_filesystem_snapshot(&repo)?;
         let outer_filesystem_before = repository_filesystem_snapshot(temp.path())?;
         let output = run_packaged_cli_contract_case(&executable, &repo, &database, case)?;
-        let surface = json_at(&fixture, &[&current_key])?;
+        let surface = json_at(&fixture, &[current_key])?;
         for family in ["subcommands", "actions"] {
             if let Some(routes) = surface[family][case.name].as_array() {
                 for route in routes.iter().filter_map(Value::as_str) {
@@ -21197,7 +21635,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         temp.path(),
         &mut tested_routes,
     )?;
-    let surface = json_at(&fixture, &[&current_key])?;
+    let surface = json_at(&fixture, &[current_key])?;
     let mut expected_routes = BTreeSet::new();
     for family in ["subcommands", "actions"] {
         let commands = surface[family]
@@ -21344,7 +21782,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
             }
         }
 
-        let missing_text = incompatible_session.call_tool(
+        let missing_text = incompatible_session.call_tool_error(
             "atlas_overview",
             &serde_json::json!({"project_path": missing_root}),
         )?;
@@ -21357,7 +21795,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
             .into());
         }
 
-        let wrong_text = incompatible_session.call_tool(
+        let wrong_text = incompatible_session.call_tool_error(
             "atlas_overview",
             &serde_json::json!({"project_path": wrong_root}),
         )?;
@@ -21840,6 +22278,22 @@ fn mcp_advertised_tools_own_their_real_sqlite_effects() -> Result<(), Box<dyn Er
             effect: McpSqliteEffect::PurposeAdvance("src/lib.rs"),
             telemetry_enabled: false,
         },
+        McpToolContractCase {
+            name: "atlas_memory",
+            arguments: json!({"project_path": repo_argument, "request":{"scope":{"view":"status"}}}),
+            expected_marker: "project_instance:",
+            payload_key: Some("outcome"),
+            effect: McpSqliteEffect::None,
+            telemetry_enabled: false,
+        },
+        McpToolContractCase {
+            name: "atlas_memory_update",
+            arguments: json!({"project_path": repo_argument, "request":memory_contract_reflection()}),
+            expected_marker: "status: changed",
+            payload_key: Some("scope"),
+            effect: McpSqliteEffect::MemoryReflection,
+            telemetry_enabled: false,
+        },
     ];
 
     let inventory = run_mcp_contract_inventory(&executable, &repo, &db)?;
@@ -22151,6 +22605,55 @@ fn mcp_advertised_tools_own_their_real_sqlite_effects() -> Result<(), Box<dyn Er
         .into());
     }
     Ok(())
+}
+
+#[test]
+fn mcp_stdio_preserves_failure_status_and_following_success() -> Result<(), Box<dyn Error>> {
+    let executable = mcp_contract_executable();
+    let fixture = tempfile::tempdir()?;
+    let repo = fixture.path();
+    fs::create_dir(repo.join(SRC_DIR_NAME))?;
+    fs::write(
+        repo.join(SRC_DIR_NAME).join("lib.rs"),
+        "pub fn example() {}\n",
+    )?;
+    Command::new(&executable)
+        .current_dir(repo)
+        .args(["init", "--no-scan"])
+        .assert()
+        .success();
+    Command::new(&executable)
+        .current_dir(repo)
+        .args(["scan", "."])
+        .assert()
+        .success();
+
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let mut session = McpContractSession::spawn(&executable, repo, &database)?;
+    let result = (|| {
+        let missing = session.call_tool_error(
+            "atlas_file_summary",
+            &serde_json::json!({"file": "src/missing.rs"}),
+        )?;
+        let invalid = session.call_tool_error(
+            "atlas_symbol_relations",
+            &serde_json::json!({"file": "src/lib.rs", "view": "invalid-view"}),
+        )?;
+        let summary = session.call_tool(
+            "atlas_file_summary",
+            &serde_json::json!({"file": "src/lib.rs"}),
+        )?;
+        if !missing.contains("src/missing.rs")
+            || !invalid.contains("unsupported symbol relation view")
+            || !summary.contains("src/lib.rs")
+        {
+            return Err(
+                io::Error::other(format!("MCP lost failure context or the following summary: {missing:?}; {invalid:?}; {summary:?}")).into(),
+            );
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || session.shutdown())
 }
 
 #[test]
@@ -22994,7 +23497,11 @@ fn cli_help_surface(executable: &Path, route: &str) -> Result<CliHelpSurface, Bo
             .join(" ");
         for fragment in [
             "cooperative indexing-work budget",
-            "30-minute default and ceiling",
+            "automatic work-based default",
+            "30-minute ceiling",
+            "unknown-work fallback",
+            "explicit values take precedence",
+            "zero refuses immediately",
             "clamped",
             "fail closed",
             "setup after work-control creation",
@@ -23470,7 +23977,8 @@ fn assert_cli_contract_payload(name: &str, payload: &Value) -> Result<(), Box<dy
         }
         "strip-legacy-purpose" => require_json_bool(payload, &["applied"], false)?,
         "reset-index" => require_json_bool(payload, &["dry_run"], true)?,
-        "mcp" => require_json_array_len(payload, &["result", "tools"], 43)?,
+        "memory" => require_json_string(payload, &["outcome", "view"], "status")?,
+        "mcp" => require_json_array_len(payload, &["result", "tools"], CURRENT_MCP_TOOL_COUNT)?,
         "mcp-config" => {
             let arguments = json_at(payload, &["mcpServers", "projectatlas", "args"])?
                 .as_array()
@@ -23488,7 +23996,7 @@ fn assert_cli_contract_payload(name: &str, payload: &Value) -> Result<(), Box<dy
         }
         "runtime-info" => {
             require_json_string(payload, &["version"], env!("CARGO_PKG_VERSION"))?;
-            require_json_array_len(payload, &["mcp_tools"], 43)?;
+            require_json_array_len(payload, &["mcp_tools"], CURRENT_MCP_TOOL_COUNT)?;
         }
         "purpose" => {
             require_json_string(payload, &["purpose_set", "path"], "src/watched.rs")?;
@@ -23842,6 +24350,12 @@ fn assert_packaged_cli_legacy_leaf_contracts(
     require_json_string(&queue, &["task"], "cli-contract")?;
     require_json_usize(&queue, &["limit"], 2)?;
 
+    let memory = run(&["memory", "read"])?;
+    require_json_string(&memory, &["outcome", "view"], "shared_context")?;
+    let valid = run(&["memory", "validate"])?;
+    require_json_string(&valid, &["sequence"], "0")?;
+    let preview = run(&["memory", "compact"])?;
+    require_json_bool(&preview, &["applied"], false)?;
     let parity = run(&["parity", "report", "--profile", "repository-intelligence"])?;
     require_json_bool(&parity, &["ok"], true)?;
 
@@ -23855,6 +24369,26 @@ fn assert_packaged_cli_legacy_leaf_contracts(
         )
         .into());
     }
+    let update_path = temp.join("memory-contract-reflection.json");
+    fs::write(
+        &update_path,
+        serde_json::to_vec(&memory_contract_reflection())?,
+    )?;
+    let update = run(&[
+        "memory",
+        "update",
+        "--input",
+        &update_path.to_string_lossy(),
+    ])?;
+    require_json_string(&update, &["status"], "changed")?;
+    require_json_string(&update, &["revision"], "1")?;
+    let after_reflection = mcp_database_snapshot(database)?;
+    assert_contract_sqlite_effect(
+        "memory update",
+        McpSqliteEffect::MemoryReflection,
+        &after,
+        &after_reflection,
+    )?;
     let archive = temp.join("cli-nested-snapshot.tar.zst");
     let archive_path = archive.to_string_lossy();
     let exported = run_packaged_cli_json(
@@ -24362,7 +24896,7 @@ fn assert_cli_non_git_freshness(executable: &Path) -> Result<(), Box<dyn Error>>
 struct McpContractCleanupPacket {
     child: Child,
     stdout_reader: Option<thread::JoinHandle<()>>,
-    stderr_reader: Option<thread::JoinHandle<io::Result<Vec<u8>>>>,
+    stderr_reader: Option<thread::JoinHandle<io::Result<support::McpStderrCapture>>>,
 }
 
 /// Reap one test-owned MCP contract packet after the observer has returned.
@@ -25134,7 +25668,7 @@ fn e2e_process_observers_reject_late_completion_and_preserve_in_time_success()
         let mut stdio_cleanup_handoff =
             |child: Child,
              stdout_reader: thread::JoinHandle<io::Result<Vec<u8>>>,
-             stderr_reader: thread::JoinHandle<io::Result<Vec<u8>>>| {
+             stderr_reader: thread::JoinHandle<io::Result<support::McpStderrCapture>>| {
                 stdio_cleanup_packet = Some(McpStdioCleanupPacket {
                     child,
                     stdout_reader,
@@ -25359,6 +25893,25 @@ fn e2e_process_observers_reject_late_completion_and_preserve_in_time_success()
     // test-owned cleanup probe runs. Reaping and draining it is the proof; its
     // final status is not part of the injected kill-failure contract.
     reap_plugin_installer_child(installer_packet)?;
+    for (owner, failure) in [
+        ("MCP session observer", &session_probe_failure),
+        ("MCP stdio observer", &stdio_probe_failure),
+    ] {
+        let diagnostic = failure
+            .as_ref()
+            .err()
+            .ok_or_else(|| io::Error::other(format!("{owner} lost its synchronization failure")))?
+            .to_string();
+        if !diagnostic.contains("stderr_bytes=")
+            || !diagnostic.contains("stderr_truncated=")
+            || !diagnostic.contains("stderr_prefix=")
+        {
+            return Err(io::Error::other(format!(
+                "{owner} discarded reaped stderr evidence: {diagnostic}"
+            ))
+            .into());
+        }
+    }
     Ok(())
 }
 
@@ -25415,7 +25968,7 @@ fn e2e_process_observers_reap_after_successful_kill_when_reprobe_fails()
         let mut handoff =
             |child: Child,
              stdout_reader: thread::JoinHandle<io::Result<Vec<u8>>>,
-             stderr_reader: thread::JoinHandle<io::Result<Vec<u8>>>| {
+             stderr_reader: thread::JoinHandle<io::Result<support::McpStderrCapture>>| {
                 stdio_handoff_packet = Some(McpStdioCleanupPacket {
                     child,
                     stdout_reader,
@@ -25654,7 +26207,7 @@ fn mcp_contract_shutdown_disconnects_saturated_responses_before_reader_join()
             "accepted"
         });
     });
-    let stderr_reader = thread::spawn(|| Ok(Vec::new()));
+    let stderr_reader = thread::spawn(|| Ok(support::McpStderrCapture::default()));
     let session = McpContractSession {
         child: Some(child),
         stdin: Some(stdin),
@@ -25703,7 +26256,7 @@ struct McpContractSession {
     stdin: Option<ChildStdin>,
     responses: Receiver<io::Result<String>>,
     stdout_reader: Option<thread::JoinHandle<()>>,
-    stderr_reader: Option<thread::JoinHandle<io::Result<Vec<u8>>>>,
+    stderr_reader: Option<thread::JoinHandle<io::Result<support::McpStderrCapture>>>,
     next_request_id: u64,
 }
 
@@ -25751,7 +26304,7 @@ impl McpContractSession {
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("MCP contract stdout was not piped"))?;
-        let mut stderr = child
+        let stderr = child
             .stderr
             .take()
             .ok_or_else(|| io::Error::other("MCP contract stderr was not piped"))?;
@@ -25774,11 +26327,7 @@ impl McpContractSession {
                 }
             }
         });
-        let stderr_reader = thread::spawn(move || {
-            let mut output = Vec::new();
-            stderr.read_to_end(&mut output)?;
-            Ok(output)
-        });
+        let stderr_reader = thread::spawn(move || support::McpStderrCapture::read(stderr));
         let mut session = Self {
             child: Some(child),
             stdin: Some(stdin),
@@ -25940,12 +26489,11 @@ impl McpContractSession {
 
     /// Disconnect the bounded stdout sender before joining its reader.
     fn disconnect_responses(&mut self) {
-        let (_sender, disconnected) = mpsc::channel();
-        self.responses = disconnected;
+        support::disconnect_mcp_test_responses(&mut self.responses);
     }
 
     /// Close stdin and require a clean bounded process exit.
-    fn shutdown(self) -> Result<(), Box<dyn Error>> {
+    fn shutdown(self) -> Result<support::McpShutdownReport, Box<dyn Error>> {
         self.shutdown_with_test_delay(Duration::from_secs(10), None, false)
     }
 
@@ -25954,7 +26502,7 @@ impl McpContractSession {
         timeout: Duration,
         observer_delay: Option<Duration>,
         hold_stdin_until_observation: bool,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<support::McpShutdownReport, Box<dyn Error>> {
         self.shutdown_with_test_delay_and_kill(
             timeout,
             observer_delay,
@@ -25969,7 +26517,7 @@ impl McpContractSession {
         observer_delay: Option<Duration>,
         hold_stdin_until_observation: bool,
         kill_child: &mut impl FnMut(&mut Child) -> io::Result<()>,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<support::McpShutdownReport, Box<dyn Error>> {
         self.shutdown_with_test_delay_and_kill_and_handoff(
             timeout,
             observer_delay,
@@ -25991,7 +26539,7 @@ impl McpContractSession {
         cleanup_probe_error: Option<io::Error>,
         kill_child: &mut impl FnMut(&mut Child) -> io::Result<()>,
         handoff_live_child: Option<&mut dyn FnMut(McpContractCleanupPacket)>,
-    ) -> Result<(), Box<dyn Error>> {
+    ) -> Result<support::McpShutdownReport, Box<dyn Error>> {
         let mut exit_probe_error = exit_probe_error;
         let mut cleanup_probe_error = cleanup_probe_error;
         if !hold_stdin_until_observation {
@@ -26050,14 +26598,19 @@ impl McpContractSession {
                         io::Error::other("MCP contract stdout reader panicked")
                     })?;
                 }
-                if let Some(reader) = stderr_reader {
-                    reader.join().map_err(|_panic| {
-                        io::Error::other("MCP contract stderr reader panicked")
-                    })??;
-                }
-                let diagnostic = format!(
+                let stderr = stderr_reader
+                    .map(|reader| {
+                        reader.join().map_err(|_panic| {
+                            io::Error::other("MCP contract stderr reader panicked")
+                        })?
+                    })
+                    .transpose()?;
+                let mut diagnostic = format!(
                     "MCP contract server exit synchronization failed before delayed observation: {error}; cleanup complete: child reaped and readers joined status={status}"
                 );
+                if let Some(stderr) = stderr {
+                    write!(diagnostic, ", {stderr}")?;
+                }
                 return Err(io::Error::new(io::ErrorKind::TimedOut, diagnostic).into());
             }
         }
@@ -26223,22 +26776,21 @@ impl McpContractSession {
                 diagnostic.push_str(" status=");
                 diagnostic.push_str(&status.to_string());
             }
-            if !stderr_result.is_empty() {
-                diagnostic.push_str(" stderr=");
-                diagnostic.push_str(&String::from_utf8_lossy(&stderr_result));
-            }
+            write!(diagnostic, " {stderr_result}")?;
             return Err(io::Error::new(io::ErrorKind::TimedOut, diagnostic).into());
         }
         let status = wait_result?;
         stdout_result.transpose()?;
         if !accepted_completion || !status.success() {
             return Err(io::Error::other(format!(
-                "MCP contract server failed: {}",
-                String::from_utf8_lossy(&stderr_result)
+                "MCP contract server failed: child_status={status}, {stderr_result}"
             ))
             .into());
         }
-        Ok(())
+        Ok(support::McpShutdownReport {
+            status,
+            stderr: stderr_result,
+        })
     }
 }
 
@@ -26461,7 +27013,11 @@ fn assert_frozen_mcp_surfaces_compatible(stdout: &str) -> Result<(), Box<dyn Err
             let normalized = current_description.to_lowercase();
             for fragment in [
                 "cooperative indexing-work budget",
-                "30-minute default and ceiling",
+                "automatic work-based default",
+                "30-minute ceiling",
+                "unknown-work fallback",
+                "explicit values take precedence",
+                "zero refuses",
                 "clamped",
                 "fail closed",
                 "setup after work-control creation",
@@ -26845,7 +27401,7 @@ fn sqlite_compatibility_snapshot(
         let mut statement = connection.prepare(
             "SELECT type, name, tbl_name, COALESCE(sql, '')
              FROM sqlite_schema
-             WHERE name NOT LIKE 'sqlite_%'
+             WHERE name NOT LIKE 'sqlite!_%' ESCAPE '!'
              ORDER BY type, name",
         )?;
         statement
@@ -27180,6 +27736,23 @@ fn assert_contract_sqlite_effect(
                     after.generation,
                     before.purpose_revision,
                     after.purpose_revision
+                ))
+                .into());
+            }
+        }
+        McpSqliteEffect::MemoryReflection => {
+            let expected = BTreeSet::from([
+                "memory_atlas_facts".to_string(),
+                "memory_atlas_state".to_string(),
+            ]);
+            if authoritative != expected
+                || !usage.is_empty()
+                || before.authored_purposes != after.authored_purposes
+                || before.generation != after.generation
+                || before.purpose_revision != after.purpose_revision
+            {
+                return Err(io::Error::other(format!(
+                    "{name} escaped authored memory ownership: authoritative={authoritative:?} usage={usage:?}"
                 ))
                 .into());
             }
@@ -27565,10 +28138,19 @@ fn assert_mcp_typed_payload(
             .as_array()
             .ok_or_else(|| io::Error::other("mcp_config args was not an array"))?;
         }
+        "atlas_memory" => {
+            require_json_string(decoded, &["outcome", "view"], "status")?;
+            require_json_usize(decoded, &["returned"], 0)?;
+        }
+        "atlas_memory_update" => {
+            require_json_string(decoded, &["status"], "changed")?;
+            require_json_string(decoded, &["revision"], "1")?;
+            require_json_string(decoded, &["scope", "scope"], "shared_context")?;
+        }
         "atlas_runtime_info" => {
             require_json_string(decoded, &["runtime", "version"], env!("CARGO_PKG_VERSION"))?;
             require_json_usize(decoded, &["runtime", "major_version"], 3)?;
-            require_json_array_len(decoded, &["runtime", "mcp_tools"], 43)?;
+            require_json_array_len(decoded, &["runtime", "mcp_tools"], CURRENT_MCP_TOOL_COUNT)?;
         }
         "atlas_session_brief" => {
             require_json_string(
@@ -27675,6 +28257,25 @@ fn assert_packaged_readme_command_order(readme: &str, package_version: &str) -> 
     }
     Ok(())
 }
+/// Exact canonical matcher attribution inputs and their release archive members.
+const MATCHER_PACKAGE_NOTICES: [(&str, &str); 2] = [
+    ("vendor/ignore/LICENSE-MIT", "IGNORE-LICENSE-MIT"),
+    ("vendor/ignore/PROJECTATLAS.md", "IGNORE-POLICY-INPUTS.md"),
+];
+
+/// Stage real upstream attribution for the actual release package producers.
+fn stage_matcher_package_notices(workspace: &Path, fixture: &Path) -> io::Result<()> {
+    for (input, _member) in MATCHER_PACKAGE_NOTICES {
+        let destination = fixture.join(input);
+        let parent = destination
+            .parent()
+            .ok_or_else(|| io::Error::other("package notice has no parent"))?;
+        fs::create_dir_all(parent)?;
+        fs::copy(workspace.join(input), destination)?;
+    }
+    Ok(())
+}
+
 /// Exercise the real package producer and pre-install digest consumer with substituted inputs.
 #[cfg(windows)]
 fn assert_windows_packaged_digest_admission() -> Result<(), Box<dyn Error>> {
@@ -27724,6 +28325,7 @@ fn assert_windows_packaged_digest_admission() -> Result<(), Box<dyn Error>> {
         workspace.join(RELEASE_README_TEMPLATE),
         temp.path().join(RELEASE_README_TEMPLATE),
     )?;
+    stage_matcher_package_notices(&workspace, temp.path())?;
     let script = temp.path().join("digest-admission.ps1");
     fs::write(
         &script,
@@ -27769,6 +28371,16 @@ fn assert_windows_packaged_digest_admission() -> Result<(), Box<dyn Error>> {
     archive_reader
         .by_name("README.md")?
         .read_to_string(&mut readme)?;
+    for (input, member) in MATCHER_PACKAGE_NOTICES {
+        let mut actual = Vec::new();
+        archive_reader.by_name(member)?.read_to_end(&mut actual)?;
+        if actual != fs::read(workspace.join(input))? {
+            return Err(io::Error::other(format!(
+                "Windows archive altered matcher attribution {member}"
+            ))
+            .into());
+        }
+    }
     let expected_guidance = [
         format!("ProjectAtlas {release_version}"),
         format!("projectatlas --require-version {package_version} --format json runtime-info"),
@@ -27910,6 +28522,7 @@ fn assert_unix_packaged_readme_admission() -> Result<(), Box<dyn Error>> {
         workspace.join(RELEASE_README_TEMPLATE),
         temp.path().join(RELEASE_README_TEMPLATE),
     )?;
+    stage_matcher_package_notices(&workspace, temp.path())?;
     let script = temp.path().join("package.sh");
     fs::write(&script, format!("set -eu\n{producer}"))?;
     let package_version = "0.5.0-rc1";
@@ -27927,6 +28540,19 @@ fn assert_unix_packaged_readme_admission() -> Result<(), Box<dyn Error>> {
     let archive = temp.path().join(format!(
         "release-assets/projectatlas-{release_version}-x86_64-unknown-linux-gnu.tar.gz"
     ));
+    for (input, member) in MATCHER_PACKAGE_NOTICES {
+        let output = StdCommand::new("tar")
+            .args(["-xOf"])
+            .arg(&archive)
+            .arg(format!("projectatlas/{member}"))
+            .output()?;
+        if !output.status.success() || output.stdout != fs::read(workspace.join(input))? {
+            return Err(io::Error::other(format!(
+                "Unix archive omitted or altered matcher attribution {member}"
+            ))
+            .into());
+        }
+    }
     let output = StdCommand::new("tar")
         .args(["-xOf"])
         .arg(&archive)
@@ -28089,8 +28715,8 @@ fn create_windows_release_archive(
         .arg("-ExecutionPolicy")
         .arg("Bypass")
         .arg("-Command")
-        .arg("& { param($Source, $Destination) Compress-Archive -LiteralPath $Source -DestinationPath $Destination -Force }")
-        .arg(&release_runtime)
+        .arg("& { param($Source, $Destination) Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop; [System.IO.Compression.ZipFile]::CreateFromDirectory($Source, $Destination) }")
+        .arg(&asset_dir)
         .arg(&archive)
         .output()?;
     if !output.status.success() {
@@ -28102,6 +28728,53 @@ fn create_windows_release_archive(
         .into());
     }
     Ok(archive)
+}
+
+/// Prove what Desktop PowerShell would find when a caller prepends an incompatible archive module.
+#[cfg(windows)]
+fn windows_release_archive_module_path(temp_root: &Path) -> Result<OsString, Box<dyn Error>> {
+    let module_root = temp_root.join("inherited-powershell-modules");
+    let archive_module = module_root.join("Microsoft.PowerShell.Archive");
+    fs::create_dir_all(&archive_module)?;
+    let module = archive_module.join("Microsoft.PowerShell.Archive.psm1");
+    fs::write(
+        &module,
+        "function Expand-Archive { throw 'Incompatible archive module was selected' }\nExport-ModuleMember -Function Expand-Archive\n",
+    )?;
+    let system_root = std::env::var_os("SystemRoot")
+        .ok_or_else(|| io::Error::other("Windows system root is unavailable"))?;
+    let desktop_modules = Path::new(&system_root).join(r"System32\WindowsPowerShell\v1.0\Modules");
+    let module_path = std::env::join_paths([module_root, desktop_modules])?;
+    let isolated_home = temp_root.join(ISOLATED_HOME_DIR);
+    let probe = StdCommand::new("powershell")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); (Get-Command Expand-Archive -ErrorAction Stop).Module.Path",
+        ])
+        .env("PSModulePath", &module_path)
+        .env("USERPROFILE", &isolated_home)
+        .env("APPDATA", isolated_home.join("AppData").join("Roaming"))
+        .env("LOCALAPPDATA", isolated_home.join("AppData").join("Local"))
+        .output()?;
+    if !probe.status.success() {
+        return Err(io::Error::other(format!(
+            "could not verify the inherited archive module fixture: {}",
+            String::from_utf8_lossy(&probe.stderr)
+        ))
+        .into());
+    }
+    let selected_module = std::str::from_utf8(&probe.stdout)?.trim();
+    if Path::new(selected_module).canonicalize()? != module.canonicalize()? {
+        return Err(io::Error::other(format!(
+            "archive module fixture was not selected: {selected_module}"
+        ))
+        .into());
+    }
+    Ok(module_path)
 }
 
 /// Return the release suffix supported by the POSIX installer on this host.
@@ -28613,8 +29286,8 @@ fn release_asset_server_lifecycle_is_causal_and_bounded() -> Result<(), Box<dyn 
             .strip_prefix("http://")
             .ok_or_else(|| io::Error::other("release fixture URL was not HTTP"))?;
         let mut stream = std::net::TcpStream::connect(address)?;
-        stream.write_all(b"GET ")?;
         stream.set_read_timeout(Some(Duration::from_millis(100)))?;
+        stream.write_all(b"GET ")?;
         let mut premature_response = [0_u8; 1];
         if !matches!(stream.peek(&mut premature_response), Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut))
         {
@@ -28635,8 +29308,9 @@ fn release_asset_server_lifecycle_is_causal_and_bounded() -> Result<(), Box<dyn 
             .strip_prefix("http://")
             .ok_or_else(|| io::Error::other("release fixture URL was not HTTP"))?;
         let mut stream = std::net::TcpStream::connect(address)?;
-        stream.shutdown(std::net::Shutdown::Write)?;
+        // The server can close immediately after observing EOF.
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
+        stream.shutdown(std::net::Shutdown::Write)?;
         read_response(&mut stream)
     };
     let require = |condition: bool, message: &str| -> Result<(), Box<dyn Error>> {
@@ -28917,6 +29591,7 @@ fn release_asset_server_lifecycle_is_causal_and_bounded() -> Result<(), Box<dyn 
         .strip_prefix("http://")
         .ok_or_else(|| io::Error::other("release fixture URL was not HTTP"))?;
     let mut stalled_client = std::net::TcpStream::connect(address)?;
+    stalled_client.set_read_timeout(Some(Duration::from_secs(1)))?;
     stalled_client.write_all(
         format!(
             "GET /assets/{stalled_asset_name} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
@@ -28924,7 +29599,6 @@ fn release_asset_server_lifecycle_is_causal_and_bounded() -> Result<(), Box<dyn 
         .as_bytes(),
     )?;
     stalled_client.shutdown(std::net::Shutdown::Write)?;
-    stalled_client.set_read_timeout(Some(Duration::from_secs(1)))?;
     let mut response_prefix = [0_u8; 1];
     let response_probe = stalled_client.peek(&mut response_prefix);
     let join_started = Instant::now();
@@ -32328,8 +33002,9 @@ fn run_projectatlas_plugin_installer(
     workspace_root: &Path,
     repo: &Path,
     runtime: &Path,
+    home: &Path,
 ) -> Result<std::process::Output, Box<dyn Error>> {
-    run_projectatlas_plugin_installer_with_optional_path(workspace_root, repo, runtime, None)
+    run_projectatlas_plugin_installer_with_optional_path(workspace_root, repo, runtime, None, home)
 }
 
 /// Run the bundled plugin installer against the isolated Codex fixture.
@@ -32355,13 +33030,14 @@ fn run_projectatlas_plugin_installer_with_optional_path(
     repo: &Path,
     runtime: &Path,
     path_shadow: Option<&Path>,
+    home: &Path,
 ) -> Result<std::process::Output, Box<dyn Error>> {
     run_projectatlas_plugin_installer_with_optional_path_and_home(
         workspace_root,
         repo,
         runtime,
         path_shadow,
-        None,
+        Some(home),
     )
 }
 
@@ -32391,6 +33067,9 @@ fn projectatlas_plugin_installer_command_with_optional_path_and_home(
     path_shadow: Option<&Path>,
     home: Option<&Path>,
 ) -> Result<StdCommand, Box<dyn Error>> {
+    let home = home.ok_or_else(|| {
+        io::Error::other("installer fixture requires an explicit isolated home before spawning")
+    })?;
     let mut command = if cfg!(windows) {
         let mut command = StdCommand::new("powershell");
         command
@@ -32427,6 +33106,7 @@ fn projectatlas_plugin_installer_command_with_optional_path_and_home(
     command
         .env("PROJECTATLAS_VERSION", env!("CARGO_PKG_VERSION"))
         .env("PROJECTATLAS_RUNTIME_PATH", runtime)
+        .env("PROJECTATLAS_SKIP_USER_PATH_UPDATE", "1")
         .env("PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE", "1")
         .env("PROJECTATLAS_SKIP_CODEX_MCP_REGISTRY_UPDATE", "1");
     let current_path = std::env::var_os("PATH").unwrap_or_default();
@@ -32453,7 +33133,7 @@ fn projectatlas_plugin_installer_command_with_optional_path_and_home(
     } else {
         command.env("PATH", inherited_path);
     }
-    if let Some(home) = home {
+    {
         let app_data = home.join("AppData").join("Roaming");
         let local_app_data = home.join("AppData").join("Local");
         let codex_dir = home.join(CODEX_CONFIG_DIR);
@@ -32473,6 +33153,10 @@ fn projectatlas_plugin_installer_command_with_optional_path_and_home(
             .env("CODEX_HOME", &codex_dir)
             .env("APPDATA", app_data)
             .env("LOCALAPPDATA", local_app_data)
+            .env("XDG_DATA_HOME", home.join(TEST_XDG_DATA_DIR))
+            .env("XDG_CONFIG_HOME", home.join(TEST_XDG_CONFIG_DIR))
+            .env("XDG_CACHE_HOME", home.join(TEST_XDG_CACHE_DIR))
+            .env("XDG_STATE_HOME", home.join(TEST_XDG_STATE_DIR))
             .env(
                 "PROJECTATLAS_FAKE_CODEX_LOG",
                 home.join(FAKE_CODEX_LOG_FILE),
@@ -33331,6 +34015,10 @@ fn plugin_installer_manages_atlas_forwarder_lifecycle_and_argv() -> Result<(), B
         };
         command
             .env("HOME", &home)
+            .env("XDG_DATA_HOME", home.join(TEST_XDG_DATA_DIR))
+            .env("XDG_CONFIG_HOME", home.join(TEST_XDG_CONFIG_DIR))
+            .env("XDG_CACHE_HOME", home.join(TEST_XDG_CACHE_DIR))
+            .env("XDG_STATE_HOME", home.join(TEST_XDG_STATE_DIR))
             .env("USERPROFILE", &home)
             .env("APPDATA", home.join(TEST_WINDOWS_APPDATA_DIR))
             .env("LOCALAPPDATA", home.join(TEST_WINDOWS_LOCAL_APPDATA_DIR))
@@ -33365,6 +34053,10 @@ fn plugin_installer_manages_atlas_forwarder_lifecycle_and_argv() -> Result<(), B
             };
             command
                 .env("HOME", &home)
+                .env("XDG_DATA_HOME", home.join(TEST_XDG_DATA_DIR))
+                .env("XDG_CONFIG_HOME", home.join(TEST_XDG_CONFIG_DIR))
+                .env("XDG_CACHE_HOME", home.join(TEST_XDG_CACHE_DIR))
+                .env("XDG_STATE_HOME", home.join(TEST_XDG_STATE_DIR))
                 .env("USERPROFILE", &home)
                 .env("APPDATA", home.join(TEST_WINDOWS_APPDATA_DIR))
                 .env("LOCALAPPDATA", home.join(TEST_WINDOWS_LOCAL_APPDATA_DIR))
@@ -35073,6 +35765,10 @@ fn plugin_installer_manages_atlas_forwarder_lifecycle_and_argv() -> Result<(), B
             };
             let output = uninstall
                 .env("HOME", &home)
+                .env("XDG_DATA_HOME", home.join(TEST_XDG_DATA_DIR))
+                .env("XDG_CONFIG_HOME", home.join(TEST_XDG_CONFIG_DIR))
+                .env("XDG_CACHE_HOME", home.join(TEST_XDG_CACHE_DIR))
+                .env("XDG_STATE_HOME", home.join(TEST_XDG_STATE_DIR))
                 .env("USERPROFILE", &home)
                 .env("APPDATA", home.join(TEST_WINDOWS_APPDATA_DIR))
                 .env("LOCALAPPDATA", home.join(TEST_WINDOWS_LOCAL_APPDATA_DIR))
@@ -35316,6 +36012,10 @@ fn plugin_installer_migrates_owned_atlas_forwarder_between_runtime_locations()
             .arg(&repo);
         command
             .env("HOME", &home)
+            .env("XDG_DATA_HOME", home.join(TEST_XDG_DATA_DIR))
+            .env("XDG_CONFIG_HOME", home.join(TEST_XDG_CONFIG_DIR))
+            .env("XDG_CACHE_HOME", home.join(TEST_XDG_CACHE_DIR))
+            .env("XDG_STATE_HOME", home.join(TEST_XDG_STATE_DIR))
             .env("USERPROFILE", &home)
             .env("PROJECTATLAS_RUNTIME_PATH", &second_runtime)
             .env("PROJECTATLAS_SKIP_USER_PATH_UPDATE", "1")

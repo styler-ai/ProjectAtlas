@@ -62,7 +62,7 @@ use std::ffi::OsStr;
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read as IoRead, Write as IoWrite};
+use std::io::{self, BufRead, BufReader, Write as IoWrite};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command as StdCommand, Stdio};
 use std::sync::mpsc::{self, Receiver};
@@ -1131,7 +1131,7 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
     for required in [
         "gh release create \"$RELEASE_VERSION\"",
         "gh release upload \"$RELEASE_VERSION\" \"${upload_assets[@]}\" --clobber",
-        "--target \"$GITHUB_SHA\"",
+        "--verify-tag",
         "PROJECTATLAS_RELEASE_EXISTS",
         "SHA256SUMS",
         "No release archives matched projectatlas-${RELEASE_VERSION}-*",
@@ -1151,11 +1151,9 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
         "Cannot publish an RC after stable tag",
         "projectatlas-release-${{ inputs.version }}",
         "cancel-in-progress: false",
-        "Require exact main head for publication",
-        "Revalidate exact main head before release mutation",
-        "git fetch --force origin main:refs/remotes/origin/main",
-        "refs/remotes/origin/main^{commit}",
-        "Release publication requires the exact origin/main head",
+        "Require exact main head and release tag for publication",
+        "Release publication requires the exact workflow head",
+        "--require-release-refs-at \"$head_commit\"",
         "projectatlas-main-atlas-seed",
         "projectatlas-hosted-main-atlas-seed-assets.txt",
         "projectatlas-main-atlas-seed-*",
@@ -1182,6 +1180,7 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
         "rc_number",
         "latest_published_rc",
         "expected_latest_tag",
+        "require_release_refs_at",
     ] {
         if !release_version_policy.contains(required) {
             return Err(io::Error::other(format!(
@@ -1208,11 +1207,41 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
     if !release_workflow.contains("permissions:\n  contents: read") {
         return Err(io::Error::other("release workflow must default to contents: read").into());
     }
-    for job in ["package-unix", "package-windows"] {
-        let package_job = workflow_job_block(&release_workflow, job)?;
-        if !package_job.contains("timeout-minutes: 30") {
+    let release_documents = YamlLoader::load_from_str(&release_workflow)?;
+    let release_document = release_documents
+        .first()
+        .ok_or_else(|| io::Error::other("release workflow document is empty"))?;
+    let unix_package_rows =
+        release_document["jobs"]["package-unix"]["strategy"]["matrix"]["include"]
+            .as_vec()
+            .ok_or_else(|| io::Error::other("Unix package matrix is missing"))?;
+    // Bind the expression's selector to the actual Intel package construction row.
+    let mut intel_package_rows = unix_package_rows
+        .iter()
+        .filter(|row| row["label"].as_str() == Some("macos-x64"));
+    let intel_package_row = intel_package_rows
+        .next()
+        .ok_or_else(|| io::Error::other("Intel package timeout selector has no matrix row"))?;
+    if intel_package_rows.next().is_some()
+        || intel_package_row["os"].as_str() != Some("macos-15-intel")
+        || intel_package_row["suffix"].as_str() != Some("x86_64-apple-darwin")
+    {
+        return Err(io::Error::other(
+            "Intel package timeout selector must identify exactly one native Intel construction row",
+        )
+        .into());
+    }
+    for (job, expected_timeout) in [
+        (
+            "package-unix",
+            Yaml::String("${{ matrix.label == 'macos-x64' && 90 || 60 }}".to_owned()),
+        ),
+        ("package-windows", Yaml::Integer(60)),
+    ] {
+        // Inspect the job field, so a step timeout or comment cannot satisfy the policy.
+        if release_document["jobs"][job]["timeout-minutes"] != expected_timeout {
             return Err(io::Error::other(format!(
-                "release package job {job} must have a bounded timeout"
+                "release package job {job} must budget 90 minutes for Intel Mac construction and 60 minutes for other platforms"
             ))
             .into());
         }
@@ -1227,9 +1256,8 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
         }
     }
     for required in [
-        "Revalidate exact main head before release mutation",
-        "Release mutation requires the exact current origin/main head",
-        "git fetch --force origin main:refs/remotes/origin/main",
+        "Release mutation requires the exact workflow head",
+        "--require-release-refs-at \"$GITHUB_SHA\"",
         "git ls-remote --exit-code --tags origin \"refs/tags/$EXPECTED_STABLE_TAG\"",
         "Could not verify that stable tag $EXPECTED_STABLE_TAG is absent",
     ] {
@@ -1244,15 +1272,15 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
         .find("python3 .github/scripts/release-notes.py > release-notes.md")
         .ok_or_else(|| io::Error::other("release notes generation is missing"))?;
     let revalidation = publish
-        .find("git fetch --force origin main:refs/remotes/origin/main")
-        .ok_or_else(|| io::Error::other("exact-main revalidation is missing"))?;
+        .find(r#"--require-release-refs-at "$GITHUB_SHA""#)
+        .ok_or_else(|| io::Error::other("exact remote ref revalidation is missing"))?;
     for mutation in ["gh release upload", "gh release create"] {
         let mutation = publish
             .find(mutation)
             .ok_or_else(|| io::Error::other(format!("release mutation {mutation:?} is missing")))?;
         if notes >= revalidation || revalidation >= mutation {
             return Err(io::Error::other(
-                "release notes must precede exact-main revalidation and every release mutation",
+                "release notes must precede exact remote ref revalidation and every release mutation",
             )
             .into());
         }
@@ -1263,7 +1291,7 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
     ] {
         if !publish.contains(guarded_mutation) {
             return Err(io::Error::other(
-                "each release mutation must immediately recheck publication readiness and the remote stable tag",
+                "each release mutation must immediately recheck publication readiness and exact remote refs",
             )
             .into());
         }
@@ -3460,7 +3488,7 @@ fn lint_formats_share_typed_cli_and_mcp_report() -> Result<(), Box<dyn Error>> {
             )
             .into());
         }
-        let wrong_mcp = routing.call_tool(
+        let wrong_mcp = routing.call_tool_error(
             "atlas_lint",
             &serde_json::json!({
                 "project_path": wrong_root,
@@ -3764,7 +3792,7 @@ struct McpContractSession {
     stdin: Option<ChildStdin>,
     responses: Receiver<io::Result<String>>,
     stdout_reader: Option<thread::JoinHandle<()>>,
-    stderr_reader: Option<thread::JoinHandle<io::Result<Vec<u8>>>>,
+    stderr_reader: Option<thread::JoinHandle<io::Result<support::McpStderrCapture>>>,
     next_request_id: u64,
 }
 
@@ -3813,7 +3841,7 @@ impl McpContractSession {
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("MCP contract stdout was not piped"))?;
-        let mut stderr = child
+        let stderr = child
             .stderr
             .take()
             .ok_or_else(|| io::Error::other("MCP contract stderr was not piped"))?;
@@ -3836,11 +3864,7 @@ impl McpContractSession {
                 }
             }
         });
-        let stderr_reader = thread::spawn(move || {
-            let mut output = Vec::new();
-            stderr.read_to_end(&mut output)?;
-            Ok(output)
-        });
+        let stderr_reader = thread::spawn(move || support::McpStderrCapture::read(stderr));
         let mut session = Self {
             child: Some(child),
             stdin: Some(stdin),
@@ -4081,11 +4105,12 @@ impl McpContractSession {
     }
 
     /// Close stdin and require a clean bounded process exit.
-    fn shutdown(mut self) -> Result<(), Box<dyn Error>> {
+    fn shutdown(mut self) -> Result<support::McpShutdownReport, Box<dyn Error>> {
         self.stdin.take();
         let deadline = Instant::now()
             .checked_add(Duration::from_secs(10))
             .ok_or_else(|| io::Error::other("MCP contract shutdown deadline overflowed"))?;
+        let mut timed_out = false;
         let status = loop {
             let child = self
                 .child
@@ -4096,16 +4121,13 @@ impl McpContractSession {
             }
             if Instant::now() >= deadline {
                 child.kill()?;
-                let _status = child.wait()?;
-                return Err(io::Error::new(
-                    io::ErrorKind::TimedOut,
-                    "MCP contract server did not exit after stdin closed",
-                )
-                .into());
+                timed_out = true;
+                break child.wait()?;
             }
             thread::sleep(Duration::from_millis(25));
         };
         self.child.take();
+        support::disconnect_mcp_test_responses(&mut self.responses);
         if let Some(reader) = self.stdout_reader.take() {
             reader
                 .join()
@@ -4117,14 +4139,17 @@ impl McpContractSession {
             .ok_or_else(|| io::Error::other("MCP contract stderr reader was consumed"))?
             .join()
             .map_err(|_panic| io::Error::other("MCP contract stderr reader panicked"))??;
-        if !status.success() {
-            return Err(io::Error::other(format!(
-                "MCP contract server failed: {}",
-                String::from_utf8_lossy(&stderr)
-            ))
-            .into());
+        if timed_out || !status.success() {
+            let kind = if timed_out {
+                io::ErrorKind::TimedOut
+            } else {
+                io::ErrorKind::Other
+            };
+            return Err(io::Error::new(kind, format!(
+                "MCP contract server completion: shutdown_timed_out={timed_out}, child_status={status}, {stderr}"
+            )).into());
         }
-        Ok(())
+        Ok(support::McpShutdownReport { status, stderr })
     }
 }
 
@@ -4137,6 +4162,7 @@ impl Drop for McpContractSession {
             drop(child.wait());
         }
         self.child.take();
+        support::disconnect_mcp_test_responses(&mut self.responses);
         if let Some(reader) = self.stdout_reader.take() {
             drop(reader.join());
         }

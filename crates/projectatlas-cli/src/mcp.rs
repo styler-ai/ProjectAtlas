@@ -44,12 +44,11 @@ use crate::runtime::{
     strip_legacy_purpose, telemetry_disabled, validate_purpose_review_admission,
     validated_indexed_file_key, watcher_status_report,
 };
-#[cfg(all(test, unix))]
-use crate::runtime::{IndexReadStatus, IndexRefreshReason, IndexRefreshScope};
 #[cfg(test)]
 use crate::runtime::{
-    PURPOSE_CURATOR_RECOMMENDED_REASONING, db_sidecar_path, mcp_config_path_for_db,
-    run_scan_pipeline, synchronize_registered_worktree_usage,
+    IndexReadStatus, IndexRefreshReason, IndexRefreshScope, PURPOSE_CURATOR_RECOMMENDED_REASONING,
+    db_sidecar_path, mcp_config_path_for_db, run_scan_pipeline,
+    synchronize_registered_worktree_usage,
 };
 use crate::token_tui::{
     TokenDashboardTheme, render_token_dashboard_plain_with_theme,
@@ -199,6 +198,8 @@ pub(crate) const REQUIRED_MCP_TOOL_NAMES: &[&str] = &[
     MCP_TOOL_ATLAS_LINT,
     MCP_TOOL_ATLAS_TOKEN_REPORT,
     MCP_TOOL_ATLAS_PARITY_REPORT,
+    MCP_TOOL_ATLAS_MEMORY,
+    MCP_TOOL_ATLAS_MEMORY_UPDATE,
     MCP_TOOL_ATLAS_SETTINGS,
     MCP_TOOL_ATLAS_WATCH_STATUS,
     MCP_TOOL_ATLAS_WATCH_ONCE,
@@ -274,6 +275,10 @@ const MCP_TOOL_ATLAS_LINT: &str = "atlas_lint";
 const MCP_TOOL_ATLAS_TOKEN_REPORT: &str = "atlas_token_report";
 /// MCP tool name for parity reports.
 const MCP_TOOL_ATLAS_PARITY_REPORT: &str = "atlas_parity_report";
+/// MCP tool name for bounded Memory Atlas reads.
+const MCP_TOOL_ATLAS_MEMORY: &str = "atlas_memory";
+/// MCP tool name for revision-conditional authored-memory updates.
+const MCP_TOOL_ATLAS_MEMORY_UPDATE: &str = "atlas_memory_update";
 /// MCP tool name for settings reports.
 const MCP_TOOL_ATLAS_SETTINGS: &str = "atlas_settings";
 /// MCP tool name for watcher status.
@@ -783,6 +788,8 @@ struct AtlasSessionBriefParams {
     purpose_task: Option<String>,
     /// Return the additive compact startup projection when true.
     compact: Option<bool>,
+    /// Optional authored Memory Atlas read for the same selected worktree.
+    recovery: Option<serde_json::Value>,
     /// Maximum folder candidates to return.
     folder_limit: Option<usize>,
     /// Maximum file candidates to return.
@@ -791,6 +798,28 @@ struct AtlasSessionBriefParams {
     blocker_limit: Option<usize>,
     /// Maximum actionable low-scope purpose rows in the startup handoff.
     purpose_limit: Option<usize>,
+}
+
+/// Exact target and bounded typed read for the Memory Atlas tool.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AtlasMemoryParams {
+    /// Route to an exact project root. Mutually exclusive with `worktree`.
+    project_path: Option<String>,
+    /// Route through a registered worktree alias.
+    worktree: Option<String>,
+    /// Optional read object with `scope`, query, filters, and cursor. Omit for shared recovery.
+    request: Option<serde_json::Value>,
+}
+
+/// Exact target and bounded revision-conditional authored-memory operation.
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+struct AtlasMemoryUpdateParams {
+    /// Route to an exact project root. Mutually exclusive with `worktree`.
+    project_path: Option<String>,
+    /// Route through a registered worktree alias.
+    worktree: Option<String>,
+    /// Closed update object with one scope, expected revision, and its typed changes.
+    request: serde_json::Value,
 }
 
 /// MCP parameter payload for task-progress tools.
@@ -981,7 +1010,8 @@ struct AtlasScanParams {
     max_bytes: Option<u64>,
     /// Maximum parser worker threads.
     max_workers: Option<usize>,
-    /// Cooperative indexing-work budget in seconds (30-minute default and ceiling).
+    /// Cooperative indexing-work budget in seconds (automatic work-based default; 30-minute ceiling and unknown-work fallback).
+    /// Omitted limits use existing source-work estimates; explicit values take precedence and zero refuses.
     /// Larger representable budgets are clamped; unrepresentable deadlines fail closed.
     /// Covers root/config/store setup after work-control creation, traversal, source hashing,
     /// parsing and publication checkpoints. Earlier startup/target selection is outside this budget.
@@ -1005,7 +1035,8 @@ struct AtlasWatchOnceParams {
     nearest_project: Option<bool>,
     /// Maximum parser worker threads.
     max_workers: Option<usize>,
-    /// Cooperative indexing-work budget for this refresh in seconds (30-minute default and ceiling).
+    /// Cooperative indexing-work budget for this refresh in seconds (automatic work-based default; 30-minute ceiling and unknown-work fallback).
+    /// Omitted limits use existing source-work estimates; explicit values take precedence and zero refuses.
     /// Larger representable budgets are clamped; unrepresentable deadlines fail closed.
     /// Covers root/config/store setup after work-control creation, traversal, source hashing,
     /// parsing and publication checkpoints. Earlier startup/target selection is outside this budget.
@@ -3161,6 +3192,12 @@ struct McpSessionBrief {
     blockers: McpBriefBlockers,
     /// Actionable bounded purpose-curator handoff for the selected project.
     purpose_handoff: Option<PurposeCuratorHandoff>,
+    /// Optional bounded Memory Atlas report for the exact selected project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<Box<projectatlas_core::memory::MemoryRecoveryPage>>,
+    /// States when this response did not calculate ordinary discovery fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discovery_status: Option<McpBriefDiscoveryStatus>,
     /// Recommended next calls.
     recommendations: Vec<McpBriefRecommendation>,
     /// Effective limits and truncation metadata.
@@ -3190,11 +3227,25 @@ struct McpCompactSessionBrief {
     /// Exact host-owned purpose-curator follow-up when work is actionable.
     #[serde(skip_serializing_if = "Option::is_none")]
     purpose_handoff: Option<McpCompactBriefPurposeHandoff>,
+    /// Optional bounded Memory Atlas report for the exact selected project.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    recovery: Option<Box<projectatlas_core::memory::MemoryRecoveryPage>>,
+    /// States when this response did not calculate ordinary discovery fields.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    discovery_status: Option<McpBriefDiscoveryStatus>,
     /// Recommended next calls.
     recommendations: Vec<McpCompactBriefRecommendation>,
     /// Non-default limits and truncation metadata.
     #[serde(skip_serializing_if = "Option::is_none")]
     limits: Option<McpCompactBriefLimits>,
+}
+
+/// Reason ordinary discovery was intentionally omitted from a recovery brief.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum McpBriefDiscoveryStatus {
+    /// Authored context recovered without running structural discovery.
+    OmittedForRecovery,
 }
 
 /// Compact selected-project state for the startup path.
@@ -3987,6 +4038,12 @@ impl ProjectAtlasMcpServer {
         if let Some(current) = current {
             match current {
                 Ok(SourceReadAdmission::Current(outcome)) if outcome.value => {
+                    crate::runtime::check_unchanged_index_budget(
+                        options,
+                        control,
+                        outcome.work.filesystem_entries,
+                        outcome.work.filesystem_bytes,
+                    )?;
                     return Ok(WatchReport::unchanged(plan.text_options));
                 }
                 Ok(SourceReadAdmission::Reconcile(assessment)) => {
@@ -4163,7 +4220,7 @@ impl ProjectAtlasMcpServer {
             if let Some(bridge) = bridge {
                 bridge.synchronize(control);
             }
-            admission.verify()?;
+            admission.verify(&store)?;
             if let Some(bridge) = bridge {
                 bridge.synchronize(control);
             }
@@ -5089,8 +5146,63 @@ impl ProjectAtlasMcpServer {
                     items: Vec::new(),
                 },
                 purpose_handoff: None,
+                recovery: None,
+                discovery_status: None,
                 recommendations: Self::missing_index_recommendations(
                     init_project_path,
+                    selected_worktree,
+                ),
+                limits: McpBriefLimits {
+                    folder_limit,
+                    file_limit,
+                    blocker_limit,
+                    purpose_limit,
+                    folders_truncated: false,
+                    files_truncated: false,
+                    purposes_truncated: false,
+                },
+            });
+        }
+        if let Some(recovery) = params.recovery.as_ref() {
+            let mut request: projectatlas_core::memory::MemoryRead =
+                crate::memory::decode_value(recovery)?;
+            if request.query.is_none()
+                && matches!(
+                    request.scope,
+                    projectatlas_core::memory::MemoryReadScope::Agent { .. }
+                        | projectatlas_core::memory::MemoryReadScope::SharedContext
+                )
+                && !query.trim().is_empty()
+            {
+                request.query = Some(
+                    projectatlas_core::memory::MemoryText::try_from(query.trim().to_owned())
+                        .map_err(projectatlas_db::DbError::from)?,
+                );
+            }
+            let read = Self::memory_target(&state)
+                .read(&request, projectatlas_service::memory::MemoryOutput::Toon)
+                .map_err(|error| Self::with_target_error_context(error, &state))?;
+            return Ok(McpSessionBrief {
+                project,
+                policy: self.brief_policy(),
+                overview: None,
+                folders: Vec::new(),
+                files: Vec::new(),
+                blockers: McpBriefBlockers {
+                    total: 0,
+                    returned: 0,
+                    truncated: false,
+                    items: Vec::new(),
+                },
+                purpose_handoff: None,
+                recovery: Some(Box::new(read)),
+                discovery_status: Some(McpBriefDiscoveryStatus::OmittedForRecovery),
+                recommendations: Self::indexed_project_recommendations(
+                    &query,
+                    None,
+                    0,
+                    blocker_limit,
+                    selected_project_path,
                     selected_worktree,
                 ),
                 limits: McpBriefLimits {
@@ -5135,6 +5247,8 @@ impl ProjectAtlasMcpServer {
                 project: Self::selected_project_capability(&state),
                 policy: self.brief_policy(),
                 overview: Some(overview),
+                recovery: None,
+                discovery_status: None,
                 folders: folder_rows
                     .into_iter()
                     .take(folder_limit)
@@ -5234,6 +5348,8 @@ impl ProjectAtlasMcpServer {
             && !compact_limits.files_truncated
             && !compact_limits.purposes_truncated;
         McpCompactSessionBrief {
+            recovery: brief.recovery.clone(),
+            discovery_status: brief.discovery_status,
             project: McpCompactBriefProject {
                 worktree: brief.project.worktree.clone(),
                 registration_id: brief.project.registration_id,
@@ -7732,7 +7848,11 @@ impl ProjectAtlasMcpServer {
                 None,
                 None,
                 Some(McpNextCall {
-                    tool: MCP_TOOL_ATLAS_WATCH_ONCE,
+                    tool: if report.requires_explicit_scan() {
+                        MCP_TOOL_ATLAS_SCAN
+                    } else {
+                        MCP_TOOL_ATLAS_WATCH_ONCE
+                    },
                     project_path: report
                         .worktree
                         .is_none()
@@ -7865,12 +7985,7 @@ impl ProjectAtlasMcpServer {
                 if let Some(response) = crate::legacy_relation_error_response(&error) {
                     return McpToolTextResult(Err(encode_agent_payload(&response)));
                 }
-                let payload = Self::encode_error_payload(&error);
-                if schema_version_mismatch_payload(&error).is_some() {
-                    McpToolTextResult(Err(payload))
-                } else {
-                    McpToolTextResult(Ok(payload))
-                }
+                McpToolTextResult(Err(Self::encode_error_payload(&error)))
             }
         }
     }
@@ -10056,6 +10171,62 @@ impl ProjectAtlasMcpServer {
         })())
     }
 
+    /// Carry one MCP route's captured worktree identity through Memory Atlas admission.
+    fn memory_target(state: &McpProjectState) -> crate::memory::MemoryTarget<'_> {
+        crate::memory::MemoryTarget::new(
+            &state.db_path,
+            state.config_path.as_deref(),
+            &state.root,
+            state
+                .worktree
+                .as_ref()
+                .and_then(|entry| entry.project_instance_id),
+        )
+    }
+
+    /// Retrieve bounded assigned work or reviewed guidance from the selected exact worktree.
+    #[tool(
+        name = "atlas_memory",
+        description = "Read bounded Memory Atlas status, project context, an exact admitted agent lane, or shared handoff from the selected worktree."
+    )]
+    fn atlas_memory(&self, Parameters(params): Parameters<AtlasMemoryParams>) -> McpToolTextResult {
+        Self::as_mcp_text((|| {
+            let state = self.state_for_target(params.project_path, params.worktree)?;
+            let request = params.request.as_ref().map_or_else(
+                || {
+                    Ok(crate::memory::default_request(
+                        projectatlas_core::memory::MemoryReadScope::SharedContext,
+                    ))
+                },
+                crate::memory::decode_value,
+            )?;
+            let output = projectatlas_service::memory::MemoryOutput::Toon;
+            let result = Self::memory_target(&state)
+                .read(&request, output)
+                .map_err(|error| Self::with_target_error_context(error, &state))?;
+            Ok(output.render(&result)?)
+        })())
+    }
+
+    /// Apply one explicitly authorized revision-conditional memory operation.
+    #[tool(
+        name = "atlas_memory_update",
+        description = "Atomically update one Memory Atlas scope with expected revisions in the exact selected worktree."
+    )]
+    fn atlas_memory_update(
+        &self,
+        Parameters(params): Parameters<AtlasMemoryUpdateParams>,
+    ) -> McpToolTextResult {
+        Self::as_mcp_text((|| {
+            let state = self.state_for_target(params.project_path, params.worktree)?;
+            let request = crate::memory::decode_value(&params.request)?;
+            let result = Self::memory_target(&state)
+                .update(request)
+                .map_err(|error| Self::with_target_error_context(error, &state))?;
+            Ok(projectatlas_core::toon::encode_agent_payload(&result))
+        })())
+    }
+
     /// Return local settings and cache/index locations.
     #[tool(
         name = "atlas_settings",
@@ -10599,6 +10770,7 @@ mod tests {
     fn drop_native_worktree_identity_schema(
         connection: &rusqlite::Connection,
     ) -> rusqlite::Result<()> {
+        crate::memory::drop_fixture_schema(connection)?;
         connection.execute_batch(
             "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
              DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
@@ -10988,7 +11160,7 @@ mod tests {
                 ),
                 "invalid purpose path passed admission preflight",
             )?;
-            admission.verify()?;
+            admission.verify(&store)?;
         }
         transaction.commit()?;
         require(
@@ -11691,6 +11863,62 @@ mod tests {
         )
     }
 
+    #[test]
+    fn mcp_refresh_recovery_matches_refusal_reason() -> Result<(), Box<dyn std::error::Error>> {
+        for reason in [
+            IndexRefreshReason::SourceChanged,
+            IndexRefreshReason::PathsChanged,
+            IndexRefreshReason::PolicyDrift,
+            IndexRefreshReason::DependencyClosureLimit,
+        ] {
+            let scan = reason == IndexRefreshReason::DependencyClosureLimit;
+            for worktree in [None, Some("issue-branch".to_string())] {
+                let error = CliError::RefreshRequired(Box::new(IndexRefreshRequired {
+                    project_root: Some("/selected/project".to_string()),
+                    worktree: worktree.clone(),
+                    status: IndexReadStatus::RefreshRequired,
+                    reason,
+                    scope: IndexRefreshScope::Full,
+                    changed: 1,
+                    added: 0,
+                    removed: 0,
+                    modified: 1,
+                    sample_paths: vec!["src/lib.rs".to_string()],
+                }));
+                let rendered = ProjectAtlasMcpServer::encode_error_payload(&error);
+                let value: serde_json::Value = toon_format::decode_default(&rendered)?;
+                let tool = if scan {
+                    "atlas_scan"
+                } else {
+                    "atlas_watch_once"
+                };
+                require(
+                    value
+                        .pointer("/error/next/tool")
+                        .and_then(serde_json::Value::as_str)
+                        == Some(tool)
+                        && value
+                            .pointer("/error/message")
+                            .and_then(serde_json::Value::as_str)
+                            .is_some_and(|message| message.contains(&format!("`{tool}`"))),
+                    "MCP typed and human recovery disagree with the refusal",
+                )?;
+                require(
+                    value
+                        .pointer("/error/next/worktree")
+                        .and_then(serde_json::Value::as_str)
+                        == worktree.as_deref()
+                        && value
+                            .pointer("/error/next/project_path")
+                            .and_then(serde_json::Value::as_str)
+                            == worktree.is_none().then_some("/selected/project"),
+                    "MCP refresh recovery lost its exclusive root selector",
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     #[cfg(unix)]
     #[test]
     fn mcp_project_mismatch_keeps_native_display_unavailable_typed()
@@ -11852,6 +12080,7 @@ mod tests {
         )?;
         let raw_brief = raw_server.build_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: None,
@@ -11902,6 +12131,7 @@ mod tests {
         )?;
         let replacement_brief = replacement_server.build_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: None,
@@ -11961,7 +12191,11 @@ mod tests {
         }));
         let McpToolTextResult(predecessor_result) =
             ProjectAtlasMcpServer::as_mcp_text(Err(predecessor));
-        let predecessor_payload = predecessor_result.map_err(std::io::Error::other)?;
+        let Err(predecessor_payload) = predecessor_result else {
+            return Err(
+                std::io::Error::other("MCP migration refusal used a success result").into(),
+            );
+        };
         require(
             predecessor_payload.contains("kind: schema_migration_required")
                 && predecessor_payload.contains("found_schema_version: 8")
@@ -14647,13 +14881,9 @@ mod tests {
         // display is lossless (Windows); Unix must reject that non-injective
         // predecessor before any write. Schema 20 retains the typed singleton
         // and is the common predecessor for this alias-routed lifecycle test.
+        drop_native_worktree_identity_schema(&incomplete_current)?;
         incomplete_current.execute_batch(
-            "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
-             DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
-             ALTER TABLE worktree_registrations DROP COLUMN git_common_directory_identity;
-             ALTER TABLE worktree_registrations DROP COLUMN git_administrative_directory_identity;
-             ALTER TABLE worktree_registrations DROP COLUMN last_root_identity;
-             DROP TABLE graph_identity_rejections;
+            "DROP TABLE graph_identity_rejections;
              UPDATE metadata SET value = '20' WHERE key = 'schema_version';",
         )?;
         drop(incomplete_current);
@@ -16203,6 +16433,7 @@ mod tests {
 
         let brief = server.build_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: Some("startup".to_string()),
@@ -16355,6 +16586,7 @@ mod tests {
         let server = ProjectAtlasMcpServer::new(db_path, None, "mcp-test".to_string(), false);
         let brief = server.build_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: Some("hiddenNeedle".to_string()),
@@ -16384,6 +16616,7 @@ mod tests {
 
         let navigable = server.build_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: Some("owner".to_string()),
@@ -16493,6 +16726,7 @@ mod tests {
 
         let brief = server.build_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: Some("navigation".to_string()),
@@ -16559,6 +16793,7 @@ mod tests {
 
         let compact = server.build_compact_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: Some("navigation_owner".to_string()),
@@ -16876,6 +17111,7 @@ mod tests {
         let server = ProjectAtlasMcpServer::new(db_path, None, "mcp-test".to_string(), false);
         let brief = server.build_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: Some("startup".to_string()),
@@ -16927,6 +17163,7 @@ mod tests {
         )?;
         let compact = server.build_compact_session_brief(
             AtlasSessionBriefParams {
+                recovery: None,
                 project_path: None,
                 worktree: None,
                 query: Some("startup".to_string()),
@@ -17546,6 +17783,7 @@ mod tests {
         fs::write(root.join("lib.rs"), "pub fn changed() {}\n")?;
         let incomplete = |policy_work_limit| {
             CliError::VerificationIncomplete(Box::new(IndexVerificationIncomplete {
+                unavailable_source_root: None,
                 policy_work_limit,
                 project_root: lossless_project_root_display(root),
                 worktree: None,

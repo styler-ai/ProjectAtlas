@@ -4,6 +4,7 @@ pub mod graph;
 pub mod health;
 pub mod index_work;
 pub mod language;
+pub mod memory;
 pub mod optional_parser_pack;
 pub mod optional_parser_protocol;
 pub mod outline;
@@ -731,23 +732,7 @@ pub fn windows_path_has_verbatim_only_components(path: &Path) -> bool {
             let Some(component) = component.to_str() else {
                 return true;
             };
-            if component.ends_with(['.', ' ']) {
-                return true;
-            }
-            let name = component
-                .split_once('.')
-                .map_or(component, |(stem, _)| stem);
-            let upper = name.to_ascii_uppercase();
-            matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-                || matches!(upper.as_str(), "CONIN$" | "CONOUT$")
-                || matches!(
-                    upper.as_str(),
-                    "COM¹" | "COM²" | "COM³" | "LPT¹" | "LPT²" | "LPT³"
-                )
-                || (upper.len() == 4
-                    && (upper.starts_with("COM") || upper.starts_with("LPT"))
-                    && upper.as_bytes()[3].is_ascii_digit()
-                    && upper.as_bytes()[3] != b'0')
+            windows_verbatim_only_component(component)
         })
     }
     #[cfg(not(windows))]
@@ -755,6 +740,28 @@ pub fn windows_path_has_verbatim_only_components(path: &Path) -> bool {
         let _ = path;
         false
     }
+}
+
+/// Whether Win32 assigns a special meaning to a single path component.
+/// Portable wire references apply the same check on every operating system.
+pub(crate) fn windows_verbatim_only_component(component: &str) -> bool {
+    if component.ends_with(['.', ' ']) {
+        return true;
+    }
+    let name = component
+        .split_once('.')
+        .map_or(component, |(stem, _)| stem);
+    let upper = name.to_ascii_uppercase();
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || matches!(upper.as_str(), "CONIN$" | "CONOUT$")
+        || matches!(
+            upper.as_str(),
+            "COM¹" | "COM²" | "COM³" | "LPT¹" | "LPT²" | "LPT³"
+        )
+        || (upper.len() == 4
+            && (upper.starts_with("COM") || upper.starts_with("LPT"))
+            && upper.as_bytes()[3].is_ascii_digit()
+            && upper.as_bytes()[3] != b'0')
 }
 
 #[cfg(not(windows))]

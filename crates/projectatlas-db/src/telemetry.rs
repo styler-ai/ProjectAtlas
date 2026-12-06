@@ -7861,7 +7861,7 @@ mod tests {
         let root = temp.path().join("worktree");
         fs::create_dir(&root)?;
         let database_path = root.join("projectatlas.db");
-        let worktree = AtlasStore::open_for_project(&database_path, &root)?;
+        let mut worktree = AtlasStore::open_for_project(&database_path, &root)?;
         worktree.record_usage(&event("snapshot", 100, 20))?;
 
         let (entered_sender, entered_receiver) = sync_channel(1);
@@ -7875,7 +7875,7 @@ mod tests {
         worktree.connection.trace_v2(
             rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
             Some(block_worktree_snapshot_aggregate_event),
-        );
+        )?;
 
         let writer_root = root.clone();
         let writer_database = database_path.clone();
@@ -7895,9 +7895,10 @@ mod tests {
         });
 
         let snapshot_result = worktree.export_worktree_usage_snapshot();
-        worktree
-            .connection
-            .trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
+        worktree.connection.trace_v2(
+            rusqlite::trace::TraceEventCodes::empty(),
+            None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+        )?;
         WORKTREE_SNAPSHOT_EXPORT_BLOCKER.with(|slot| {
             slot.borrow_mut().take();
         });
@@ -8229,7 +8230,7 @@ mod tests {
         let control_root = temp.path().join("control");
         fs::create_dir_all(&control_root)?;
         let database = control_root.join("projectatlas.db");
-        let control = AtlasStore::open_for_project(&database, &control_root)?;
+        let mut control = AtlasStore::open_for_project(&database, &control_root)?;
         let project = control.captured_project_binding()?.project_instance_id;
         let common = temp.path().join("common.git");
         let event = event("worktree-scale", 100, 20);
@@ -8238,7 +8239,7 @@ mod tests {
         control.connection.trace_v2(
             rusqlite::trace::TraceEventCodes::SQLITE_TRACE_STMT,
             Some(record_worktree_event),
-        );
+        )?;
         let changed_before = control.connection.total_changes();
         for index in 0..ORIGINS {
             let suffix = index + 1;
@@ -8265,9 +8266,10 @@ mod tests {
         }
         let registrations = control.worktree_registrations(false)?;
         let overview = control.repository_token_overview()?;
-        control
-            .connection
-            .trace_v2(rusqlite::trace::TraceEventCodes::empty(), None);
+        control.connection.trace_v2(
+            rusqlite::trace::TraceEventCodes::empty(),
+            None::<fn(rusqlite::trace::TraceEvent<'_>)>,
+        )?;
         let changed_rows = control.connection.total_changes() - changed_before;
         let statements =
             WORKTREE_TRACE.with(|statements| std::mem::take(&mut *statements.borrow_mut()));

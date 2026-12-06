@@ -18,6 +18,30 @@ on:
         required: false
         default: false
         type: boolean
+      run_indexing_performance:
+        description: "Explicit 0.5.1 indexing comparison on selected platforms (prepublish diagnostic only)"
+        required: false
+        default: false
+        type: boolean
+      indexing_performance_scope:
+        description: "Explicit indexing diagnostic cohort; scoped proof does not replace the full matrix"
+        required: false
+        default: full
+        type: choice
+        options:
+          - full
+          - semantic-upgrade
+      indexing_performance_platform:
+        description: "Platform to measure; all package and installed-platform checks still run"
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - linux-x64-posix
+          - windows-x64
+          - macos-x64-posix
+          - macos-arm64-posix
       parser_pack_run_id:
         description: "Successful clean optional-parser-pack workflow run for this release tree"
         required: true
@@ -38,6 +62,11 @@ jobs:
   verify:
     name: verify
     runs-on: ubuntu-latest
+    # Bound hosted disk while tests make independent executable copies, as in CI.
+    # Keep debug assertions, unoptimized checks, and the release package profile.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 1
+      CARGO_PROFILE_TEST_DEBUG: 1
     outputs:
       package_version: ${{ steps.release_version.outputs.package_version }}
       release_tag: ${{ steps.release_version.outputs.tag }}
@@ -50,6 +79,25 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+
+      - name: Validate explicit performance diagnostic
+        env:
+          REQUESTED_PERFORMANCE: ${{ inputs.run_indexing_performance }}
+          REQUESTED_PERFORMANCE_PLATFORM: ${{ inputs.indexing_performance_platform }}
+          PREPUBLISH_ONLY: ${{ inputs.prepublish_only }}
+        run: |
+          python3 - <<'PYTHON'
+          import os, re
+          platform = os.environ["REQUESTED_PERFORMANCE_PLATFORM"]
+          platforms = {"all", "linux-x64-posix", "windows-x64", "macos-x64-posix", "macos-arm64-posix"}
+          if platform not in platforms:
+              raise SystemExit("Unknown indexing measurement platform")
+          if platform != "all" and os.environ["REQUESTED_PERFORMANCE"] != "true":
+              raise SystemExit("Platform selection requires an explicit indexing performance diagnostic")
+          if os.environ["REQUESTED_PERFORMANCE"] == "true":
+              if os.environ["PREPUBLISH_ONLY"] != "true" or not re.fullmatch(r"v0\.5\.(?:0|1(?:-rc[1-9][0-9]*)?)", os.environ["RELEASE_VERSION"]):
+                  raise SystemExit("Indexing comparison requires an explicit prepublish-only v0.5.0, v0.5.1, or v0.5.1 release-candidate diagnostic")
+          PYTHON
 
       - name: Classify release version
         id: release_version
@@ -113,17 +161,17 @@ jobs:
             --require-prior-rc-from "$releases" \
             --require-prior-rc-ancestor-of "$GITHUB_SHA"
 
-      - name: Require exact main head for publication
+      - name: Require exact main head and release tag for publication
         if: ${{ !inputs.prepublish_only }}
         run: |
           set -euo pipefail
-          git fetch --force origin main:refs/remotes/origin/main
           head_commit="$(git rev-parse HEAD^{commit})"
-          main_commit="$(git rev-parse refs/remotes/origin/main^{commit})"
-          if [[ "$head_commit" != "$GITHUB_SHA" || "$head_commit" != "$main_commit" ]]; then
-            echo "Release publication requires the exact origin/main head" >&2
+          if [[ "$head_commit" != "$GITHUB_SHA" ]]; then
+            echo "Release publication requires the exact workflow head" >&2
             exit 1
           fi
+          python3 .github/scripts/release_version.py "$RELEASE_VERSION" \
+            --require-release-refs-at "$head_commit"
 
       - name: Rust toolchain preflight
         run: |
@@ -184,7 +232,7 @@ jobs:
 
       - name: Filtered custom harness compatibility
         timeout-minutes: 10
-        run: cargo test --locked -p projectatlas-cli --all-features task_errors_classify_only_typed_cancellation_as_canceled
+        run: cargo test --locked -p projectatlas-cli --all-features --test parser_supervisor_adversarial task_errors_classify_only_typed_cancellation_as_canceled
 
       - name: Doc tests
         run: cargo test --doc --workspace --all-features --locked
@@ -208,7 +256,9 @@ jobs:
         run: python3 docs/benchmarks/harness/mcp_composition.py --self-test
 
       - name: Manual-only full benchmark policy
-        run: python3 .github/scripts/verify-manual-benchmark-policy.py
+        run: |
+          python3 .github/scripts/verify-manual-benchmark-policy.py
+          python3 -m unittest discover -s docs/benchmarks/harness -p test_indexing_acceptance.py
 
       - name: Published benchmark measurement locks
         run: python3 .github/scripts/verify-published-benchmark-locks.py
@@ -226,7 +276,8 @@ jobs:
     name: package ${{ matrix.label }}
     needs: verify
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # Intel needs time for shipping, integration-test and CLI unit-test compilation.
+    timeout-minutes: ${{ matrix.label == 'macos-x64' && 90 || 60 }}
     env:
       RELEASE_IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
       RELEASE_CURRENT_STABLE_TAG: ${{ needs.verify.outputs.current_stable_tag }}
@@ -261,9 +312,38 @@ jobs:
           CARGO_TARGET_DIR="$contract_target" cargo test --locked --release --all-features -p projectatlas-cli \
             --test e2e_delivery --test e2e_lifecycle --test e2e_navigation \
             --test e2e_worktrees --test e2e_maintenance --no-run
-          CARGO_TARGET_DIR="$contract_target" cargo build --locked --release --all-features -p projectatlas-cli --bin optional_parser_pack_release
+          CARGO_TARGET_DIR="$contract_target" cargo test --locked --release --all-features -p projectatlas-cli \
+            --bin projectatlas runtime::source_observation::tests::native_mutation_admission_retains_preexisting_source_repair_through_commit \
+            -- --exact --include-ignored --nocapture
+          CARGO_TARGET_DIR="$contract_target" cargo test --locked --release --all-features -p projectatlas-fs \
+            --lib -- --include-ignored --nocapture
+          if command -v shasum >/dev/null 2>&1; then
+            digest_command=(shasum -a 256)
+          else
+            digest_command=(sha256sum)
+          fi
+          runtime_digest_before="$("${digest_command[@]}" target/release/projectatlas)"
+          cargo build --locked --release --all-features -p projectatlas-cli --bin optional_parser_pack_release
+          runtime_digest_after="$("${digest_command[@]}" target/release/projectatlas)"
+          if [[ "$runtime_digest_after" != "$runtime_digest_before" ]]; then
+            echo "Release helper build changed the shipping runtime." >&2
+            exit 1
+          fi
           mkdir -p contract-artifacts
           mkdir -p contract-artifacts/bin
+          unit_receipt="$RUNNER_TEMP/projectatlas-packaged-unit.jsonl"
+          CARGO_TARGET_DIR="$contract_target" cargo test --locked --release --all-features -p projectatlas-cli \
+            --bin projectatlas --no-run --message-format=json > "$unit_receipt"
+          unit_executable="$(python3 - "$unit_receipt" <<'PYTHON'
+          import json, sys
+          artifacts = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+          binaries = {row["executable"] for row in artifacts if row.get("reason") == "compiler-artifact" and row.get("target", {}).get("name") == "projectatlas" and row.get("profile", {}).get("test") and row.get("executable")}
+          if len(binaries) != 1:
+              raise SystemExit("expected one exact packaged unit-test executable")
+          print(next(iter(binaries)))
+          PYTHON
+          )"
+          cp "$unit_executable" contract-artifacts/bin/projectatlas_unit
           for binary_name in e2e_delivery e2e_lifecycle e2e_navigation e2e_worktrees e2e_maintenance; do
             binary="$(find "$contract_target/release/deps" -maxdepth 1 -type f -name "${binary_name}-*" -perm -111 -print -quit)"
             if [[ -z "$binary" ]]; then
@@ -272,7 +352,7 @@ jobs:
             fi
             cp "$binary" "contract-artifacts/bin/$binary_name"
           done
-          cp "$contract_target/release/optional_parser_pack_release" contract-artifacts/bin/optional_parser_pack_release
+          cp target/release/optional_parser_pack_release contract-artifacts/bin/optional_parser_pack_release
           cat > contract-artifacts/projectatlas-packaged-contract <<'SH'
           #!/usr/bin/env bash
           set -euo pipefail
@@ -286,13 +366,13 @@ jobs:
           case "${1:-}" in
             mcp_advertised_tools_*|mcp_stdio_*|packaged_cli_*|*plugin*|*installer*|*release_binary*|installed_hosts_read_generated_configs_and_report_native_status)
               binary=e2e_delivery ;;
-            mcp_tools_list_*|csharp_symbol_*|deep_qualified_*|partial_markdown_*|classified_document_*|docx_symbols_*|map_response_*|full_repository_*|installed_candidate_without_git_*|compiler_config_*|pdf_rendering_resource_stop_preserves_source_and_repairs|pdf_parser_limits_preserve_cli_and_mcp_publication|bounded_pdf_and_docx_reach_cli_and_mcp_navigation)
+            parenthesized_python_imports_resolve_and_converge_after_refresh|rust_root_aliases_follow_manifest_and_module_changes|rust_namespace_aliases_keep_values_types_and_toolchain_identity|rust_absolute_and_bare_use_paths_follow_the_owning_edition|rust_added_automatic_roots_and_broken_cycles_repair_unchanged_consumers|same_line_call_occurrences_keep_exact_ranges_after_refresh_and_rebuild|lexical_capacity_preserves_navigation_and_repairs_after_source_reduction|go_clause_bindings_agree_across_cli_mcp_and_refresh|python_directive_calls_agree_across_cli_mcp_and_refresh|bare_var_redeclarations_preserve_cli_mcp_calls_and_export_refresh|ecmascript_source_contexts_preserve_cli_mcp_targets_and_host_roles|reopened_container_calls_agree_across_cli_mcp_and_refresh|mcp_tools_list_*|csharp_symbol_*|deep_qualified_*|partial_markdown_*|classified_document_*|docx_symbols_*|map_response_*|full_repository_*|installed_candidate_without_git_*|compiler_config_*|pdf_rendering_resource_stop_preserves_source_and_repairs|pdf_parser_limits_preserve_cli_and_mcp_publication|bounded_pdf_and_docx_reach_cli_and_mcp_navigation)
               binary=e2e_navigation ;;
             lint_formats_*|token_tui_*|token_cli_*|conditional_purpose_*|persistent_mcp_purpose_*)
               binary=e2e_maintenance ;;
             holistic_agent_worktree_*|*watch*|*federation*)
               binary=e2e_worktrees ;;
-            init_*|installed_candidate_version_*|persistent_mcp_stdin_*|supported_predecessor_*|implicit_bare_root*|generated_mcp_config_*|mcp_server_*|mcp_clean_shutdown_*|parser_pack_*|linux_btrfs_*|bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation)
+            automatic_state_admission_preserves_cli_mcp_navigation|managed_document_writers_preserve_cli_mcp_capabilities|root_and_metadata_validation_flow|init_*|installed_candidate_version_*|persistent_mcp_stdin_*|supported_predecessor_*|implicit_bare_root*|generated_mcp_config_*|mcp_server_*|mcp_clean_shutdown_*|parser_pack_*|linux_btrfs_*|bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation)
               binary=e2e_lifecycle ;;
             *)
               echo "unknown packaged contract test: ${1:-<missing>}" >&2
@@ -321,6 +401,8 @@ jobs:
             -e "s|@RELEASE_CHANNEL_GUIDANCE@|${release_channel_guidance}|g" \
             packaging/release-readme.md > "dist/projectatlas/README.md"
           cp LICENSE "dist/projectatlas/"
+          cp vendor/ignore/LICENSE-MIT "dist/projectatlas/IGNORE-LICENSE-MIT"
+          cp vendor/ignore/PROJECTATLAS.md "dist/projectatlas/IGNORE-POLICY-INPUTS.md"
           cp packaging/pdf-parser/vendor/pdf-extract/PROJECTATLAS.md "dist/projectatlas/PDF-PARSER.md"
           tar -czf "$archive" -C dist projectatlas
           mkdir -p release-assets
@@ -359,7 +441,8 @@ jobs:
     name: package windows-x64
     needs: verify
     runs-on: windows-latest
-    timeout-minutes: 30
+    # Keep shipping, independent reproducibility, and contract construction bounded.
+    timeout-minutes: 60
     env:
       RELEASE_IS_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
       RELEASE_CURRENT_STABLE_TAG: ${{ needs.verify.outputs.current_stable_tag }}
@@ -377,7 +460,19 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: cargo build --locked -p projectatlas-cli --release
+        run: |
+          & ./.github/scripts/verify-windows-shipping-reproducibility.ps1 `
+            -FirstTarget (Join-Path $env:GITHUB_WORKSPACE "target") `
+            -SecondTarget (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-target") `
+            -ProofRoot (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-proof")
+
+      - name: Upload Windows shipping reproducibility proof
+        if: ${{ always() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-shipping-reproducibility
+          path: ${{ runner.temp }}/projectatlas-shipping-repro-proof/
+          if-no-files-found: warn
 
       - name: Build packaged contract runner
         shell: pwsh
@@ -386,10 +481,30 @@ jobs:
           $env:CARGO_TARGET_DIR = $contractTarget
           cargo test --locked --release --all-features -p projectatlas-cli --test e2e_delivery --test e2e_lifecycle --test e2e_navigation --test e2e_worktrees --test e2e_maintenance --no-run
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --release --all-features -p projectatlas-cli --bin projectatlas runtime::source_observation::tests::native_mutation_admission_retains_preexisting_source_repair_through_commit -- --exact --include-ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo test --locked --release --all-features -p projectatlas-fs --lib -- --include-ignored --nocapture
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $shippingTarget = Join-Path $env:GITHUB_WORKSPACE "target"
+          $shippingRuntime = Join-Path $shippingTarget "release\projectatlas.exe"
+          $runtimeDigestBefore = (Get-FileHash -Algorithm SHA256 -LiteralPath $shippingRuntime).Hash
+          $env:CARGO_TARGET_DIR = $shippingTarget
           cargo build --locked --release --all-features -p projectatlas-cli --bin optional_parser_pack_release
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $runtimeDigestAfter = (Get-FileHash -Algorithm SHA256 -LiteralPath $shippingRuntime).Hash
+          if ($runtimeDigestAfter -ne $runtimeDigestBefore) {
+            throw "Release helper build changed the shipping runtime."
+          }
           New-Item -ItemType Directory -Force -Path "contract-artifacts" | Out-Null
           New-Item -ItemType Directory -Force -Path "contract-artifacts\bin" | Out-Null
+          $unitReceipt = Join-Path $env:RUNNER_TEMP "projectatlas-packaged-unit.jsonl"
+          $env:CARGO_TARGET_DIR = $contractTarget
+          cargo test --locked --release --all-features -p projectatlas-cli --bin projectatlas --no-run --message-format=json > $unitReceipt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $unitExecutables = @(Get-Content -LiteralPath $unitReceipt | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.reason -eq "compiler-artifact" -and $_.target.name -eq "projectatlas" -and $_.profile.test -and $_.executable } | Select-Object -ExpandProperty executable -Unique)
+          if ($unitExecutables.Count -ne 1) { throw "Expected one exact packaged unit-test executable." }
+          Copy-Item -LiteralPath $unitExecutables[0] -Destination "contract-artifacts\bin\projectatlas_unit.exe"
+          $env:CARGO_TARGET_DIR = $shippingTarget
           foreach ($binaryName in @("e2e_delivery", "e2e_lifecycle", "e2e_navigation", "e2e_worktrees", "e2e_maintenance")) {
             $contracts = @(Get-ChildItem -LiteralPath (Join-Path $contractTarget "release\deps") -Filter "$binaryName-*.exe" -File)
             if ($contracts.Count -ne 1) {
@@ -397,7 +512,7 @@ jobs:
             }
             Copy-Item -LiteralPath $contracts[0].FullName -Destination "contract-artifacts\bin\$binaryName.exe"
           }
-          Copy-Item -LiteralPath (Join-Path $contractTarget "release\optional_parser_pack_release.exe") -Destination "contract-artifacts\bin\optional_parser_pack_release.exe"
+          Copy-Item -LiteralPath (Join-Path $shippingTarget "release\optional_parser_pack_release.exe") -Destination "contract-artifacts\bin\optional_parser_pack_release.exe"
           @'
           param(
             [Parameter(ValueFromRemainingArguments = $true)]
@@ -413,6 +528,18 @@ jobs:
               "*plugin*" { return "e2e_delivery.exe" }
               "*installer*" { return "e2e_delivery.exe" }
               "*release_binary*" { return "e2e_delivery.exe" }
+              "parenthesized_python_imports_resolve_and_converge_after_refresh" { return "e2e_navigation.exe" }
+              "rust_root_aliases_follow_manifest_and_module_changes" { return "e2e_navigation.exe" }
+              "rust_namespace_aliases_keep_values_types_and_toolchain_identity" { return "e2e_navigation.exe" }
+              "rust_absolute_and_bare_use_paths_follow_the_owning_edition" { return "e2e_navigation.exe" }
+              "rust_added_automatic_roots_and_broken_cycles_repair_unchanged_consumers" { return "e2e_navigation.exe" }
+              "same_line_call_occurrences_keep_exact_ranges_after_refresh_and_rebuild" { return "e2e_navigation.exe" }
+              "lexical_capacity_preserves_navigation_and_repairs_after_source_reduction" { return "e2e_navigation.exe" }
+              "go_clause_bindings_agree_across_cli_mcp_and_refresh" { return "e2e_navigation.exe" }
+              "python_directive_calls_agree_across_cli_mcp_and_refresh" { return "e2e_navigation.exe" }
+              "bare_var_redeclarations_preserve_cli_mcp_calls_and_export_refresh" { return "e2e_navigation.exe" }
+              "ecmascript_source_contexts_preserve_cli_mcp_targets_and_host_roles" { return "e2e_navigation.exe" }
+              "reopened_container_calls_agree_across_cli_mcp_and_refresh" { return "e2e_navigation.exe" }
               "mcp_tools_list_*" { return "e2e_navigation.exe" }
               "csharp_symbol_*" { return "e2e_navigation.exe" }
               "deep_qualified_*" { return "e2e_navigation.exe" }
@@ -432,6 +559,9 @@ jobs:
               "holistic_agent_worktree_*" { return "e2e_worktrees.exe" }
               "*watch*" { return "e2e_worktrees.exe" }
               "*federation*" { return "e2e_worktrees.exe" }
+              "automatic_state_admission_preserves_cli_mcp_navigation" { return "e2e_lifecycle.exe" }
+              "managed_document_writers_preserve_cli_mcp_capabilities" { return "e2e_lifecycle.exe" }
+              "root_and_metadata_validation_flow" { return "e2e_lifecycle.exe" }
               "persistent_mcp_stdin_*" { return "e2e_lifecycle.exe" }
               "supported_predecessor_*" { return "e2e_lifecycle.exe" }
               "bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation" { return "e2e_lifecycle.exe" }
@@ -484,6 +614,8 @@ jobs:
           (Get-Content "packaging/release-readme.md" -Raw).Replace("@RELEASE_VERSION@", $env:RELEASE_VERSION).Replace("@PACKAGE_VERSION@", $packageVersion).Replace("@RELEASE_CHANNEL_GUIDANCE@", $releaseChannelGuidance) |
             Set-Content -LiteralPath "dist/projectatlas/README.md" -Encoding utf8
           Copy-Item "LICENSE" "dist/projectatlas/"
+          Copy-Item "vendor/ignore/LICENSE-MIT" "dist/projectatlas/IGNORE-LICENSE-MIT"
+          Copy-Item "vendor/ignore/PROJECTATLAS.md" "dist/projectatlas/IGNORE-POLICY-INPUTS.md"
           Copy-Item "packaging/pdf-parser/vendor/pdf-extract/PROJECTATLAS.md" "dist/projectatlas/PDF-PARSER.md"
           Compress-Archive -Path "dist/projectatlas/*" -DestinationPath $archive -Force
           New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
@@ -587,6 +719,22 @@ jobs:
             echo "PROJECTATLAS_CODEX_VERSION=0.162.1"
           } >> "$GITHUB_ENV"
 
+      - name: Capture indexing measurement interpreter
+        if: ${{ inputs.prepublish_only && inputs.run_indexing_performance && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == matrix.label) }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import json, os, sqlite3, sys
+          from pathlib import Path
+          command = Path(sys.executable).resolve(strict=True)
+          if not command.is_file() or not os.access(command, os.X_OK) or any(c in str(command) for c in "\r\n"):
+              raise SystemExit("measurement interpreter must be an executable absolute path")
+          with Path(os.environ["GITHUB_ENV"]).open("a", encoding="utf-8") as output:
+              output.write(f"PROJECTATLAS_INDEX_BASE_PYTHON={command}\n")
+          print(json.dumps({"executable": str(command), "python": sys.version, "sqlite": sqlite3.sqlite_version}))
+          PYTHON
+
       - name: Prepare isolated macOS arm64 host state
         if: matrix.label == 'macos-arm64-posix'
         run: |
@@ -606,7 +754,7 @@ jobs:
             echo "XDG_STATE_HOME=$isolation_root/state"
             echo "CODEX_HOME=$isolation_root/codex"
             echo "TMPDIR=$isolation_root/tmp"
-            echo "PATH=$isolation_root/home/.local/bin:$isolation_root/home/bin:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"
+            echo "PATH=$isolation_root/home/.local/bin:$isolation_root/home/bin:/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"
             echo "PROJECTATLAS_SKIP_USER_PATH_UPDATE=1"
             echo "PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE=1"
             echo "PROJECTATLAS_SKIP_CODEX_MCP_REGISTRY_UPDATE=1"
@@ -711,6 +859,23 @@ jobs:
           fi
           echo "PROJECTATLAS_PACKAGED_RUNTIME=$installed_runtime" >> "$GITHUB_ENV"
           PROJECTATLAS_NO_TELEMETRY=1 "$installed_runtime" --require-version "$RELEASE_VERSION" --format json runtime-info
+          if [[ "${{ inputs.prepublish_only }}" == true ]]; then
+            atlas="${installed_runtime%/*}/atlas"
+            if [ ! -x "$atlas" ]; then
+              echo "The packaged installer did not publish its atlas forwarder." >&2
+              exit 1
+            fi
+            (
+              cd "$project_root"
+              export PROJECTATLAS_NO_TELEMETRY=1
+              native_info=$("$installed_runtime" --require-version "$RELEASE_VERSION" --format json runtime-info)
+              alias_info=$("$atlas" --require-version "$RELEASE_VERSION" --format json runtime-info)
+              if [[ "$alias_info" != "$native_info" ]]; then
+                echo "The installed atlas forwarder changed native runtime identity." >&2
+                exit 1
+              fi
+            )
+          fi
           {
             echo
             echo "- packaged archive: $archive"
@@ -768,13 +933,18 @@ jobs:
             echo "Packaged contract inventory failed." >&2
             exit 1
           fi
-          for test in \
-            mcp_advertised_tools_own_their_real_sqlite_effects \
-            mcp_tools_list_preserves_frozen_contracts_without_index_state \
-            packaged_cli_surface_preserves_frozen_routes_and_defaults \
-            packaged_cli_commands_own_their_real_sqlite_effects \
-            map_response_preserves_legacy_file_and_separates_format_from_json_sidecar \
+          tests=(
+            mcp_advertised_tools_own_their_real_sqlite_effects
+            mcp_tools_list_preserves_frozen_contracts_without_index_state
+            packaged_cli_surface_preserves_frozen_routes_and_defaults
+            packaged_cli_commands_own_their_real_sqlite_effects
+            map_response_preserves_legacy_file_and_separates_format_from_json_sidecar
             packaged_cli_upgrades_published_predecessor_without_losing_state
+          )
+          if [[ "${{ inputs.prepublish_only }}" == true && "${{ matrix.label }}" != macos-arm64-posix ]]; then
+            tests+=(holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp)
+          fi
+          for test in "${tests[@]}"
           do
             matches="$(printf '%s\n' "$inventory" | awk -v expected="${test}: test" '$0 == expected { matches += 1 } END { print matches + 0 }')"
             if [ "$matches" -ne 1 ]; then
@@ -851,6 +1021,46 @@ jobs:
               "$contract" "$test" --exact --include-ignored --nocapture
           done
 
+      - name: Prepare published v0.5.1 roundtrip inputs
+        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 .github/scripts/prepare-published-predecessor.py
+          --tag v0.5.1 --suffix "${{ matrix.suffix }}"
+          --destination "$PWD/.tmp/projectatlas-current-stable/predecessor"
+
+      - name: Verify installed v0.5.1 upgrade and rollback
+        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          stage=.tmp/projectatlas-current-stable/candidate
+          mkdir "$stage"
+          cp "$PROJECTATLAS_PACKAGED_RUNTIME" "$stage/projectatlas"
+          python3 .github/scripts/verify-current-stable-roundtrip.py
+
+      - name: Installed-candidate native project-state ownership
+        timeout-minutes: 15
+        env:
+          PROJECTATLAS_NO_TELEMETRY: "1"
+          PROJECTATLAS_CI_PLATFORM: ${{ matrix.label }}
+        run: |
+          export PROJECTATLAS_MCP_CONTRACT_EXECUTABLE="${PROJECTATLAS_PACKAGED_RUNTIME:?packaged runtime was not installed}"
+          export PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/projectatlas"
+          chmod +x contract-artifacts/bin/projectatlas_unit
+          bash .github/scripts/native-project-state-contracts.sh ownership --contract-bin contract-artifacts/bin
+
+      - name: Installed-candidate native macOS volume contracts
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        env:
+          PROJECTATLAS_NO_TELEMETRY: "1"
+        run: |
+          export PROJECTATLAS_MCP_CONTRACT_EXECUTABLE="${PROJECTATLAS_PACKAGED_RUNTIME:?packaged runtime was not installed}"
+          export PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/projectatlas"
+          bash .github/scripts/native-project-state-contracts.sh macos-volumes --contract-bin contract-artifacts/bin
+
       - name: Installed-candidate regression and upgrade contracts
         timeout-minutes: 20
         env:
@@ -865,6 +1075,18 @@ jobs:
             exit 1
           fi
           for test in \
+            parenthesized_python_imports_resolve_and_converge_after_refresh \
+            rust_root_aliases_follow_manifest_and_module_changes \
+            rust_namespace_aliases_keep_values_types_and_toolchain_identity \
+            rust_absolute_and_bare_use_paths_follow_the_owning_edition \
+            rust_added_automatic_roots_and_broken_cycles_repair_unchanged_consumers \
+            same_line_call_occurrences_keep_exact_ranges_after_refresh_and_rebuild \
+            lexical_capacity_preserves_navigation_and_repairs_after_source_reduction \
+            go_clause_bindings_agree_across_cli_mcp_and_refresh \
+            python_directive_calls_agree_across_cli_mcp_and_refresh \
+            bare_var_redeclarations_preserve_cli_mcp_calls_and_export_refresh \
+            ecmascript_source_contexts_preserve_cli_mcp_targets_and_host_roles \
+            reopened_container_calls_agree_across_cli_mcp_and_refresh \
             installed_candidate_version_is_consistent_across_cli_runtime_and_token_tui \
             bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation \
             pdf_rendering_resource_stop_preserves_source_and_repairs \
@@ -901,6 +1123,84 @@ jobs:
             PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/projectatlas" \
               "$contract" "$test" --exact --include-ignored --nocapture
           done
+
+      - name: Prepare explicit indexing comparison baseline
+        if: ${{ inputs.prepublish_only && inputs.run_indexing_performance && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == matrix.label) }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_SUFFIX: ${{ matrix.suffix }}
+        run: |
+          set -euo pipefail
+          python_command="${PROJECTATLAS_INDEX_BASE_PYTHON:?measurement interpreter was not captured before isolation}"
+          "$python_command" .github/scripts/prepare-indexing-baseline.py \
+            --suffix "$BASELINE_SUFFIX" --destination "$RUNNER_TEMP/projectatlas-indexing-baseline"
+          "$python_command" -m venv "$RUNNER_TEMP/projectatlas-indexing-python"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            measurement_python="$RUNNER_TEMP/projectatlas-indexing-python/Scripts/python.exe"
+          else
+            measurement_python="$RUNNER_TEMP/projectatlas-indexing-python/bin/python"
+          fi
+          "$measurement_python" -m pip install --require-hashes --only-binary=:all: --no-deps \
+            -r docs/benchmarks/harness/indexing-requirements.txt
+          echo "PROJECTATLAS_INDEX_MEASUREMENT_PYTHON=$measurement_python" >> "$GITHUB_ENV"
+
+      - name: Explicit installed indexing performance diagnostic
+        if: ${{ inputs.prepublish_only && inputs.run_indexing_performance && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == matrix.label) }}
+        timeout-minutes: 30
+        shell: bash
+        env:
+          CANDIDATE_SUFFIX: ${{ matrix.suffix }}
+          MEASUREMENT_SCOPE: ${{ inputs.indexing_performance_scope }}
+        run: |
+          set -euo pipefail
+          "$PROJECTATLAS_INDEX_MEASUREMENT_PYTHON" -c 'import json, sqlite3, sys; print(json.dumps({"executable": sys.executable, "python": sys.version, "sqlite": sqlite3.sqlite_version}))'
+          PYTHONPATH=docs/benchmarks/harness "$PROJECTATLAS_INDEX_MEASUREMENT_PYTHON" -m unittest test_indexing_acceptance.DatabaseInspection
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            candidate="$RUNNER_TEMP/projectatlas-prepublish/projectatlas.exe"
+            archive="release-assets/projectatlas-$RELEASE_VERSION-$CANDIDATE_SUFFIX.zip"
+          else
+            candidate="${PROJECTATLAS_PACKAGED_RUNTIME:?packaged runtime was not installed}"
+            archive="release-assets/projectatlas-$RELEASE_VERSION-$CANDIDATE_SUFFIX.tar.gz"
+          fi
+          "$PROJECTATLAS_INDEX_MEASUREMENT_PYTHON" docs/benchmarks/harness/indexing_acceptance.py \
+            --baseline "$PROJECTATLAS_INDEX_BASELINE_EXECUTABLE" \
+            --baseline-archive "$PROJECTATLAS_INDEX_BASELINE_ARCHIVE" \
+            --baseline-checksums "$PROJECTATLAS_INDEX_BASELINE_CHECKSUMS" \
+            --candidate "$candidate" --candidate-archive "$archive" --candidate-version "${RELEASE_VERSION#v}" \
+            --work-root "$RUNNER_TEMP/projectatlas-indexing-measurement" --scope "$MEASUREMENT_SCOPE"
+
+      - name: Upload explicit indexing diagnostic result
+        if: ${{ always() && inputs.prepublish_only && inputs.run_indexing_performance && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == matrix.label) }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: indexing-performance-${{ matrix.label }}
+          path: ${{ runner.temp }}/projectatlas-indexing-measurement/results.json
+          if-no-files-found: warn
+
+      - name: Supplemental native navigation resource attribution
+        if: ${{ always() && inputs.prepublish_only && inputs.run_indexing_performance && inputs.indexing_performance_scope == 'full' && matrix.label == 'macos-arm64-posix' && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == matrix.label) }}
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$RUNNER_TEMP/projectatlas-indexing-measurement/results.json" ]]; then
+            echo "No original indexing report is available for supplemental attribution."
+            exit 0
+          fi
+          "$PROJECTATLAS_INDEX_MEASUREMENT_PYTHON" docs/benchmarks/harness/indexing_navigation_resources.py \
+            --baseline "$PROJECTATLAS_INDEX_BASELINE_EXECUTABLE" \
+            --candidate "$PROJECTATLAS_PACKAGED_RUNTIME" \
+            --campaign-root "$RUNNER_TEMP/projectatlas-indexing-measurement" \
+            --output-root "$RUNNER_TEMP/projectatlas-indexing-navigation-resources"
+
+      - name: Upload supplemental native navigation resources
+        if: ${{ always() && inputs.prepublish_only && inputs.run_indexing_performance && inputs.indexing_performance_scope == 'full' && matrix.label == 'macos-arm64-posix' && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == matrix.label) }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: indexing-navigation-resources-${{ matrix.label }}
+          path: ${{ runner.temp }}/projectatlas-indexing-navigation-resources/
+          if-no-files-found: warn
 
       - name: Installed-candidate native Btrfs database placement contract
         if: matrix.label == 'linux-x64-posix'
@@ -1065,6 +1365,35 @@ jobs:
           $expectedDb = [System.IO.Path]::GetFullPath((Join-Path $projectRoot ".projectatlas\projectatlas.db"))
           $expectedVersion = $env:RELEASE_VERSION.TrimStart("v")
 
+          if ("${{ inputs.prepublish_only }}" -eq "true") {
+            $atlas = Join-Path ([System.IO.Path]::GetDirectoryName($expectedRuntime)) "atlas.exe"
+            if (!(Test-Path -LiteralPath $atlas -PathType Leaf)) {
+              throw "The packaged installer did not publish its atlas forwarder."
+            }
+            Push-Location $projectRoot
+            try {
+              $nativeInfo = (& $runtime --require-version $expectedVersion --format json runtime-info) -join "`n"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $aliasInfo = (& $atlas --require-version $expectedVersion --format json runtime-info) -join "`n"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $nativeReport = $nativeInfo | ConvertFrom-Json -AsHashtable
+              $aliasReport = $aliasInfo | ConvertFrom-Json -AsHashtable
+              if ((Get-FileHash -Algorithm SHA256 -LiteralPath $atlas).Hash.ToLowerInvariant() -cne $runtimeDigest) {
+                throw "The installed atlas.exe bytes differ from the verified runtime."
+              }
+              if ([System.IO.Path]::GetFullPath($nativeReport.executable) -ine $expectedRuntime -or
+                  [System.IO.Path]::GetFullPath($aliasReport.executable) -ine [System.IO.Path]::GetFullPath($atlas)) {
+                throw "The native runtime or its managed atlas.exe copy reported an unexpected executable path."
+              }
+              $aliasReport.executable = $nativeReport.executable
+              if (($aliasReport | ConvertTo-Json -Depth 20 -Compress) -cne ($nativeReport | ConvertTo-Json -Depth 20 -Compress)) {
+                throw "The installed atlas.exe changed native runtime identity fields."
+              }
+            } finally {
+              Pop-Location
+            }
+          }
+
           function Assert-Equal {
             param([string]$Actual, [string]$Expected, [string]$Message)
             if ($Actual -ne $Expected) {
@@ -1112,14 +1441,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Packaged contract inventory failed with exit code $LASTEXITCODE."
           }
-          foreach ($test in @(
+          $tests = @(
             "mcp_advertised_tools_own_their_real_sqlite_effects",
             "mcp_tools_list_preserves_frozen_contracts_without_index_state",
             "packaged_cli_surface_preserves_frozen_routes_and_defaults",
             "packaged_cli_commands_own_their_real_sqlite_effects",
             "map_response_preserves_legacy_file_and_separates_format_from_json_sidecar",
             "packaged_cli_upgrades_published_predecessor_without_losing_state"
-          )) {
+          )
+          if ("${{ inputs.prepublish_only }}" -eq "true") {
+            $tests += "holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp"
+          }
+          foreach ($test in $tests) {
             $matches = @($inventory | Where-Object { $_ -ceq "${test}: test" }).Count
             if ($matches -ne 1) {
               throw "Packaged contract inventory must contain exactly one '${test}: test' line; found $matches."
@@ -1159,6 +1492,38 @@ jobs:
             throw "Packaged host reader contract '$test' failed with exit code $LASTEXITCODE."
           }
 
+      - name: Prepare published v0.5.1 roundtrip inputs
+        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/scripts/prepare-published-predecessor.py
+          --tag v0.5.1 --suffix x86_64-pc-windows-msvc
+          --destination "$env:GITHUB_WORKSPACE/.tmp/projectatlas-current-stable/predecessor"
+
+      - name: Verify installed v0.5.1 upgrade and rollback
+        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        shell: pwsh
+        timeout-minutes: 12
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $stage = Join-Path $env:GITHUB_WORKSPACE '.tmp/projectatlas-current-stable/candidate'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          Copy-Item -LiteralPath "$env:RUNNER_TEMP/projectatlas-prepublish/projectatlas.exe" -Destination (Join-Path $stage 'projectatlas.exe')
+          python .github/scripts/verify-current-stable-roundtrip.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Installed-candidate native project-state ownership
+        timeout-minutes: 15
+        shell: bash
+        env:
+          PROJECTATLAS_NO_TELEMETRY: "1"
+          PROJECTATLAS_CI_PLATFORM: windows
+          PROJECTATLAS_MCP_CONTRACT_EXECUTABLE: ${{ runner.temp }}/projectatlas-prepublish/projectatlas.exe
+          PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT: ${{ github.workspace }}/plugins/projectatlas
+        run: bash .github/scripts/native-project-state-contracts.sh ownership --contract-bin contract-artifacts/bin
+
       - name: Installed-candidate regression and upgrade contracts
         timeout-minutes: 10
         shell: pwsh
@@ -1173,6 +1538,18 @@ jobs:
             throw "Installed-candidate contract inventory failed with exit code $LASTEXITCODE."
           }
           foreach ($test in @(
+            "parenthesized_python_imports_resolve_and_converge_after_refresh",
+            "rust_root_aliases_follow_manifest_and_module_changes",
+            "rust_namespace_aliases_keep_values_types_and_toolchain_identity",
+            "rust_absolute_and_bare_use_paths_follow_the_owning_edition",
+            "rust_added_automatic_roots_and_broken_cycles_repair_unchanged_consumers",
+            "same_line_call_occurrences_keep_exact_ranges_after_refresh_and_rebuild",
+            "lexical_capacity_preserves_navigation_and_repairs_after_source_reduction",
+            "go_clause_bindings_agree_across_cli_mcp_and_refresh",
+            "python_directive_calls_agree_across_cli_mcp_and_refresh",
+            "bare_var_redeclarations_preserve_cli_mcp_calls_and_export_refresh",
+            "ecmascript_source_contexts_preserve_cli_mcp_targets_and_host_roles",
+            "reopened_container_calls_agree_across_cli_mcp_and_refresh",
             "installed_candidate_version_is_consistent_across_cli_runtime_and_token_tui",
             "bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation",
             "pdf_rendering_resource_stop_preserves_source_and_repairs",
@@ -1212,6 +1589,60 @@ jobs:
               throw "Installed-candidate contract '$test' failed with exit code $LASTEXITCODE."
             }
           }
+
+      - name: Prepare explicit indexing comparison baseline
+        if: ${{ inputs.prepublish_only && inputs.run_indexing_performance && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == 'windows-x64') }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASELINE_SUFFIX: x86_64-pc-windows-msvc
+        run: |
+          set -euo pipefail
+          if [[ "$RUNNER_OS" == "Windows" ]]; then python_command=python; else python_command=python3; fi
+          "$python_command" .github/scripts/prepare-indexing-baseline.py \
+            --suffix "$BASELINE_SUFFIX" --destination "$RUNNER_TEMP/projectatlas-indexing-baseline"
+          "$python_command" -m venv "$RUNNER_TEMP/projectatlas-indexing-python"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            measurement_python="$RUNNER_TEMP/projectatlas-indexing-python/Scripts/python.exe"
+          else
+            measurement_python="$RUNNER_TEMP/projectatlas-indexing-python/bin/python"
+          fi
+          "$measurement_python" -m pip install --require-hashes --only-binary=:all: --no-deps \
+            -r docs/benchmarks/harness/indexing-requirements.txt
+          echo "PROJECTATLAS_INDEX_MEASUREMENT_PYTHON=$measurement_python" >> "$GITHUB_ENV"
+
+      - name: Explicit installed indexing performance diagnostic
+        if: ${{ inputs.prepublish_only && inputs.run_indexing_performance && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == 'windows-x64') }}
+        timeout-minutes: 30
+        shell: bash
+        env:
+          CANDIDATE_SUFFIX: x86_64-pc-windows-msvc
+          MEASUREMENT_SCOPE: ${{ inputs.indexing_performance_scope }}
+        run: |
+          set -euo pipefail
+          "$PROJECTATLAS_INDEX_MEASUREMENT_PYTHON" -c 'import json, sqlite3, sys; print(json.dumps({"executable": sys.executable, "python": sys.version, "sqlite": sqlite3.sqlite_version}))'
+          PYTHONPATH=docs/benchmarks/harness "$PROJECTATLAS_INDEX_MEASUREMENT_PYTHON" -m unittest test_indexing_acceptance.DatabaseInspection
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            candidate="$RUNNER_TEMP/projectatlas-prepublish/projectatlas.exe"
+            archive="release-assets/projectatlas-$RELEASE_VERSION-$CANDIDATE_SUFFIX.zip"
+          else
+            candidate="${PROJECTATLAS_PACKAGED_RUNTIME:?packaged runtime was not installed}"
+            archive="release-assets/projectatlas-$RELEASE_VERSION-$CANDIDATE_SUFFIX.tar.gz"
+          fi
+          "$PROJECTATLAS_INDEX_MEASUREMENT_PYTHON" docs/benchmarks/harness/indexing_acceptance.py \
+            --baseline "$PROJECTATLAS_INDEX_BASELINE_EXECUTABLE" \
+            --baseline-archive "$PROJECTATLAS_INDEX_BASELINE_ARCHIVE" \
+            --baseline-checksums "$PROJECTATLAS_INDEX_BASELINE_CHECKSUMS" \
+            --candidate "$candidate" --candidate-archive "$archive" --candidate-version "${RELEASE_VERSION#v}" \
+            --work-root "$RUNNER_TEMP/projectatlas-indexing-measurement" --scope "$MEASUREMENT_SCOPE"
+
+      - name: Upload explicit indexing diagnostic result
+        if: ${{ always() && inputs.prepublish_only && inputs.run_indexing_performance && (inputs.indexing_performance_platform == 'all' || inputs.indexing_performance_platform == 'windows-x64') }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: indexing-performance-windows-x64
+          path: ${{ runner.temp }}/projectatlas-indexing-measurement/results.json
+          if-no-files-found: warn
 
   parser-pack-assets:
     name: optional-parser release assets
@@ -1434,17 +1865,10 @@ jobs:
             done
           )
 
-      - name: Revalidate exact main head before release mutation
+      - name: Prepare release notes
         run: |
           set -euo pipefail
           python3 .github/scripts/release-notes.py > release-notes.md
-          git fetch --force origin main:refs/remotes/origin/main
-          head_commit="$(git rev-parse HEAD^{commit})"
-          main_commit="$(git rev-parse refs/remotes/origin/main^{commit})"
-          if [[ "$head_commit" != "$GITHUB_SHA" || "$head_commit" != "$main_commit" ]]; then
-            echo "Release mutation requires the exact current origin/main head" >&2
-            exit 1
-          fi
 
       - name: Create GitHub release
         run: |
@@ -1453,6 +1877,12 @@ jobs:
             python3 .github/scripts/issue-checklists.py \
               --repo "$GITHUB_REPOSITORY" \
               --publication-version "$RELEASE_VERSION"
+            if [[ "$(git rev-parse HEAD^{commit})" != "$GITHUB_SHA" ]]; then
+              echo "Release mutation requires the exact workflow head" >&2
+              return 1
+            fi
+            python3 .github/scripts/release_version.py "$RELEASE_VERSION" \
+              --require-release-refs-at "$GITHUB_SHA"
             if [[ "$EXPECTED_RELEASE_PRERELEASE" != "true" ]]; then
               return
             fi
@@ -1482,7 +1912,7 @@ jobs:
             fi
             require_release_mutation_ready
             gh release create "$RELEASE_VERSION" release-assets/* \
-              --target "$GITHUB_SHA" \
+              --verify-tag \
               --title "$RELEASE_VERSION" \
               --notes-file release-notes.md \
               "${classification[@]}"

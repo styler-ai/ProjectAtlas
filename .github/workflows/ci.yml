@@ -13,6 +13,12 @@ on:
     types: [opened, reopened, synchronize, edited]
   merge_group:
   workflow_dispatch:
+    inputs:
+      navigation_memory_run_id:
+        description: "Original completed release run for diagnostic-only Linux memory attribution"
+        required: false
+        default: ""
+        type: string
   schedule:
     - cron: "17 3 * * 1"
 
@@ -29,7 +35,7 @@ jobs:
   plan:
     name: plan
     # A base retarget changes the source diff without changing the head; other edits are metadata-only.
-    if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
+    if: (github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null) && !(github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '')
     runs-on: ubuntu-latest
     outputs:
       base: ${{ steps.inputs.outputs.base }}
@@ -246,7 +252,10 @@ jobs:
 
       - name: Manual-only full benchmark policy
         if: contains(fromJSON(needs.plan.outputs.plan).repository_contracts, 'benchmark-policy')
-        run: python3 .github/scripts/verify-manual-benchmark-policy.py
+        run: |
+          python3 .github/scripts/verify-manual-benchmark-policy.py
+          python3 -m unittest discover -s docs/benchmarks/harness -p test_indexing_acceptance.py
+          python3 -m unittest discover -s docs/benchmarks/harness -p test_native_navigation_memory.py
 
       - name: Published benchmark measurement locks
         if: contains(fromJSON(needs.plan.outputs.plan).repository_contracts, 'benchmark-policy')
@@ -384,6 +393,13 @@ jobs:
         timeout-minutes: 2
         run: cargo test --locked -p projectatlas-cli --all-features --test parser_supervisor_adversarial task_errors_classify_only_typed_cancellation_as_canceled
 
+      - name: Standalone Linux parser feature proof
+        if: contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-cli') || contains(fromJSON(needs.plan.outputs.plan).test_targets, 'parser_supervisor_adversarial')
+        timeout-minutes: 10
+        run: |
+          cargo test --locked -p projectatlas-cli --no-default-features --features optional-parser-supervisor --lib parser_supervisor::tests::linux_worker_identity_normalizes_only_its_child -- --exact
+          cargo check --locked -p projectatlas-cli --no-default-features --features optional-parser-worker --bin projectatlas-parser-worker
+
       - name: Dependency policy
         if: contains(fromJSON(needs.plan.outputs.plan).repository_contracts, 'cargo-dependency')
         run: cargo deny --locked --all-features check -D warnings
@@ -412,6 +428,33 @@ jobs:
         run: |
           python3 .github/scripts/verify-rust-toolchain.py --self-test
           python3 .github/scripts/verify-rust-toolchain.py --install
+
+      - name: Native SQLite observer compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Match the interpreter captured for the measurement venv before isolation.
+          if [[ "$RUNNER_OS" == "Windows" ]]; then python_command=python; else python_command=python3; fi
+          "$python_command" - <<'PYTHON'
+          from contextlib import closing
+          import json, sqlite3, sys
+          with closing(sqlite3.connect(":memory:")) as connection:
+              print(json.dumps({"executable": sys.executable, "python": sys.version,
+                  "sqlite": sqlite3.sqlite_version,
+                  "source_id": connection.execute("SELECT sqlite_source_id()").fetchone()[0],
+                  "compile_options": [row[0] for row in connection.execute("PRAGMA compile_options")]}))
+          PYTHON
+          PYTHONPATH=docs/benchmarks/harness "$python_command" -m unittest test_indexing_acceptance.DatabaseInspection
+          if [[ "$RUNNER_OS" == "macOS" ]]; then
+            # Keep native Python 3.9 syntax/helper and live-WAL coverage. Apple's
+            # SQLite 3.43.2 cannot open sidecarless WAL; the selected measurement
+            # venv must pass that additional case before any timing begins.
+            /usr/bin/python3 .github/scripts/verify-rust-toolchain.py --self-test
+            PYTHONPATH=docs/benchmarks/harness /usr/bin/python3 -m unittest \
+              test_indexing_acceptance.ArchiveIdentity \
+              test_indexing_acceptance.AcceptanceTargets \
+              test_indexing_acceptance.DatabaseInspection.test_reader_observes_live_wal_without_writing_database
+          fi
 
       - name: Affected package target compile
         # Full Linux compiles in rust; full macOS compiles in the all-targets warning gate.
@@ -476,27 +519,60 @@ jobs:
 
       - name: Built-in PHP parser platform regression
         if: contains(matrix.contracts, 'compile')
-        # Includes cold compilation of the symbol, CLI, and navigation test targets.
+        # Each native target owns its cold compilation and regression budget.
         timeout-minutes: 20
         shell: bash
         run: |
           cargo test --locked -p projectatlas-symbols --lib extracts_php_symbols_relations_and_exact_selectors
+
+      - name: PHP graph projection platform regression
+        if: contains(matrix.contracts, 'compile')
+        timeout-minutes: 20
+        shell: bash
+        run: |
           cargo test --locked -p projectatlas-cli --bin projectatlas runtime::graph_projection::tests::php_scoped_and_case_insensitive_calls_resolve_without_member_edges -- --exact --nocapture
+
+      - name: PHP CLI and MCP platform regression
+        if: contains(matrix.contracts, 'compile')
+        timeout-minutes: 20
+        shell: bash
+        run: |
           cargo test --locked -p projectatlas-cli --test e2e_navigation composer_shaped_php_cli_mcp_and_incremental_refresh_agree -- --exact --include-ignored --nocapture
 
       - name: Native source-policy unit regressions
         if: contains(matrix.contracts, 'compile')
-        # Reuse shared cold dependencies built by the preceding PHP regression.
+        # Reuse shared cold dependencies built by the preceding PHP regressions.
         # All-feature-specific compilation and execution retain this separate cap.
         timeout-minutes: 10
         shell: bash
         run: |
           set -euo pipefail
           cargo test --locked -p projectatlas-fs --lib --all-features
+          cargo test --locked -p projectatlas-db --lib --all-features sqlite_profile::tests:: -- --nocapture
+          cargo test --locked -p projectatlas-db --lib --all-features tests::native_root_discovery_admits_one_snapshot_and_rechecks_schema -- --exact --nocapture
+          if [[ "$RUNNER_OS" != "Windows" ]]; then
+            cargo test --locked -p projectatlas-db --lib --all-features database_file_identity::tests:: -- --nocapture
+          fi
+          cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::current_root_discovery_skips_legacy_reads_and_keeps_config_guards -- --exact --nocapture
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::default_mcp_project_root_recovers_custom_predecessor_candidate -- --exact --nocapture
+            cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::settings_report_preserves_verbatim_native_root_projection -- --exact --nocapture
+          fi
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::policy_watch::tests::
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::source_observation::tests::
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::polling_handoff_preserves_active_control_and_authored_state -- --exact
+          cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::native_policy_overlap_hands_off_initial_and_later_work_through_real_polling -- --exact
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::graph_projection::tests::document_verification_charges_rows_before_all_shortcuts_across_pages -- --exact
+          cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::source_observation::tests::native_current_read_preserves_publication_with_stage_attribution -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/native-current-read-attribution.log"
+
+      - name: Upload native current-read stage attribution
+        if: contains(matrix.contracts, 'compile')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-current-read-attribution-${{ matrix.label }}
+          path: ${{ runner.temp }}/native-current-read-attribution.log
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Managed project-state ownership platform regressions
         if: contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-cli')
@@ -504,110 +580,7 @@ jobs:
         shell: bash
         env:
           PROJECTATLAS_CI_PLATFORM: ${{ matrix.label }}
-        run: |
-          run_managed_state_routes() {
-            cargo test --locked -p projectatlas-cli --test e2e_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact
-            cargo test --locked -p projectatlas-cli --test e2e_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact
-            cargo test --locked -p projectatlas-cli --test e2e_lifecycle root_and_metadata_validation_flow -- --exact
-          }
-          native_policy_status=0
-          if [ "$RUNNER_OS" = Windows ]; then
-            cargo test --locked -p projectatlas-cli --bin projectatlas project_state::tests::windows_encrypted_outputs_are_preserved_or_refused_before_publication -- --exact --include-ignored --nocapture || native_policy_status=$?
-            cargo test --locked -p projectatlas-cli --bin projectatlas runtime::tests::windows_managed_database_aliases_preserve_wal_recovery_and_reset -- --exact --nocapture || native_policy_status=$?
-          fi
-          cargo test --locked -p projectatlas-cli --bin projectatlas project_state:: || native_policy_status=$?
-          cargo test --locked -p projectatlas-cli --bin projectatlas atlas_map::tests::relative_config_roots_follow_native_private_directory_names -- --exact || native_policy_status=$?
-          cargo test --locked -p projectatlas-cli --bin projectatlas atlas_map::tests::default_init_config_root_points_from_subdir_back_to_repo -- --exact || native_policy_status=$?
-          if [ "$native_policy_status" -ne 0 ]; then
-            exit "$native_policy_status"
-          fi
-          # Compile and exercise the real routes before moving test temporaries
-          # onto the small disposable filesystem images.
-          if [ "$RUNNER_OS" = Windows ]; then
-            export PROJECTATLAS_TEST_NATIVE_EFS=1
-          fi
-          run_managed_state_routes
-          if [ "$RUNNER_OS" = Windows ]; then
-            PROJECTATLAS_TEST_CASE_SENSITIVE=true cargo test --locked -p projectatlas-cli --test e2e_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact
-          fi
-          if [ "$RUNNER_OS" = Linux ]; then
-            # Build as the runner; elevate only the disposable native-label test.
-            target_receipt="$RUNNER_TEMP/project-state-unit-target.jsonl"
-            cargo test --locked -p projectatlas-cli --bin projectatlas --no-run --message-format=json > "$target_receipt"
-            test_executable="$(python3 - "$target_receipt" <<'PY'
-          import json
-          import sys
-          artifacts = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
-          binaries = {row["executable"] for row in artifacts if row.get("reason") == "compiler-artifact" and row.get("target", {}).get("name") == "projectatlas" and row.get("profile", {}).get("test") and row.get("executable")}
-          if len(binaries) != 1:
-              raise SystemExit("expected one exact native unit-test executable")
-          print(next(iter(binaries)))
-          PY
-            )"
-            sudo -n env TMPDIR="$RUNNER_TEMP" "$test_executable" --exact project_state::tests::replacement_preserves_linux_security_labels_without_optional_relabel_privilege --ignored --nocapture
-            # Disposable ext4 and f2fs prove both implemented Unicode profiles.
-            sudo -n apt-get update
-            sudo -n apt-get install --yes f2fs-tools
-            for native_filesystem in ext4 f2fs; do
-              image="$RUNNER_TEMP/project-state-native.$native_filesystem"
-              native_root="$RUNNER_TEMP/project-state-native-$native_filesystem"
-              mkdir "$native_root"
-              truncate -s 512M "$image"
-              if [ "$native_filesystem" = ext4 ]; then
-                mkfs.ext4 -q -F -b 4096 -O casefold,verity -E encoding=utf8-12.1 "$image"
-              else
-                mkfs.f2fs -q -f -O extra_attr,inode_checksum,flexible_inline_xattr,casefold,verity -C utf8 "$image"
-              fi
-              native_mounted=false
-              native_cleanup_failed=false
-              cleanup_native_state() {
-                if [ "$native_cleanup_failed" = true ]; then return 1; fi
-                if [ "$native_mounted" = true ]; then
-                  if ! sudo -n umount "$native_root"; then
-                    native_cleanup_failed=true
-                    findmnt -T "$native_root" || true
-                    sudo -n fuser -vm "$native_root" || true
-                    ps -axo pid,ppid,stat,command
-                    return 1
-                  fi
-                  native_mounted=false
-                fi
-                rm -f "$image"
-                rmdir "$native_root"
-              }
-              trap cleanup_native_state EXIT
-              sudo -n mount -o loop,nodev,nosuid "$image" "$native_root"
-              native_mounted=true
-              sudo -n chown "$(id -u):$(id -g)" "$native_root"
-              mkdir "$native_root/sensitive" "$native_root/casefold"
-              chattr +F "$native_root/casefold"
-              lsattr -d "$native_root/sensitive" "$native_root/casefold"
-              for native_mode in sensitive casefold; do
-                export TMPDIR="$native_root/$native_mode"
-                export PROJECTATLAS_TEST_NATIVE_VERITY=1
-                export PROJECTATLAS_TEST_CASE_SENSITIVE=true
-                if [ "$native_mode" = casefold ]; then
-                  export PROJECTATLAS_TEST_CASE_SENSITIVE=false
-                fi
-                "$test_executable" project_state:: --nocapture
-                "$test_executable" --exact project_state::tests::replacement_refuses_native_verity_and_late_sealing_without_leaking_stages --ignored --nocapture
-                run_managed_state_routes
-              done
-              export TMPDIR="$RUNNER_TEMP"
-              unset PROJECTATLAS_TEST_CASE_SENSITIVE
-              unset PROJECTATLAS_TEST_NATIVE_VERITY
-              cleanup_native_state
-              native_mounted=false
-              trap - EXIT
-            done
-          elif [ "$RUNNER_OS" = macOS ]; then
-            cargo test --locked -p projectatlas-cli --bin projectatlas project_state::tests::private_replacement_staging_excludes_inherited_acl_handles_and_retains_foreign_entries -- --exact --include-ignored --nocapture
-          fi
-          cargo test --locked -p projectatlas-cli --bin projectatlas runtime::tests::init_admits_legacy_config_before_repairing_missing_root_identity -- --exact
-          # The existing worktree-contract step covers the other three platforms.
-          if [ "$PROJECTATLAS_CI_PLATFORM" = "macos-x64" ]; then
-            cargo test --locked -p projectatlas-cli --test e2e_worktrees holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp -- --exact --include-ignored
-          fi
+        run: bash .github/scripts/native-project-state-contracts.sh ownership
 
       - name: Managed state across macOS volume case and Unicode modes
         if: runner.os == 'macOS' && contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-cli')
@@ -616,216 +589,7 @@ jobs:
         # final writer and owned image cleanup to finish within a bounded budget.
         timeout-minutes: 10
         shell: bash
-        run: |
-          set -euo pipefail
-          original_tmpdir="${TMPDIR:-$RUNNER_TEMP}"
-          fixture="$(mktemp -d /private/tmp/projectatlas-case-modes.XXXXXX)"
-          # Native nobody ACL controls must reach this disposable mount through
-          # its ancestors; otherwise an unrelated 0700 temp parent masks access.
-          chmod 755 "$fixture"
-          volume="$fixture/volume"
-          mounted=false
-          nested_mounted=false
-          detach_failed=false
-          nested="$volume/.projectatlas/bridge"
-          attach_native_volume() {
-            local target="$1" elevated="$2" image_path="$3" receipt="$4"
-            python3 - "$image_path" "$target" "$receipt.owner.json" <<'PY'
-          import json, os, stat, sys
-          image, target, output = sys.argv[1:]
-          identity = os.lstat(image)
-          if not stat.S_ISREG(identity.st_mode):
-              raise SystemExit("fixture image is not a direct regular file")
-          with open(output, "w", encoding="utf-8") as stream:
-              json.dump({"path": os.path.realpath(image), "device": identity.st_dev, "inode": identity.st_ino, "mountpoint": os.path.realpath(target)}, stream)
-          PY
-            if [ "$elevated" = true ]; then
-              sudo -n hdiutil attach -plist -nobrowse -owners on -mountpoint "$target" "$image_path" > "$receipt"
-            else
-              hdiutil attach -plist -nobrowse -owners on -mountpoint "$target" "$image_path" > "$receipt"
-            fi
-          }
-          native_volume_state() {
-            local image_path="$1" receipt="$2"
-            hdiutil info -plist > "$receipt.current.plist" || return
-            python3 - "$image_path" "$receipt" "$receipt.current.plist" <<'PY'
-          import json, os, plistlib, re, sys
-          image, receipt, current = sys.argv[1:]
-          with open(receipt + ".owner.json", encoding="utf-8") as stream:
-              owner = json.load(stream)
-          identity = os.lstat(image)
-          if (os.path.realpath(image), identity.st_dev, identity.st_ino) != (owner["path"], owner["device"], owner["inode"]):
-              raise SystemExit("fixture image identity changed")
-          with open(receipt, "rb") as stream:
-              attached = plistlib.load(stream)["system-entities"]
-          with open(current, "rb") as stream:
-              images = plistlib.load(stream)["images"]
-          devices = [item["dev-entry"] for item in attached if "dev-entry" in item]
-          whole = [device for device in devices if re.fullmatch(r"/dev/disk[0-9]+", device)]
-          if not whole or len(set(devices)) != len(devices):
-              raise SystemExit("attachment lacks an unambiguous whole device")
-          mounts = [owner["mountpoint"], *[item["mount-point"] for item in attached if item.get("mount-point")]]
-          matching = [item for item in images if os.path.realpath(item.get("image-path", "")) == owner["path"]]
-          if len(matching) > 1:
-              raise SystemExit("fixture image attachment is ambiguous")
-          reported_mounts = [os.path.realpath(entity["mount-point"]) for item in images for entity in item.get("system-entities", []) if entity.get("mount-point")]
-          if not matching:
-              if any(os.path.ismount(path) or path in reported_mounts for path in mounts):
-                  raise SystemExit("fixture mount persists without its image mapping")
-              print("detached")
-          else:
-              entities = matching[0]["system-entities"]
-              observed = [item["dev-entry"] for item in entities if "dev-entry" in item]
-              if set(observed) != set(devices):
-                  raise SystemExit("fixture image device mapping changed")
-              owned_mounts = [os.path.realpath(item["mount-point"]) for item in entities if item.get("mount-point")]
-              if owned_mounts or any(os.path.ismount(path) for path in mounts):
-                  if owner["mountpoint"] not in owned_mounts or reported_mounts.count(owner["mountpoint"]) != 1:
-                      raise SystemExit("fixture mount ownership changed")
-                  print("mounted")
-              else:
-                  print("unmounted:" + whole[0])
-          PY
-          }
-          detach_native_volume() {
-            local target="$1" elevated="$2" image_path="$3" receipt="$4"
-            local state="unknown" device="" attempt admitted=false
-            if state="$(native_volume_state "$image_path" "$receipt")"; then
-              case "$state" in
-                detached) return 0 ;;
-                mounted|unmounted:*) admitted=true ;;
-              esac
-            fi
-            # The first mountpoint operation needs the same ownership proof as
-            # recovery. Successful exit alone does not prove the image detached.
-            if [ "$admitted" = true ] && [ "$state" = mounted ]; then
-              if [ "$elevated" = true ]; then
-                if sudo -n hdiutil detach "$target"; then
-                  if state="$(native_volume_state "$image_path" "$receipt")"; then
-                    if [ "$state" = detached ]; then return 0; fi
-                  else admitted=false; fi
-                fi
-              else
-                if hdiutil detach "$target"; then
-                  if state="$(native_volume_state "$image_path" "$receipt")"; then
-                    if [ "$state" = detached ]; then return 0; fi
-                  else admitted=false; fi
-                fi
-              fi
-            fi
-            # A non-force detach can unmount successfully and then find the image's
-            # device busy. Recover only that proven partial completion, never a live mount.
-            if [ "$admitted" = true ]; then
-              for attempt in 1 2 3; do
-                if ! state="$(native_volume_state "$image_path" "$receipt")"; then break; fi
-                if [ "$state" = detached ]; then
-                  echo "Owned image detached after its volume unmounted: $image_path"
-                  return 0
-                fi
-                case "$state" in
-                  unmounted:*) device="${state#unmounted:}" ;;
-                  *) break ;;
-                esac
-                if [ "$attempt" -lt 3 ]; then sleep 1; fi
-              done
-            fi
-            if [ "$admitted" = true ] && [ "$state" = "unmounted:$device" ] && [ -n "$device" ]; then
-              # Openers can outlive the unmount. Revalidate ownership and the
-              # unmounted state before EVERY bounded, non-force eject attempt.
-              for attempt in 1 2 3 4 5 6 7 8 9 10; do
-                if ! state="$(native_volume_state "$image_path" "$receipt")"; then break; fi
-                if [ "$state" = detached ]; then return 0; fi
-                case "$state" in
-                  unmounted:*) device="${state#unmounted:}" ;;
-                  *) break ;;
-                esac
-                echo "Finishing owned unmounted image detach through verified device: $device (attempt $attempt/10)"
-                if [ "$elevated" = true ]; then
-                  if sudo -n hdiutil detach "$device"; then
-                    if [ "$(native_volume_state "$image_path" "$receipt")" = detached ]; then return 0; fi
-                  fi
-                else
-                  if hdiutil detach "$device"; then
-                    if [ "$(native_volume_state "$image_path" "$receipt")" = detached ]; then return 0; fi
-                  fi
-                fi
-                if [ "$attempt" -lt 10 ]; then sleep 2; fi
-              done
-            fi
-            detach_failed=true
-            diskutil info "${device:-$target}" || true
-            hdiutil info || true
-            mount
-            sudo -n lsof -nP "${device:-$target}" || true
-            ps -axo pid,ppid,stat,command
-            return 1
-          }
-          cleanup() {
-            export TMPDIR="$original_tmpdir"
-            if [ "$detach_failed" = true ]; then return 1; fi
-            if [ "$nested_mounted" = true ]; then
-              detach_native_volume "$nested" true "$nested_image" "$nested_receipt" || return 1
-              nested_mounted=false
-            fi
-            if [ "$mounted" = true ]; then
-              detach_native_volume "$volume" false "$image" "$volume_receipt" || return 1
-              mounted=false
-            fi
-            rm -rf "$fixture"
-          }
-          trap cleanup EXIT
-          mkdir "$volume"
-          create_case_image() {
-            local filesystem="$1"
-            # APFSX is diskutil's personality; hdiutil uses this full name.
-            if [ "$filesystem" = APFSX ]; then
-              filesystem="Case-sensitive APFS"
-            fi
-            hdiutil create -size 128m -fs "$filesystem" -volname "$2" -ov "$3"
-          }
-          for filesystem in APFS APFSX HFS+ HFSX; do
-            image="$fixture/$filesystem.dmg"
-            create_case_image "$filesystem" ProjectAtlasCase "$image"
-            volume_receipt="$fixture/$filesystem-attach.plist"
-            # Track attempted attachments too: a failed attach may be partial.
-            mounted=true
-            attach_native_volume "$volume" false "$image" "$volume_receipt"
-            mkdir -p "$volume/tmp" "$nested"
-            nested_filesystem=APFSX
-            if [ "$filesystem" = APFSX ] || [ "$filesystem" = HFSX ]; then
-              nested_filesystem=APFS
-            fi
-            nested_image="$fixture/nested-$filesystem.dmg"
-            create_case_image "$nested_filesystem" ProjectAtlasNested "$nested_image"
-            # The runner's unprivileged mount is refused below another volume.
-            # Scope elevation to this disposable image and return its root to
-            # the runner before executing any product command.
-            nested_receipt="$fixture/nested-$filesystem-attach.plist"
-            nested_mounted=true
-            attach_native_volume "$nested" true "$nested_image" "$nested_receipt"
-            sudo -n chown "$(id -u):$(id -g)" "$nested"
-            export PROJECTATLAS_TEST_CASE_MOUNT="$nested"
-            export TMPDIR="$volume/tmp"
-            export PROJECTATLAS_TEST_NATIVE_ACCESS_ROOT="$volume/tmp"
-            diskutil info "$volume"
-            ls -lde /private /private/tmp "$fixture" "$volume" "$volume/tmp"
-            sudo -n -u nobody /bin/test -x "$volume/tmp"
-            export PROJECTATLAS_TEST_CASE_SENSITIVE=false
-            if [ "$filesystem" = APFSX ] || [ "$filesystem" = HFSX ]; then
-              export PROJECTATLAS_TEST_CASE_SENSITIVE=true
-            fi
-            cargo test --locked -p projectatlas-cli --bin projectatlas project_state::
-            cargo test --locked -p projectatlas-cli --bin projectatlas atlas_map::tests::relative_config_roots_follow_native_private_directory_names -- --exact
-            cargo test --locked -p projectatlas-cli --bin projectatlas project_state::tests::private_replacement_staging_excludes_inherited_acl_handles_and_retains_foreign_entries -- --exact --include-ignored --nocapture
-            cargo test --locked -p projectatlas-cli --test e2e_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact
-            cargo test --locked -p projectatlas-cli --test e2e_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact
-            export TMPDIR="$original_tmpdir"
-            unset PROJECTATLAS_TEST_NATIVE_ACCESS_ROOT
-            detach_native_volume "$nested" true "$nested_image" "$nested_receipt"
-            nested_mounted=false
-            detach_native_volume "$volume" false "$image" "$volume_receipt"
-            mounted=false
-          done
+        run: bash .github/scripts/native-project-state-contracts.sh macos-volumes
 
       - name: Install cargo-deny for PDF source validation
         if: matrix.label != 'linux' && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
@@ -848,7 +612,42 @@ jobs:
           cargo test --locked -p projectatlas-cli --test e2e_navigation bounded_pdf_and_docx_reach_cli_and_mcp_navigation -- --exact --nocapture
           cargo test --locked -p projectatlas-cli --test e2e_navigation docx_symbols_and_partial_coverage_survive_scan_reopen_and_watch -- --exact
 
+      - name: Verify independent Windows shipping constructions
+        if: runner.os == 'Windows' && contains(matrix.contracts, 'compile')
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          & ./.github/scripts/verify-windows-shipping-reproducibility.ps1 `
+            -FirstTarget (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-first") `
+            -SecondTarget (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-second") `
+            -ProofRoot (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-proof")
+
+      - name: Verify Windows parser broker diagnostic timing
+        if: matrix.label == 'windows' && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-cli')
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          cargo test --locked -p projectatlas-cli --all-features --lib parser_supervisor::tests::windows_job_memory_exit_code_is_reserved_and_typed -- --exact
+          cargo test --locked -p projectatlas-cli --all-features --lib parser_supervisor::tests::stalled_windows_broker_has_a_bounded_diagnostic_exit_grace -- --exact
+
+      - name: Upload Windows shipping reproducibility proof
+        if: always() && runner.os == 'Windows' && contains(matrix.contracts, 'compile')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-shipping-reproducibility
+          path: ${{ runner.temp }}/projectatlas-shipping-repro-proof/
+          if-no-files-found: warn
+
+      - name: Compile optimized document contracts
+        if: contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
+        # Cold integration-test dependencies and code generation are construction,
+        # separate from the unchanged shipping-build/resource execution step.
+        timeout-minutes: ${{ matrix.label == 'macos-x64' && 60 || 30 }}
+        shell: bash
+        run: cargo test --release --locked -p projectatlas-cli --test e2e_navigation --no-run
+
       - name: Document resource proof
+        id: document_resources
         if: contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
         timeout-minutes: 30
         shell: bash
@@ -862,8 +661,37 @@ jobs:
           cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_parser_limits_preserve_cli_and_mcp_publication -- --exact --nocapture
           cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_rendering_resource_stop_preserves_source_and_repairs -- --exact --nocapture
 
+      - name: Compile optimized native current-read proof
+        if: contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
+        # Reuse the preceding shipping/default-feature release dependencies.
+        # The separate unit-test executable still requires code generation/linking.
+        # Keep Intel construction outside the unchanged execution deadline.
+        timeout-minutes: ${{ matrix.label == 'macos-x64' && 30 || 10 }}
+        shell: bash
+        run: cargo test --release --locked -p projectatlas-cli --bin projectatlas --no-run
+
+      - name: Optimized native current-read stage attribution
+        if: contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
+        # This test-only owner profile is diagnostic, not installed acceptance.
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p projectatlas-cli --bin projectatlas runtime::source_observation::tests::native_current_read_preserves_publication_with_stage_attribution -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/native-current-read-optimized-attribution.log"
+
+      - name: Upload optimized native current-read stage attribution
+        if: contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-current-read-optimized-attribution-${{ matrix.label }}
+          path: ${{ runner.temp }}/native-current-read-optimized-attribution.log
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload document resource measurements
-        if: contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
+        # Preserve completed samples after a later failure. A successful proof
+        # still requires its report; absence must not silently skip that gate.
+        if: always() && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols') && (steps.document_resources.outcome == 'success' || hashFiles('.tmp/document-resources.json') != '')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: document-resources-${{ matrix.label }}
@@ -1463,10 +1291,50 @@ jobs:
             }
           }
 
+  navigation-resource-diagnostics:
+    name: navigation-resource-diagnostics
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout diagnostic source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify diagnostic controls
+        run: python3 -m unittest discover -s docs/benchmarks/harness -p test_native_navigation_memory.py
+      - name: Inspect original native navigation memory
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORIGINAL_RUN_ID: ${{ inputs.navigation_memory_run_id }}
+        run: |
+          python3 docs/benchmarks/harness/native_navigation_memory.py \
+            --original-run-id "$ORIGINAL_RUN_ID" \
+            --output-root "$RUNNER_TEMP/navigation-memory-diagnosis"
+      - name: Preserve diagnostic observations
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: native-navigation-memory-diagnosis
+          path: |
+            ${{ runner.temp }}/navigation-memory-diagnosis/diagnosis.json
+            ${{ runner.temp }}/navigation-memory-diagnosis/original-results.json
+            ${{ runner.temp }}/navigation-memory-diagnosis/original-artifacts.json
+            ${{ runner.temp }}/navigation-memory-diagnosis/*-ordinary/
+            ${{ runner.temp }}/navigation-memory-diagnosis/*-hold/
+          if-no-files-found: warn
+          retention-days: 7
+
   verify:
     name: verify
     # Every native CI suite supplies verify; metadata must validate real source proof.
-    if: always()
+    # An explicit diagnostic is not source proof and must not emit a green verify.
+    if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '') }}
     needs: [plan, repository, rust, e2e-smoke, windows-security-diagnostics]
     runs-on: ubuntu-latest
     timeout-minutes: 125

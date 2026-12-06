@@ -141,33 +141,27 @@ impl<'connection> LegacyReadGuard<'connection> {
                 value: i64::MAX,
                 source,
             })?;
-        connection.set_limit(Limit::SQLITE_LIMIT_LENGTH, previous_length.min(length))?;
-        let mut guard = Self {
-            progress: SqliteReadProgressGuard {
-                connection,
-                armed: false,
-            },
+        let instructions = Arc::new(AtomicU64::new(0));
+        let observed_instructions = Arc::clone(&instructions);
+        let control = control.clone();
+        let progress = SqliteReadProgressGuard::install(connection, 1, move || {
+            observed_instructions.fetch_add(1, Ordering::Relaxed)
+                >= LegacyRelationReadBudget::MAX_INSTRUCTIONS - 1
+                || Instant::now() >= deadline
+                || control.check(IndexWorkStage::RepositoryTraversal).is_err()
+        })?;
+        let guard = Self {
+            progress,
             previous_length,
             previous_pattern_length,
-            instructions: Arc::new(AtomicU64::new(0)),
+            instructions,
             deadline,
         };
+        connection.set_limit(Limit::SQLITE_LIMIT_LENGTH, previous_length.min(length))?;
         connection.set_limit(
             Limit::SQLITE_LIMIT_LIKE_PATTERN_LENGTH,
             previous_pattern_length.min((LegacyRelationReadBudget::MAX_QUERY_BYTES + 2) as i32),
         )?;
-        let instructions = Arc::clone(&guard.instructions);
-        let control = control.clone();
-        connection.progress_handler(
-            1,
-            Some(move || {
-                instructions.fetch_add(1, Ordering::Relaxed)
-                    >= LegacyRelationReadBudget::MAX_INSTRUCTIONS - 1
-                    || Instant::now() >= deadline
-                    || control.check(IndexWorkStage::RepositoryTraversal).is_err()
-            }),
-        )?;
-        guard.progress.armed = true;
         Ok(guard)
     }
 

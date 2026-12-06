@@ -23,6 +23,13 @@ unavailable. Ordinary file edits use partial SQLite/symbol refresh; directory/ro
 full scan for correctness. For bounded agent refreshes after edits, use `projectatlas watch --once` or MCP
 `atlas_watch_once`.
 
+Continuous watch retries a briefly absent selected source root up to three times,
+waiting the configured interval between attempts under the original refresh budget.
+After replacement, native watch restores recursive coverage and reconciles the full
+source state. Keep the database and configuration outside a root that will be
+replaced. Persistent absence, unrelated I/O failures and identity mismatches remain
+errors; explicit one-shot CLI/MCP refresh retains its normal refusal and retry behavior.
+
 Exact line slices validate the file through the atlas database, then read the current file from disk. Symbol slices
 use the stored symbol ranges, then read current disk content, so keep the watcher running during active edits if
 symbol-level slices matter.
@@ -152,9 +159,9 @@ README text, artwork, charts, and documentation-site content can be updated thro
 
 Marketplace plugins install from a release tag. Changes to bundled agent skills and references reach installed users through a plugin release.
 
-### First RC run with tag-dependent native proof
+### First publication with tag-dependent native proof
 
-The automatic `03-auto-release.yml` dispatch uses `prepublish_only=false`. For a new candidate, its native Codex plugin-convergence proof needs a marketplace tag that does not yet exist. Do not count that dispatch as release acceptance. Bootstrap a tag-only ref before the normal release run. For example:
+The automatic `03-auto-release.yml` dispatch uses `prepublish_only=false`. The native Codex plugin-convergence checks require the release tag. The publication workflow refuses a missing or mismatched remote tag before packaging, and checks it again before creating a release or repairing assets. Run the package diagnostic first. Create the tag only after the required proof passes and publication is authorized. For example:
 
 ```bash
 RELEASE_VERSION=v0.5.0
@@ -179,6 +186,37 @@ RELEASE_VERSION=v0.5.0
    ```
 
    This builds and checks packages but skips native Codex installation, the publication checklist, and the publish job. It is diagnostic only, not native acceptance.
+
+   When a repair changes the behavior-relevant runtime or lockfile after the
+   candidate was measured, run the prepublication diagnostic for the exact
+   stable `v0.5.1` packages with `run_indexing_performance=true`. Use the
+   existing full campaign for any affected platform that requires it and
+   retain its original samples, limits, and controls. Reconcile the measured
+   runtime and package digests with the final publication as usual.
+
+   When candidate provenance changes the persisted 0.5.0 index contract, add
+   `--field run_indexing_performance=true --field indexing_performance_scope=semantic-upgrade`
+   to select the existing affected upgrade cohort on all four exact packages. It keeps
+   the checksum-verified 0.5.0 baseline, three paired samples, original latency/RSS
+   targets, complete parsing/graph/Python checks, identity and purpose preservation,
+   one publication, next-open no-op and rollback. The default scope remains `full`;
+   a `semantic-upgrade` report proves only that cohort and supplements reusable
+   accepted measurements. Both scopes retain the explicit prepublication-only guard.
+   Preserve the separate 0.4.5 schema-upgrade proof. Re-freeze changed reviewed inputs
+   after normal merge before binding these results to publication.
+
+   To obtain only missing or invalidated platform measurements, add
+   `--field indexing_performance_platform=macos-arm64-posix` (or another supported
+   native platform label). The default `all` keeps all four measurement routes.
+   Unknown labels and a non-`all` selection without explicit performance opt-in
+   fail before packaging. This filters only measurement preparation/execution and
+   reports; all four package and installed-platform gates remain required. A skipped
+   cohort needs a retained matching report with original provenance, positively
+   reconciled runtime bytes, container/checksums, baseline, harness/fixtures/targets,
+   interpreter/OS/toolchain/configuration and actual measurement behavior. Routing-only
+   condition edits require explicit diff proof; unexplained drift invalidates affected
+   evidence. Never repeat unchanged numerical samples for bookkeeping or treat this
+   selector as a waiver for a missing platform result.
 
 3. Before any ref mutation, require the publication checklist to pass and verify `main` still points at the reviewed SHA:
 
@@ -218,13 +256,17 @@ RELEASE_VERSION=v0.5.0
      --field parser_pack_run_id="$PARSER_PACK_RUN_ID"
    ```
 
-   This verifies native Codex marketplace convergence on Linux, Windows, macOS Intel, and macOS ARM before publishing. The workflow requires the tag to match the exact `main` head. When that matching tag exists without a release, its existing recovery path creates the candidate prerelease with Latest disabled.
+   This verifies native Codex marketplace convergence on Linux, Windows, macOS Intel, and macOS ARM before publishing. The workflow requires the tag to match the exact `main` head. It publishes RCs with Latest disabled and makes a newly published stable release Latest.
 
 - If a publish run fails after creating a tag or leaves a GitHub release with missing or stale assets, rerun the release workflow for the same exact version. Repair is accepted only when the existing non-draft release classification and tag head match the derived stable/RC policy; replaceable assets may then be repaired without moving the tag or changing classification, while validated immutable seed assets are never clobbered. If interruption left exactly one seed-pair member, recovery also requires the complete staged pair and exact byte equality, then uploads only the missing companion. The workflow rechecks release metadata, exact head, and requires the previously captured Latest release to remain unchanged during repair.
 
 ## CI behavior
 
-- Rust and native platform jobs use limited dev/test debug metadata (`CARGO_PROFILE_DEV_DEBUG=1`, `CARGO_PROFILE_TEST_DEBUG=1`) to bound hosted disk while independent executable copies and release artifacts coexist. Tests retain debug assertions and unoptimized code; release profiles, source/test selectors and time budgets remain unchanged.
+- Rust and native platform jobs use limited dev/test debug metadata (`CARGO_PROFILE_DEV_DEBUG=1`, `CARGO_PROFILE_TEST_DEBUG=1`) to bound hosted disk while independent executable copies and release artifacts coexist. This debug-metadata setting retains debug assertions and unoptimized code; it does not change release profiles, source/test selectors or time budgets.
+- Native release packaging allows 90 minutes on Intel Mac and 60 minutes on the other platforms. The retained Intel failure completed a 25m29s shipping build and 23m32s integration-test build, then reached the former one-hour limit while compiling the separate CLI unit-test executable. All optimized builds, tests, independent target trees and shipping-binary digest guards remain required. These construction budgets do not change product deadlines or performance acceptance limits.
+- Ordinary Windows x64 MSVC Cargo builds use the target-specific `/Brepro` linker option. Source CI and Windows packaging build the default-feature shipping executable in two fresh target trees and require equal complete SHA-256 hashes and sizes. Their `windows-shipping-reproducibility` artifact retains the result, plus both executables on a mismatch. No PE rewriting, metadata masking or benchmark-only compiler flags are used. Windows packaging keeps its 60-minute bound and separate contract target; publication must still match the exact measured runtime. A changed Windows link configuration requires the existing full Windows campaign with its original controls; other platforms retain only positively reconciled evidence.
+- Supplemental native detailed-navigation resource attribution runs only for an explicitly selected `full` indexing campaign, which produces its nine detailed samples per runtime and navigation fixtures. A `semantic-upgrade` campaign retains its own complete resource and correctness gates and report without claiming supplemental full-navigation proof. An incomplete full report still fails the profiler; original failed workflows and valid individual reports remain separate evidence.
+- Native source CI constructs the optimized document integration-test executable before the existing document resource step, with 60 minutes on Intel Mac and 30 minutes elsewhere for construction. The resource step keeps its original shipping build, default features, samples, limits, selectors and 30-minute bound. Rebuilding the default shipping CLI after test construction preserves the measured runtime's intended feature graph. Completed resource reports are uploaded even if a later check fails; a successful resource step still fails its required-output gate if the report is missing.
 
 - The accepted-base planner owns logical platform and contract selection; the
   current workflow owns supported runner provisioning. CI provisions the
