@@ -73,7 +73,7 @@ use projectatlas_core::graph::{
 use projectatlas_core::health::Severity;
 use projectatlas_core::language::{ContentClassification, ContentSelection};
 use projectatlas_core::outline::build_outline;
-use projectatlas_core::symbols::ParserKind;
+use projectatlas_core::symbols::{MethodDispatch, ParserKind};
 use projectatlas_core::telemetry::{
     TOKEN_BASELINE_DIRECTORY_WALK, TOKEN_BASELINE_SELECTED_CANDIDATES,
     TOKEN_BUCKET_NAVIGATION_AVOIDANCE, TOKEN_CONFIDENCE_INFERRED, TOKEN_CONFIDENCE_POLICY_ESTIMATE,
@@ -2524,6 +2524,9 @@ struct McpFileSymbolSummary<'a> {
     name: &'a str,
     /// Symbol kind.
     kind: &'a str,
+    /// Parser-owned dispatch mode where available.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    method_dispatch: Option<MethodDispatch>,
     /// One-based start line.
     line: usize,
     /// One-based end line.
@@ -2548,6 +2551,7 @@ impl<'a> From<&'a FileSymbolSummary> for McpFileSymbolSummary<'a> {
         Self {
             name: &symbol.name,
             kind: &symbol.kind,
+            method_dispatch: symbol.method_dispatch,
             line: symbol.line,
             end_line: symbol.end_line,
             signature: &symbol.signature,

@@ -288,8 +288,13 @@ pub fn render_symbol_rows(symbols: &[CodeSymbol]) -> Vec<Value> {
                 "exported": symbol.exported,
                 "documentation": symbol.documentation.as_deref().unwrap_or(""),
             });
-            if let (Some(object), Some(selector)) = (row.as_object_mut(), symbol.source_selector) {
-                object.insert("source_selector".to_string(), json!(selector));
+            if let Some(object) = row.as_object_mut() {
+                if let Some(selector) = symbol.source_selector {
+                    object.insert("source_selector".to_string(), json!(selector));
+                }
+                if let Some(dispatch) = symbol.method_dispatch() {
+                    object.insert("method_dispatch".to_string(), json!(dispatch));
+                }
             }
             row
         })

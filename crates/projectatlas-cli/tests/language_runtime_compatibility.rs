@@ -170,7 +170,7 @@ fn supplied_language(mode: &str) -> Option<&str> {
         "vue" => Some("vue"),
         "powershell" => Some("powershell"),
         "built-in" => Some("rust"),
-        "fallback" => Some("ruby"),
+        "fallback" => Some("swift"),
         "unknown" => Some("unknown-language"),
         _ => unreachable!("closed supplied-language mode"),
     }
@@ -246,6 +246,16 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
         .find(|pipeline| pipeline.language == "markdown")
     {
         markdown.symbol_adapter = "none".to_string();
+    }
+    // Keep the historical row intact while proving Ruby's intentional native promotion.
+    if let Some(ruby) = historical_pipelines
+        .iter_mut()
+        .find(|pipeline| pipeline.language == "ruby")
+    {
+        assert_eq!(ruby.support, "native");
+        assert_eq!(ruby.symbol_adapter, "tree-sitter");
+        ruby.support = "fallback".to_string();
+        ruby.symbol_adapter = "fallback".to_string();
     }
     assert_eq!(historical_pipelines, fixture.language_pipelines);
     assert!(pipelines.iter().any(|pipeline| {
@@ -329,6 +339,10 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
         for mode in SUPPLIED_LANGUAGE_MODES {
             assert_adapter(&row.path, supplied_language(mode), row.expectation(mode));
         }
+        // Explicit Ruby keeps its precedence over the same filenames after parser promotion.
+        let ruby = extract_symbol_graph(&row.path, Some("ruby"), "def fixture; end\n");
+        assert_eq!(ruby.parser.to_string(), "tree-sitter", "{}", row.path);
+        assert!(ruby.symbols.iter().any(|symbol| symbol.name == "fixture"));
     }
 
     for row in &fixture.negative_detection {

@@ -3208,6 +3208,89 @@ fn real_scan_resolves_import_alias_called_by_across_core_languages() -> Result<(
 }
 
 #[test]
+fn ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
+{
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let filename = "client.rb";
+    let fixture =
+        "require_relative 'present'\nclass Client\n  def run; end\n  def self.run; end\nend\n";
+    fs::write(repo.join(filename), fixture)?;
+    fs::write(repo.join("present.rb"), "PRESENT = true\n")?;
+    let executable = mcp_contract_executable();
+    run_scan(&repo, &database)?;
+
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        for imports in [1, 0] {
+            if imports == 0 {
+                fs::write(
+                    repo.join(filename),
+                    format!(
+                        "Object.send(:define_method, :require_relative) {{ |path| nil }}\n{fixture}"
+                    ),
+                )?;
+                run_watch_once(&repo, &database)?;
+            }
+            let cli_symbols = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &["symbols", "list", "--file", filename],
+            )?;
+            let mcp_symbols: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbols",
+                &json!({"file": filename, "content_selection": "source"}),
+            )?)?;
+            for symbols in [&cli_symbols, &mcp_symbols["symbols"]] {
+                require_json_array_len(symbols, &[], 3)?;
+                require_json_string(symbols, &["1", "method_dispatch"], "instance")?;
+                require_json_string(symbols, &["2", "method_dispatch"], "singleton")?;
+            }
+            let cli_relations = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &[
+                    "symbols",
+                    "relations",
+                    "--file",
+                    filename,
+                    "--relation",
+                    "imports",
+                ],
+            )?;
+            let mcp_relations: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbol_relations",
+                &json!({"file": filename, "relation": "imports"}),
+            )?)?;
+            for relations in [&cli_relations, &mcp_relations] {
+                require_json_usize(relations, &["symbol_relations", "returned"], imports)?;
+                if imports == 1 {
+                    require_json_string(
+                        relations,
+                        &[
+                            "symbol_relations",
+                            "rows",
+                            "0",
+                            "target",
+                            "entity",
+                            "selector",
+                            "path",
+                        ],
+                        "present.rb",
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
 fn parenthesized_python_imports_resolve_and_converge_after_refresh() -> Result<(), Box<dyn Error>> {
     let require = |condition: bool, message: &str| -> Result<(), io::Error> {
         if condition {
@@ -5222,8 +5305,8 @@ fn default_scan_indexes_complete_accepted_core_surface() -> Result<(), Box<dyn E
             .into());
         }
         if expected_language == "ruby" {
-            require_json_string(&summary, &["parser_kind"], "fallback-symbol-graph")?;
-            require_json_string(&summary, &["summary_status"], "fallback")?;
+            require_json_string(&summary, &["parser_kind"], "tree-sitter-symbol-graph")?;
+            require_json_string(&summary, &["summary_status"], "ok")?;
         }
     }
 

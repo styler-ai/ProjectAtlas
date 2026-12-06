@@ -734,6 +734,8 @@ pub enum ImportSyntax {
     EcmaScript,
     /// Python `import` or `from ... import ...` syntax.
     Python,
+    /// Ruby static source-relative feature request.
+    Ruby,
 }
 
 /// One normalized imported module or declaration and its caller-local name.
@@ -2015,6 +2017,9 @@ fn bounded_keys(
 
 /// Return normalized canonical scopes exported by a repository source path.
 fn canonical_source_scopes(path: &str, provider: SemanticProviderOwner) -> Vec<String> {
+    if provider == SemanticProviderOwner::Ruby {
+        return vec![path.to_string()];
+    }
     if provider == SemanticProviderOwner::EcmaScript {
         return canonical_configured_source_scopes(path);
     }

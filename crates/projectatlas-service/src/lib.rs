@@ -37,7 +37,8 @@ use projectatlas_core::graph::{
 use projectatlas_core::language::{ContentClassification, ContentSelection};
 use projectatlas_core::outline::estimate_tokens;
 use projectatlas_core::symbols::{
-    CodeSymbol, ParserKind, RelationKind, SourceParseMetadata, SymbolKind, SymbolRelation,
+    CodeSymbol, MethodDispatch, ParserKind, RelationKind, SourceParseMetadata, SymbolKind,
+    SymbolRelation,
 };
 use projectatlas_core::telemetry::{
     AgentEfficiencyComparison, TokenOverview, TokenTrendReport, TokenTrendWindow,
@@ -983,6 +984,9 @@ pub struct FileSymbolSummary {
     pub name: String,
     /// Symbol kind.
     pub kind: String,
+    /// Parser-owned dispatch mode where the method syntax establishes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method_dispatch: Option<MethodDispatch>,
     /// One-based start line.
     pub line: usize,
     /// One-based end line.
@@ -3900,6 +3904,7 @@ fn summarize_symbols(
         .map(|symbol| FileSymbolSummary {
             name: symbol.name.clone(),
             kind: symbol.kind.to_string(),
+            method_dispatch: symbol.method_dispatch(),
             line: symbol.line_start,
             end_line: symbol.line_end,
             signature: symbol.signature.clone(),
