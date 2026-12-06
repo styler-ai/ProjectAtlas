@@ -30,6 +30,33 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def fixture_search_path():
+    """Keep tools available without inheriting an Atlas installation from another smoke test."""
+    entries = os.environ.get("PATH", os.defpath).split(os.pathsep)
+    if os.name == "nt":
+        atlas_names = ("atlas.exe", "atlas.cmd", "atlas.bat", "atlas.ps1", "atlas.com")
+        kept = [
+            entry for entry in entries
+            if entry and not any((Path(entry.strip('"')) / name).is_file() for name in atlas_names)
+        ]
+    else:
+        kept = [entry for entry in entries if entry and not shutil.which("atlas", path=entry)]
+    return os.pathsep.join(kept)
+
+
+def verify_forwarder_identity(runtime, alias, native, forwarded, version, windows):
+    require(native["version"] == version, "Canonical runtime version mismatch")
+    require(Path(native["executable"]).resolve() == runtime.resolve(),
+            "Canonical runtime reports an unexpected executable")
+    if windows:
+        # Windows publishes a managed native copy. It reports its own launch path.
+        require(digest(alias) == digest(runtime), "Windows forwarder bytes differ from the runtime")
+        require(Path(forwarded["executable"]).resolve() == alias.resolve(),
+                "Windows forwarder reports an unexpected launch path")
+        forwarded = {**forwarded, "executable": native["executable"]}
+    require(native == forwarded, "Forwarder runtime capabilities or identity differ")
+
+
 def verify_roundtrip(candidate_source, candidate_runtime, candidate_version, root):
     windows = os.name == "nt"
     stable_runtime = Path(os.environ["PROJECTATLAS_CURRENT_STABLE_EXECUTABLE"]).resolve()
@@ -48,6 +75,7 @@ def verify_roundtrip(candidate_source, candidate_runtime, candidate_version, roo
                USERPROFILE=str(home), APPDATA=str(home / "roaming"), LOCALAPPDATA=str(home / "local"),
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local"),
                XDG_CACHE_HOME=str(home / ".cache"), XDG_STATE_HOME=str(home / ".state"),
+               PATH=fixture_search_path(),
                PROJECTATLAS_SKIP_USER_PATH_UPDATE="1", PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE="1",
                PROJECTATLAS_SKIP_CODEX_MCP_REGISTRY_UPDATE="1", PROJECTATLAS_NO_TELEMETRY="1")
 
@@ -80,7 +108,7 @@ def verify_roundtrip(candidate_source, candidate_runtime, candidate_version, roo
         identity_args = ["--require-version", version, "--format", "json", "runtime-info"]
         native = json.loads(run([str(executable), *identity_args]).stdout)
         forwarded = json.loads(run([str(alias), *identity_args]).stdout)
-        require(native == forwarded and native["version"] == version, "Forwarder runtime identity mismatch")
+        verify_forwarder_identity(executable, alias, native, forwarded, version, windows)
         codex = json.loads((atlas_dir / "projectatlas.mcp.json").read_text(encoding="utf-8-sig"))
         server = codex["mcpServers"]["projectatlas"]
         args = server["args"]

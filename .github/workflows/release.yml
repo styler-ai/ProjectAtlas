@@ -1374,7 +1374,19 @@ jobs:
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
               $aliasInfo = (& $atlas --require-version $expectedVersion --format json runtime-info) -join "`n"
               if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-              if ($aliasInfo -cne $nativeInfo) { throw "The installed atlas forwarder changed native runtime identity." }
+              $nativeReport = $nativeInfo | ConvertFrom-Json -AsHashtable
+              $aliasReport = $aliasInfo | ConvertFrom-Json -AsHashtable
+              if ((Get-FileHash -Algorithm SHA256 -LiteralPath $atlas).Hash.ToLowerInvariant() -cne $runtimeDigest) {
+                throw "The installed atlas.exe bytes differ from the verified runtime."
+              }
+              if ([System.IO.Path]::GetFullPath($nativeReport.executable) -ine $expectedRuntime -or
+                  [System.IO.Path]::GetFullPath($aliasReport.executable) -ine [System.IO.Path]::GetFullPath($atlas)) {
+                throw "The native runtime or its managed atlas.exe copy reported an unexpected executable path."
+              }
+              $aliasReport.executable = $nativeReport.executable
+              if (($aliasReport | ConvertTo-Json -Depth 20 -Compress) -cne ($nativeReport | ConvertTo-Json -Depth 20 -Compress)) {
+                throw "The installed atlas.exe changed native runtime identity fields."
+              }
             } finally {
               Pop-Location
             }
