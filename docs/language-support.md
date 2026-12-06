@@ -2,7 +2,7 @@
 
 This document is generated from the versioned Rust language capability registry. Do not edit the capability table or totals by hand. Canonical rows count once; aliases and extensions never increase a capability total.
 
-Registry version: `5`. Accepted capability-set version: `21`. Detection policy version: `1`. Registry digest: `6ce53c0c180ecbc02884c871387117deec5b8f8fbaadc09de10eea2105a533a9`. Accepted-set digest: `6ce53c0c180ecbc02884c871387117deec5b8f8fbaadc09de10eea2105a533a9`. Semantic-provider digest: `b26c4aa768ebe3bb185d5929350d2f41c6b1b2f93630080248dec7eb6ec00e82`.
+Registry version: `5`. Accepted capability-set version: `22`. Detection policy version: `1`. Registry digest: `b5bcf576a82ce8073aa8ee75fa1c74dc1b4cdce309553be6f0be3232b7674fd9`. Accepted-set digest: `b5bcf576a82ce8073aa8ee75fa1c74dc1b4cdce309553be6f0be3232b7674fd9`. Semantic-provider digest: `b26c4aa768ebe3bb185d5929350d2f41c6b1b2f93630080248dec7eb6ec00e82`.
 
 Optional catalog input: `tree-sitter-language-pack@1.13.2` revision `6258abac30304283763a0d2dc8a48cb87fbcf438` under `MIT` metadata license. This catalog identity is not a grammar-license or runtime-support claim.
 
@@ -108,7 +108,7 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 | `circom` | `source` | — | `.circom` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `clarity` | `source` | — | `.clar` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `cmake` | `source` | — | `.cmake` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
-| `cobol` | `source` | — | `.cobol` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
+| `cobol` | `source` | — | `.cobol`, `.cob`, `.cbl`, `.cpy` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `commonlisp` | `source` | — | `.lisp` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `cooklang` | `source` | — | `.cook` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `corn` | `source` | — | `.corn` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
@@ -290,7 +290,7 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 
 ## Language & Ecosystem Support
 
-Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `cbb2cbd56c8d98ebd7299951d358251a75b0a6f0fc46d18b8ee37841d51c6497`.
+Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `7f7b5c6e751e7280e819c1dd4002c004b6270940077af13132e113cef24ed05d`.
 
 `Complete` means conformance to the fixed ProjectAtlas navigation contract, not compiler, build-system, runtime, or whole-language completeness. Final v0.4 MCP navigation revalidation retained every runtime candidate at its achieved detected/parsed/symbol/semantic/benchmarked tier: none has the complete schema-bound capability and agent-navigation evidence required for promotion.
 

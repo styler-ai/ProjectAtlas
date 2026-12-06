@@ -1054,6 +1054,17 @@ fn bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation() -> Result<(
     let guidance = ready_output.starts_with(
         "Before any ProjectAtlas call, read the complete version-matched ProjectAtlas skill",
     );
+    if !ready_output.contains("Keep file and folder purposes current for the work you touch")
+        || !ready_output.contains(
+            "Curate missing low-scope purposes and review existing purposes when responsibility changes",
+        )
+        || !ready_output.contains("Follow the skill's read-only Memory Atlas recovery guidance")
+    {
+        return Err(io::Error::other(
+            "the installed readiness hook omitted scoped purpose guidance",
+        )
+        .into());
+    }
     let skill_path = ready_output
         .lines()
         .find_map(|line| line.strip_prefix("Read the complete installed ProjectAtlas skill now: "))
@@ -2738,6 +2749,10 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     let repo = temp.path().join(TEST_REPO_DIR);
     let source_dir = repo.join(SRC_DIR_NAME);
     let optional_source = source_dir.join("main.awk");
+    let cobol_paths = ["src/report.cobol", "src/report.COB", "src/report.CBL"];
+    let copybook_path = "src/order.CPY";
+    let update_cobol_path = "src/report.COB";
+    let cobol_source = "       identification division.\n       program-id. sales.\n       procedure division.\n           stop run.\n";
     let host_state = temp.path().join("host-state");
     let local_app_data = host_state.join(PARSER_PACK_TEST_LOCAL_APP_DATA_DIR);
     let xdg_data = host_state.join(PARSER_PACK_TEST_XDG_DATA_DIR);
@@ -2759,6 +2774,13 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     fs::create_dir_all(&isolated_home)?;
     fs::write(source_dir.join("lib.rs"), "pub fn built_in() {}\n")?;
     fs::write(&optional_source, "# Hello\n{}\n")?;
+    for path in cobol_paths {
+        fs::write(repo.join(path), cobol_source)?;
+    }
+    fs::write(
+        repo.join(copybook_path),
+        "       01 ORDER-TOTAL PIC 9(5).\n",
+    )?;
 
     projectatlas_json(&repo, &host_state, &[OsStr::new("init")])?;
     if storage.exists() {
@@ -2962,6 +2984,28 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
             io::Error::other("normal scan did not retain Tree-sitter source provenance").into(),
         );
     }
+    for path in cobol_paths {
+        let summary = projectatlas_json(
+            &repo,
+            &host_state,
+            &[OsStr::new("summary"), OsStr::new(path)],
+        )?;
+        require_json_string(&summary, &["language"], "cobol")?;
+        if store
+            .load_source_parse_metadata(path)?
+            .is_none_or(|metadata| metadata.parser != ParserKind::TreeSitter)
+        {
+            return Err(
+                io::Error::other(format!("missing COBOL parse provenance for {path}")).into(),
+            );
+        }
+    }
+    let copybook = projectatlas_json(
+        &repo,
+        &host_state,
+        &[OsStr::new("summary"), OsStr::new(copybook_path)],
+    )?;
+    require_json_string(&copybook, &["language"], "cobol")?;
     let graphs = store.load_symbol_graphs_for_paths(&["src/main.awk".to_string()])?;
     if graphs.len() != 1 || graphs[0].parser != ParserKind::Fallback {
         return Err(io::Error::other(
@@ -2977,6 +3021,8 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
 
     let updated_source = b"BEGIN { print \"atlas\" }\n";
     fs::write(&optional_source, updated_source)?;
+    let updated_cobol = cobol_source.replace("program-id. sales.", "program-id. daily-sales.");
+    fs::write(repo.join(update_cobol_path), &updated_cobol)?;
     projectatlas_json(
         &repo,
         &host_state,
@@ -3007,6 +3053,16 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
             "optional source watcher refresh did not index the updated source bytes",
         )
         .into());
+    }
+    if refreshed
+        .load_node_by_path(update_cobol_path)?
+        .is_none_or(|row| {
+            row.node.language.as_deref() != Some("cobol")
+                || row.node.content_hash.as_deref()
+                    != Some(blake3::hash(updated_cobol.as_bytes()).to_hex().as_str())
+        })
+    {
+        return Err(io::Error::other("COBOL scan did not publish the updated source").into());
     }
     let refreshed_graphs = refreshed.load_symbol_graphs_for_paths(&["src/main.awk".to_string()])?;
     if refreshed_graphs.len() != 1 || refreshed_graphs[0].parser != ParserKind::Fallback {
@@ -3259,6 +3315,18 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
             "disabled optional pack retained catalog language or parse metadata",
         )
         .into());
+    }
+    for path in cobol_paths.into_iter().chain([copybook_path]) {
+        if disabled_store
+            .load_node_by_path(path)?
+            .is_none_or(|row| row.node.language.is_some())
+            || disabled_store.load_source_parse_metadata(path)?.is_some()
+        {
+            return Err(io::Error::other(format!(
+                "disabled pack retained COBOL metadata for {path}"
+            ))
+            .into());
+        }
     }
     drop(disabled_store);
 

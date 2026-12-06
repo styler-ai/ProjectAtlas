@@ -1,0 +1,50 @@
+{
+  "source_revision": "1cb755f205d946f37990bb5e1a817f80194ec5d3",
+  "release_run": 40192725913,
+  "cli_help_routes_checked_per_native_platform": 56,
+  "advertised_mcp_tools_with_owning_native_cases_per_platform": 43,
+  "all_platforms_assert_parsed_mcp_tools_order_schemas_and_metadata_sha256": "40fc803fcc36e5044cdf9248518afc8276348a1c98ac8732429b6796e3bd54d3",
+  "platforms": {
+    "linux-x64-posix": {
+      "fixture_tests": [
+        "packaged_cli_surface_preserves_frozen_routes_and_defaults",
+        "packaged_cli_commands_own_their_real_sqlite_effects",
+        "mcp_advertised_tools_own_their_real_sqlite_effects"
+      ],
+      "authenticated_installed_executable_sha256": "aa6188e11a05c54f4a69680e74055a02bdae4db7503aa0144d5e7157316ab485",
+      "log_sha256": "67312bd5a6d923c2b21f168b5ebbc8ec2fff24359bb1b75d7f82f9cf661ed6da"
+    },
+    "macos-arm64-posix": {
+      "fixture_tests": [
+        "packaged_cli_surface_preserves_frozen_routes_and_defaults",
+        "packaged_cli_commands_own_their_real_sqlite_effects",
+        "mcp_advertised_tools_own_their_real_sqlite_effects"
+      ],
+      "authenticated_installed_executable_sha256": "0056f59bd1e75b206ec638a0e48ef8ae5db89d3e1daf4b0193e2bebd1d1724be",
+      "log_sha256": "f7cceba12935b5b069c4772b1c22a9c90036c24b6c16f3630ecffc4170ce6859"
+    },
+    "macos-x64-posix": {
+      "fixture_tests": [
+        "packaged_cli_surface_preserves_frozen_routes_and_defaults",
+        "packaged_cli_commands_own_their_real_sqlite_effects",
+        "mcp_advertised_tools_own_their_real_sqlite_effects"
+      ],
+      "authenticated_installed_executable_sha256": "425f97ab6facb2ea7a2c2f1b0d99c3fd309640eb44a5c47bd4ac9542923fc5d4",
+      "log_sha256": "fee326976330e23128a3d6be28a8c308efbf3e4a7db13253f843173872fec90d"
+    },
+    "windows-x64": {
+      "fixture_tests": [
+        "packaged_cli_surface_preserves_frozen_routes_and_defaults",
+        "packaged_cli_commands_own_their_real_sqlite_effects",
+        "mcp_advertised_tools_own_their_real_sqlite_effects"
+      ],
+      "authenticated_installed_executable_sha256": "87ae41df90b35770841ae6ca7e3d88c25ab99f0e0f83c3e3c85a235a63f30ebc",
+      "log_sha256": "32c20a1edca0a332cdce70e682ebf45e62ce90879d30910485f3c64ebfabe246"
+    }
+  },
+  "current_linux_raw_capture": {
+    "wire_bytes": 46962,
+    "wire_sha256": "cdb86841243143f735becacadbecaec9c8a380f0b7f548ea604dfc89834acbb6",
+    "parsed_mcp_tools_sha256_in_capture_order": "40fc803fcc36e5044cdf9248518afc8276348a1c98ac8732429b6796e3bd54d3"
+  }
+}

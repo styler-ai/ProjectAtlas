@@ -69,38 +69,44 @@ stateDiagram-v2
 
 ## Memory Atlas authored-state ownership
 
-Memory Atlas is project-authored orientation in the existing project database. Structural source state remains derived, and structural and context revisions advance independently.
+Each checkout uses its one existing SQLite database for project context, local assignments, checkpoints and published handoffs. `projectatlas-db` owns bounded queries and transactions. Concurrent agents in the same checkout use separate checkpoint stamps and compare the active assignment revision in the same writer. Source and graph generations advance independently from Memory Atlas changes.
 
 ```mermaid
 flowchart TB
     files[Project files and filesystem] --> scan[Scan and graph publication]
-    scan --> derived[(Derived source, purpose, and graph state)]
-    author[Explicit reviewed reflection batch] --> service[projectatlas-service policy, budgets, and recovery]
-    service --> db[projectatlas-db transaction and query owner]
-    db --> memory[(Authored Memory Atlas rows)]
-    db --> context[Independent context revision]
+    scan --> derived[(Derived source and graph state)]
+    parent[Parent agent or operator] -->|sets assignment and completion criteria| write[CLI and MCP write adapters]
+    agent[Assigned agent or subagent] -->|updates its checkpoint| write
+    author[Reviewed shared reflection batch] --> write
+    write --> db[projectatlas-db writes and retention in one SQLite database per exact worktree]
+    service[projectatlas-service authorization and recovery] --> db
+    db --> memory[(Shared orientation and published handoffs)]
+    db --> checkpoint[(Worktree assignments and agent checkpoints)]
+    db --> context[Database sequence and per-scope write revisions]
     scan --> structural[Independent structural generation]
     core[projectatlas-core closed records, keys, references, and errors] --> service
     core --> db
     cli[CLI] --> service
-    mcp[MCP atlas_memory and atlas_memory_update] --> service
+    mcp[MCP atlas_memory] --> service
     brief[Optional session-brief recovery] --> service
-    settings[Content-free settings status] --> service
+    settings[Content-free settings status] --> db
     derived -. portable selectors .-> memory
 ```
+
+Recovery joins the project goal, product and technical context, patterns and governing links to the requested worktree assignment and checkpoint. The packaged skill directs read-only recovery, explicit reflection, and purpose maintenance when responsibility changes. A sibling worktree can supply a read-only summary explicitly published from its own database, with its worktree, assignment ID, and revision. The Architecture Steering Center can show this summary in the agent inspector. An architecture highlight requires separate activity evidence tied to the current source and assignment. [Architecture Steering Center #767](https://github.com/styler-ai/ProjectAtlas/issues/767)
 
 ## Conditional reflection, transaction, and recovery state
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Read: read bounded rows and context revision R
-    Read --> Validate: submit complete upsert/remove batch for R
-    Validate --> Reject: invalid, wrong root, stale, busy, or exhausted
+    [*] --> Read: read bounded rows and scope revision
+    Read --> Validate: submit a complete batch for one scope
+    Validate --> Reject: wrong root, stale scope or assignment, terminal assignment, invalid, busy, or exhausted
     Validate --> Noop: exact state already present
     Validate --> Reconcile: validate keys, bytes, rows, and eligible cleanup
     Reconcile --> Pressure: protected state cannot fit
     Reconcile --> Commit: all writes and cleanup fit
-    Commit --> Advanced: atomically publish revision R plus one
+    Commit --> Advanced: advance the database sequence and changed scope revisions together
     Reject --> Unchanged: rows and revision unchanged
     Noop --> Unchanged
     Pressure --> Unchanged
@@ -124,7 +130,8 @@ sequenceDiagram
     participant Skill as Current complete SKILL.md
     participant Agent as Agent instruction stack
     alt documented, trusted, enabled event
-        Event->>Atlas: fixed bounded read-only recovery request
+        Event-->>Agent: verified readiness and skill reminder
+        Agent->>Atlas: bounded read-only recovery request
     else unavailable, untrusted, or undocumented
         Manual->>Atlas: explicit bounded recovery request
     end

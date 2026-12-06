@@ -3195,6 +3195,48 @@ mod tests {
     }
 
     #[test]
+    fn cobol_source_and_copybook_extensions_share_optional_admission() -> Result<(), Box<dyn Error>>
+    {
+        let temp = tempfile::tempdir()?;
+        let program = "       IDENTIFICATION DIVISION.\n";
+        let fixtures = [
+            ("orders.cobol", program, Some("cobol")),
+            ("orders.cob", program, Some("cobol")),
+            ("orders.CBL", program, Some("cobol")),
+            (
+                "orders.CPY",
+                "       01 ORDER-TOTAL PIC 9(5).\n",
+                Some("cobol"),
+            ),
+            ("orders.cob.bak", program, None),
+        ];
+        for (name, source, _) in fixtures {
+            fs::write(temp.path().join(name), source)?;
+        }
+
+        for admit_optional_languages in [false, true] {
+            let options = ScanOptions {
+                admit_optional_languages,
+                ..ScanOptions::default()
+            };
+            let nodes = scan_repo(temp.path(), &options)?;
+            for (name, _, detected_language) in fixtures {
+                let expected = detected_language.filter(|_| admit_optional_languages);
+                let full_scan = nodes.iter().find(|node| node.path == name);
+                let selected = scan_path(temp.path(), &temp.path().join(name), &options)?;
+                require(
+                    full_scan.is_some_and(|node| node.language.as_deref() == expected)
+                        && selected.is_some_and(|node| node.language.as_deref() == expected),
+                    &format!(
+                        "COBOL admission mismatch for {name} with optional languages {admit_optional_languages}"
+                    ),
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn optional_override_respects_admission_and_rejected_extension_uses_content_fallback()
     -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;

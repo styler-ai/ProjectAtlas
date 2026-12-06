@@ -1,0 +1,446 @@
+{
+  "baseline_release": "v0.5.0",
+  "disposition": "retained",
+  "cli_help_routes": {
+    "bounded-navigation": [
+      "files",
+      "folders",
+      "next",
+      "outline",
+      "search",
+      "slice",
+      "summary",
+      "symbols",
+      "symbols list",
+      "symbols relations",
+      "symbols slice"
+    ],
+    "discovery": [
+      "(root help)",
+      "config",
+      "mcp-config",
+      "overview",
+      "runtime-info",
+      "settings"
+    ],
+    "maintenance": [
+      "health",
+      "health resolve",
+      "health-check",
+      "ignore",
+      "ignore add",
+      "ignore init-gitignore",
+      "ignore list",
+      "ignore remove",
+      "lint",
+      "purpose",
+      "purpose queue",
+      "purpose review",
+      "purpose set",
+      "reset-index",
+      "strip-legacy-purpose"
+    ],
+    "native-distribution": [
+      "parser-pack",
+      "parser-pack disable",
+      "parser-pack enable",
+      "parser-pack install",
+      "parser-pack remove",
+      "parser-pack status",
+      "parser-pack update",
+      "parser-pack verify",
+      "snapshot"
+    ],
+    "refresh": [
+      "scan",
+      "symbols build",
+      "watch",
+      "watch-status"
+    ],
+    "reporting": [
+      "map",
+      "parity",
+      "parity report",
+      "token"
+    ],
+    "root-binding": [
+      "init",
+      "root",
+      "root set",
+      "root show",
+      "root status",
+      "root verify"
+    ],
+    "session-and-worktrees": [
+      "mcp"
+    ]
+  },
+  "mcp_routes": {
+    "bounded-navigation": [
+      "atlas_file_summary",
+      "atlas_files",
+      "atlas_folders",
+      "atlas_next",
+      "atlas_outline",
+      "atlas_search",
+      "atlas_slice",
+      "atlas_symbol_relations",
+      "atlas_symbols"
+    ],
+    "discovery": [
+      "atlas_config",
+      "atlas_mcp_config",
+      "atlas_overview",
+      "atlas_runtime_info",
+      "atlas_settings"
+    ],
+    "maintenance": [
+      "atlas_health",
+      "atlas_health_resolve",
+      "atlas_ignore_add",
+      "atlas_ignore_init_gitignore",
+      "atlas_ignore_list",
+      "atlas_ignore_remove",
+      "atlas_lint",
+      "atlas_purpose_queue",
+      "atlas_purpose_review",
+      "atlas_purpose_set",
+      "atlas_reset_index",
+      "atlas_strip_legacy_purpose"
+    ],
+    "refresh": [
+      "atlas_scan",
+      "atlas_symbols_build",
+      "atlas_watch_once",
+      "atlas_watch_status"
+    ],
+    "reporting": [
+      "atlas_map",
+      "atlas_parity_report",
+      "atlas_token_report"
+    ],
+    "root-binding": [
+      "atlas_init",
+      "atlas_root",
+      "atlas_root_set",
+      "atlas_set_project_path"
+    ],
+    "session-and-worktrees": [
+      "atlas_session_brief",
+      "atlas_task_cancel",
+      "atlas_task_status",
+      "atlas_worktree_add",
+      "atlas_worktree_list",
+      "atlas_worktree_remove"
+    ]
+  },
+  "compatibility": {
+    "cli_names": [
+      "projectatlas",
+      "atlas"
+    ],
+    "compatibility_aliases": {
+      "health-check": "health"
+    },
+    "cli_specific_routes": {
+      "parser-pack": [
+        "status",
+        "verify",
+        "install",
+        "enable",
+        "update",
+        "disable",
+        "remove"
+      ],
+      "snapshot": [
+        "export",
+        "import"
+      ],
+      "watch": [
+        "continuous",
+        "once"
+      ]
+    },
+    "mcp_specific_capabilities": [
+      "tools/list concrete schemas",
+      "Compact session brief and exact typed continuations",
+      "Registered worktree catalog and bounded cross-worktree relation federation",
+      "Session-local task status and cancellation for real asynchronous operations"
+    ],
+    "routing_contracts": [
+      "Exact local CLI checkout and root verification",
+      "Per-call project_path and registered worktree selectors",
+      "Explicit process scope for atlas_set_project_path",
+      "Confirmed or dry-run administration where already required"
+    ],
+    "skill_references": {
+      "v0.5.0": {
+        "SKILL.md": {
+          "sha256": "593de8f4cab8b790c5c5f5f59cbe12a47a808213a4d05df688ba2421dfdd1e6c",
+          "cli_instructions": [
+            "config",
+            "files",
+            "folders",
+            "health",
+            "init",
+            "lint",
+            "next",
+            "overview",
+            "purpose queue",
+            "root status",
+            "root verify",
+            "scan",
+            "search",
+            "slice",
+            "summary",
+            "symbols build",
+            "symbols relations",
+            "symbols slice",
+            "token",
+            "watch"
+          ],
+          "mcp_instructions": [
+            "atlas_config",
+            "atlas_file_summary",
+            "atlas_files",
+            "atlas_folders",
+            "atlas_health",
+            "atlas_health_resolve",
+            "atlas_ignore_add",
+            "atlas_ignore_init_gitignore",
+            "atlas_ignore_list",
+            "atlas_ignore_remove",
+            "atlas_init",
+            "atlas_lint",
+            "atlas_map",
+            "atlas_mcp_config",
+            "atlas_next",
+            "atlas_outline",
+            "atlas_overview",
+            "atlas_parity_report",
+            "atlas_purpose_queue",
+            "atlas_purpose_review",
+            "atlas_purpose_set",
+            "atlas_reset_index",
+            "atlas_root",
+            "atlas_root_set",
+            "atlas_runtime_info",
+            "atlas_scan",
+            "atlas_search",
+            "atlas_session_brief",
+            "atlas_set_project_path",
+            "atlas_settings",
+            "atlas_slice",
+            "atlas_strip_legacy_purpose",
+            "atlas_symbol_relations",
+            "atlas_symbols",
+            "atlas_symbols_build",
+            "atlas_task_cancel",
+            "atlas_task_status",
+            "atlas_token_report",
+            "atlas_watch_once",
+            "atlas_watch_status",
+            "atlas_worktree_add",
+            "atlas_worktree_list",
+            "atlas_worktree_remove"
+          ]
+        },
+        "references/short-cli.md": {
+          "sha256": "6362c0065a6a998df78c36833a1cbacc06944e282d4a3631962ce16c47d6cd44",
+          "cli_instructions": [
+            "config",
+            "files",
+            "folders",
+            "health",
+            "health resolve",
+            "ignore list",
+            "init",
+            "lint",
+            "map",
+            "mcp",
+            "mcp-config",
+            "next",
+            "outline",
+            "overview",
+            "parity report",
+            "parser-pack",
+            "purpose queue",
+            "reset-index",
+            "root show",
+            "runtime-info",
+            "scan",
+            "search",
+            "settings",
+            "slice",
+            "snapshot",
+            "strip-legacy-purpose",
+            "summary",
+            "symbols build",
+            "symbols list",
+            "symbols relations",
+            "symbols slice",
+            "token",
+            "watch",
+            "watch-status"
+          ],
+          "mcp_instructions": [
+            "atlas_session_brief",
+            "atlas_symbol_relations"
+          ]
+        }
+      },
+      "v0.6_candidate": {
+        "SKILL.md": {
+          "sha256": "7a1daf6dc1bcf53be56f0f2e84663d4a5a4c88b42e35120231a5b8ed210977ad",
+          "cli_instructions": [
+            "config",
+            "files",
+            "folders",
+            "health",
+            "init",
+            "lint",
+            "next",
+            "overview",
+            "purpose queue",
+            "root status",
+            "root verify",
+            "scan",
+            "search",
+            "slice",
+            "summary",
+            "symbols build",
+            "symbols relations",
+            "symbols slice",
+            "token",
+            "watch"
+          ],
+          "mcp_instructions": [
+            "atlas_config",
+            "atlas_file_summary",
+            "atlas_files",
+            "atlas_folders",
+            "atlas_health",
+            "atlas_health_resolve",
+            "atlas_ignore_add",
+            "atlas_ignore_init_gitignore",
+            "atlas_ignore_list",
+            "atlas_ignore_remove",
+            "atlas_init",
+            "atlas_lint",
+            "atlas_map",
+            "atlas_mcp_config",
+            "atlas_next",
+            "atlas_outline",
+            "atlas_overview",
+            "atlas_parity_report",
+            "atlas_purpose_queue",
+            "atlas_purpose_review",
+            "atlas_purpose_set",
+            "atlas_reset_index",
+            "atlas_root",
+            "atlas_root_set",
+            "atlas_runtime_info",
+            "atlas_scan",
+            "atlas_search",
+            "atlas_session_brief",
+            "atlas_set_project_path",
+            "atlas_settings",
+            "atlas_slice",
+            "atlas_strip_legacy_purpose",
+            "atlas_symbol_relations",
+            "atlas_symbols",
+            "atlas_symbols_build",
+            "atlas_task_cancel",
+            "atlas_task_status",
+            "atlas_token_report",
+            "atlas_watch_once",
+            "atlas_watch_status",
+            "atlas_worktree_add",
+            "atlas_worktree_list",
+            "atlas_worktree_remove"
+          ]
+        },
+        "references/short-cli.md": {
+          "sha256": "afcc6a6cd7f7772c2a2d35bdf638910db00c4839b0df01fa3016b9b648600414",
+          "cli_instructions": [
+            "config",
+            "files",
+            "folders",
+            "health",
+            "health resolve",
+            "ignore list",
+            "init",
+            "lint",
+            "map",
+            "mcp",
+            "mcp-config",
+            "next",
+            "outline",
+            "overview",
+            "parity report",
+            "parser-pack",
+            "purpose queue",
+            "reset-index",
+            "root show",
+            "runtime-info",
+            "scan",
+            "search",
+            "settings",
+            "slice",
+            "snapshot",
+            "strip-legacy-purpose",
+            "summary",
+            "symbols build",
+            "symbols list",
+            "symbols relations",
+            "symbols slice",
+            "token",
+            "watch",
+            "watch-status"
+          ],
+          "mcp_instructions": [
+            "atlas_session_brief",
+            "atlas_symbol_relations"
+          ]
+        }
+      }
+    },
+    "hosts": {
+      "projectatlas.mcp.json": [
+        "Stable projectatlas server key",
+        "Absolute native executable",
+        "Version and database arguments before stdio mcp",
+        "Explicit root cwd"
+      ],
+      "projectatlas.claude.mcp.json": [
+        "Stable projectatlas server key",
+        "Absolute native executable",
+        "Version and database arguments before stdio mcp",
+        "No cwd dependency"
+      ],
+      "projectatlas.opencode.json": [
+        "OpenCode schema",
+        "Stable projectatlas server key",
+        "Local server",
+        "Absolute native executable in argv",
+        "Version and database arguments before stdio mcp",
+        "Explicit root cwd",
+        "Server enabled"
+      ],
+      "codex_registry": [
+        "ProjectAtlas marketplace identity and matching skill",
+        "Enabled stdio registration",
+        "Absolute executable, database and effective config when present",
+        "Version and cwd agree with installation"
+      ]
+    },
+    "native_fixture_owners": {
+      "e2e_delivery.rs::packaged_cli_surface_preserves_frozen_routes_and_defaults": "Executable CLI help, route groups, alias and formats",
+      "e2e_delivery.rs::packaged_cli_commands_own_their_real_sqlite_effects": "CLI workflow positive, mutation, confirmation and persisted effects",
+      "e2e_delivery.rs::mcp_advertised_tools_own_their_real_sqlite_effects": "Ordered concrete schemas, actual MCP effects, and real same-session cancellation",
+      "e2e_delivery.rs::installed_hosts_read_generated_configs_and_report_native_status": "Generated host config readback and native adapter status",
+      "e2e_delivery.rs::packaged_cli_upgrades_published_predecessor_without_losing_state": "Published predecessor upgrade and authored state continuity",
+      "e2e_lifecycle.rs::packaged_skill_routes_startup_and_registered_worktrees": "Shipped startup, refresh setup, isolation and handoff guidance"
+    }
+  }
+}

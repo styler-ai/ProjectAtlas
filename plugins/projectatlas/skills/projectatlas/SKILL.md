@@ -13,6 +13,8 @@ For an exact local checkout, prefer the installed, version-matched short `atlas`
 
 `atlas` is the installer-managed forwarder to the same native command surface as `projectatlas`, not a second index. Use `projectatlas` to inspect the native runtime directly or when the short forwarder is unavailable. Use MCP when its per-call registered-worktree routing, compact session brief/typed continuation, or cross-worktree federation is needed. [Short CLI command routing](references/short-cli.md) lists every public command family, its function, and when to call it; read it when selecting a CLI command.
 
+When a host has no shell, use its installed MCP tools for navigation and maintenance. Reuse an initialized MCP session for multi-step work that already uses its selectors or continuations. For session-owned background work, call `atlas_task_status` or `atlas_task_cancel` in the same MCP session with the task ID returned by the real operation.
+
 ProjectAtlas is an agent orientation layer. It combines reviewed folder/file responsibility, current source summaries, parser trust, and bounded graph connections so agents select the right source before opening it. TOON is the default agent format; current saved bytes are authoritative, including dirty and non-Git trees.
 
 ## Restore context and choose work
@@ -179,13 +181,21 @@ When init, session brief, or `atlas_purpose_queue` returns an actionable `low`-s
 2. If the host supports bounded isolated subagents, partition a large queue into bounded, non-overlapping batches and delegate them to one or more agents at the lowest reliable reasoning and cost tier the host supports. Examples when available: Codex `gpt-5.6-luna` with `low` reasoning, or Claude Code `haiku`; otherwise use the host's lowest reliable equivalent as model names and availability change. Respect the host's subagent and ProjectAtlas worker budget, assign each path to exactly one curator, and curate folders before files whose responsibility depends on them. Otherwise process the queue in the main agent.
 3. Give each curator only its queue rows and bounded summary/graph/outline/slice context.
 4. Copy each batch's `task`, `work_key`, and `state_token` into `atlas_purpose_review`. Write only through `atlas_purpose_set` / `atlas_purpose_review` or their CLI equivalents; never edit SQLite. A successful agent write is already approved and agent-reviewed.
-5. Skip accepted purposes unless an agent or user explicitly assigns a correction.
+5. The queue handles missing and suggested purposes. Review an accepted purpose separately when your change affects that path's responsibility or a known inconsistency is reported.
 6. Keep successful maintenance out of normal conversation. ProjectAtlas exposes the handoff; the Rust server does not spawn an agent.
 7. Never expand automatic work to `medium` or `strict`.
 
-For a single known wrong or genuinely repurposed accepted purpose, inspect enough current context and use `atlas_purpose_set` deliberately. For missing/suggested rows, use the bounded queue, review, refresh, and rerun health/lint. Do not resolve a missing-purpose finding; fill the purpose. Use `atlas_health_resolve` only for an inspected deterministic conflict that is intentionally correct.
+Before handoff, check the purposes of files and folders whose responsibility your change affected. Inspect current source and graph evidence, then correct a genuinely repurposed path with `atlas purpose set` or `atlas_purpose_set`. Ordinary source freshness is handled by the normal incremental refresh. For missing/suggested rows, use the bounded queue, review, refresh, and rerun health/lint. Do not resolve a missing-purpose finding; fill the purpose. Use `atlas_health_resolve` only for an inspected deterministic conflict that is intentionally correct.
 
 `atlas lint` defaults to `--purpose-level low`. Use `medium` only when all source files must be reviewed and `strict` only when every indexed file and folder must be reviewed.
+
+## Memory Atlas
+
+Recover the selected checkout with `atlas memory read` or opt-in `atlas_session_brief` recovery at startup, resume, or compaction. Read current required project-goal skills followed by current active-issue skills through the host's trusted registry. Recheck authored facts against their specification and source references when decisions or responsibilities change.
+
+The parent owns assignment scope, constraints, and completion. Each agent owns its checkpoint under the current assignment revision. Reflect after a material decision, milestone, blocker, change of direction, or handoff. Use `atlas memory update` or `atlas_memory_update` with the observed scope revision. A checkpoint also carries the active assignment revision. Replace changed facts by stable key and retire outdated project guidance explicitly in the shared-context batch. Publish only the evidence needed for a shared handoff.
+
+Use `atlas memory status` for capacity and revision state and `atlas memory validate` for deeper integrity checks. `atlas memory compact` previews reclaimable history. Apply cleanup against the preview's observed database sequence. Recovery stays read-only and routine successful maintenance stays quiet. Keep full project documents in their owning files and follow the current host and issue authorities for live tasks.
 
 ## Root, Ignore, and Isolation Rules
 
@@ -241,6 +251,7 @@ Prefer `atlas` for ordinary commands in one exact checkout, including scripts an
 - Navigate: `atlas_session_brief`, `atlas_overview`, `atlas_folders`, `atlas_files`, `atlas_next`, `atlas_file_summary`, `atlas_outline`, `atlas_symbols`, `atlas_symbol_relations`, `atlas_search`, `atlas_slice`
 - Maintain: `atlas_health`, `atlas_health_resolve`, `atlas_purpose_queue`, `atlas_purpose_set`, `atlas_purpose_review`, `atlas_lint`
 - Diagnose/admin: `atlas_root`, `atlas_root_set`, `atlas_config`, `atlas_settings`, `atlas_watch_status`, `atlas_runtime_info`, `atlas_ignore_list`, `atlas_ignore_init_gitignore`, `atlas_ignore_add`, `atlas_ignore_remove`, `atlas_mcp_config`, `atlas_reset_index`, `atlas_strip_legacy_purpose`, `atlas_parity_report`
+- Authored memory: `atlas_memory`, `atlas_memory_update`, or optional recovery in `atlas_session_brief`
 - Bounded task model: `atlas_task_status`, `atlas_task_cancel`
 - Telemetry: `atlas_token_report`
 - Current AtlasMap response on explicit request: `atlas_map` (never writes a TOON file; `json: true` also requests a JSON sidecar)
