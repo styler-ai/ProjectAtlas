@@ -17,7 +17,7 @@ pub const LANGUAGE_CAPABILITY_REGISTRY_VERSION: u32 = 5;
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 20;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 22;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -156,6 +156,17 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V19_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V20_DIGEST: &str =
     "ab02fbf6c65bdad3de09d160cf460b6fb99ce5b803796736a298846ad255cdbc";
 
+/// Acceptance seal for capability-set version 21.
+///
+/// Version 21 preserves version 20 membership and capability strength while
+/// binding ProjectAtlas-owned parser provenance to the stable 0.5.1 runtime.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST: &str =
+    "6ce53c0c180ecbc02884c871387117deec5b8f8fbaadc09de10eea2105a533a9";
+
+/// Acceptance seal for COBOL program and copybook extension coverage.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST: &str =
+    "b5bcf576a82ce8073aa8ee75fa1c74dc1b4cdce309553be6f0be3232b7674fd9";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -179,6 +190,8 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V18_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V19_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V20_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
@@ -982,6 +995,7 @@ macro_rules! define_language_registry {
                     aliases: [$($optional_alias:literal),* $(,)?],
                     $(classification: $optional_classification:expr,)?
                     extension: $optional_extension:literal
+                    $(, alternate_extensions: [$($optional_alternate:literal),* $(,)?])?
                 }
             ),* $(,)?
         }
@@ -1057,8 +1071,8 @@ macro_rules! define_language_registry {
 
         /// Complete registry-known extension projection, including recognition-only pack rows.
         pub const DETECTED_SOURCE_EXTENSIONS: &[&str] = &[
-            $($extension),*,
-            $($optional_extension),*
+            $($extension,)*
+            $($optional_extension, $($($optional_alternate,)*)?)*
         ];
 
         /// Case-sensitive exact filename rules.
@@ -1074,7 +1088,10 @@ macro_rules! define_language_registry {
         /// Ordinary extension rules, including compatibility-only hidden extensions.
         pub const EXTENSION_RULES: &[LanguageDetectionRule] = &[
             $(LanguageDetectionRule { value: $extension, language: $extension_language }),*,
-            $(LanguageDetectionRule { value: $optional_extension, language: $optional_id }),*,
+            $(
+                LanguageDetectionRule { value: $optional_extension, language: $optional_id },
+                $($(LanguageDetectionRule { value: $optional_alternate, language: $optional_id },)*)?
+            )*
             $(LanguageDetectionRule { value: $additional, language: $additional_language }),*
         ];
 
@@ -1097,7 +1114,7 @@ macro_rules! define_language_registry {
         fn extension_language(extension: &str) -> Option<&'static str> {
             match extension {
                 $($extension => Some($extension_language),)*
-                $($optional_extension => Some($optional_id),)*
+                $($optional_extension $($(| $optional_alternate)*)? => Some($optional_id),)*
                 $($additional => Some($additional_language),)*
                 _ => None,
             }
@@ -1223,7 +1240,7 @@ define_language_registry! {
         "circom" => { aliases: [], extension: ".circom" },
         "clarity" => { aliases: [], extension: ".clar" },
         "cmake" => { aliases: [], extension: ".cmake" },
-        "cobol" => { aliases: [], extension: ".cobol" },
+        "cobol" => { aliases: [], extension: ".cobol", alternate_extensions: [".cob", ".cbl", ".cpy"] },
         "commonlisp" => { aliases: [], extension: ".lisp" },
         "cooklang" => { aliases: [], extension: ".cook" },
         "corn" => { aliases: [], extension: ".corn" },
@@ -2938,16 +2955,21 @@ mod tests {
             .iter()
             .filter(|capability| capability.optional_pack.is_some())
             .map(|capability| {
-                let extensions = rules_for_language(EXTENSION_RULES, capability.id);
-                match extensions.as_slice() {
-                    [extension] => Ok(format!("{}={extension}", capability.id)),
-                    _ => Err(io::Error::other(format!(
-                        "optional detection row {:?} must own exactly one accepted extension",
+                let fixture_path = Path::new(capability.fixtures.positive_path);
+                let primary_extension =
+                    normalized_language_extension(fixture_path).ok_or_else(|| {
+                        io::Error::other("optional detection fixture has no extension")
+                    })?;
+                require_test(
+                    extension_language(&primary_extension) == Some(capability.id),
+                    format!(
+                        "optional detection row {:?} lost its primary extension",
                         capability.id
-                    ))),
-                }
+                    ),
+                )?;
+                Ok(format!("{}={primary_extension}", capability.id))
             })
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
         require_test(
             fixture.rows == projected,
             "accepted optional catalog projection drifted",

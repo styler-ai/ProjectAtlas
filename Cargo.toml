@@ -16,7 +16,7 @@ exclude = ["vendor/ignore"]
 ignore = { path = "vendor/ignore" }
 
 [workspace.package]
-version = "0.5.1-rc1"
+version = "0.5.1"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/styler-ai/ProjectAtlas"
@@ -77,11 +77,11 @@ must_use_candidate = "allow"
 missing_inline_in_public_items = "allow"
 
 [workspace.dependencies]
-projectatlas-core = { path = "crates/projectatlas-core", version = "0.5.1-rc1" }
-projectatlas-db = { path = "crates/projectatlas-db", version = "0.5.1-rc1" }
-projectatlas-fs = { path = "crates/projectatlas-fs", version = "0.5.1-rc1" }
-projectatlas-service = { path = "crates/projectatlas-service", version = "0.5.1-rc1" }
-projectatlas-symbols = { path = "crates/projectatlas-symbols", version = "0.5.1-rc1" }
+projectatlas-core = { path = "crates/projectatlas-core", version = "0.5.1" }
+projectatlas-db = { path = "crates/projectatlas-db", version = "0.5.1" }
+projectatlas-fs = { path = "crates/projectatlas-fs", version = "0.5.1" }
+projectatlas-service = { path = "crates/projectatlas-service", version = "0.5.1" }
+projectatlas-symbols = { path = "crates/projectatlas-symbols", version = "0.5.1" }
 assert_cmd = "2.0"
 blake3 = "1.5"
 cap-std = "=4.0.3"
@@ -108,9 +108,9 @@ object = { version = "=0.40.0", default-features = false, features = ["read"] }
 oxc_syntax = { version = "=0.156.0", default-features = false }
 pulldown-cmark = "0.13"
 lopdf = { version = "=0.44.0", default-features = false }
-wasmi = { version = "=2.0.0", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"] }
+wasmi = { version = "=2.0.5", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"] }
 # ResourceLimiter uses LimiterError without re-exporting it from wasmi.
-wasmi_core = { version = "=2.0.0", default-features = false, features = ["std"] }
+wasmi_core = { version = "=2.0.5", default-features = false, features = ["std"] }
 proc-macro2 = { version = "1.0", features = ["span-locations"] }
 quick-xml = { version = "=0.42.0", default-features = false }
 predicates = "3.1"
@@ -120,8 +120,8 @@ unicode-properties = { version = "=0.1.4", default-features = false, features = 
 regex-syntax = { version = "0.8.11", default-features = false, features = ["std", "unicode-case"] }
 rayon = "1.10"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
-rmcp = { version = "3.1.4", default-features = false, features = ["server", "transport-io", "macros"] }
-rusqlite = { version = "0.40", features = ["backup", "bundled", "hooks", "limits"] }
+rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-io", "macros"] }
+rusqlite = { version = "0.41", features = ["backup", "bundled", "hooks", "limits"] }
 scraper = "0.27"
 same-file = "1.0"
 winapi-util = "0.1"
@@ -158,8 +158,8 @@ zstd = "=0.14.3"
 tree-sitter-zig = "=1.1.2"
 whichdisk = { version = "0.7.0", default-features = false, features = ["list"] }
 unicode-casefold = "=0.2.0"
-xattr = "1.6.1"
-rustix = { version = "1.1.4", features = ["fs"] }
+xattr = "1.7.0"
+rustix = { version = "1.1.6", features = ["fs"] }
 exacl = { version = "=0.13.0", default-features = false }
 windows-permissions = "=0.2.4"
 windows-sys = { version = "=0.61.2", default-features = false, features = ["Win32_Security", "Win32_Storage_FileSystem", "Win32_System_SystemServices", "Win32_System_Threading"] }

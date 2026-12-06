@@ -11,14 +11,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.5.0"><img src="https://img.shields.io/badge/release-0.5.0-e0b75b?style=flat-square&labelColor=171717" alt="ProjectAtlas 0.5.0"></a>
+  <a href="https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.5.1"><img src="https://img.shields.io/badge/release-0.5.1-e0b75b?style=flat-square&labelColor=171717" alt="ProjectAtlas 0.5.1"></a>
   <a href="https://github.com/styler-ai/ProjectAtlas/actions/workflows/ci.yml"><img src="https://github.com/styler-ai/ProjectAtlas/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <img src="https://img.shields.io/badge/native-Rust-171717?style=flat-square" alt="Native Rust CLI and MCP server">
   <img src="https://img.shields.io/badge/license-MIT-171717?style=flat-square" alt="MIT license">
 </p>
 
 <p align="center">
-  <a href="#install">Install</a> · <a href="#work-in-parallel">Worktrees &amp; subagents</a> · <a href="#smaller-context">Charts</a> · <a href="docs/v0.5.0-release-notes.md">0.5.0</a> · <a href="#documentation">Documentation</a>
+  <a href="#install">Install</a> · <a href="#work-in-parallel">Worktrees &amp; subagents</a> · <a href="#smaller-context">Charts</a> · <a href="docs/v0.5.1-release-notes.md">0.5.1</a> · <a href="#documentation">Documentation</a>
 </p>
 
 A coding agent needs to know where to look before it can make a change. **ProjectAtlas keeps a map of the repository:** what each area is for, how the code connects, and where the relevant source lives. The agent follows that map and opens the code it needs.
@@ -102,20 +102,13 @@ The optional parser pack contains **150 grammars**, including COBOL and Fortran,
 
 Broader ABAP, COBOL, Fortran, Ruby, and SQL navigation is planned for [0.6.0](https://github.com/styler-ai/ProjectAtlas/issues/563).
 
-## In 0.5.0
+## In 0.5.1
 
-- Built-in PHP 8 navigation and bounded PDF/DOCX text extraction, with source evidence and coverage reporting.
-- The short native `atlas` command, matched runtime/plugin installation, generated host configurations, and packaged hook readiness checks.
-- Entry-point and related-code analysis through the existing graph tools, plus Unicode-aware search corrections.
-- Preserved worktree identity, authored purposes, and valid published index state through supported refreshes and upgrades.
+- Reuse verified source and graph data during indexing and large refreshes, with work-based operation budgets.
+- Get bounded relation views, corrected import and caller bindings, and consistent document admission and Git exclusion handling.
+- Receive truthful MCP failure status with typed recovery details. The optional parser reports actionable diagnostics and can launch an unprivileged Linux worker from a parent with inherited-only capabilities.
 
-[Release notes](docs/v0.5.0-release-notes.md) · [Native packages](https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.5.0)
-
-## 0.5.1 release candidate
-
-RC1 brings the indexing and refresh improvements together for installed-product acceptance. See the [candidate notes](docs/v0.5.1-rc1-release-notes.md) and, after publication, [candidate packages](https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.5.1-rc1).
-
-`v0.5.1-rc1` must be published as a prerelease and does not replace the preceding stable GitHub Latest release. The stable installation default remains `v0.5.0`.
+[Release notes](docs/v0.5.1-release-notes.md) · [Native packages](https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.5.1)
 
 ## Install
 
@@ -128,7 +121,7 @@ RC1 brings the indexing and refresh improvements together for installed-product 
 ### Codex marketplace plugin
 
 ```bash
-codex plugin marketplace add styler-ai/ProjectAtlas --ref v0.5.0
+codex plugin marketplace add styler-ai/ProjectAtlas --ref v0.5.1
 codex plugin add projectatlas --marketplace projectatlas
 ```
 
@@ -138,9 +131,9 @@ The plugin packages the version-matched skill, hooks, native runtime installer, 
 
 | Setup | Route |
 | --- | --- |
-| Native CLI | [Verified release binaries](https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.5.0) for Windows x64, Linux x64, macOS Intel, and Apple Silicon. No Rust toolchain required. |
+| Native CLI | [Verified release binaries](https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.5.1) for Windows x64, Linux x64, macOS Intel, and Apple Silicon. No Rust toolchain required. |
 | Claude Code / OpenCode | The native installer writes project-local MCP configurations for these hosts. [Setup guide](docs/agent-integration.md#runtime-installation-and-repair). |
-| Cargo | `cargo install --git https://github.com/styler-ai/ProjectAtlas --tag v0.5.0 projectatlas-cli --locked` |
+| Cargo | `cargo install --git https://github.com/styler-ai/ProjectAtlas --tag v0.5.1 projectatlas-cli --locked` |
 
 Initialize each repository once with `atlas init`. After edits, use `atlas watch --once` when a refresh is needed, or keep `atlas watch` running while you work. Each checkout owns its database; no source headers or `.purpose` files are required.
 

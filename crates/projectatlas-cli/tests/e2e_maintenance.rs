@@ -1131,7 +1131,7 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
     for required in [
         "gh release create \"$RELEASE_VERSION\"",
         "gh release upload \"$RELEASE_VERSION\" \"${upload_assets[@]}\" --clobber",
-        "--target \"$GITHUB_SHA\"",
+        "--verify-tag",
         "PROJECTATLAS_RELEASE_EXISTS",
         "SHA256SUMS",
         "No release archives matched projectatlas-${RELEASE_VERSION}-*",
@@ -1151,11 +1151,9 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
         "Cannot publish an RC after stable tag",
         "projectatlas-release-${{ inputs.version }}",
         "cancel-in-progress: false",
-        "Require exact main head for publication",
-        "Revalidate exact main head before release mutation",
-        "git fetch --force origin main:refs/remotes/origin/main",
-        "refs/remotes/origin/main^{commit}",
-        "Release publication requires the exact origin/main head",
+        "Require exact main head and release tag for publication",
+        "Release publication requires the exact workflow head",
+        "--require-release-refs-at \"$head_commit\"",
         "projectatlas-main-atlas-seed",
         "projectatlas-hosted-main-atlas-seed-assets.txt",
         "projectatlas-main-atlas-seed-*",
@@ -1182,6 +1180,7 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
         "rc_number",
         "latest_published_rc",
         "expected_latest_tag",
+        "require_release_refs_at",
     ] {
         if !release_version_policy.contains(required) {
             return Err(io::Error::other(format!(
@@ -1257,9 +1256,8 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
         }
     }
     for required in [
-        "Revalidate exact main head before release mutation",
-        "Release mutation requires the exact current origin/main head",
-        "git fetch --force origin main:refs/remotes/origin/main",
+        "Release mutation requires the exact workflow head",
+        "--require-release-refs-at \"$GITHUB_SHA\"",
         "git ls-remote --exit-code --tags origin \"refs/tags/$EXPECTED_STABLE_TAG\"",
         "Could not verify that stable tag $EXPECTED_STABLE_TAG is absent",
     ] {
@@ -1274,15 +1272,15 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
         .find("python3 .github/scripts/release-notes.py > release-notes.md")
         .ok_or_else(|| io::Error::other("release notes generation is missing"))?;
     let revalidation = publish
-        .find("git fetch --force origin main:refs/remotes/origin/main")
-        .ok_or_else(|| io::Error::other("exact-main revalidation is missing"))?;
+        .find(r#"--require-release-refs-at "$GITHUB_SHA""#)
+        .ok_or_else(|| io::Error::other("exact remote ref revalidation is missing"))?;
     for mutation in ["gh release upload", "gh release create"] {
         let mutation = publish
             .find(mutation)
             .ok_or_else(|| io::Error::other(format!("release mutation {mutation:?} is missing")))?;
         if notes >= revalidation || revalidation >= mutation {
             return Err(io::Error::other(
-                "release notes must precede exact-main revalidation and every release mutation",
+                "release notes must precede exact remote ref revalidation and every release mutation",
             )
             .into());
         }
@@ -1293,7 +1291,7 @@ fn repository_delivery_and_dependency_policy_is_enforced() -> Result<(), Box<dyn
     ] {
         if !publish.contains(guarded_mutation) {
             return Err(io::Error::other(
-                "each release mutation must immediately recheck publication readiness and the remote stable tag",
+                "each release mutation must immediately recheck publication readiness and exact remote refs",
             )
             .into());
         }
@@ -3490,7 +3488,7 @@ fn lint_formats_share_typed_cli_and_mcp_report() -> Result<(), Box<dyn Error>> {
             )
             .into());
         }
-        let wrong_mcp = routing.call_tool(
+        let wrong_mcp = routing.call_tool_error(
             "atlas_lint",
             &serde_json::json!({
                 "project_path": wrong_root,

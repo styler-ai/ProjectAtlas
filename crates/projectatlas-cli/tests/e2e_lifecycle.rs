@@ -2738,6 +2738,10 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     let repo = temp.path().join(TEST_REPO_DIR);
     let source_dir = repo.join(SRC_DIR_NAME);
     let optional_source = source_dir.join("main.awk");
+    let cobol_paths = ["src/report.cobol", "src/report.COB", "src/report.CBL"];
+    let copybook_path = "src/order.CPY";
+    let update_cobol_path = "src/report.COB";
+    let cobol_source = "       identification division.\n       program-id. sales.\n       procedure division.\n           stop run.\n";
     let host_state = temp.path().join("host-state");
     let local_app_data = host_state.join(PARSER_PACK_TEST_LOCAL_APP_DATA_DIR);
     let xdg_data = host_state.join(PARSER_PACK_TEST_XDG_DATA_DIR);
@@ -2759,6 +2763,13 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     fs::create_dir_all(&isolated_home)?;
     fs::write(source_dir.join("lib.rs"), "pub fn built_in() {}\n")?;
     fs::write(&optional_source, "# Hello\n{}\n")?;
+    for path in cobol_paths {
+        fs::write(repo.join(path), cobol_source)?;
+    }
+    fs::write(
+        repo.join(copybook_path),
+        "       01 ORDER-TOTAL PIC 9(5).\n",
+    )?;
 
     projectatlas_json(&repo, &host_state, &[OsStr::new("init")])?;
     if storage.exists() {
@@ -2962,6 +2973,28 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
             io::Error::other("normal scan did not retain Tree-sitter source provenance").into(),
         );
     }
+    for path in cobol_paths {
+        let summary = projectatlas_json(
+            &repo,
+            &host_state,
+            &[OsStr::new("summary"), OsStr::new(path)],
+        )?;
+        require_json_string(&summary, &["language"], "cobol")?;
+        if store
+            .load_source_parse_metadata(path)?
+            .is_none_or(|metadata| metadata.parser != ParserKind::TreeSitter)
+        {
+            return Err(
+                io::Error::other(format!("missing COBOL parse provenance for {path}")).into(),
+            );
+        }
+    }
+    let copybook = projectatlas_json(
+        &repo,
+        &host_state,
+        &[OsStr::new("summary"), OsStr::new(copybook_path)],
+    )?;
+    require_json_string(&copybook, &["language"], "cobol")?;
     let graphs = store.load_symbol_graphs_for_paths(&["src/main.awk".to_string()])?;
     if graphs.len() != 1 || graphs[0].parser != ParserKind::Fallback {
         return Err(io::Error::other(
@@ -2977,6 +3010,8 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
 
     let updated_source = b"BEGIN { print \"atlas\" }\n";
     fs::write(&optional_source, updated_source)?;
+    let updated_cobol = cobol_source.replace("program-id. sales.", "program-id. daily-sales.");
+    fs::write(repo.join(update_cobol_path), &updated_cobol)?;
     projectatlas_json(
         &repo,
         &host_state,
@@ -3008,6 +3043,16 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
         )
         .into());
     }
+    if refreshed
+        .load_node_by_path(update_cobol_path)?
+        .is_none_or(|row| {
+            row.node.language.as_deref() != Some("cobol")
+                || row.node.content_hash.as_deref()
+                    != Some(blake3::hash(updated_cobol.as_bytes()).to_hex().as_str())
+        })
+    {
+        return Err(io::Error::other("COBOL scan did not publish the updated source").into());
+    }
     let refreshed_graphs = refreshed.load_symbol_graphs_for_paths(&["src/main.awk".to_string()])?;
     if refreshed_graphs.len() != 1 || refreshed_graphs[0].parser != ParserKind::Fallback {
         return Err(io::Error::other(
@@ -3017,6 +3062,50 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     }
     drop(refreshed);
 
+    let mcp_source = b"BEGIN { print \"mcp parser refresh\" }\n";
+    fs::write(&optional_source, mcp_source)?;
+    let isolated_home_text = isolated_home.to_string_lossy();
+    let local_app_data_text = local_app_data.to_string_lossy();
+    let xdg_data_text = xdg_data.to_string_lossy();
+    let (mut mcp, _initialized) = McpContractSession::spawn_initialized(
+        &mcp_contract_executable(),
+        &repo,
+        &db,
+        &[
+            ("PROJECTATLAS_NO_TELEMETRY", Some("1")),
+            ("HOME", Some(&isolated_home_text)),
+            ("LOCALAPPDATA", Some(&local_app_data_text)),
+            ("XDG_DATA_HOME", Some(&xdg_data_text)),
+        ],
+    )?;
+    let watch = mcp.call_tool("atlas_watch_once", &json!({"path": repo}));
+    let watch = complete_mcp_test_after_shutdown(watch, || mcp.shutdown())?;
+    if !watch.contains("watch:") {
+        return Err(
+            io::Error::other(format!("MCP parser watch did not return a report: {watch}")).into(),
+        );
+    }
+    let store = AtlasStore::open_read_only(&db)?;
+    let mcp_generation = store
+        .index_publication()?
+        .ok_or_else(|| io::Error::other("MCP parser watch publication missing"))?
+        .generation;
+    if mcp_generation <= second_generation
+        || store
+            .load_source_parse_metadata("src/main.awk")?
+            .is_none_or(|metadata| metadata.parser != ParserKind::TreeSitter)
+        || store
+            .load_node_by_path("src/main.awk")?
+            .and_then(|row| row.node.content_hash)
+            .as_deref()
+            != Some(blake3::hash(mcp_source).to_hex().as_str())
+    {
+        return Err(
+            io::Error::other("MCP watch did not publish the updated parser-backed source").into(),
+        );
+    }
+    drop(store);
+
     let selection_before_failed_update = fs::read(&selection)?;
     let mut corrupt_bytes = fs::read(&archive)?;
     if corrupt_bytes.is_empty() {
@@ -3025,7 +3114,7 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     corrupt_bytes.truncate(corrupt_bytes.len() / 2);
     let corrupt_archive = temp.path().join("corrupt-parser-pack.tar.zst");
     fs::write(&corrupt_archive, corrupt_bytes)?;
-    Command::cargo_bin("projectatlas")?
+    Command::new(mcp_contract_executable())
         .current_dir(&repo)
         .env("HOME", &isolated_home)
         .env("LOCALAPPDATA", &local_app_data)
@@ -3041,7 +3130,7 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     if fs::read(&selection)? != selection_before_failed_update
         || AtlasStore::open_read_only(&db)?
             .index_publication()?
-            .is_none_or(|publication| publication.generation != second_generation)
+            .is_none_or(|publication| publication.generation != mcp_generation)
     {
         return Err(io::Error::other(
             "failed real-archive update changed selection or active generation",
@@ -3103,7 +3192,7 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     let replacement_node = replacement_store
         .load_node_by_path("src/main.awk")?
         .ok_or_else(|| io::Error::other("replacement optional source node missing"))?;
-    if replacement_generation <= second_generation
+    if replacement_generation <= mcp_generation
         || replacement_node.node.content_hash.as_deref()
             != Some(blake3::hash(replacement_source).to_hex().as_str())
         || replacement_store
@@ -3215,6 +3304,18 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
             "disabled optional pack retained catalog language or parse metadata",
         )
         .into());
+    }
+    for path in cobol_paths.into_iter().chain([copybook_path]) {
+        if disabled_store
+            .load_node_by_path(path)?
+            .is_none_or(|row| row.node.language.is_some())
+            || disabled_store.load_source_parse_metadata(path)?.is_some()
+        {
+            return Err(io::Error::other(format!(
+                "disabled pack retained COBOL metadata for {path}"
+            ))
+            .into());
+        }
     }
     drop(disabled_store);
 
@@ -4050,7 +4151,7 @@ fn assert_settings_reports_supported_predecessor_without_migration(
         let executable = assert_cmd::cargo::cargo_bin("projectatlas");
         let mut mcp = McpContractSession::spawn(&executable, &repo, &db_path)?;
         let mcp_result = (|| -> Result<(), Box<dyn Error>> {
-            let token_report = mcp.call_tool("atlas_token_report", &json!({}))?;
+            let token_report = mcp.call_tool_error("atlas_token_report", &json!({}))?;
             if !token_report.contains("kind: schema_migration_required")
                 || !token_report.contains("found_schema_version: 8")
                 || !token_report.contains(&format!("supported_schema_version: {supported_schema}"))
@@ -4255,7 +4356,7 @@ fn supported_predecessor_recovery_preserves_explicit_database_selection()
 
         let mut mcp = McpContractSession::spawn(&executable, &repo, &mcp_db)?;
         let mcp_result = (|| -> Result<(), Box<dyn Error>> {
-            let migration = mcp.call_tool("atlas_token_report", &json!({}))?;
+            let migration = mcp.call_tool_error("atlas_token_report", &json!({}))?;
             if !migration.contains("schema_migration_required")
                 || !migration.contains("same MCP server/database binding")
             {
@@ -5565,7 +5666,7 @@ fn automatic_state_admission_preserves_cli_mcp_navigation() -> Result<(), Box<dy
             .call_tool("atlas_overview", &json!({}))
             .map(|_| ());
         complete_mcp_test_after_shutdown(external_result, || external_session.shutdown())?;
-        let absent = session.call_tool("atlas_overview", &json!({"project_path": root}))?;
+        let absent = session.call_tool_error("atlas_overview", &json!({"project_path": root}))?;
         if !absent.contains("init_required") || mcp_database_snapshot(&external)? != before {
             return Err(io::Error::other(format!(
                 "isolated external binding changed state or became an implicit fallback: {absent}"
@@ -5663,10 +5764,8 @@ fn managed_document_writers_preserve_cli_mcp_capabilities() -> Result<(), Box<dy
                 ))
                 .into());
             }
-            // Administrative tools retain their established typed error payload
-            // inside a successful MCP transport result. Assert its exact cause
-            // below rather than confusing transport status with admission.
-            let response = session.call_tool(tool, parameters);
+            // Exercise the same tool result flag and typed refusal as a native MCP client.
+            let response = session.call_tool_text(tool, parameters, refused);
             support::trace_mcp_test_phase(format_args!(
                 "managed document writer response: adapter=mcp, tool={tool}, elapsed_ms={}, transport_ok={}",
                 started.elapsed().as_millis(),

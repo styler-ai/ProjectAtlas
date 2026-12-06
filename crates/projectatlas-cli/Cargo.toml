@@ -84,6 +84,7 @@ derived-snapshot-signatures = [
 optional-parser-supervisor = [
     "dep:getrandom",
     "dep:nix",
+    "dep:rustix",
     "dep:tar",
     "dep:tempfile",
     "dep:zstd",
@@ -143,7 +144,7 @@ exacl.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 xattr = { workspace = true, optional = true }
-rustix = { workspace = true, optional = true }
+rustix = { workspace = true, optional = true, features = ["thread"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 nix.workspace = true

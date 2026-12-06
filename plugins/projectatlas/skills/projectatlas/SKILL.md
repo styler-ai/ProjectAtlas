@@ -13,6 +13,8 @@ For an exact local checkout, prefer the installed, version-matched short `atlas`
 
 `atlas` is the installer-managed forwarder to the same native command surface as `projectatlas`, not a second index. Use `projectatlas` to inspect the native runtime directly or when the short forwarder is unavailable. Use MCP when its per-call registered-worktree routing, compact session brief/typed continuation, or cross-worktree federation is needed. [Short CLI command routing](references/short-cli.md) lists every public command family, its function, and when to call it; read it when selecting a CLI command.
 
+When a host has no shell, use its installed MCP tools for navigation and maintenance. Reuse an initialized MCP session for multi-step work that already uses its selectors or continuations. For session-owned background work, call `atlas_task_status` or `atlas_task_cancel` in the same MCP session with the task ID returned by the real operation.
+
 ProjectAtlas is an agent orientation layer. It combines reviewed folder/file responsibility, current source summaries, parser trust, and bounded graph connections so agents select the right source before opening it. TOON is the default agent format; current saved bytes are authoritative, including dirty and non-Git trees.
 
 ## Restore context and choose work
