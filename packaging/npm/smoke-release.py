@@ -209,6 +209,21 @@ def executable_digest(path):
         return hashlib.file_digest(executable, "sha256").hexdigest()
 
 
+def verify_windows_cache_drive_alias(atlas, root, repository, env):
+    alias_target = root / "private alias target"
+    alias_target.mkdir()
+    subst = Path(os.environ["SystemRoot"]) / "System32" / "subst.exe"
+    drive = next(f"{letter}:" for letter in "ZYXWVUTSRQPONMLKJIHGFED" if not Path(f"{letter}:\\").exists())
+    run([subst], drive, alias_target, cwd=repository, env=env)
+    try:
+        result = run(atlas, "runtime-info", cwd=repository,
+                     env={**env, "LOCALAPPDATA": f"{drive}\\cache"}, check=False)
+        assert result.returncode and not result.stdout and b"unsafe_cache_directory" in result.stderr, result
+        assert not (alias_target / "cache").exists(), alias_target
+    finally:
+        run([subst], drive, "/d", cwd=repository, env=env)
+
+
 def verify_consumer(tarball, archive, version, root, npm_cli=None):
     consumer = root / "consumer fixture"
     repository = root / "source fixture"
@@ -241,6 +256,8 @@ def verify_consumer(tarball, archive, version, root, npm_cli=None):
     missing = run(atlas, "runtime-info", cwd=repository, env=env, check=False)
     assert missing.returncode and not missing.stdout and b"offline_cache_miss" in missing.stderr, missing
     verify_unsafe_cache(atlas, root, repository, env)
+    if os.name == "nt":
+        verify_windows_cache_drive_alias(atlas, root, repository, env)
     provided = {**env, "PROJECTATLAS_NPM_ARCHIVE": str(archive)}
 
     def materialize():

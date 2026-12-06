@@ -9,6 +9,12 @@ $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
 if ($drive.DriveType -notin @('Fixed', 'Removable') -or $drive.DriveFormat -notin @('NTFS', 'ReFS')) {
     throw 'The Windows npm cache requires a local filesystem with enforceable ownership.'
 }
+# Native realpath resolves DOS drive aliases. Reject a substituted directory
+# that would otherwise hide physical ancestors from the ownership walk.
+$physicalRoot = & ([string]$request.node) -p "require('node:fs').realpathSync.native(process.argv[1])" -- $drive.Name
+if ($LASTEXITCODE -ne 0 -or $physicalRoot -ine $drive.Name) {
+    throw 'The Windows npm cache requires a physical drive root.'
+}
 
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User
 $systemSid = 'S-1-5-18'

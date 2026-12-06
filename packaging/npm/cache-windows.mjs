@@ -21,7 +21,7 @@ export async function admitWindowsCache(root, key, env) {
         WINDIR: systemRoot,
         PATH: system,
         PSModulePath: join(powerShellHome, 'Modules'),
-        PROJECTATLAS_CACHE_ADMISSION: JSON.stringify({ root, key }),
+        PROJECTATLAS_CACHE_ADMISSION: JSON.stringify({ root, key, node: process.execPath }),
       },
       windowsHide: true,
       timeout: 15_000,
