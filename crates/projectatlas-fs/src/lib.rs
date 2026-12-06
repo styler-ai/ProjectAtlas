@@ -3198,14 +3198,19 @@ mod tests {
     fn cobol_source_and_copybook_extensions_share_optional_admission() -> Result<(), Box<dyn Error>>
     {
         let temp = tempfile::tempdir()?;
+        let program = "       IDENTIFICATION DIVISION.\n";
         let fixtures = [
-            ("orders.cobol", "       IDENTIFICATION DIVISION.\n"),
-            ("orders.cob", "       IDENTIFICATION DIVISION.\n"),
-            ("orders.CBL", "       IDENTIFICATION DIVISION.\n"),
-            ("orders.CPY", "       01 ORDER-TOTAL PIC 9(5).\n"),
-            ("orders.cob.bak", "       IDENTIFICATION DIVISION.\n"),
+            ("orders.cobol", program, Some("cobol")),
+            ("orders.cob", program, Some("cobol")),
+            ("orders.CBL", program, Some("cobol")),
+            (
+                "orders.CPY",
+                "       01 ORDER-TOTAL PIC 9(5).\n",
+                Some("cobol"),
+            ),
+            ("orders.cob.bak", program, None),
         ];
-        for (name, source) in fixtures {
+        for (name, source, _) in fixtures {
             fs::write(temp.path().join(name), source)?;
         }
 
@@ -3215,9 +3220,8 @@ mod tests {
                 ..ScanOptions::default()
             };
             let nodes = scan_repo(temp.path(), &options)?;
-            for (name, _) in fixtures {
-                let expected =
-                    (admit_optional_languages && !name.ends_with(".bak")).then_some("cobol");
+            for (name, _, detected_language) in fixtures {
+                let expected = detected_language.filter(|_| admit_optional_languages);
                 let full_scan = nodes.iter().find(|node| node.path == name);
                 let selected = scan_path(temp.path(), &temp.path().join(name), &options)?;
                 require(
