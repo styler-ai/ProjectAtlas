@@ -116,6 +116,14 @@ pub(crate) struct SchemaPreflight {
     pub(crate) project_instance_id: Option<ProjectInstanceId>,
 }
 
+impl SchemaPreflight {
+    /// Whether the admitted schema owns a lossless native root identity.
+    pub(crate) fn has_native_root_identity(&self) -> bool {
+        self.schema_version
+            .is_some_and(|version| version >= CANONICAL_ROOT_SCHEMA_VERSION)
+    }
+}
+
 /// One append-only supported schema transition.
 struct Migration {
     /// Durable source version.
@@ -1617,12 +1625,7 @@ pub(crate) fn preflight_for_project(
     let has_native_identity_table =
         object_kind(&connection, "project_root_identity")?.as_deref() == Some("table");
     if has_native_identity_table {
-        let found = crate::project_identity::load_project_root_identity(&connection)?
-            .ok_or(DbError::ProjectRootIdentityMissing)?;
-        crate::project_identity::prove_existing_root_equivalence(
-            expected_root.as_path(),
-            found.as_path(),
-        )?;
+        verify_native_root_binding(&connection, expected_root)?;
     } else if preflight.state == SchemaState::Current {
         let legacy =
             read_metadata(&connection, PROJECT_ROOT_KEY)?.ok_or(DbError::ProjectRootMissing)?;
@@ -1887,29 +1890,48 @@ pub(crate) fn verify_current_integrity_for_project(
     path: &Path,
     expected_root: &CanonicalProjectRoot,
 ) -> DbResult<()> {
-    let (preflight, _) = preflight_with_integrity(path, None, true)?;
-    if preflight.state != SchemaState::Current {
-        return match preflight.state {
-            SchemaState::Fresh => Err(DbError::SchemaVersion {
-                found: 0,
-                expected: SCHEMA_VERSION,
-            }),
-            SchemaState::UpgradeRequired => Err(DbError::SchemaVersion {
-                found: PREVIOUS_SCHEMA_VERSION,
-                expected: SCHEMA_VERSION,
-            }),
-            SchemaState::Current => unreachable!("current schema state was checked above"),
-        };
-    }
     let location = inspect_database_location(path)?;
+    if !location.database_exists {
+        return Err(DbError::SchemaVersion {
+            found: 0,
+            expected: SCHEMA_VERSION,
+        });
+    }
     let connection = open_read_only_connection(path, &location)?;
-    let found = crate::project_identity::load_project_root_identity(&connection)?
+    connection.execute_batch("BEGIN DEFERRED")?;
+    let result = inspect_current(&connection, Some(expected_root), true)
+        .and_then(|_| verify_native_root_binding(&connection, expected_root));
+    match result {
+        Ok(()) => {
+            connection.execute_batch("ROLLBACK")?;
+            Ok(())
+        }
+        Err(error) => {
+            let error = if matches!(error, DbError::InitializationRequired) {
+                DbError::SchemaVersion {
+                    found: 0,
+                    expected: SCHEMA_VERSION,
+                }
+            } else {
+                error
+            };
+            Err(rollback_after_error(&connection, error))
+        }
+    }
+}
+
+/// Validate the native root through the already-admitted SQLite snapshot.
+fn verify_native_root_binding(
+    connection: &Connection,
+    expected_root: &CanonicalProjectRoot,
+) -> DbResult<()> {
+    let found = crate::project_identity::load_project_root_identity(connection)?
         .ok_or(DbError::ProjectRootIdentityMissing)?;
     crate::project_identity::prove_existing_root_equivalence(
         expected_root.as_path(),
         found.as_path(),
-    )?;
-    Ok(())
+    )
+    .map(|_| ())
 }
 
 /// Inspect one stable read snapshot with caller-selected integrity depth.
@@ -2087,12 +2109,12 @@ pub(crate) fn configure_writable(connection: &Connection) -> DbResult<()> {
 /// Open and validate one current read-only snapshot.
 pub(crate) fn open_current_read_only(
     path: &Path,
-    expected_root: Option<&str>,
+    expected_root: Option<&CanonicalProjectRoot>,
 ) -> DbResult<(Connection, SchemaPreflight)> {
     let location = inspect_database_location(path)?;
     let connection = open_read_only_connection(path, &location)?;
     connection.execute_batch("BEGIN DEFERRED")?;
-    match inspect_current(&connection, expected_root) {
+    match inspect_current(&connection, expected_root, false) {
         Ok(preflight) => {
             verify_current_read_profile(&connection)?;
             Ok((connection, preflight))
@@ -2304,22 +2326,30 @@ pub(crate) fn validate_binding_completeness(
 /// Return the validated current schema state from an active transaction.
 fn inspect_current(
     connection: &Connection,
-    expected_root: Option<&str>,
+    expected_root: Option<&CanonicalProjectRoot>,
+    run_integrity_check: bool,
 ) -> DbResult<SchemaPreflight> {
-    let preflight = inspect_connection(connection, expected_root, false)?;
+    let preflight = inspect_connection(connection, None, run_integrity_check)?;
     if preflight.state == SchemaState::Fresh {
         return Err(DbError::InitializationRequired);
     }
     if preflight.state != SchemaState::Current {
+        if preflight.has_native_root_identity()
+            && let Some(expected_root) = expected_root
+        {
+            verify_native_root_binding(connection, expected_root)?;
+        }
         return Err(DbError::SchemaVersion {
-            found: stored_schema_version(connection)?,
+            found: preflight
+                .schema_version
+                .ok_or(DbError::SchemaVersionMissing)?,
             expected: SCHEMA_VERSION,
         });
     }
     Ok(preflight)
 }
 
-/// Read a current native root from the same snapshot that admitted its schema.
+/// Read a native root from the same snapshot that admitted its current or predecessor schema.
 pub(crate) fn read_project_root_identity(path: &Path) -> DbResult<Option<CanonicalProjectRoot>> {
     let location = inspect_database_location(path)?;
     if !location.database_exists {
@@ -2329,11 +2359,17 @@ pub(crate) fn read_project_root_identity(path: &Path) -> DbResult<Option<Canonic
     connection.execute_batch("BEGIN DEFERRED")?;
     let result = (|| {
         let preflight = inspect_connection(&connection, None, false)?;
-        if preflight.state != SchemaState::Current {
+        if !preflight.has_native_root_identity() {
             return Ok(None);
         }
-        verify_current_read_profile(&connection)?;
-        crate::project_identity::load_project_root_identity(&connection)
+        if preflight.state == SchemaState::Current {
+            verify_current_read_profile(&connection)?;
+        }
+        let identity = crate::project_identity::load_project_root_identity(&connection)?;
+        if preflight.state == SchemaState::UpgradeRequired && identity.is_none() {
+            return Err(DbError::ProjectRootIdentityMissing);
+        }
+        Ok(identity)
     })();
     match result {
         Ok(identity) => {
@@ -4219,6 +4255,106 @@ mod tests {
     }
 
     #[test]
+    fn native_predecessor_read_admission_verifies_the_root_before_migration_guidance()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("bound-root");
+        let other = temp.path().join("other-root");
+        fs::create_dir(&root)?;
+        fs::create_dir(&other)?;
+        let identity = CanonicalProjectRoot::from_path(&root)?;
+        let other_identity = CanonicalProjectRoot::from_path(&other)?;
+        for version in CANONICAL_ROOT_SCHEMA_VERSION..=WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+            let database = temp.path().join(format!("native-predecessor-{version}.db"));
+            let store = AtlasStore::open_for_project(&database, &root)?;
+            if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+                drop_memory_atlas_schema(&store.connection)?;
+            } else {
+                drop_worktree_native_identity_schema(&store.connection)?;
+            }
+            if version < GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION {
+                store
+                    .connection
+                    .execute_batch("DROP TABLE graph_identity_rejections;")?;
+                if version == GRAPH_IDENTITY_REJECTION_SCHEMA_VERSION {
+                    store
+                        .connection
+                        .execute_batch(GRAPH_IDENTITY_REJECTION_SCHEMA_V21_SQL)?;
+                }
+            }
+            set_metadata(&store.connection, SCHEMA_VERSION_KEY, &version.to_string())?;
+            drop(store);
+
+            let before = fs::read(&database)?;
+            for result in [
+                AtlasStore::open_read_only_for_project(&database, &root).map(|_| ()),
+                verify_current_integrity_for_project(&database, &identity),
+            ] {
+                if !matches!(
+                    result,
+                    Err(DbError::SchemaVersion { found, expected: SCHEMA_VERSION }) if found == version
+                ) {
+                    return Err(io::Error::other(format!(
+                        "valid schema {version} did not receive its exact migration handoff: {result:?}"
+                    ))
+                    .into());
+                }
+            }
+            for result in [
+                AtlasStore::open_read_only_for_project(&database, &other).map(|_| ()),
+                verify_current_integrity_for_project(&database, &other_identity),
+            ] {
+                if !matches!(result, Err(DbError::ProjectRootMismatch { .. })) {
+                    return Err(io::Error::other(format!(
+                        "schema {version} ignored the wrong native root: {result:?}"
+                    ))
+                    .into());
+                }
+            }
+            if fs::read(&database)? != before {
+                return Err(
+                    io::Error::other("native predecessor admission wrote database bytes").into(),
+                );
+            }
+
+            Connection::open(&database)?.execute_batch(
+                "UPDATE project_root_identity SET root = X'000000' WHERE singleton = 1;",
+            )?;
+            let malformed_before = fs::read(&database)?;
+            if !matches!(
+                AtlasStore::open_read_only_for_project(&database, &root),
+                Err(DbError::ProjectRootIdentity(_))
+            ) || !matches!(
+                verify_current_integrity_for_project(&database, &identity),
+                Err(DbError::ProjectRootIdentity(_))
+            ) || fs::read(&database)? != malformed_before
+            {
+                return Err(io::Error::other(
+                    "schema admission accepted or changed a malformed native root",
+                )
+                .into());
+            }
+
+            Connection::open(&database)?.execute_batch("DELETE FROM project_root_identity;")?;
+            let missing_before = fs::read(&database)?;
+            if !matches!(
+                AtlasStore::open_read_only_for_project(&database, &root),
+                Err(DbError::ProjectRootIdentityMissing)
+            ) || !matches!(
+                verify_current_integrity_for_project(&database, &identity),
+                Err(DbError::ProjectRootIdentityMissing)
+            ) || fs::read(&database)? != missing_before
+            {
+                return Err(io::Error::other(
+                    "schema admission accepted or changed a missing native root",
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn memory_migration_from_native_worktree_schema_is_atomic_and_preserves_generation()
     -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
@@ -4252,6 +4388,15 @@ mod tests {
         )?;
         drop(store);
         let before_open = fs::read(&database)?;
+        if read_project_root_identity(&database)? != Some(CanonicalProjectRoot::from_path(&root)?)
+            || crate::read_legacy_project_root_candidate_read_only(&database)?.is_some()
+            || fs::read(&database)? != before_open
+        {
+            return Err(io::Error::other(
+                "native predecessor root discovery lost its authority or changed storage",
+            )
+            .into());
+        }
         let attempted = AtlasStore::open_current_for_memory(&database, &root);
         if !matches!(
             attempted,

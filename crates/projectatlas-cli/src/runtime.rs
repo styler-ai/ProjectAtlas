@@ -11087,6 +11087,61 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn native_predecessor_discovery_reaches_the_read_only_migration_handoff()
+    -> Result<(), Box<dyn Error>> {
+        const NATIVE_WORKTREE_SCHEMA: i64 = 23;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("native-predecessor-root");
+        let project_dir = root.join(".projectatlas");
+        fs::create_dir_all(&project_dir)?;
+        let database = project_dir.join("projectatlas.db");
+        let config = project_dir.join("config.toml");
+        fs::write(&config, "[project]\nroot = \".\"\n")?;
+        drop(AtlasStore::open_for_project(&database, &root)?);
+        {
+            let connection = rusqlite::Connection::open(&database)?;
+            crate::memory::drop_fixture_schema(&connection)?;
+            connection.execute(
+                "UPDATE metadata SET value = ?1 WHERE key = 'schema_version'",
+                [NATIVE_WORKTREE_SCHEMA.to_string()],
+            )?;
+        }
+        let before = fs::read(&database)?;
+        let wal = db_sidecar_path(&database, "wal");
+        let wal_before = fs::read(&wal).unwrap_or_default();
+        let expected = canonical_source_project_root(&root)?;
+        for explicit_config in [None, Some(config.as_path())] {
+            for selected in [
+                default_cli_project_root(&database, explicit_config, false)?,
+                default_mcp_project_root(&database, explicit_config)?,
+            ] {
+                require_eq(&selected, &expected, "native predecessor root")?;
+                require_condition(
+                    matches!(
+                        open_atlas_store_read_only_for_project(&database, &selected),
+                        Err(CliError::Db(DbError::SchemaVersion { found, expected }))
+                        if found == NATIVE_WORKTREE_SCHEMA
+                            && expected == projectatlas_db::CURRENT_SCHEMA_VERSION
+                    ),
+                    "native predecessor did not report the supported read-only migration",
+                )?;
+            }
+            require_eq(
+                &resolved_mcp_config_path(&database, explicit_config)?
+                    .map(fs::canonicalize)
+                    .transpose()?,
+                &Some(fs::canonicalize(&config)?),
+                "native predecessor MCP configuration",
+            )?;
+        }
+        require_condition(
+            fs::read(&database)? == before && fs::read(wal).unwrap_or_default() == wal_before,
+            "read-only predecessor discovery changed database bytes or wrote WAL frames",
+        )?;
+        Ok(())
+    }
+
     #[cfg(windows)]
     #[test]
     fn default_mcp_project_root_recovers_custom_predecessor_candidate() -> Result<(), Box<dyn Error>>
