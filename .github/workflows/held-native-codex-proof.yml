@@ -1,0 +1,132 @@
+name: Held ProjectAtlas native Codex proof
+
+on:
+  push:
+    branches: [test/agent-surface-native-codex-310]
+
+permissions:
+  actions: read
+  contents: read
+
+env:
+  HELD_RUN: '47629714416'
+  HELD_REVISION: 4dd4062afbd95e4e7f1a9913211e04db8be73ce4
+
+jobs:
+  native-codex:
+    name: Native Codex ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            codex-variant: linux-x64
+            codex-target: x86_64-unknown-linux-musl
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            codex-variant: darwin-x64
+            codex-target: x86_64-apple-darwin
+          - os: macos-15
+            target: aarch64-apple-darwin
+            codex-variant: darwin-arm64
+            codex-target: aarch64-apple-darwin
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            codex-variant: win32-x64
+            codex-target: x86_64-pc-windows-msvc
+    steps:
+      - name: Checkout the harness and exact product sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Bind held artifact provenance and unchanged product sources
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$HELD_RUN" |
+            jq -e --arg head "$HELD_REVISION" --arg repo "$GITHUB_REPOSITORY" '
+              .path == ".github/workflows/release.yml"
+              and .repository.full_name == $repo
+              and .head_repository.full_name == $repo
+              and .head_sha == $head
+              and .event == "workflow_dispatch"
+              and .status == "completed"
+            '
+          git diff --exit-code "$HELD_REVISION" HEAD -- Cargo.toml Cargo.lock crates plugins
+
+      - name: Download the held package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: projectatlas-${{ matrix.target }}
+          path: release-assets
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ env.HELD_RUN }}
+
+      - name: Download the held native contract runner
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: packaged-contract-runner-${{ matrix.target }}
+          path: contract-artifacts
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ env.HELD_RUN }}
+
+      - name: Prepare the authenticated published predecessor
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROOF_TARGET: ${{ matrix.target }}
+        run: |
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          & $python .github/scripts/prepare-published-predecessor.py --suffix "$env:PROOF_TARGET" --destination "$env:RUNNER_TEMP/projectatlas-published-predecessor"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install pinned native Codex in a private prefix
+        shell: pwsh
+        env:
+          CODEX_VARIANT: ${{ matrix.codex-variant }}
+          CODEX_TARGET: ${{ matrix.codex-target }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $codexRoot = Join-Path $env:RUNNER_TEMP 'native-codex-proof'
+          $npmConfig = Join-Path $codexRoot 'npmrc'
+          $npmCache = Join-Path $codexRoot 'npm-cache'
+          New-Item -ItemType Directory -Path $codexRoot | Out-Null
+          [System.IO.File]::WriteAllText($npmConfig, '')
+          $package = "codex-$env:CODEX_VARIANT"
+          $alias = "@openai/$package"
+          $expected = "npm:@openai/codex@0.162.1-$env:CODEX_VARIANT"
+          $registry = npm --cache $npmCache --userconfig $npmConfig view @openai/codex@0.162.1 optionalDependencies --json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $dependencies = ($registry -join "`n") | ConvertFrom-Json -AsHashtable
+          if ($dependencies[$alias] -cne $expected) { throw 'Unexpected pinned native Codex alias' }
+          npm install --prefix $codexRoot --cache $npmCache --userconfig $npmConfig --no-save --ignore-scripts "${alias}@${expected}"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $packageRoot = Join-Path $codexRoot "node_modules/@openai/$package"
+          $manifest = Get-Content -Raw (Join-Path $packageRoot 'package.json') | ConvertFrom-Json
+          if ($manifest.name -cne '@openai/codex' -or $manifest.version -cne "0.162.1-$env:CODEX_VARIANT") { throw 'Unexpected native Codex package metadata' }
+          $binary = if ($IsWindows) { 'codex.exe' } else { 'codex' }
+          $codex = Join-Path $packageRoot "vendor/$env:CODEX_TARGET/bin/$binary"
+          $version = & $codex --version
+          if ($LASTEXITCODE -ne 0 -or $version -cne 'codex-cli 0.162.1') { throw 'Unexpected native Codex executable version' }
+          "PROJECTATLAS_CODEX_COMMAND=$codex" | Add-Content -LiteralPath $env:GITHUB_ENV
+          "PROJECTATLAS_CODEX_VERSION=0.162.1" | Add-Content -LiteralPath $env:GITHUB_ENV
+
+      - name: Verify native Codex plugin and MCP registry roundtrip
+        shell: pwsh
+        env:
+          PROOF_TARGET: ${{ matrix.target }}
+          PROJECTATLAS_RELEASE_PREPUBLISH_ONLY: 'false'
+          PROJECTATLAS_NO_TELEMETRY: '1'
+        run: |
+          $python = if ($IsWindows) { 'python' } else { 'python3' }
+          & $python .github/scripts/run-held-native-codex-proof.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -13,7 +13,7 @@
 
 ## 3. Public surface and compatibility implementation
 
-- [ ] 3.1 Update the Rust CLI/MCP adapters at their existing shared service owners, retaining task status/cancellation only with a real packaged producer/cancellation lifecycle and adding no catch-all action multiplexer.
+- [x] 3.1 Update the Rust CLI/MCP adapters at their existing shared service owners, retaining task status/cancellation only with a real packaged producer/cancellation lifecycle and adding no catch-all action multiplexer.
 - [x] 3.2 Update the version-matched ProjectAtlas skill so `atlas ...` owns ordinary one-shot shell work and MCP owns only the accepted capability-specific routes, with explicit concurrent project isolation and no stale names.
 - [ ] 3.3 Update generated host configuration, installer/runtime/plugin convergence, typed inventory fixtures, CLI help and aliases, public documentation, migration notes, and rollback behavior as one versioned compatibility boundary.
 - [ ] 3.4 Cover retained, moved, merged, removed, unknown-tool, wrong-root, missing-index, no-implicit-mutation, freshness, structured-output, administrative-confirmation, task, concurrent-client, migration, rollback, and supported-platform behavior in owning unit, integration, CLI/MCP, host, and E2E tests.
