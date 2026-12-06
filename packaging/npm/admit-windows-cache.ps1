@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
-$request = ConvertFrom-Json -InputObject $env:PROJECTATLAS_CACHE_ADMISSION
-$root = [IO.Path]::GetFullPath([string]$request.root)
-$key = [string]$request.key
+# Read the fixed request fields without autoloading PowerShell JSON cmdlets.
+$root = [IO.Path]::GetFullPath([string]$env:PROJECTATLAS_CACHE_ROOT)
+$key = [string]$env:PROJECTATLAS_CACHE_KEY
 if ($root -cnotmatch '^[A-Za-z]:\\[^:]+\z' -or $key -cnotmatch '^[a-z0-9._-]+\z') {
     throw 'The Windows npm cache requires a local absolute path and an exact cache key.'
 }
@@ -11,7 +11,7 @@ if ($drive.DriveType -notin @('Fixed', 'Removable') -or $drive.DriveFormat -noti
 }
 # Native realpath resolves DOS drive aliases. Reject a substituted directory
 # that would otherwise hide physical ancestors from the ownership walk.
-$physicalRoot = & ([string]$request.node) -p "require('node:fs').realpathSync.native(process.argv[1])" -- $drive.Name
+$physicalRoot = & ([string]$env:PROJECTATLAS_CACHE_NODE) -p "require('node:fs').realpathSync.native(process.argv[1])" -- $drive.Name
 if ($LASTEXITCODE -ne 0 -or $physicalRoot -ine $drive.Name) {
     throw 'The Windows npm cache requires a physical drive root.'
 }
@@ -129,4 +129,4 @@ for ($slot = 0; $slot -lt 32; $slot++) {
         $blocked.Add($slot)
     }
 }
-ConvertTo-Json -Compress -InputObject ($blocked.ToArray())
+[Console]::Out.WriteLine('[' + ($blocked.ToArray() -join ',') + ']')

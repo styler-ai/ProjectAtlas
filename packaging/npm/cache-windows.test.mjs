@@ -22,7 +22,7 @@ async function traceAdmission(fixture) {
   let script = await readFile(new URL('./admit-windows-cache.ps1', import.meta.url), 'utf8');
   for (const [anchor, phase] of [
     ['$ErrorActionPreference', 'script started'],
-    ['$request =', 'request decoding'],
+    ['$root =', 'request path validation'],
     ['$drive =', 'drive format and type'],
     ['$physicalRoot =', 'Node drive canonicalization'],
     ['$user =', 'Windows identity'],
@@ -30,7 +30,7 @@ async function traceAdmission(fixture) {
     ['$chain =', 'parent path enumeration'],
     ['while ($chain.Count', 'parent ACL validation and directory creation'],
     ['$blocked =', 'cache slot validation'],
-    ['ConvertTo-Json -Compress', 'result serialization'],
+    ['[Console]::Out.WriteLine', 'result serialization'],
   ]) {
     assert.ok(script.includes(anchor), `Missing Windows admission trace point: ${phase}`);
     script = script.replace(anchor, `[Console]::Error.WriteLine('Phase: ${phase}')\n${anchor}`);
@@ -50,12 +50,13 @@ test('admits a new cache under the local Windows user profile', {
 }, async t => {
   const fixture = await mkdtemp(join(process.env.LOCALAPPDATA, 'projectatlas-npm-'));
   t.after(() => rm(fixture, { recursive: true, force: true }));
-  const root = join(fixture, 'appdata', 'projectatlas-npm');
+  const root = join(fixture, "appdata [qa] O'Neil", 'projectatlas-npm');
+  const key = 'test-cache-generation';
 
   let blocked;
   const started = performance.now();
   try {
-    blocked = await admitWindowsCache(root, 'test-cache-generation', process.env);
+    blocked = await admitWindowsCache(root, key, process.env);
   } catch (error) {
     const elapsed = Math.round(performance.now() - started);
     const trace = await traceAdmission(fixture);
@@ -63,4 +64,14 @@ test('admits a new cache under the local Windows user profile', {
   }
   assert.deepEqual(blocked, new Set());
   await access(root);
+
+  // Existing files in directory slots are rejected and left available for inspection.
+  const occupiedSlots = [join(root, key), join(root, `${key}.repair-7`)];
+  for (const slot of occupiedSlots) {
+    await writeFile(slot, 'occupied', { flag: 'wx' });
+  }
+  assert.deepEqual(await admitWindowsCache(root, key, process.env), new Set([0, 7]));
+  for (const slot of occupiedSlots) {
+    assert.equal(await readFile(slot, 'utf8'), 'occupied');
+  }
 });
