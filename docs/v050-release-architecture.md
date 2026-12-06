@@ -145,19 +145,22 @@ flowchart LR
 
 ## npm runtime selection and integrity
 
-This view is retained for #388, scheduled for v0.6.0. npm delivery and its package/cache lifecycle are outside v0.5.0 and RC1 acceptance.
+The v0.6.0 distribution plan for #388 uses the official native archives from the same release build. The package carries their exact source revision and digests. Both npm shims use the same materialization path as the explicit npm script.
 
 ```mermaid
 flowchart TB
-  npm[npm package] --> tuple[Resolve supported OS/arch tuple]
-  tuple --> manifest[Exact release asset + version + SHA-256]
-  manifest --> cache[Private cache staging]
-  cache --> verify{Digest + archive + executable valid?}
-  verify -->|no| reject[Typed failure; no install mutation]
-  verify -->|yes| runtime[Verified private runtime]
-  runtime --> wrapper[Thin npm wrapper]
-  wrapper --> cli[Installed ProjectAtlas CLI]
-  wrapper --> mcp[Installed ProjectAtlas MCP server]
+  build[Four native archives and digest proofs] --> manifest[Versioned manifest in the npm tarball]
+  aliases[atlas and projectatlas shims] --> select[Select the exact supported host tuple]
+  explicit[Explicit materialize script] --> select
+  manifest --> select
+  select --> cache{Verified cache slot available?}
+  cache -->|yes| runtime[Verified native executable]
+  cache -->|no| stage[Lock key and stage exact local or HTTPS archive]
+  stage --> verify{Archive digest, executable digest and version valid?}
+  verify -->|no| reject[Report typed failure]
+  verify -->|yes| publish[Reserve a slot and link executable without overwrite]
+  publish --> runtime
+  runtime --> cli[Forward CLI and MCP streams]
 ```
 
 ## Real host configuration consumption
