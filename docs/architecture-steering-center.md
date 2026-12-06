@@ -1,26 +1,28 @@
 # Architecture Steering Center
 
-Open the architecture overview the team authored. Select a system, component or flow step to open its next view. Continue until the evidence answers the question, then return to the same place in the overview.
+Open Overview to see every admitted agent and subagent, their current task, state, and open-task count. Click an agent to open its task and assignment details. Follow a verified task or work focus into Architecture, then explore related source and documentation in the Code & Docs Graph. Token Savings is a separate view. The selected worktree and agent carry across navigation.
 
-![Landscape concept with ProjectAtlas between local agent hosts and worktrees](design/architecture-steering/enterprise-landscape.png)
+## Workspace design references
 
-Select **Open system** to move from the landscape into the authored system view. GitHub and documentation are available as evidence links.
+These four views show sample data from the clickable local design prototype. The independent screenshots describe layout and interaction intent. Packaged verification uses live task, source, telemetry, and steering evidence.
 
-![Home view with an authored system architecture and a selected component](design/architecture-steering/system-overview.png)
+### Overview
 
-The details panel explains the selected boundary and shows its current work. You can switch to the assigned task or the agent's shared checkpoint without changing diagram focus.
+![Agent overview with clickable rows, current tasks, worktrees and an open-task inspector](design/architecture-steering/workspace-overview.png)
 
-![Concept for a component detail view showing an adapter flow and a draft note to an agent](design/architecture-steering/component-detail.png)
+### Architecture
 
-The simplified adapter flow illustrates navigation and inspection. Formal UML views will preserve their own notation.
+![Authored architecture canvas with stable geometry, live task focus, pattern explanation and scoped direction preview](design/architecture-steering/workspace-architecture.png)
 
-![Checkpoint concept showing a subagent's worktree, parent assignment and shared memory revision](design/architecture-steering/agent-checkpoint.png)
+### Code & Docs Graph
 
-The checkpoint inspector brings the parent assignment and the selected agent's shared progress into the same view. The concepts use sample activity and relationships.
+![Focused code and documentation graph with content filters, local depth, and clickable documentation backlinks](design/architecture-steering/workspace-code-docs.png)
 
-![Companion code graph showing a selected neighborhood and separate assignment, edit and review markers](design/architecture-steering/code-graph.png)
+### Token Savings
 
-The canvas uses clear lines, quiet petrol surfaces, and restrained orange. The code graph brings one neighborhood forward, dims surrounding edges, and expands related nodes one level at a time. The authored system view stays composed and keeps its labels and selection across zoom and live updates. [SwipingGale](https://swipinggale.app/) · [Obsidian’s Graph view](https://obsidian.md/help/plugins/graph)
+![Worktree token-savings estimates, timeline, observed compression and modeled navigation breakdown](design/architecture-steering/workspace-tokens.png)
+
+The earlier [landscape](design/architecture-steering/enterprise-landscape.png), [system](design/architecture-steering/system-overview.png), [adapter flow](design/architecture-steering/component-detail.png), [shared checkpoint](design/architecture-steering/agent-checkpoint.png), and [graph](design/architecture-steering/code-graph.png) studies remain references for palette, scale, and detail hierarchy. Use the current visual references for navigation and view boundaries.
 
 ## Architecture navigation and activity
 
@@ -40,6 +42,9 @@ flowchart LR
     Catalog --> Overlay
     Evidence --> Overlay
     Overlay --> Canvas
+    Overlay --> Overview["Agent overview and current tasks"]
+    Evidence --> Graph["Code and documentation graph"]
+    Telemetry["Scoped token report"] --> Savings["Token Savings"]
 ```
 
 ## Explicit steering delivery

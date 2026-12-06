@@ -4,13 +4,13 @@ Give a software architect a focused view of the authored architecture, current a
 
 ## ADDED Requirements
 
-### Requirement: The authored architecture is the home view
+### Requirement: The workspace provides distinct linked views
 
-The workspace SHALL open the project's selected overview and allow progressive drill-down through explicit linked diagram elements. It SHALL preserve the selected element, breadcrumb and view history when moving between a diagram, code graph and source.
+The workspace SHALL open the agent Overview and provide separate clickable destinations for Architecture, Code & Docs Graph, and Token Savings. It SHALL preserve the selected worktree and agent across views and restore prior canvas focus and viewport when returning.
 
 #### Scenario: An architect investigates a boundary
-- **WHEN** an architect opens the workspace with a registered architecture overview
-- **THEN** the overview is the primary canvas, and choosing a component, class or flow step opens its linked detailed view or source
+- **WHEN** an architect opens an admitted project and follows an agent's current task or selects Architecture
+- **THEN** the authored architecture opens in its own canvas, and choosing a component, class or flow step opens its linked detailed view or source
 - **AND** stepping back restores the previous focus and viewport
 
 #### Scenario: A workspace covers more than one system
@@ -18,9 +18,9 @@ The workspace SHALL open the project's selected overview and allow progressive d
 - **THEN** the architect can open one application, service or repository at a time
 - **AND** each view identifies its project and evidence scope
 
-#### Scenario: No overview exists
+#### Scenario: No architecture overview exists
 - **WHEN** no architecture overview is registered
-- **THEN** the workspace explains how to select one and offers the bounded code graph as a separate view
+- **THEN** the Architecture view explains how to select one and links to the independent Code & Docs Graph
 
 ### Requirement: The canvas renders architecture in a consistent visual language
 
@@ -36,10 +36,15 @@ The workspace SHALL render a readable, interactive representation of admitted ar
 - **THEN** the view shows useful labels at the current detail level, keeps the selected item findable and avoids moving the viewport on routine activity updates
 - **AND** keyboard controls and a navigable list provide access to the same items
 
-#### Scenario: An architect investigates related components in the code graph
+#### Scenario: An architect investigates related components in the Code & Docs Graph
 - **WHEN** an architect focuses a node and expands its local graph depth
 - **THEN** its selected neighborhood stands out against dimmed surrounding edges and each depth reveals one additional level
 - **AND** selecting a graph node opens its linked architecture or source detail while Back restores the previous focus
+
+#### Scenario: An architect moves between code and documentation
+- **WHEN** an architect switches the graph among code, documentation or both and opens a connected node
+- **THEN** the graph preserves cross-view context and shows the applicable authored reference or reverse relationship with provenance
+- **AND** exact source and versioned documents remain clickable, and unmatched or stale links carry their observed state
 
 ### Requirement: Architecture explanations carry evidence
 
@@ -52,7 +57,13 @@ The selected view SHALL provide its purpose, diagram type, responsibility, and a
 
 ### Requirement: Agent activity is visible at the appropriate level
 
-The workspace SHALL use the bounded Memory Atlas assignment view for admitted parent and child relationships and the current assignment. It SHALL show host-observed lifecycle and todos when available. It SHALL fetch the selected shared checkpoint only on request. Activity SHALL identify its origin, age, confidence and exact scope, and map to the most specific verified architecture element.
+The Overview SHALL show admitted agents with their current host task, open-task count, worktree and freshness. Agent details SHALL use bounded Memory Atlas assignment relationships, show host-observed tasks, and open a shared checkpoint on request. Activity SHALL carry its origin, age, confidence and exact scope, and map to the most specific verified architecture element.
+
+#### Scenario: The architect opens an agent’s current work
+- **WHEN** the architect selects an agent from the Overview
+- **THEN** the inspector opens the current task and open tasks with their source, status, and age
+- **AND** permitted links open the parent assignment, issue, shared checkpoint, or exact verified architecture location
+- **AND** the viewer distinguishes a host-confirmed idle state from stale or unavailable task data
 
 #### Scenario: Agents work on different parts of the architecture
 - **WHEN** admitted agents report work, or an authorized source reports a worktree change
@@ -69,6 +80,19 @@ The workspace SHALL use the bounded Memory Atlas assignment view for admitted pa
 - **WHEN** an earlier source answer or activity event arrives after a worktree switch, reassignment, source publication or stream gap
 - **THEN** the viewer discards it unless its scope, revisions and request or stream position match the current subscription and verified snapshot
 - **AND** the viewer labels retained historical state and suspends the affected live highlight, Follow and target-dependent steering until source and assignment are verified
+
+### Requirement: Token Savings uses scoped ProjectAtlas accounting
+
+The dedicated view SHALL show estimated tokens saved over the selected scope and range using the existing ProjectAtlas accounting. It SHALL provide a clickable breakdown, provenance and freshness, and disclose per-agent totals only when evidence binds them to the exact agent instance.
+
+#### Scenario: The architect opens a savings breakdown
+- **WHEN** the architect switches from the selected worktree to repository totals or opens the estimated total
+- **THEN** the report shows the selected range and separates observed compression from modeled navigation, retaining the current estimate policy and coverage
+- **AND** the displayed totals reconcile with the matching ProjectAtlas report without counting a registered worktree twice
+
+#### Scenario: Token evidence is partial or unavailable
+- **WHEN** retained aggregates omit detail or the host lacks exact agent attribution
+- **THEN** the viewer reports the actual coverage or unavailable state and reserves zero for a zero reported value
 
 ### Requirement: Architects can send and verify scoped direction
 
