@@ -5,6 +5,7 @@ Agent harnesses can preserve a recent transcript, compact a long conversation, r
 ## What Changes
 
 - Add a bounded project-local **Memory Atlas** to the existing SQLite database for reviewed project scope, product goal, architecture, decisions, system patterns, workflows, skill/plugin routes, and replaceable recovery checkpoints.
+- Give each participating main agent and subagent its own scoped checkpoint. A parent or operator records the assignment in the agent's exact worktree Atlas. The agent records progress and can share a bounded handoff for review.
 - Make the Memory Atlas complement host-owned transcripts, compaction summaries, personal memories, native goals, task lists, and execution state; it never crawls or overwrites those stores.
 - Extend the existing session brief so a fresh session, resumed session, post-compaction continuation, or supported subagent can recover the smallest useful bird's-eye context and then continue the normal purpose-led atlas funnel.
 - Add bounded typed Memory Atlas reads and one atomic update batch that also replaces the protected `project_goal` record, plus CLI administration over shared services; keep MCP streamlined and reuse session brief/settings for recovery and content-free status instead of adding a family of overlapping tools.
@@ -20,13 +21,14 @@ Agent harnesses can preserve a recent transcript, compact a long conversation, r
 - Treating Git history or a hosted repository as more authoritative than the selected current local source state.
 - A background daemon, generic memory-provider abstraction, generic database export/import product, or one MCP tool per administrative operation.
 
-This change is accepted for `v0.6.0-00` as a direct native sub-issue of release owner #493. It is blocked by #310 and begins only after stable v0.5.0 plus #310 establish the public tool inventory, compatibility policy, and additive migration boundary. The already-landed #308 database, publication, freshness, session-brief, and MCP foundations are prerequisites to revalidate in task 1.2; stale partial #314 work is input for comparison only, never an implementation baseline.
+This change is accepted for `v0.6.0-00` as a direct native sub-issue of release owner #493. Implementation starts after #310 merges and closes against the stable baseline. Task 2.5 revalidates the #308 database, publication, freshness, session-brief, and MCP foundations before work starts on the Memory Atlas types.
 
 ## Acceptance criteria
 
 - One bounded recovery view restores the overarching project goal, architecture/patterns, accepted decisions/workflows, active issue checkpoint, blockers, next action, and governing skill/plugin routes without replaying a transcript.
+- An admitted child can recover the parent assignment and its own progress after compaction, even when two agents share a checkout. Revision checks prevent writes against a withdrawn or changed assignment. Parents, operators, and the proposed Steering Center can read deliberately shared handoffs through an explicit route.
 - Skill recovery distinguishes project-goal and active-issue routes, keeps project-level requirements visible, deduplicates shared routes, gives a deterministic complete-read order, and reports stale or unavailable routes without caching instruction bodies.
-- Stable records replace rather than accumulate; every successful update finishes within hard row/byte/checkpoint/output limits, advances one conditional revision at most once, and leaves exact no-ops unchanged.
+- Stable records replace in place. Each update checks one scope revision and enforces the hard row, byte, checkpoint and output budgets. A state change advances the worktree database sequence once. An exact no-op preserves state.
 - Recovery and updates stay offline, selected-root-bound, current-local-source-aware, and independent from Git history; they neither initialize nor refresh another project and never read or mutate host-private memory, goals, tasks, transcripts, or global configuration.
 - MCP adds only `atlas_memory` and `atlas_memory_update`; optional recovery composes into `atlas_session_brief`, content-free status composes into settings, and existing requests retain compatible defaults.
 - Recovery rejoins the purpose-led navigation sieve through folder purpose plus graph role, file purpose plus relevant connections, summary plus trust/coverage, and exact slice using reusable selectors and accurate next calls.
@@ -62,7 +64,7 @@ This change is accepted for `v0.6.0-00` as a direct native sub-issue of release 
 ## Impact
 
 - Rust ownership remains within the existing seven crates: typed contracts in `projectatlas-core`, transactional persistence in `projectatlas-db`, lifecycle/ranking/recovery policy in `projectatlas-service`, and CLI/MCP/settings/host adapters in `projectatlas-cli`.
-- The existing SQLite schema and migration path gain authored Memory Atlas tables and one bounded context revision; no new runtime dependency or crate is expected.
+- The existing SQLite schema and migration path gain authored Memory Atlas tables, one change sequence per database, and last-change stamps per write scope. The design uses the existing runtime dependencies and crates.
 - `atlas_session_brief`, settings, packaged ProjectAtlas skills, plugin lifecycle guidance, generated host artifacts, and agent documentation gain additive Memory Atlas behavior.
 - Shared unit, integration, concurrency, migration, CLI/MCP, host-contract, security, and compatibility tests verify behavior. Line coverage and mutation testing run once against the completed issue, not between task slices.
 - Native hierarchy is visible through #493: #314 is one direct child, remains blocked by #310 for implementation order, and must complete before the feature-free release owner performs v0.6.0 installed-product acceptance and closes last.

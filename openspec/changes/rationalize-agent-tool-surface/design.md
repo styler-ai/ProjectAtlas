@@ -33,6 +33,8 @@ Alternative considered: reuse the historical v0.4 40-tool inventory. Rejected be
 
 Ordinary completed shell operations use `atlas ...` by default because the concise installed command is directly inspectable, composable, and does not require a persistent tool session. MCP remains preferred for no-shell hosts, typed tool discovery, persistent multi-client routing, session-local task status/cancellation, or another measured capability where it improves task success or cost.
 
+For installed route comparison, use repeatable task sequences, record every refusal, and include a deliberate wrong cached source read followed by a real scoped backtrack. Record both result and startup, call, and output costs of the recovery. Issue #490 owns the measurement of autonomous agent choices on independent tasks.
+
 Alternative considered: teach both routes equally for every task. Rejected because it expands skill text and selection ambiguity without adding behavior. A transport remains available where supported even when it is not the default teaching route.
 
 ### Every public route receives one evidence-backed disposition

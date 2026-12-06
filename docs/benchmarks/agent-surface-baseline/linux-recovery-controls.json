@@ -1,0 +1,756 @@
+{
+  "releases": [
+    {
+      "version": "0.5.0",
+      "fixture": "Same basename and declaration in src and tests, with different exact bodies.",
+      "scope": "Controlled repeated search and exact read after deliberately starting with the wrong cached path.",
+      "trials": [
+        {
+          "policy": "cli",
+          "repeat": 1,
+          "elapsed_ms": 108.155,
+          "mcp_startup_ms": null,
+          "mcp_startup_response_bytes": null,
+          "mcp_discovery_response_bytes": null,
+          "mcp_total_request_bytes": 0,
+          "mcp_total_response_bytes": 0,
+          "shell_calls": 3,
+          "mcp_tool_calls": 0,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 35.798,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 36.708,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 35.581,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mcp",
+          "repeat": 1,
+          "elapsed_ms": 111.34,
+          "mcp_startup_ms": 65.341,
+          "mcp_startup_response_bytes": 46962,
+          "mcp_discovery_response_bytes": 46601,
+          "mcp_total_request_bytes": 1190,
+          "mcp_total_response_bytes": 48199,
+          "shell_calls": 0,
+          "mcp_tool_calls": 3,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 21.958,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 12.299,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 11.619,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mixed",
+          "repeat": 1,
+          "elapsed_ms": 156.507,
+          "mcp_startup_ms": 67.402,
+          "mcp_startup_response_bytes": 46962,
+          "mcp_discovery_response_bytes": 46601,
+          "mcp_total_request_bytes": 622,
+          "mcp_total_response_bytes": 47630,
+          "shell_calls": 2,
+          "mcp_tool_calls": 1,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 36.409,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 16.844,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 35.746,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mcp",
+          "repeat": 2,
+          "elapsed_ms": 111.276,
+          "mcp_startup_ms": 66.281,
+          "mcp_startup_response_bytes": 46962,
+          "mcp_discovery_response_bytes": 46601,
+          "mcp_total_request_bytes": 1190,
+          "mcp_total_response_bytes": 48199,
+          "shell_calls": 0,
+          "mcp_tool_calls": 3,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 21.897,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 11.578,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 11.418,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mixed",
+          "repeat": 2,
+          "elapsed_ms": 162.356,
+          "mcp_startup_ms": 65.294,
+          "mcp_startup_response_bytes": 46962,
+          "mcp_discovery_response_bytes": 46601,
+          "mcp_total_request_bytes": 622,
+          "mcp_total_response_bytes": 47630,
+          "shell_calls": 2,
+          "mcp_tool_calls": 1,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 36.099,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 22.514,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 38.348,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "cli",
+          "repeat": 2,
+          "elapsed_ms": 113.173,
+          "mcp_startup_ms": null,
+          "mcp_startup_response_bytes": null,
+          "mcp_discovery_response_bytes": null,
+          "mcp_total_request_bytes": 0,
+          "mcp_total_response_bytes": 0,
+          "shell_calls": 3,
+          "mcp_tool_calls": 0,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 36.768,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 38.391,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 37.961,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mixed",
+          "repeat": 3,
+          "elapsed_ms": 157.223,
+          "mcp_startup_ms": 64.867,
+          "mcp_startup_response_bytes": 46962,
+          "mcp_discovery_response_bytes": 46601,
+          "mcp_total_request_bytes": 622,
+          "mcp_total_response_bytes": 47630,
+          "shell_calls": 2,
+          "mcp_tool_calls": 1,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 36.188,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 17.284,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 38.773,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "cli",
+          "repeat": 3,
+          "elapsed_ms": 109.021,
+          "mcp_startup_ms": null,
+          "mcp_startup_response_bytes": null,
+          "mcp_discovery_response_bytes": null,
+          "mcp_total_request_bytes": 0,
+          "mcp_total_response_bytes": 0,
+          "shell_calls": 3,
+          "mcp_tool_calls": 0,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 36.589,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 36.515,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 35.863,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mcp",
+          "repeat": 3,
+          "elapsed_ms": 105.479,
+          "mcp_startup_ms": 65.776,
+          "mcp_startup_response_bytes": 46962,
+          "mcp_discovery_response_bytes": 46601,
+          "mcp_total_request_bytes": 1190,
+          "mcp_total_response_bytes": 48199,
+          "shell_calls": 0,
+          "mcp_tool_calls": 3,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 16.663,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 11.346,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 11.584,
+              "expected_content": "amount * 2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "version": "0.5.1",
+      "fixture": "Same basename and declaration in src and tests, with different exact bodies.",
+      "scope": "Controlled repeated search and exact read after deliberately starting with the wrong cached path.",
+      "trials": [
+        {
+          "policy": "cli",
+          "repeat": 1,
+          "elapsed_ms": 82.068,
+          "mcp_startup_ms": null,
+          "mcp_startup_response_bytes": null,
+          "mcp_discovery_response_bytes": null,
+          "mcp_total_request_bytes": 0,
+          "mcp_total_response_bytes": 0,
+          "shell_calls": 3,
+          "mcp_tool_calls": 0,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 26.898,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 27.01,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 28.077,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mcp",
+          "repeat": 1,
+          "elapsed_ms": 88.356,
+          "mcp_startup_ms": 47.355,
+          "mcp_startup_response_bytes": 47613,
+          "mcp_discovery_response_bytes": 47252,
+          "mcp_total_request_bytes": 1190,
+          "mcp_total_response_bytes": 48850,
+          "shell_calls": 0,
+          "mcp_tool_calls": 3,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 16.974,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 12.147,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 11.759,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mixed",
+          "repeat": 1,
+          "elapsed_ms": 118.183,
+          "mcp_startup_ms": 46.332,
+          "mcp_startup_response_bytes": 47613,
+          "mcp_discovery_response_bytes": 47252,
+          "mcp_total_request_bytes": 622,
+          "mcp_total_response_bytes": 48281,
+          "shell_calls": 2,
+          "mcp_tool_calls": 1,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 27.9,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 16.757,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 27.095,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mcp",
+          "repeat": 2,
+          "elapsed_ms": 87.334,
+          "mcp_startup_ms": 47.857,
+          "mcp_startup_response_bytes": 47613,
+          "mcp_discovery_response_bytes": 47252,
+          "mcp_total_request_bytes": 1190,
+          "mcp_total_response_bytes": 48850,
+          "shell_calls": 0,
+          "mcp_tool_calls": 3,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 16.429,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 11.689,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 11.256,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mixed",
+          "repeat": 2,
+          "elapsed_ms": 119.346,
+          "mcp_startup_ms": 48.51,
+          "mcp_startup_response_bytes": 47613,
+          "mcp_discovery_response_bytes": 47252,
+          "mcp_total_request_bytes": 622,
+          "mcp_total_response_bytes": 48281,
+          "shell_calls": 2,
+          "mcp_tool_calls": 1,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 27.25,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 17.026,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 26.463,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "cli",
+          "repeat": 2,
+          "elapsed_ms": 83.532,
+          "mcp_startup_ms": null,
+          "mcp_startup_response_bytes": null,
+          "mcp_discovery_response_bytes": null,
+          "mcp_total_request_bytes": 0,
+          "mcp_total_response_bytes": 0,
+          "shell_calls": 3,
+          "mcp_tool_calls": 0,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 27.966,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 28.518,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 26.99,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mixed",
+          "repeat": 3,
+          "elapsed_ms": 117.523,
+          "mcp_startup_ms": 45.685,
+          "mcp_startup_response_bytes": 47613,
+          "mcp_discovery_response_bytes": 47252,
+          "mcp_total_request_bytes": 622,
+          "mcp_total_response_bytes": 48281,
+          "shell_calls": 2,
+          "mcp_tool_calls": 1,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 27.091,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 17.461,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 27.186,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "cli",
+          "repeat": 3,
+          "elapsed_ms": 81.372,
+          "mcp_startup_ms": null,
+          "mcp_startup_response_bytes": null,
+          "mcp_discovery_response_bytes": null,
+          "mcp_total_request_bytes": 0,
+          "mcp_total_response_bytes": 0,
+          "shell_calls": 3,
+          "mcp_tool_calls": 0,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 26.926,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 26.433,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "cli",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 27.956,
+              "expected_content": "amount * 2"
+            }
+          ]
+        },
+        {
+          "policy": "mcp",
+          "repeat": 3,
+          "elapsed_ms": 81.75,
+          "mcp_startup_ms": 46.685,
+          "mcp_startup_response_bytes": 47613,
+          "mcp_discovery_response_bytes": 47252,
+          "mcp_total_request_bytes": 1190,
+          "mcp_total_response_bytes": 48850,
+          "shell_calls": 0,
+          "mcp_tool_calls": 3,
+          "deliberate_wrong_reads": 1,
+          "completed_backtracks": 1,
+          "unintended_wrong_reads": 0,
+          "cases": [
+            {
+              "label": "deliberate-distractor-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 186,
+              "elapsed_ms": 16.499,
+              "expected_content": "amount * 99"
+            },
+            {
+              "label": "repeat-navigation-with-source-scope",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 548,
+              "elapsed_ms": 12.294,
+              "expected_content": "src/quote.rs"
+            },
+            {
+              "label": "corrected-exact-read",
+              "protocol": "mcp",
+              "passed": true,
+              "output_bytes": 183,
+              "elapsed_ms": 6.174,
+              "expected_content": "amount * 2"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
