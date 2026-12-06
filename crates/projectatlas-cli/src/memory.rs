@@ -17,8 +17,16 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Shared public memory operations for one exact selected checkout.
+// Shared public memory operations for one exact selected checkout.
+#[cfg_attr(
+    not(test),
+    expect(
+        clippy::missing_docs_in_private_items,
+        reason = "Clap preserves the owning command's help description when the shared subcommands have no container rustdoc"
+    )
+)]
 #[derive(Debug, Subcommand)]
+#[command(defer = true)]
 pub(crate) enum MemoryCommand {
     /// Read project guidance, an exact admitted agent lane, or a published projection.
     Read {
@@ -51,6 +59,18 @@ pub(crate) enum MemoryCommand {
         #[arg(long)]
         quiet: bool,
     },
+}
+
+/// Remove the unreleased authored tables from a test fixture prepared as an older schema.
+#[cfg(test)]
+pub(crate) fn drop_fixture_schema(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "DROP TABLE IF EXISTS memory_atlas_handoffs;
+         DROP TABLE IF EXISTS memory_atlas_checkpoints;
+         DROP TABLE IF EXISTS memory_atlas_assignments;
+         DROP TABLE IF EXISTS memory_atlas_facts;
+         DROP TABLE IF EXISTS memory_atlas_state;",
+    )
 }
 
 /// Capability and accounting that can be included in ordinary settings without private content.

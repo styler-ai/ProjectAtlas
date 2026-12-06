@@ -10982,6 +10982,7 @@ mod tests {
     fn drop_native_worktree_identity_schema(
         connection: &rusqlite::Connection,
     ) -> rusqlite::Result<()> {
+        crate::memory::drop_fixture_schema(connection)?;
         connection.execute_batch(
             "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
              DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;

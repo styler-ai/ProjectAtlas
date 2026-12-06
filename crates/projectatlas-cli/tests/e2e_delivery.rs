@@ -490,7 +490,9 @@ const SHORT_CLI_FILE_NAME: &str = "short-cli.md";
 
 const MCP_CONTRACT_PLUGIN_ROOT_ENV: &str = "PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT";
 
-const MCP_TOOLS_SHA256: &str = "1b04e4263156d1c188244a1f1db5b9d42f942bf88d1ba50d03b2e5d83704ea02";
+const CURRENT_MCP_TOOL_COUNT: usize = 45;
+const CURRENT_CLI_CONTRACT: &str = "v0.6.0-rc1";
+const MCP_TOOLS_SHA256: &str = "f9ede53c7a4e38cd65b553bfc8eed151f3fc8f78d434e55c3760360ea22b4aaf";
 
 const WRONG_PROJECT_OWNER_DIR_NAME: &str = "wrong-owner";
 
@@ -612,7 +614,19 @@ enum McpSqliteEffect {
     DerivedSourceAdvance,
     DerivedGraphAdvance,
     PurposeAdvance(&'static str),
+    MemoryReflection,
     HealthResolution,
+}
+
+/// One shared-context write used by the packaged CLI and MCP effect contracts.
+fn memory_contract_reflection() -> Value {
+    json!({
+        "scope":"shared_context", "expected_revision":"0", "upsert":[
+            {"key":"workspace", "summary":"Reviewed packaged workspace context",
+             "review":"reviewed", "lifecycle":{"state":"current"},
+             "body":{"kind":"technical_context"}},
+        ],
+    })
 }
 
 struct McpToolContractCase {
@@ -20977,9 +20991,9 @@ fn packaged_cli_surface_preserves_frozen_routes_and_defaults() -> Result<(), Box
     let executable = mcp_contract_executable();
     assert_mcp_contract_runtime_and_skill(&executable)?;
     let fixture: Value = serde_json::from_str(include_str!("fixtures/cli-surfaces.json"))?;
-    let current_key = format!("v{}", env!("CARGO_PKG_VERSION"));
+    let current_key = CURRENT_CLI_CONTRACT;
     let current = fixture
-        .get(&current_key)
+        .get(current_key)
         .ok_or_else(|| io::Error::other(format!("CLI fixture omitted {current_key}")))?;
     let current_commands = cli_surface_strings(current, &["commands"])?;
     let root_help = cli_help_surface(&executable, "")?;
@@ -21238,6 +21252,13 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         CliContractCase {
             name: "overview",
             arguments: vec!["overview".to_string()],
+            output: CliContractOutput::JsonObject,
+            effect: McpSqliteEffect::None,
+            expected_exit_code: 0,
+        },
+        CliContractCase {
+            name: "memory",
+            arguments: vec!["memory".to_string(), "status".to_string()],
             output: CliContractOutput::JsonObject,
             effect: McpSqliteEffect::None,
             expected_exit_code: 0,
@@ -21511,9 +21532,8 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         },
     ];
     let fixture: Value = serde_json::from_str(include_str!("fixtures/cli-surfaces.json"))?;
-    let current_key = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let expected_commands =
-        cli_surface_strings(json_at(&fixture, &[&current_key])?, &["commands"])?;
+    let current_key = CURRENT_CLI_CONTRACT;
+    let expected_commands = cli_surface_strings(json_at(&fixture, &[current_key])?, &["commands"])?;
     let tested_commands = cases
         .iter()
         .map(|case| case.name.to_string())
@@ -21546,7 +21566,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         let filesystem_before = repository_filesystem_snapshot(&repo)?;
         let outer_filesystem_before = repository_filesystem_snapshot(temp.path())?;
         let output = run_packaged_cli_contract_case(&executable, &repo, &database, case)?;
-        let surface = json_at(&fixture, &[&current_key])?;
+        let surface = json_at(&fixture, &[current_key])?;
         for family in ["subcommands", "actions"] {
             if let Some(routes) = surface[family][case.name].as_array() {
                 for route in routes.iter().filter_map(Value::as_str) {
@@ -21615,7 +21635,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         temp.path(),
         &mut tested_routes,
     )?;
-    let surface = json_at(&fixture, &[&current_key])?;
+    let surface = json_at(&fixture, &[current_key])?;
     let mut expected_routes = BTreeSet::new();
     for family in ["subcommands", "actions"] {
         let commands = surface[family]
@@ -22256,6 +22276,22 @@ fn mcp_advertised_tools_own_their_real_sqlite_effects() -> Result<(), Box<dyn Er
             expected_marker: "purpose_review:",
             payload_key: Some("purpose_review"),
             effect: McpSqliteEffect::PurposeAdvance("src/lib.rs"),
+            telemetry_enabled: false,
+        },
+        McpToolContractCase {
+            name: "atlas_memory",
+            arguments: json!({"project_path": repo_argument, "request":{"scope":{"view":"status"}}}),
+            expected_marker: "project_instance:",
+            payload_key: Some("outcome"),
+            effect: McpSqliteEffect::None,
+            telemetry_enabled: false,
+        },
+        McpToolContractCase {
+            name: "atlas_memory_update",
+            arguments: json!({"project_path": repo_argument, "request":memory_contract_reflection()}),
+            expected_marker: "status: changed",
+            payload_key: Some("scope"),
+            effect: McpSqliteEffect::MemoryReflection,
             telemetry_enabled: false,
         },
     ];
@@ -23941,7 +23977,8 @@ fn assert_cli_contract_payload(name: &str, payload: &Value) -> Result<(), Box<dy
         }
         "strip-legacy-purpose" => require_json_bool(payload, &["applied"], false)?,
         "reset-index" => require_json_bool(payload, &["dry_run"], true)?,
-        "mcp" => require_json_array_len(payload, &["result", "tools"], 43)?,
+        "memory" => require_json_string(payload, &["outcome", "view"], "status")?,
+        "mcp" => require_json_array_len(payload, &["result", "tools"], CURRENT_MCP_TOOL_COUNT)?,
         "mcp-config" => {
             let arguments = json_at(payload, &["mcpServers", "projectatlas", "args"])?
                 .as_array()
@@ -23959,7 +23996,7 @@ fn assert_cli_contract_payload(name: &str, payload: &Value) -> Result<(), Box<dy
         }
         "runtime-info" => {
             require_json_string(payload, &["version"], env!("CARGO_PKG_VERSION"))?;
-            require_json_array_len(payload, &["mcp_tools"], 43)?;
+            require_json_array_len(payload, &["mcp_tools"], CURRENT_MCP_TOOL_COUNT)?;
         }
         "purpose" => {
             require_json_string(payload, &["purpose_set", "path"], "src/watched.rs")?;
@@ -24313,6 +24350,12 @@ fn assert_packaged_cli_legacy_leaf_contracts(
     require_json_string(&queue, &["task"], "cli-contract")?;
     require_json_usize(&queue, &["limit"], 2)?;
 
+    let memory = run(&["memory", "read"])?;
+    require_json_string(&memory, &["outcome", "view"], "shared_context")?;
+    let valid = run(&["memory", "validate"])?;
+    require_json_string(&valid, &["sequence"], "0")?;
+    let preview = run(&["memory", "compact"])?;
+    require_json_bool(&preview, &["applied"], false)?;
     let parity = run(&["parity", "report", "--profile", "repository-intelligence"])?;
     require_json_bool(&parity, &["ok"], true)?;
 
@@ -24326,6 +24369,26 @@ fn assert_packaged_cli_legacy_leaf_contracts(
         )
         .into());
     }
+    let update_path = temp.join("memory-contract-reflection.json");
+    fs::write(
+        &update_path,
+        serde_json::to_vec(&memory_contract_reflection())?,
+    )?;
+    let update = run(&[
+        "memory",
+        "update",
+        "--input",
+        &update_path.to_string_lossy(),
+    ])?;
+    require_json_string(&update, &["status"], "changed")?;
+    require_json_string(&update, &["revision"], "1")?;
+    let after_reflection = mcp_database_snapshot(database)?;
+    assert_contract_sqlite_effect(
+        "memory update",
+        McpSqliteEffect::MemoryReflection,
+        &after,
+        &after_reflection,
+    )?;
     let archive = temp.join("cli-nested-snapshot.tar.zst");
     let archive_path = archive.to_string_lossy();
     let exported = run_packaged_cli_json(
@@ -27677,6 +27740,23 @@ fn assert_contract_sqlite_effect(
                 .into());
             }
         }
+        McpSqliteEffect::MemoryReflection => {
+            let expected = BTreeSet::from([
+                "memory_atlas_facts".to_string(),
+                "memory_atlas_state".to_string(),
+            ]);
+            if authoritative != expected
+                || !usage.is_empty()
+                || before.authored_purposes != after.authored_purposes
+                || before.generation != after.generation
+                || before.purpose_revision != after.purpose_revision
+            {
+                return Err(io::Error::other(format!(
+                    "{name} escaped authored memory ownership: authoritative={authoritative:?} usage={usage:?}"
+                ))
+                .into());
+            }
+        }
         McpSqliteEffect::HealthResolution => {
             if authoritative != BTreeSet::from(["health_resolutions".to_string()])
                 || !usage.is_empty()
@@ -28058,10 +28138,19 @@ fn assert_mcp_typed_payload(
             .as_array()
             .ok_or_else(|| io::Error::other("mcp_config args was not an array"))?;
         }
+        "atlas_memory" => {
+            require_json_string(decoded, &["outcome", "view"], "status")?;
+            require_json_usize(decoded, &["returned"], 0)?;
+        }
+        "atlas_memory_update" => {
+            require_json_string(decoded, &["status"], "changed")?;
+            require_json_string(decoded, &["revision"], "1")?;
+            require_json_string(decoded, &["scope", "scope"], "shared_context")?;
+        }
         "atlas_runtime_info" => {
             require_json_string(decoded, &["runtime", "version"], env!("CARGO_PKG_VERSION"))?;
             require_json_usize(decoded, &["runtime", "major_version"], 3)?;
-            require_json_array_len(decoded, &["runtime", "mcp_tools"], 43)?;
+            require_json_array_len(decoded, &["runtime", "mcp_tools"], CURRENT_MCP_TOOL_COUNT)?;
         }
         "atlas_session_brief" => {
             require_json_string(

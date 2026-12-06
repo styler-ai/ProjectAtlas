@@ -7135,6 +7135,7 @@ mod tests {
         require_stable_command_descriptions::<super::ParityCommand>()?;
         require_stable_command_descriptions::<HealthCommand>()?;
         require_stable_command_descriptions::<super::SymbolsCommand>()?;
+        require_stable_command_descriptions::<super::memory::MemoryCommand>()?;
         #[cfg(feature = "optional-parser-supervisor")]
         require_stable_command_descriptions::<ParserPackCommand>()?;
         Ok(())
