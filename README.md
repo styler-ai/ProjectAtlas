@@ -146,3 +146,7 @@ Initialize each repository once with `atlas init`. After edits, use `atlas watch
 ## License
 
 [MIT](LICENSE).
+
+## Unpublished package diagnostic
+
+The stable installation default remains `v0.5.1`. This checkout prepares [unpublished package checks](docs/v0.6.0-rc1-release-notes.md) for [v0.6.0-rc1](https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.6.0-rc1). When the candidate is published as a prerelease, it does not replace the preceding stable GitHub Latest release.

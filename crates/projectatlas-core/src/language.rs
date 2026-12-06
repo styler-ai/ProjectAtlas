@@ -17,7 +17,7 @@ pub const LANGUAGE_CAPABILITY_REGISTRY_VERSION: u32 = 5;
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 21;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 22;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -163,6 +163,10 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V20_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST: &str =
     "6ce53c0c180ecbc02884c871387117deec5b8f8fbaadc09de10eea2105a533a9";
 
+/// Acceptance seal for the unpublished v0.6 package diagnostic.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST: &str =
+    "4c20b6def2edde637b27ce548677eb46b559a23234daa751c21e12e6de2a13fe";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -187,6 +191,7 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V19_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V20_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
