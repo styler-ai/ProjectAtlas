@@ -52,7 +52,7 @@ The exact installed candidate SHALL pass one end-to-end workflow composing the a
 - **THEN** release work stops, the owner fixes and merges it, and the complete proof restarts on the changed exact input
 
 ### Requirement: Prerelease and stable state are independently read back
-`v0.6.0-rc1` SHALL be a non-draft prerelease and SHALL NOT replace stable v0.5.0 as Latest. Stable v0.6.0 SHALL repeat installed and hosted proof before Latest/downstream/milestone finalization.
+`v0.6.0-rc1` SHALL be a non-draft prerelease and preserve the stable Latest tag captured at the candidate freeze. Stable v0.6.0 SHALL repeat installed and hosted proof before Latest/downstream/milestone finalization.
 
 #### Scenario: RC1 publication
 - **WHEN** explicit authorization exists and all candidate proof passes
