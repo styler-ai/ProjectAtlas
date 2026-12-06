@@ -4,7 +4,7 @@ Open Overview to see every admitted agent and subagent, their current task, stat
 
 ## Workspace design references
 
-These four views show sample data from the clickable local design prototype. The independent screenshots describe layout and interaction intent. Packaged verification uses live task, source, telemetry, and steering evidence.
+These workspace views show sample data from the clickable local design prototype. The independent screenshots describe layout and interaction intent. Packaged verification uses live task, source, telemetry, and steering evidence.
 
 ### Overview
 
@@ -12,7 +12,18 @@ These four views show sample data from the clickable local design prototype. The
 
 ### Architecture
 
-![Authored architecture canvas with stable geometry, live task focus, pattern explanation and scoped direction preview](design/architecture-steering/workspace-architecture.png)
+![System architecture with a diagram switcher, active work and a linked platform boundary](design/architecture-steering/workspace-architecture.png)
+
+<details>
+<summary>Flow, UML, and platform views</summary>
+
+![Checkpoint write flow with the currently active revision check highlighted](design/architecture-steering/workspace-architecture-flow.png)
+
+![UML view with the matching storage boundary highlighted](design/architecture-steering/workspace-architecture-uml.png)
+
+![Platform view linking Terraform infrastructure to Kubernetes resources and declaring its evidence scope](design/architecture-steering/workspace-architecture-platform.png)
+
+</details>
 
 ### Code & Docs Graph
 
@@ -28,11 +39,14 @@ The earlier [landscape](design/architecture-steering/enterprise-landscape.png), 
 
 The app renders versioned structured views on its own interactive canvas. Mermaid remains an optional import format. The diagrams on this page document the design.
 
-The following planning diagram describes the ownership boundaries. The authored catalog controls the views and their links. Current source evidence verifies a mapping. The viewer presents admitted activity over that map.
+The following planning diagram describes the ownership boundaries. The authored catalog controls the views and their links. Current source evidence verifies a mapping. The viewer presents admitted activity over that map. Switch between System, Flow, Sequence, UML, and Platform without leaving Architecture. The overview brings the software and platform boundaries together through verified links.
 
 ```mermaid
 flowchart LR
     Catalog["Authored view catalog"] --> Canvas["Architecture canvas"]
+    Current["Current checkout source"] --> Mapping["Typed architecture mapping"]
+    Infra["Terraform and Kubernetes declarations"] --> Mapping
+    Mapping --> Canvas
     Canvas --> Detail["Linked detail view"]
     Detail --> Selector["Exact source selector"]
     Selector --> Evidence["ProjectAtlas source evidence"]
@@ -165,6 +179,8 @@ classDiagram
 | Verify focus on the pinned checkout, hold a later source response and focus event, switch checkouts, then release both | The browser discards the old results. The historical item stays labeled and affected highlighting, Follow and steering stay unavailable until a matching assignment and verified source binding arrive. |
 | Use the keyboard to select the same path from the canvas or its list | Both routes reach the same view and source. Focus stays on the selected item when the inspector opens. |
 | Give a child agent the file summary assignment and report focus on the type | The system view marks **Local MCP reader** and the type view marks `FileSummaryReport`. The inspector shows the assignment revision and reported focus. A watcher edit in that checkout retains its own provenance. |
+| Switch System, Flow, Sequence, UML and Platform | The selected checkout and agent carry across diagrams. Each view retains zoom and highlights only a verified linked target. |
+| Open Platform from the system overview | Terraform modules and Kubernetes declarations open their exact sources. Declared and observed state carry separate evidence. An unresolved template or absent runtime feed stays visible. |
 | Switch between the parent and child while the diagram is zoomed | The assignment and checkpoint change. The viewport stays fixed with Follow agent off. |
 | Submit a note for the live child assignment and wait for its correlated response | The viewer distinguishes delivery from acknowledgment. Replaying the same request returns its recorded state. If the assignment changes before enqueue or after queueing but before first handoff, the viewer preserves the draft and the new assignee receives nothing. |
 

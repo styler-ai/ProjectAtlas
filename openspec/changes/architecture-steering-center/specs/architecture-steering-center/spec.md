@@ -20,11 +20,11 @@ The workspace SHALL open the agent Overview and provide separate clickable desti
 
 #### Scenario: No architecture overview exists
 - **WHEN** no architecture overview is registered
-- **THEN** the Architecture view explains how to select one and links to the independent Code & Docs Graph
+- **THEN** the Architecture view offers the available source-derived system overview with its coverage or explains how to select an authored view. The independent Code & Docs Graph remains available
 
 ### Requirement: The canvas renders architecture in a consistent visual language
 
-The workspace SHALL render a readable, interactive representation of admitted architecture views with a consistent layout and visual system across diagram formats. It SHALL support system and component views, flow and sequence views, and class or type views. The initial renderer SHALL accept versioned structured architecture views and compose its own interactive canvas. Additional diagram importers are optional.
+The workspace SHALL render a readable, interactive representation of admitted architecture views with a consistent layout and visual system across diagram formats. It SHALL support system and component views, flow and sequence views, class or type views, and infrastructure and deployment views. The initial renderer SHALL accept versioned structured architecture views and compose its own interactive canvas. Additional diagram importers are optional.
 
 #### Scenario: Architecture is stored in different formats
 - **WHEN** a repository provides a supported versioned diagram or a structured architecture view
@@ -36,6 +36,11 @@ The workspace SHALL render a readable, interactive representation of admitted ar
 - **THEN** the view shows useful labels at the current detail level, keeps the selected item findable and avoids moving the viewport on routine activity updates
 - **AND** keyboard controls and a navigable list provide access to the same items
 
+#### Scenario: An architect switches diagrams within Architecture
+- **WHEN** an architect selects System, Flow, Sequence, UML, or Platform from the Architecture switcher, or follows a link from the system view
+- **THEN** the browser opens the selected diagram at its last viewport and preserves the exact checkout, agent and any verified equivalent selection
+- **AND** the current agent is highlighted only where a verified element mapping exists
+
 #### Scenario: An architect investigates related components in the Code & Docs Graph
 - **WHEN** an architect focuses a node and expands its local graph depth
 - **THEN** its selected neighborhood stands out against dimmed surrounding edges and each depth reveals one additional level
@@ -45,6 +50,22 @@ The workspace SHALL render a readable, interactive representation of admitted ar
 - **WHEN** an architect switches the graph among code, documentation or both and opens a connected node
 - **THEN** the graph preserves cross-view context and shows the applicable authored reference or reverse relationship with provenance
 - **AND** exact source and versioned documents remain clickable, and unmatched or stale links carry their observed state
+
+### Requirement: Current architecture is mapped from repository evidence
+
+The Architecture overview SHALL present available authored views and bounded source-derived mappings of the selected checkout. It SHALL reconcile explicit associations among system boundaries, flows, types, and deployment elements using versioned source selectors. Each generated element or edge SHALL retain its evidence, scope, revision, and coverage. Authored, source-derived and observed facts SHALL remain distinguishable. The viewer SHALL preserve authored diagrams and show explicit unmatched, ambiguous, stale and unsupported states.
+
+#### Scenario: A checkout contains Terraform and Kubernetes definitions
+- **WHEN** selected source declares supported Terraform modules or resources and Kubernetes resources
+- **THEN** the Platform view groups admitted infrastructure, workloads, services and storage by environment, cluster, and namespace where those boundaries are evidenced
+- **AND** the Architecture overview links corresponding platform and software boundaries only through explicit or verified relationships
+- **AND** each admitting edge opens its exact Terraform or Kubernetes declaration or an approved versioned architecture link
+- **AND** planned or declared resources do not acquire a runtime health claim. A deployed or running state requires separately admitted, scoped runtime evidence
+
+#### Scenario: A supported infrastructure relationship cannot be resolved
+- **WHEN** a module is external or unevaluated, a template depends on unknown values, or a reference is missing or ambiguous
+- **THEN** the viewer identifies the unresolved boundary, retains its source, and explains the observed coverage
+- **AND** repository mapping uses existing analyzed source. The viewer does not run Terraform plan or apply, fetch external modules, contact a Kubernetes cluster, or ingest raw Terraform state by default
 
 ### Requirement: Architecture explanations carry evidence
 

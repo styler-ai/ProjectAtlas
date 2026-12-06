@@ -4,7 +4,7 @@ An architect coordinating several agents needs to see where each assignment touc
 
 ## What Changes
 
-- Open a local browser workspace at the project's authored architecture overview. Drill into linked views down to services, crates, files, classes, and symbols.
+- Open a local browser workspace at the project architecture overview. Switch among system, flow, sequence, UML and platform diagrams and drill down to exact sources. Map current code, documentation, Terraform and Kubernetes declarations with explicit evidence and coverage.
 - Overlay current agent work with visible provenance. Inspect the selected agent's parent assignment, todos, worktree, GitHub issue, and shared Memory Atlas checkpoint.
 - Explain the purpose, pattern, rationale, and source evidence for the selected architectural boundary.
 - Send a scoped architect instruction through a supported host route and show whether the intended agent acknowledged it.
@@ -18,7 +18,7 @@ An architect coordinating several agents needs to see where each assignment touc
 
 ## Impact
 
-Depends on Memory Atlas #314 and consumes the source and document selectors from ProjectAtlas. Coordinate with #466 on the browser graph projection and #751 on specification and source links. Target the next release roadmap after stable 0.5.1. Complete dependency and milestone admission before implementation.
+Depends on Memory Atlas #314 and consumes the source and document selectors from ProjectAtlas. Coordinate with #466 on the browser graph projection and #751 on specification and source links. Plan this work for v0.6.0 after its first release candidate, with #751 as the source-link prerequisite. Complete dependency and release admission before implementation.
 
 ## Non-Goals
 

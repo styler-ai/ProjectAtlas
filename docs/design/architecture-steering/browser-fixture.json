@@ -26,13 +26,15 @@
         {"id": "agent", "label": "Coding agent"},
         {"id": "cli", "label": "Atlas CLI"},
         {"id": "mcp-reader", "label": "Local MCP reader", "opens_view": "file-summary-flow"},
-        {"id": "checkout", "label": "Selected checkout and local index"}
+        {"id": "checkout", "label": "Selected checkout and local index"},
+        {"id": "platform", "label": "Deployment platform", "opens_view": "deployment-platform"}
       ],
       "edges": [
         {"from": "agent", "to": "cli"},
         {"from": "agent", "to": "mcp-reader"},
         {"from": "cli", "to": "checkout"},
-        {"from": "mcp-reader", "to": "checkout"}
+        {"from": "mcp-reader", "to": "checkout"},
+        {"from": "checkout", "to": "platform", "kind": "authored-link"}
       ]
     },
     {
@@ -96,8 +98,43 @@
       "edges": [
         {"from": "mcp-server", "to": "file-summary-report", "kind": "dependency", "label": "renders"}
       ]
+    },
+    {
+      "id": "deployment-platform",
+      "kind": "platform",
+      "title": "Deployment platform",
+      "fixture_checkout": "terraform-kubernetes",
+      "elements": [
+        {"id": "cluster", "label": "Cluster module", "evidence": "module.cluster"},
+        {"id": "class", "label": "Storage class", "evidence": "kubernetes_storage_class_v1.atlas"},
+        {"id": "deployment", "label": "Atlas Deployment", "evidence": "Deployment/architecture-demo/atlas"},
+        {"id": "volume", "label": "Worktree volume", "evidence": "PersistentVolumeClaim/architecture-demo/worktree"}
+      ],
+      "edges": [
+        {"from": "deployment", "to": "volume", "kind": "mounts"},
+        {"from": "volume", "to": "class", "kind": "requests-storage-class"}
+      ]
     }
   ],
+  "platform_fixture": {
+    "fixture_checkout": "terraform-kubernetes",
+    "source_files": {
+      "infra/main.tf": "module \"cluster\" {\n  source = \"./modules/cluster\"\n}\nresource \"kubernetes_storage_class_v1\" \"atlas\" {\n  metadata {\n    name = \"atlas-storage\"\n  }\n  storage_provisioner = \"kubernetes.io/no-provisioner\"\n}\n",
+      "infra/modules/cluster/main.tf": "output \"name\" {\n  value = \"architecture-demo\"\n}\n",
+      "deploy/atlas.yaml": "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: atlas\n  namespace: architecture-demo\nspec:\n  selector:\n    matchLabels: {app: atlas}\n  template:\n    metadata:\n      labels: {app: atlas}\n    spec:\n      containers:\n        - name: atlas\n          image: example.invalid/atlas:fixture\n          volumeMounts:\n            - {name: worktree, mountPath: /worktree}\n      volumes:\n        - name: worktree\n          persistentVolumeClaim: {claimName: worktree}\n---\napiVersion: v1\nkind: PersistentVolumeClaim\nmetadata:\n  name: worktree\n  namespace: architecture-demo\nspec:\n  storageClassName: atlas-storage\n  accessModes: [ReadWriteOnce]\n  resources:\n    requests: {storage: 1Gi}\n"
+    },
+    "negative_variant": {
+      "replace_claim_class_with": "missing-storage",
+      "expected_state": "unresolved"
+    },
+    "expected": {
+      "view_reachable_from_system": true,
+      "checkout_and_agent_preserved_across_views": true,
+      "desired_workload_mount_and_storage_class_links": true,
+      "runtime_observation": "unavailable",
+      "infra_commands_executed": false
+    }
+  },
   "stale_focus": {
     "view_id": "file-summary-types",
     "element_id": "file-summary-report",
