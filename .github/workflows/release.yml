@@ -859,6 +859,23 @@ jobs:
           fi
           echo "PROJECTATLAS_PACKAGED_RUNTIME=$installed_runtime" >> "$GITHUB_ENV"
           PROJECTATLAS_NO_TELEMETRY=1 "$installed_runtime" --require-version "$RELEASE_VERSION" --format json runtime-info
+          if [[ "${{ inputs.prepublish_only }}" == true ]]; then
+            atlas="${installed_runtime%/*}/atlas"
+            if [ ! -x "$atlas" ]; then
+              echo "The packaged installer did not publish its atlas forwarder." >&2
+              exit 1
+            fi
+            (
+              cd "$project_root"
+              export PROJECTATLAS_NO_TELEMETRY=1
+              native_info=$("$installed_runtime" --require-version "$RELEASE_VERSION" --format json runtime-info)
+              alias_info=$("$atlas" --require-version "$RELEASE_VERSION" --format json runtime-info)
+              if [[ "$alias_info" != "$native_info" ]]; then
+                echo "The installed atlas forwarder changed native runtime identity." >&2
+                exit 1
+              fi
+            )
+          fi
           {
             echo
             echo "- packaged archive: $archive"
@@ -916,13 +933,18 @@ jobs:
             echo "Packaged contract inventory failed." >&2
             exit 1
           fi
-          for test in \
-            mcp_advertised_tools_own_their_real_sqlite_effects \
-            mcp_tools_list_preserves_frozen_contracts_without_index_state \
-            packaged_cli_surface_preserves_frozen_routes_and_defaults \
-            packaged_cli_commands_own_their_real_sqlite_effects \
-            map_response_preserves_legacy_file_and_separates_format_from_json_sidecar \
+          tests=(
+            mcp_advertised_tools_own_their_real_sqlite_effects
+            mcp_tools_list_preserves_frozen_contracts_without_index_state
+            packaged_cli_surface_preserves_frozen_routes_and_defaults
+            packaged_cli_commands_own_their_real_sqlite_effects
+            map_response_preserves_legacy_file_and_separates_format_from_json_sidecar
             packaged_cli_upgrades_published_predecessor_without_losing_state
+          )
+          if [[ "${{ inputs.prepublish_only }}" == true && "${{ matrix.label }}" != macos-arm64-posix ]]; then
+            tests+=(holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp)
+          fi
+          for test in "${tests[@]}"
           do
             matches="$(printf '%s\n' "$inventory" | awk -v expected="${test}: test" '$0 == expected { matches += 1 } END { print matches + 0 }')"
             if [ "$matches" -ne 1 ]; then
@@ -998,6 +1020,23 @@ jobs:
             PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/projectatlas" \
               "$contract" "$test" --exact --include-ignored --nocapture
           done
+
+      - name: Prepare published v0.5.1 roundtrip inputs
+        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 .github/scripts/prepare-published-predecessor.py
+          --tag v0.5.1 --suffix "${{ matrix.suffix }}"
+          --destination "$RUNNER_TEMP/projectatlas-current-stable"
+
+      - name: Verify installed v0.5.1 upgrade and rollback
+        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        timeout-minutes: 12
+        run: >-
+          python3 .github/scripts/verify-current-stable-roundtrip.py
+          --candidate-runtime "$PROJECTATLAS_PACKAGED_RUNTIME"
+          --candidate-version "$RELEASE_VERSION"
 
       - name: Installed-candidate native project-state ownership
         timeout-minutes: 15
@@ -1324,6 +1363,35 @@ jobs:
           $expectedDb = [System.IO.Path]::GetFullPath((Join-Path $projectRoot ".projectatlas\projectatlas.db"))
           $expectedVersion = $env:RELEASE_VERSION.TrimStart("v")
 
+          if ("${{ inputs.prepublish_only }}" -eq "true") {
+            $atlas = Join-Path ([System.IO.Path]::GetDirectoryName($expectedRuntime)) "atlas.exe"
+            if (!(Test-Path -LiteralPath $atlas -PathType Leaf)) {
+              throw "The packaged installer did not publish its atlas forwarder."
+            }
+            Push-Location $projectRoot
+            try {
+              $nativeInfo = (& $runtime --require-version $expectedVersion --format json runtime-info) -join "`n"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $aliasInfo = (& $atlas --require-version $expectedVersion --format json runtime-info) -join "`n"
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              $nativeReport = $nativeInfo | ConvertFrom-Json -AsHashtable
+              $aliasReport = $aliasInfo | ConvertFrom-Json -AsHashtable
+              if ((Get-FileHash -Algorithm SHA256 -LiteralPath $atlas).Hash.ToLowerInvariant() -cne $runtimeDigest) {
+                throw "The installed atlas.exe bytes differ from the verified runtime."
+              }
+              if ([System.IO.Path]::GetFullPath($nativeReport.executable) -ine $expectedRuntime -or
+                  [System.IO.Path]::GetFullPath($aliasReport.executable) -ine [System.IO.Path]::GetFullPath($atlas)) {
+                throw "The native runtime or its managed atlas.exe copy reported an unexpected executable path."
+              }
+              $aliasReport.executable = $nativeReport.executable
+              if (($aliasReport | ConvertTo-Json -Depth 20 -Compress) -cne ($nativeReport | ConvertTo-Json -Depth 20 -Compress)) {
+                throw "The installed atlas.exe changed native runtime identity fields."
+              }
+            } finally {
+              Pop-Location
+            }
+          }
+
           function Assert-Equal {
             param([string]$Actual, [string]$Expected, [string]$Message)
             if ($Actual -ne $Expected) {
@@ -1371,14 +1439,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Packaged contract inventory failed with exit code $LASTEXITCODE."
           }
-          foreach ($test in @(
+          $tests = @(
             "mcp_advertised_tools_own_their_real_sqlite_effects",
             "mcp_tools_list_preserves_frozen_contracts_without_index_state",
             "packaged_cli_surface_preserves_frozen_routes_and_defaults",
             "packaged_cli_commands_own_their_real_sqlite_effects",
             "map_response_preserves_legacy_file_and_separates_format_from_json_sidecar",
             "packaged_cli_upgrades_published_predecessor_without_losing_state"
-          )) {
+          )
+          if ("${{ inputs.prepublish_only }}" -eq "true") {
+            $tests += "holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp"
+          }
+          foreach ($test in $tests) {
             $matches = @($inventory | Where-Object { $_ -ceq "${test}: test" }).Count
             if ($matches -ne 1) {
               throw "Packaged contract inventory must contain exactly one '${test}: test' line; found $matches."
@@ -1417,6 +1489,25 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "Packaged host reader contract '$test' failed with exit code $LASTEXITCODE."
           }
+
+      - name: Prepare published v0.5.1 roundtrip inputs
+        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python .github/scripts/prepare-published-predecessor.py
+          --tag v0.5.1 --suffix x86_64-pc-windows-msvc
+          --destination "$env:RUNNER_TEMP/projectatlas-current-stable"
+
+      - name: Verify installed v0.5.1 upgrade and rollback
+        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        shell: pwsh
+        timeout-minutes: 12
+        run: >-
+          python .github/scripts/verify-current-stable-roundtrip.py
+          --candidate-runtime "$env:RUNNER_TEMP/projectatlas-prepublish/projectatlas.exe"
+          --candidate-version "$env:RELEASE_VERSION"
 
       - name: Installed-candidate native project-state ownership
         timeout-minutes: 15
