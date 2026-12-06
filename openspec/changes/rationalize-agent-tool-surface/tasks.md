@@ -24,4 +24,4 @@
 - [ ] 4.1 Install the candidate on Windows, Linux, macOS x64, and macOS Apple Silicon and prove runtime, canonical CLI, `atlas`, MCP inventory, plugin skill, generated hosts, explicit roots, and version identity agree.
 - [ ] 4.2 Run real stdio MCP, CLI, host-reader, concurrent-root, freshness, administration, migration, rollback, and representative agent-task E2E for every retained workflow and moved behavior with explicit timeouts.
 - [ ] 4.3 Disposition authenticated review threads and automated findings, reconcile the final tool inventory and measured task outcomes, publish the compatibility note, and confirm #314 can depend on the accepted surface without duplicating authority.
-- [ ] 4.4 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
+- [x] 4.4 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
