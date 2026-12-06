@@ -423,6 +423,17 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.head }}
 
+      - name: Select Node for Windows npm cache proof
+        if: runner.os == 'Windows' && hashFiles('packaging/npm/cache-windows.test.mjs') != '' && (fromJSON(needs.plan.outputs.plan).mode == 'full' || contains(needs.plan.outputs.plan, '"packaging/npm/'))
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.21.0'
+          package-manager-cache: false
+
+      - name: Verify native Windows npm cache admission
+        if: runner.os == 'Windows' && hashFiles('packaging/npm/cache-windows.test.mjs') != '' && (fromJSON(needs.plan.outputs.plan).mode == 'full' || contains(needs.plan.outputs.plan, '"packaging/npm/'))
+        run: node --test packaging/npm/cache-windows.test.mjs
+
       - name: Rust toolchain preflight
         shell: bash
         run: |
