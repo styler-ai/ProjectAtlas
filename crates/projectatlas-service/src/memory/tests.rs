@@ -245,6 +245,35 @@ fn agent_recovery_preserves_mandatory_context_at_budget_boundaries() -> Result<(
         ),
         "agent recovery claimed success without room for the assignment and checkpoint",
     )?;
+    write(json!({
+        "scope":"assignment", "target":target, "expected_revision":assignment,
+        "change":{"action":"complete"},
+    }))?;
+    request.limit = Some(std::num::NonZeroU16::try_from(2_u16)?);
+    let recover_at = |request: &MemoryRead, now| {
+        recover_memory(
+            &store,
+            request,
+            &MemoryReadAuthority::LocalOperator,
+            limits,
+            MemorySourceState::Unverified,
+            MemoryOutput::Json,
+            now,
+        )
+    };
+    let cutoff = 100 + 7 * 24 * 60 * 60;
+    let prior = recover_at(&request, cutoff - 1)?;
+    request.cursor = prior.next_cursor;
+    require(
+        request.cursor.is_some()
+            && matches!(
+                recover_at(&request, cutoff),
+                Err(ServiceError::Db(DbError::MemoryContract(
+                    MemoryContractError::StaleCursor
+                )))
+            ),
+        "a prior continuation exposed private terms after terminal retention expired",
+    )?;
     Ok(())
 }
 

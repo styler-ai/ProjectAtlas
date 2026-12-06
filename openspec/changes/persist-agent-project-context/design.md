@@ -143,13 +143,13 @@ Recovery mode returns, in order:
 
 1. selected project identity, freshness, database sequence, and pressure;
 2. overarching project goal and scope;
-3. architecture, system patterns, and technical context;
-4. current initiative checkpoint, blockers, and next action;
-5. applicable decisions and workflows;
-6. deduplicated project-goal and active-issue skill routes in deterministic required-read order, followed by applicable plugin routes;
+3. deduplicated governing and active-issue skill routes in deterministic required-read order;
+4. architecture, system patterns, and technical context;
+5. current initiative checkpoint, blockers, and next action;
+6. applicable decisions, workflows, and plugin routes;
 7. reusable folder/file/symbol/tracker selectors and the best next atlas call.
 
-Rows are deterministically ranked and bounded. Repeated reads are byte-stable for the same database state, request, and effective lifecycle evaluation instant. The service captures one concrete evaluation instant per operation so expiry cannot change midway through a projection; tests inject a fixed value without introducing a clock trait or dependency. Truncation includes the returned count, remaining coverage, and a bound continuation. Reuse its original lifecycle instant when paging. Include omitted counts only when the query can establish them within its budget. The default view never dumps all memory.
+Rows are deterministically ranked and bounded. Shared-context pagination preserves the original lifecycle instant while verifying current access to the selected agent's private assignment. A continuation expires immediately when that assignment passes its retention cutoff. Truncation includes the returned count, remaining coverage, and a bound continuation. Include omitted counts only when the query can establish them within its budget.
 
 This output rejoins the normal navigation sieve:
 
@@ -188,9 +188,9 @@ No stored field is interpolated into shell commands, SQL identifiers, filesystem
 ### Rust pattern fit and crate ownership
 
 - `projectatlas-core`: closed kinds, identities, references, lifecycle, revision, pressure, recovery, and request/response types.
-- `projectatlas-db`: migration, constraints, coherent snapshots, conditional transaction, retained-byte accounting, and authored-state preservation.
-- `projectatlas-service`: validation, task ranking, cleanup plan, recovery projection, and conflict/pressure policy.
-- `projectatlas-cli`: CLI/MCP/settings adapters, host capability rendering, and plugin guidance.
+- `projectatlas-db`: migration, constraints, indexed ranking, coherent snapshots, conditional transactions, retained-byte accounting, cleanup, and authored-state preservation.
+- `projectatlas-service`: read authorization, continuation validation, bounded recovery and source-reference composition.
+- `projectatlas-cli`: CLI/MCP/settings adapters, host capability rendering, and plugin guidance. The write and settings adapters use the database's scoped transactions and metadata.
 
 Concrete structs/enums and existing service boundaries are sufficient. No trait objects, actors, background tasks, new dependency, or eighth crate are justified.
 

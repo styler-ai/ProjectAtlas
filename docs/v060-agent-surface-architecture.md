@@ -75,10 +75,11 @@ Each checkout uses its one existing SQLite database for project context, local a
 flowchart TB
     files[Project files and filesystem] --> scan[Scan and graph publication]
     scan --> derived[(Derived source and graph state)]
-    parent[Parent agent or operator] -->|sets assignment and completion criteria| service[projectatlas-service policy, budgets, and recovery]
-    agent[Assigned agent or subagent] -->|updates its checkpoint| service
-    author[Reviewed shared reflection batch] --> service
-    service --> db[One existing SQLite database per exact worktree]
+    parent[Parent agent or operator] -->|sets assignment and completion criteria| write[CLI and MCP write adapters]
+    agent[Assigned agent or subagent] -->|updates its checkpoint| write
+    author[Reviewed shared reflection batch] --> write
+    write --> db[projectatlas-db writes and retention in one SQLite database per exact worktree]
+    service[projectatlas-service authorization and recovery] --> db
     db --> memory[(Shared orientation and published handoffs)]
     db --> checkpoint[(Worktree assignments and agent checkpoints)]
     db --> context[Database sequence and per-scope write revisions]
@@ -86,9 +87,9 @@ flowchart TB
     core[projectatlas-core closed records, keys, references, and errors] --> service
     core --> db
     cli[CLI] --> service
-    mcp[MCP atlas_memory and atlas_memory_update] --> service
+    mcp[MCP atlas_memory] --> service
     brief[Optional session-brief recovery] --> service
-    settings[Content-free settings status] --> service
+    settings[Content-free settings status] --> db
     derived -. portable selectors .-> memory
 ```
 
@@ -129,7 +130,8 @@ sequenceDiagram
     participant Skill as Current complete SKILL.md
     participant Agent as Agent instruction stack
     alt documented, trusted, enabled event
-        Event->>Atlas: fixed bounded read-only recovery request
+        Event-->>Agent: verified readiness and skill reminder
+        Agent->>Atlas: bounded read-only recovery request
     else unavailable, untrusted, or undocumented
         Manual->>Atlas: explicit bounded recovery request
     end

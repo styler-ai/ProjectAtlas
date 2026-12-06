@@ -12,7 +12,7 @@ The existing `atlas_session_brief` SHALL accept an additive recovery request tha
 - **THEN** the response includes the highest-value project goal, scope, architecture, patterns, technical context, checkpoint, decisions, workflows, skills/plugins, blockers, and next calls within one bounded result
 
 ### Requirement: Recovery is a deterministic bird's-eye projection
-Recovery SHALL return one coherent read snapshot in deterministic order. It starts with identity, freshness and pressure, then project goal and scope, architecture, patterns and technical context, current checkpoint, blockers and next action, decisions and workflows, ordered skill and plugin routes, and reusable selectors and next calls. Recovery SHALL exclude unbounded history, full skill bodies, transcripts, host memory, and arbitrary documents.
+Recovery SHALL return one coherent read snapshot in deterministic order. It starts with identity, freshness and pressure, then project goal and scope, ordered skill routes, architecture, patterns and technical context, current checkpoint, blockers and next action, decisions, workflows, plugin routes, and reusable selectors and next calls. Recovery SHALL exclude unbounded history, full skill bodies, transcripts, host memory, and arbitrary documents.
 
 #### Scenario: Long-running issue resumes
 - **WHEN** the selected project contains a durable project goal and an active issue checkpoint
@@ -83,6 +83,10 @@ Recovery SHALL bound rows, bytes and query work, use stable tie-breakers, and re
 - **WHEN** a caller requests another page with an existing cursor
 - **THEN** the cursor keeps its original absolute expiry and lifecycle time, and the request verifies current admission and publication access
 - **AND** an expired or revoked read cannot be renewed through pagination
+
+#### Scenario: An agent's terminal assignment expires between pages
+- **WHEN** a caller uses an otherwise valid continuation after the assignment reaches its terminal retention cutoff
+- **THEN** live private access is refused even when the shared-context sequence and fixed pagination time still match
 
 #### Scenario: Memory changes between pages
 - **WHEN** a context update commits after page one

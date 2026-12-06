@@ -132,7 +132,7 @@ pub fn recover_memory(
         });
         let mut page = begin_page(state, &cursor, limits, source, generation);
         let start = cursor.offset;
-        let selected = select_page(store, request, &mut page, start, limit)?;
+        let selected = select_page(store, request, &mut page, start, limit, now)?;
         fit_page(
             store,
             &mut page,
@@ -230,6 +230,7 @@ fn select_page(
     page: &mut MemoryRecoveryPage,
     start: u32,
     limit: u32,
+    now: u64,
 ) -> ServiceResult<PageSelection> {
     if request
         .identity
@@ -295,9 +296,12 @@ fn select_page(
             Ok(PageSelection { selected, more })
         }
         MemoryReadScope::Agent { target } => {
-            let agent = store.memory_agent_snapshot(target, page.evaluated_at)?;
+            let agent = store.memory_agent_snapshot(target, now)?;
             page.scope_revision = Some(agent.checkpoint_revision);
             let Some(assignment) = agent.assignment else {
+                if request.cursor.is_some() {
+                    return Err(DbError::from(MemoryContractError::StaleCursor).into());
+                }
                 page.warnings.push(MemoryWarning::AssignmentUnavailable);
                 return Ok(PageSelection {
                     selected: 0,

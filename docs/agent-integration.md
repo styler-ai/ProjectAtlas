@@ -735,6 +735,8 @@ skill was read.
 
 For Memory Atlas, the packaged Codex readiness reminder directs the agent to read-only recovery through the skill. Codex CLI 0.174.0 documents root `SessionStart` and `SubagentStart` context. Use the same manual recovery when hooks are disabled, untrusted, or missing after child compaction. Worktree selection and the parent assignment still require explicit admission. [Codex hooks](https://learn.chatgpt.com/docs/hooks)
 
+An isolated native Codex 0.174.0 run with a local model fixture received the packaged purpose and recovery guidance on both the parent and child requests. Separate runs verified that the guidance was absent when hooks were disabled or awaiting trust. Exact worktree selection and private assignment recovery are also verified through the normal CLI and MCP handoff.
+
 Claude Code 2.1.201 provides a documented child identity and working directory at `SubagentStart`. The current ProjectAtlas package uses its generated MCP configuration and explicit recovery. [Claude Code hooks](https://code.claude.com/docs/en/hooks)
 
 OpenCode 1.18.10 provides child session identifiers through ACP. ProjectAtlas uses its generated MCP configuration and explicit recovery. The installation does not infer a verified parent assignment from ACP state. [OpenCode ACP](https://opencode.ai/docs/cli/acp/#child-sessions)
