@@ -1,9 +1,49 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { admitWindowsCache } from './cache-windows.mjs';
+
+function failureDetail(error) {
+  const status = [error.code, error.signal, error.killed && 'killed'].filter(Boolean).join(' ');
+  const detail = status
+    ? error.stderr?.trim() || error.stdout?.trim() || 'no subprocess diagnostic output'
+    : `${error.name}: ${error.message}`;
+  return `${status ? `(${status}) ` : ''}${detail.slice(0, 2048)}`;
+}
+
+async function traceAdmission(fixture) {
+  const traceDirectory = join(fixture, 'trace');
+  await mkdir(traceDirectory);
+  const launcher = join(traceDirectory, 'cache-windows.mjs');
+  await copyFile(new URL('./cache-windows.mjs', import.meta.url), launcher);
+  let script = await readFile(new URL('./admit-windows-cache.ps1', import.meta.url), 'utf8');
+  for (const [anchor, phase] of [
+    ['$ErrorActionPreference', 'script started'],
+    ['$request =', 'request decoding'],
+    ['$drive =', 'drive format and type'],
+    ['$physicalRoot =', 'Node drive canonicalization'],
+    ['$user =', 'Windows identity'],
+    ['$ownedDirectory =', 'private ACL construction'],
+    ['$chain =', 'parent path enumeration'],
+    ['while ($chain.Count', 'parent ACL validation and directory creation'],
+    ['$blocked =', 'cache slot validation'],
+    ['ConvertTo-Json -Compress', 'result serialization'],
+  ]) {
+    assert.ok(script.includes(anchor), `Missing Windows admission trace point: ${phase}`);
+    script = script.replace(anchor, `[Console]::Error.WriteLine('Phase: ${phase}')\n${anchor}`);
+  }
+  await writeFile(join(traceDirectory, 'admit-windows-cache.ps1'), script);
+  const { admitWindowsCache: tracedAdmission } = await import(pathToFileURL(launcher));
+  try {
+    await tracedAdmission(join(fixture, 'trace-appdata', 'projectatlas-npm'), 'test-cache-generation', process.env);
+    return 'The traced attempt returned successfully.';
+  } catch (error) {
+    return failureDetail(error);
+  }
+}
 
 test('admits a new cache under the local Windows user profile', {
   skip: process.platform !== 'win32' && 'Requires native Windows ACLs.',
@@ -17,12 +57,9 @@ test('admits a new cache under the local Windows user profile', {
   try {
     blocked = await admitWindowsCache(root, 'test-cache-generation', process.env);
   } catch (error) {
-    const processStatus = [error.code, error.signal, error.killed && 'killed'].filter(Boolean).join(' ');
     const elapsed = Math.round(performance.now() - started);
-    const detail = processStatus
-      ? error.stderr?.trim() || error.stdout?.trim() || 'no subprocess diagnostic output'
-      : `${error.name}: ${error.message}`;
-    assert.fail(`Windows cache admission failed after ${elapsed} ms${processStatus ? ` (${processStatus})` : ''}: ${detail.slice(0, 2048)}`);
+    const trace = await traceAdmission(fixture);
+    assert.fail(`Windows cache admission failed after ${elapsed} ms: ${failureDetail(error)}\nTraced retry: ${trace}`);
   }
   assert.deepEqual(blocked, new Set());
   await access(root);
