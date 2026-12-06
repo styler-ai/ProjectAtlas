@@ -75,10 +75,19 @@ ProjectAtlas SHALL enforce configured per-record, retained-byte, row, checkpoint
 - **THEN** expired terminal packets and their archived checkpoints are reclaimed, and pressure may reclaim the oldest eligible terminal history earlier
 - **AND** active assignments and current checkpoints remain recoverable, stale revisions still fail, and a new admission uses a fresh lifecycle selector
 
+#### Scenario: An old assignment admission is replayed after its history was reclaimed
+- **WHEN** a caller resubmits the old selector with an initial scope revision
+- **THEN** admission rejects it because the selector's creation sequence cannot match the next worktree sequence
+- **AND** established assignments continue to use independent scope revisions without requiring the worktree sequence to remain current
+
 #### Scenario: An operator trims outdated eligible context
-- **WHEN** the operator previews cleanup and then applies that plan against its observed sequence
+- **WHEN** the operator previews cleanup and then applies it with the unexpired preview token
 - **THEN** preview discloses only scope identifiers and retained or reclaimable bytes and rows without writing
-- **AND** apply uses the same eligible-only policy and commits once, or returns a typed stale plan without changing the database
+- **AND** apply uses the same selected worktree, observed sequence, evaluation instant, and limits and commits once, or returns a typed stale plan without changing the database
+
+#### Scenario: Eligible reclamation cannot restore capacity
+- **WHEN** preview shows that current protected records would still exceed configured capacity after eligible cleanup
+- **THEN** apply refuses without deleting rows and directs the caller to inspect the remaining pressure
 
 ### Requirement: Memory Atlas is authored state with isolated revisions
 Memory Atlas rows SHALL be classified as authored state preserved across full scan, incremental graph publication, watch refresh, derived cleanup, supported repair, migration, backup/restore, and rollback. The database sequence SHALL be independent from structural generation, and cursors containing both SHALL validate them independently.

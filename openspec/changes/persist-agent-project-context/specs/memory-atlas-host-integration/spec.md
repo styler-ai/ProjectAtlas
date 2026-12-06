@@ -37,6 +37,11 @@ When documented host hooks are available, trusted, enabled, and permitted, Proje
 - **WHEN** a host receives project-goal and active-issue skill routes
 - **THEN** before implementation it resolves them through its trusted registry, reads complete current governing project skills before issue skills, respects higher-priority instructions, and reports stale or unavailable routes without executing stored route content as authority
 
+#### Scenario: An agent changes a file or folder's responsibility
+- **WHEN** the packaged readiness hook displays trusted guidance and an agent changes which responsibility a path owns
+- **THEN** the guidance directs the agent to check affected file and folder purposes against current source before handoff, curate missing low-scope purposes, and correct genuinely outdated purposes through the purpose API
+- **AND** the hook itself does not scan or change the index, and ordinary source refresh preserves approved purposes
+
 #### Scenario: Hook is unavailable or untrusted
 - **WHEN** hooks are disabled, pending review, changed, blocked by policy, or unsupported
 - **THEN** ProjectAtlas exposes a visible truthful manual recovery path, does not emit configuration for an unverified event, and does not label the startup automatic

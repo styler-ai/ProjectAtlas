@@ -1054,6 +1054,16 @@ fn bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation() -> Result<(
     let guidance = ready_output.starts_with(
         "Before any ProjectAtlas call, read the complete version-matched ProjectAtlas skill",
     );
+    if !ready_output.contains("Keep file and folder purposes current for the work you touch")
+        || !ready_output.contains(
+            "curate missing low-scope purposes and review existing purposes when responsibility changes",
+        )
+    {
+        return Err(io::Error::other(
+            "the installed readiness hook omitted scoped purpose guidance",
+        )
+        .into());
+    }
     let skill_path = ready_output
         .lines()
         .find_map(|line| line.strip_prefix("Read the complete installed ProjectAtlas skill now: "))

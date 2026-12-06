@@ -69,7 +69,7 @@ stateDiagram-v2
 
 ## Memory Atlas authored-state ownership
 
-Each checkout uses its one existing SQLite database for its local agent assignments and checkpoints. `projectatlas-db` owns queries and transactions. Shared project orientation and explicitly published handoffs remain authored Memory Atlas records. Source and graph generations advance independently from Memory Atlas changes.
+Each checkout uses its one existing SQLite database for project context, local assignments, checkpoints and published handoffs. `projectatlas-db` owns bounded queries and transactions. Concurrent agents in the same checkout use separate checkpoint stamps and compare the active assignment revision in the same writer. Source and graph generations advance independently from Memory Atlas changes.
 
 ```mermaid
 flowchart TB
@@ -92,7 +92,7 @@ flowchart TB
     derived -. portable selectors .-> memory
 ```
 
-Recovery joins bounded shared context to the requested worktree assignment and checkpoint. A sibling worktree can supply a read-only summary explicitly published from its own database, with its worktree, assignment ID, and revision. The Architecture Steering Center can show this summary in the agent inspector. An architecture highlight requires separate activity evidence tied to the current source and assignment. [Architecture Steering Center #767](https://github.com/styler-ai/ProjectAtlas/issues/767)
+Recovery joins the project goal, product and technical context, patterns and governing links to the requested worktree assignment and checkpoint. The packaged skill directs read-only recovery, explicit reflection, and purpose maintenance when responsibility changes. A sibling worktree can supply a read-only summary explicitly published from its own database, with its worktree, assignment ID, and revision. The Architecture Steering Center can show this summary in the agent inspector. An architecture highlight requires separate activity evidence tied to the current source and assignment. [Architecture Steering Center #767](https://github.com/styler-ai/ProjectAtlas/issues/767)
 
 ## Conditional reflection, transaction, and recovery state
 

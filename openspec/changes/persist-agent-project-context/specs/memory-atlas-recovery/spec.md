@@ -46,6 +46,11 @@ Recovery SHALL preserve project-goal routes when issue routes change and direct 
 - **THEN** each agent receives the routes for its own issue or task and both keep the project-goal routes
 - **AND** changing an assignment or checkpoint does not retire shared route records
 
+#### Scenario: An operator recovers shared context for one issue
+- **WHEN** a shared-context read selects an exact issue or specification task
+- **THEN** recovery includes project-wide facts and facts for that initiative using the same scope in ranked, list, kind, and exact reads
+- **AND** an agent read derives the initiative from its assignment
+
 #### Scenario: Rust architecture task resumes
 - **WHEN** the task query matches Rust architecture and OpenSpec routes
 - **THEN** recovery ranks those routes, returns their current selectors, and omits unrelated routes within the default budget
@@ -68,6 +73,11 @@ Recovery SHALL bound rows, bytes and query work, use stable tie-breakers, and re
 #### Scenario: Relevant context exceeds the default budget
 - **WHEN** more applicable records exist than fit
 - **THEN** ProjectAtlas returns the highest-priority rows, bounded truncation status and a scoped next read through `atlas_memory`
+
+#### Scenario: An agent page cannot fit its assignment, checkpoint and pageable context
+- **WHEN** the effective row limit cannot include the assignment, any current checkpoint, and one context row
+- **THEN** recovery reports the minimum row limit without silently omitting the assignment or checkpoint
+- **AND** recovery reports an insufficient output budget if the required assignment or checkpoint cannot fit the configured byte limit
 
 #### Scenario: A caller continues an ageing recovery snapshot
 - **WHEN** a caller requests another page with an existing cursor
