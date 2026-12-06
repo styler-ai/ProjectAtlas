@@ -75,6 +75,15 @@ The agent MCP surface SHALL add only `atlas_memory` for bounded reads and `atlas
 - **WHEN** full validation or explicit compaction is required
 - **THEN** the typed CLI performs it through the same service policy without expanding the default MCP inventory
 
+#### Scenario: An agent restores or refreshes its worktree memory
+- **WHEN** the packaged skill guides startup, resume or compaction recovery
+- **THEN** it uses `atlas memory read` or opt-in `atlas_session_brief` recovery and routes the agent to the complete current governing skills
+- **AND** it uses `atlas memory update` only for meaningful revision-conditional reflection, explicit retirement of obsolete facts, or a current checkpoint
+
+#### Scenario: An operator checks retention or plans cleanup
+- **WHEN** the operator uses `atlas memory status`, `atlas memory validate`, or `atlas memory compact`
+- **THEN** status and validation provide content-free capacity and integrity evidence, the default compact invocation previews eligible cleanup without writing, and apply requires the observed database sequence
+
 ### Requirement: Host integration never crosses private or project boundaries
 Lifecycle and recovery integration SHALL ignore transcript paths and private memory locations, bind the current workspace through ProjectAtlas root rules, remain offline, and never mutate host-global configuration, registries, memories, goals, or task state without an explicit owning host operation. Returned Memory Atlas content SHALL be labelled as reviewed project data and SHALL NOT override higher-priority host or repository instructions.
 

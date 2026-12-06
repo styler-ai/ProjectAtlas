@@ -1,7 +1,7 @@
 ## ADDED Requirements
 
 ### Requirement: Memory Atlas stores typed project-owned orientation
-ProjectAtlas SHALL persist reviewed project goal, scope, architecture, system pattern, decision, workflow, skill route, plugin route, and checkpoint records in the selected project's SQLite database using closed kinds, canonical stable keys, bounded fields, attribution, reviewed/current lifecycle state, and typed portable references. It SHALL NOT ingest host memory, transcripts, arbitrary source files, or network content implicitly.
+ProjectAtlas SHALL persist reviewed project goal, scope, architecture, system pattern, technical context, decision, workflow, skill route, plugin route, and checkpoint records in the selected project's SQLite database using closed kinds, canonical stable keys, bounded fields, attribution, reviewed/current lifecycle state, and typed portable references. It SHALL NOT ingest host memory, transcripts, arbitrary source files, or network content implicitly.
 
 #### Scenario: Store a project architecture fact
 - **WHEN** an agent writes a valid architecture record against the selected project and current shared-context revision
@@ -34,6 +34,11 @@ Memory Atlas SHALL replace records by `(kind, stable_key)` in one write scope, r
 - **WHEN** their own checkpoint revisions and assignments are current and both updates fit available budgets
 - **THEN** both may commit through SQLite's serialized writes, even when the first commit advances the database sequence
 
+#### Scenario: Independent agent processes share a worktree database
+- **WHEN** separate SQLite connections race two eligible updates from different current checkpoint lanes and a reader holds a read snapshot
+- **THEN** the writers may both commit under the existing single-writer transactions and only the changed scope stamps advance
+- **AND** the reader sees one coherent prior or current state, same-scope races refuse stale revisions, and busy or failed operations leave no partial writes
+
 #### Scenario: Reflection batch retires obsolete context
 - **WHEN** one shared-context batch replaces current facts and removes or supersedes obsolete stable identities
 - **THEN** all requested changes and deterministic cleanup commit atomically under one revision
@@ -43,7 +48,7 @@ Memory Atlas SHALL replace records by `(kind, stable_key)` in one write scope, r
 - **THEN** those issue routes retire atomically while unrelated project-goal routes remain unchanged
 
 ### Requirement: Every successful write remains within hard budgets
-ProjectAtlas SHALL enforce configured per-record, retained-byte, row, checkpoint, and recovery limits below compiled hard maxima. Every successful state-changing update SHALL reconcile lifecycle cleanup in the same transaction and end within all budgets. Automatic cleanup SHALL remove only expired, superseded, explicitly obsolete, or excess volatile records in deterministic order. Durable current records require explicit removal or supersession.
+ProjectAtlas SHALL enforce configured per-record, retained-byte, row, checkpoint and recovery limits below compiled ceilings. Each changed batch and explicit compaction SHALL reconcile capacity in one transaction. Automatic cleanup SHALL reclaim only expired volatile records, eligible history, and terminal assignment packets. Current durable records require explicit removal or supersession.
 
 #### Scenario: Expired checkpoints recover space
 - **WHEN** a valid update would exceed a budget and expired or superseded checkpoints provide sufficient space
@@ -58,12 +63,22 @@ ProjectAtlas SHALL enforce configured per-record, retained-byte, row, checkpoint
 - **THEN** retained bytes and rows remain bounded and do not grow with session count
 
 #### Scenario: Durable record supplies an expiry
-- **WHEN** a caller assigns expiry to a project goal, scope, architecture, decision, pattern, workflow, skill route, or plugin route
+- **WHEN** a caller assigns expiry to a project goal, scope, architecture, decision, pattern, technical context, workflow, skill route, or plugin route
 - **THEN** ProjectAtlas rejects the complete batch and preserves the prior revision and rows
 
 #### Scenario: An update exceeds capacity while durable current records exist
 - **WHEN** expiration or automatic cleanup considers current goals, scope, architecture, decisions, patterns, workflows, or active skill and plugin routes
 - **THEN** none is eligible for expiry or automatic deletion and the write fails if the remaining eligible cleanup cannot make it fit
+
+#### Scenario: Many short-lived agents finish their assignments
+- **WHEN** the workspace repeatedly admits and completes or cancels short-lived lanes beyond the retained capacity
+- **THEN** expired terminal packets and their archived checkpoints are reclaimed, and pressure may reclaim the oldest eligible terminal history earlier
+- **AND** active assignments and current checkpoints remain recoverable, stale revisions still fail, and a new admission uses a fresh lifecycle selector
+
+#### Scenario: An operator trims outdated eligible context
+- **WHEN** the operator previews cleanup and then applies that plan against its observed sequence
+- **THEN** preview discloses only scope identifiers and retained or reclaimable bytes and rows without writing
+- **AND** apply uses the same eligible-only policy and commits once, or returns a typed stale plan without changing the database
 
 ### Requirement: Memory Atlas is authored state with isolated revisions
 Memory Atlas rows SHALL be classified as authored state preserved across full scan, incremental graph publication, watch refresh, derived cleanup, supported repair, migration, backup/restore, and rollback. The database sequence SHALL be independent from structural generation, and cursors containing both SHALL validate them independently.

@@ -9,10 +9,10 @@ The existing `atlas_session_brief` SHALL accept an additive recovery request tha
 
 #### Scenario: Agent resumes after compaction
 - **WHEN** an agent calls session brief with recovery and its current task query
-- **THEN** the response includes the highest-value project goal, scope, architecture, patterns, checkpoint, decisions, workflows, skills/plugins, blockers, and next calls within one bounded result
+- **THEN** the response includes the highest-value project goal, scope, architecture, patterns, technical context, checkpoint, decisions, workflows, skills/plugins, blockers, and next calls within one bounded result
 
 ### Requirement: Recovery is a deterministic bird's-eye projection
-Recovery SHALL return one coherent read snapshot in deterministic order. It starts with identity, freshness and pressure, then project goal and scope, architecture and patterns, current checkpoint, blockers and next action, decisions and workflows, ordered skill and plugin routes, and reusable selectors and next calls. Recovery SHALL exclude unbounded history, full skill bodies, transcripts, host memory, and arbitrary documents.
+Recovery SHALL return one coherent read snapshot in deterministic order. It starts with identity, freshness and pressure, then project goal and scope, architecture, patterns and technical context, current checkpoint, blockers and next action, decisions and workflows, ordered skill and plugin routes, and reusable selectors and next calls. Recovery SHALL exclude unbounded history, full skill bodies, transcripts, host memory, and arbitrary documents.
 
 #### Scenario: Long-running issue resumes
 - **WHEN** the selected project contains a durable project goal and an active issue checkpoint
