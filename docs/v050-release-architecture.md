@@ -145,7 +145,7 @@ flowchart LR
 
 ## npm runtime selection and integrity
 
-The v0.6.0 distribution plan for #388 uses the official native archives from the same release build. The package carries their exact source revision and digests. Both npm shims use the same materialization path as the explicit npm script.
+The v0.6.0 distribution plan for #388 uses the official native archives from the same release build. The package carries their exact source revision and digests. Both npm shims and the explicit npm script share materialization. A cache hit is reverified under the same per-key lock used for staging. The lock is released before returning the verified path or launching the runtime.
 
 ```mermaid
 flowchart TB
@@ -155,14 +155,16 @@ flowchart TB
   manifest --> select
   select --> authority{Cache path has trusted write authority?}
   authority -->|no| reject[Report typed failure]
-  authority -->|yes| cache{Trusted and verified cache slot available?}
-  cache -->|yes| runtime[Verified native executable]
-  cache -->|no| stage[Lock key and stage exact local or HTTPS archive]
+  authority -->|yes| lease[Acquire per-key cache lock]
+  lease --> cache{Trusted and verified cache slot available?}
+  cache -->|yes| ready[Release lock and return verified path]
+  cache -->|no| stage[Stage exact local or HTTPS archive]
   stage --> verify{Archive digest, executable digest and version valid?}
   verify -->|no| reject
   verify -->|yes| publish[Reserve a slot and link executable without overwrite]
-  publish --> runtime
-  runtime --> cli[Forward CLI and MCP streams]
+  publish --> ready
+  ready -->|npm shims| cli[Launch native CLI or stdio MCP]
+  ready -->|Materialize script| path[Print verified executable path]
 ```
 
 ## Real host configuration consumption
