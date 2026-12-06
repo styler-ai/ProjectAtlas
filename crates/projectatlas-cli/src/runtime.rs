@@ -11117,13 +11117,14 @@ mod tests {
                 default_mcp_project_root(&database, explicit_config)?,
             ] {
                 require_eq(&selected, &expected, "native predecessor root")?;
-                require_condition(
-                    matches!(
+                require_eq(
+                    &matches!(
                         open_atlas_store_read_only_for_project(&database, &selected),
                         Err(CliError::Db(DbError::SchemaVersion { found, expected }))
                         if found == NATIVE_WORKTREE_SCHEMA
                             && expected == projectatlas_db::CURRENT_SCHEMA_VERSION
                     ),
+                    &true,
                     "native predecessor did not report the supported read-only migration",
                 )?;
             }
@@ -11135,8 +11136,9 @@ mod tests {
                 "native predecessor MCP configuration",
             )?;
         }
-        require_condition(
-            fs::read(&database)? == before && fs::read(wal).unwrap_or_default() == wal_before,
+        require_eq(
+            &(fs::read(&database)? == before && fs::read(wal).unwrap_or_default() == wal_before),
+            &true,
             "read-only predecessor discovery changed database bytes or wrote WAL frames",
         )?;
         Ok(())
