@@ -1,9 +1,9 @@
 # Tasks
 
-## 1. Specify and activate the RC2 work
+## 1. Specify and activate the v0.6.0 follow-up
 
 - [x] 1.1 Finalize the #751 proposal, design, normative traceability requirements, existing architecture views and exact issue/task mapping; pass strict OpenSpec, owner-scoped IssueOps and independent specification review without adding this issue to RC1 admission.
-- [ ] 1.2 After verified RC1 publication, refresh onto its accepted baseline and activate #751 in the reconciled RC2 scope of release owner #715, including milestone, native parent/blocker and declared graph consistency, before implementation begins.
+- [ ] 1.2 After verified v0.6.0 RC1 publication, refresh onto its accepted baseline and reconcile #751 as the source-link prerequisite for #767 in the v0.6.0 follow-up before implementation begins.
 
 ## 2. Verify and repair the existing owners
 

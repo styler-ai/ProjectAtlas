@@ -93,15 +93,11 @@ Keep approved purposes separately authored. Full/incremental refresh must publis
 
 No migration or derivation bump is presumed. If a confirmed fix changes persisted derived semantics, use the existing contract-invalidation owner and prove supported upgrade, reopen, rollback/recovery and purpose retention before accepting the change. A schema or dependency proposal would require its own measured necessity and review before adoption.
 
-### 6. Activate RC2 without changing RC1 admission
+### 6. Activate the v0.6.0 follow-up
 
-Keep this issue mapped but outside `v0.5.1-00` milestone/native membership while RC1 is in flight. The current RC1 release graph is unchanged by this planning packet.
+The planning milestone groups #751 and #767 after v0.6.0 RC1. Keep #751 outside the RC1 publication checklist. Its authoritative output is causal proof of source and specification relations in a supported checkout. The Steering Center owns the separate visual mapping and consumes the verified relation and purpose contracts.
 
-The user's later explicit RC2 direction governs this specification/source relation visibility and purpose-integration topic, including confirmed defects within that verification scope. This narrowly overrides the general RC1 self-hosting rule for #751 only. Unrelated stable 0.5.0 defects remain governed by the RC1 rule; neither incidental discovery here nor a shared file grants them this exception.
-
-Before implementation, task 1.2 must verify the published non-draft RC1, exact tag/candidate and installed acceptance, refresh this checkout onto that accepted baseline, and activate the next-candidate scope of the existing v0.5.1 release owner #715. Reopen/reconcile #715 for RC2, add #751 to the v0.5.1 milestone and declared/native child/blocker set, and pass the ordinary graph checks. Historical closed children remain historical. Do not add a reverse #751-blocked-by-#715 edge, which would cycle with release acceptance being blocked by #751.
-
-This is a concrete deferred activation prerequisite, not permission to perform it now or to publish RC2/stable. Until activation, the fully specified issue remains backlog and implementation tasks remain unchecked apart from genuinely completed planning proof.
+Before implementation, task 1.2 verifies the published v0.6.0 RC1 tag, candidate and installed acceptance. Refresh onto that baseline and reconcile #751 as the source-link prerequisite for #767. Preserve the completed v0.5.1 release history and keep implementation checks open until verified.
 
 ## Verification matrix
 
@@ -136,8 +132,8 @@ Before closing, reconcile the issue, tasks, spec, actual source, architecture an
 - A purpose suggestion can look authoritative: expose only the current accepted owner through the relation contract.
 - Unbounded document fan-out can hide a correct link: preserve limits and exact continuations; test complete bounded traversal.
 - Stale references can survive a target move: prove affected closure/full convergence and supported upgrade repair.
-- RC2 planning could block RC1 accidentally: retain no current milestone/native membership and gate activation under task 1.2.
+- Follow-up planning could block RC1 accidentally. Keep its membership in the planning milestone and gate implementation under task 1.2.
 
 ## Open Questions
 
-None. Runtime edits are conditional on reproduced defects; the required behavior, ownership, bounded interfaces, acceptance matrix and RC2 activation condition are specified.
+None. Runtime edits are conditional on reproduced defects; the required behavior, ownership, bounded interfaces, acceptance matrix and v0.6.0 follow-up activation condition are specified.

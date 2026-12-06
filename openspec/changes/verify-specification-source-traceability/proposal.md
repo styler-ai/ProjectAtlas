@@ -28,9 +28,7 @@ Markdown extraction in `projectatlas-symbols`; document normalization/resolution
 
 ## Release Scope
 
-Issue #751 targets **v0.5.1-rc2**, not RC1. This packet specifies the work completely but does not authorize implementation or publication during RC1 acceptance. Keep #751 outside the current RC1 milestone/blocker graph. Task 1.2 activates it only after the published RC1 baseline has been verified and the next-candidate scope of the existing v0.5.1 release owner #715 is reopened and reconciled. That activation is an explicit prerequisite, not an unresolved functional design question.
-
-The user's later explicit RC2 direction applies to this specification/source relation visibility and purpose-integration topic, including confirmed defects found while verifying it. It is a topic-specific exception to the general RC1 self-hosting rule; unrelated defects discovered in stable 0.5.0 retain that rule. Do not silently expand this exception or reclassify #751 as an RC1 blocker.
+Issue #751 is planned for **v0.6.0 after RC1** as the specification-to-source prerequisite for the Architecture Steering Center in #767. Task 1.2 verifies the published v0.6.0 RC1 baseline, refreshes the exact checkout, and reconciles the dependency and owner mapping before implementation. The active v0.6.0 RC1 publication checklist and the completed v0.5.1 release keep their accepted scopes.
 
 ## Non-Goals
 
