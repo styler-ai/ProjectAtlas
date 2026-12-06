@@ -757,7 +757,7 @@ mod tests {
         )?;
         require_eq(
             &predecessor.schema.migration_steps_remaining,
-            &Some(15),
+            &Some(u32::try_from(SCHEMA_VERSION - PREVIOUS_SCHEMA_VERSION)?),
             "predecessor migration steps",
         )?;
         require_eq(
@@ -768,6 +768,7 @@ mod tests {
 
         let resolution_path = temp.path().join("resolution-predecessor.db");
         let resolution_store = AtlasStore::open_for_project(&resolution_path, &root)?;
+        crate::schema::drop_memory_atlas_schema(&resolution_store.connection)?;
         resolution_store.connection.execute_batch(
             "DROP TABLE file_content_classifications;
              DROP INDEX idx_nodes_path_kind;
@@ -812,7 +813,7 @@ mod tests {
         )?;
         require_eq(
             &resolution.schema.migration_steps_remaining,
-            &Some(11),
+            &Some(u32::try_from(SCHEMA_VERSION - 12)?),
             "schema-12 migration steps",
         )?;
         require_eq(

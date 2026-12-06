@@ -1,6 +1,7 @@
 //! Purpose: Render and lint `ProjectAtlas` structure maps from Rust.
 
 use blake3::Hasher;
+use projectatlas_core::memory::{MemoryBudgetLimits, MemoryContractError};
 use projectatlas_core::{
     CanonicalProjectRoot, Node, NodeKind,
     language::{BROAD_SOURCE_EXTENSIONS, canonical_language_id},
@@ -89,6 +90,9 @@ const DEFAULT_LINE_COMMENT_PREFIXES: &[&str] = &["//", "#", "--", ";"];
 /// Atlas map operation errors.
 #[derive(Debug, Error)]
 pub(crate) enum AtlasMapError {
+    /// A configured Memory Atlas budget is unsupported.
+    #[error(transparent)]
+    MemoryBudget(#[from] MemoryContractError),
     /// A complete map cannot fit in the supported response budget.
     #[error("map response exceeds byte limit: observed {observed}, limit {limit}")]
     ResponseLimitExceeded {
@@ -166,6 +170,8 @@ struct RawConfig {
     purpose: Option<RawPurpose>,
     /// Summary rules table.
     summary_rules: Option<RawSummaryRules>,
+    /// Exact checkout Memory Atlas capacity settings.
+    memory_atlas: Option<MemoryBudgetLimits>,
     /// Untracked policy table.
     untracked: Option<RawUntracked>,
 }
@@ -276,6 +282,8 @@ pub(crate) struct AtlasMapConfig {
     asset_allowed_prefixes: BTreeSet<String>,
     /// Asset extensions.
     asset_extensions: BTreeSet<String>,
+    /// Effective validated Memory Atlas capacity.
+    pub(crate) memory_atlas: MemoryBudgetLimits,
     /// Durable `SQLite` index path.
     db_path: PathBuf,
     /// Maximum lines to scan for purpose headers.
@@ -1478,6 +1486,7 @@ fn normalize_config(
                 .map(ToString::to_string)
                 .collect()
         })),
+        memory_atlas: raw.memory_atlas.unwrap_or_default().validate()?,
         db_path: root.join(".projectatlas").join("projectatlas.db"),
         max_scan_lines: scan.max_scan_lines.unwrap_or(DEFAULT_MAX_SCAN_LINES),
         text_index_max_bytes: scan
@@ -3271,6 +3280,7 @@ mod tests {
         load_atlas_config_from_text, normalize_repo_string, project_root_for_projectatlas_config,
         remove_ignore_entry, render_map_with_limit, split_record_cells, toon_cell, write_json_map,
     };
+    use projectatlas_core::memory::{MemoryBudgetLimits, MemoryContractError};
     use std::collections::{BTreeMap, BTreeSet};
     use std::error::Error;
     use std::fs;
@@ -3565,6 +3575,43 @@ mod tests {
     use std::os::windows::fs::symlink_file;
     use std::path::Path;
 
+    #[test]
+    fn memory_budget_config_is_additive_and_uses_core_bounds()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let config_path = root.path().join("config.toml");
+        let legacy = load_atlas_config_from_text(&config_path, "[project]\nroot = \".\"\n")?;
+        let custom = load_atlas_config_from_text(
+            &config_path,
+            "[project]\nroot = \".\"\n[memory_atlas]\nrecovery_rows = 8\n",
+        )?;
+        if legacy.memory_atlas != MemoryBudgetLimits::default()
+            || custom.memory_atlas
+                != (MemoryBudgetLimits {
+                    recovery_rows: 8,
+                    ..legacy.memory_atlas
+                })
+            || legacy.text_index_max_bytes() != custom.text_index_max_bytes()
+            || legacy.root != custom.root
+        {
+            return Err(io::Error::other(
+                "memory budget settings changed omitted or unrelated config",
+            )
+            .into());
+        }
+        if !matches!(
+            load_atlas_config_from_text(&config_path, "[memory_atlas]\nrecovery_bytes = 1\n"),
+            Err(AtlasMapError::MemoryBudget(
+                MemoryContractError::InvalidBudgets
+            ))
+        ) {
+            return Err(
+                io::Error::other("invalid Memory Atlas recovery capacity was not refused").into(),
+            );
+        }
+        Ok(())
+    }
+
     fn test_config(map_path: std::path::PathBuf) -> AtlasMapConfig {
         let root = map_path.parent().map_or_else(
             || std::path::PathBuf::from("."),
@@ -3586,6 +3633,7 @@ mod tests {
             untracked_allowlist_files: BTreeSet::new(),
             asset_allowed_prefixes: BTreeSet::new(),
             asset_extensions: BTreeSet::new(),
+            memory_atlas: MemoryBudgetLimits::default(),
             db_path: root.join("projectatlas.db"),
             max_scan_lines: 80,
             text_index_max_bytes: DEFAULT_TEXT_INDEX_MAX_BYTES,

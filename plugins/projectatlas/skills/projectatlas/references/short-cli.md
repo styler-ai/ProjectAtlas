@@ -22,6 +22,11 @@
 | `atlas health` | Inspect filtered structural, purpose, or parser-coverage findings when planning repair/refactoring; `health-check` is the compatibility spelling. Use `atlas health resolve` only for an inspected, intentional deterministic conflict with a rationale; fill a missing purpose instead. |
 | `atlas lint` | Run the project purpose/structure/untracked gate, normally `--report-untracked --purpose-level low`; broaden strictness only intentionally. |
 | `atlas purpose queue` | Get bounded missing/suggested purpose work; use `purpose set` for an inspected correction and `purpose review` for an approved batch. |
+| `atlas memory read` | Recover scoped project guidance, the exact assignment and current checkpoint, or shared handoff as explicitly requested. |
+| `atlas memory status` | Inspect authored memory capacity and revisions without loading record text. |
+| `atlas memory update` | Write one explicit revision-conditional reflection when meaningful context changes. |
+| `atlas memory validate` | Verify authored Memory Atlas integrity and retained accounting. |
+| `atlas memory compact` | Preview eligible cleanup. Apply explicitly with the preview's token while its state and policy are current. |
 | `atlas token` | Report local or control-plus-worktree token estimates when asked; `--view tui` is the human terminal dashboard. |
 | `atlas config --print` | Inspect effective scan and ignore policy before changing selection. |
 | `atlas ignore list` | Inspect Atlas-only stricter exclusions; `ignore add/remove` changes them, `ignore init-gitignore` creates a missing Git ignore file only when needed. |

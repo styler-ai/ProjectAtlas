@@ -38,7 +38,7 @@ Purpose completion loop:
 
 When init, session brief, or the purpose queue returns an actionable `low`-scope handoff, a host with bounded isolated subagent execution delegates that exact batch to a purpose curator at the lowest reliable reasoning and cost tier the host supports while the main task continues. A host with one fixed reliable subagent tier still delegates at that tier; reasoning selection is optional. Only a host without bounded isolated subagent execution lets the main agent process the same bounded batch. The worker receives only queue rows and bounded current summary, graph, outline, or exact-slice context. It copies `task`, `work_key`, and `state_token` into conditional purpose review, never edits SQLite directly, and emits no successful-maintenance chatter in the normal conversation. ProjectAtlas reports a handoff and never claims the Rust server spawned a host agent. Automatic handoffs stay at `low`; `medium` and `strict` remain explicit.
 
-The actionable queue contains only missing or suggested rows. Accepted intent is skipped unless an agent or user explicitly assigns a known inconsistency or genuine repurposing; that deliberate correction uses `atlas_purpose_set` or `projectatlas purpose set`. Source changes alone never demote or invalidate accepted purposes.
+The actionable queue contains only missing or suggested rows. Before handoff, check the purposes of files and folders whose responsibility your change affected. Inspect current source and any relevant graph evidence, then correct a genuinely repurposed path with `atlas_purpose_set` or `projectatlas purpose set`. Source changes alone preserve approved purposes. The readiness hook reminds agents of this check, and the packaged skill applies it when an agent reads the skill manually.
 
 `atlas_purpose_queue` and `projectatlas purpose queue` default to all folders and high-impact files. Low-priority source files stay out of the default queue so agents are not pushed through every file in a large repository. Pass `projectatlas purpose queue --include-low-priority-files` or MCP `include_low_priority_files: true` only for explicit broad file-purpose cleanup. Use `projectatlas purpose queue --include-assets`, MCP `include_assets: true`, raw `atlas_health`, or bare `projectatlas health-check` only when intentionally curating assets or generated outputs; non-source files should usually inherit purpose from an approved asset root instead of becoming one-by-one queue noise.
 Queue metadata includes `folder_scope` and `file_scope`; agents should use those fields to understand whether files are limited to high-impact entries, all source files, or asset-inclusive mode.
@@ -61,6 +61,8 @@ result text is TOON by default, so agents get compact structured payloads withou
 1.1. Pull-request IssueOps resolves exactly one referenced owner, checks its candidate task slice against live state, requires unrelated slices to match the accepted base, and fails closed on missing or ambiguous ownership/base; `main` and release checks remain global.
 2. For first-run setup in one exact checkout, run `atlas init` only when local state is absent. For an absent registered worktree, run `atlas_init` with its `worktree` alias so ProjectAtlas can hydrate a private candidate from a valid control atlas before exact reconciliation. Both routes create the target DB/config, run the initial index by default, write generated MCP configs, and return purpose and hydration/fallback state.
 2.1. When init returns an actionable purpose handoff and bounded isolated subagent execution is available, delegate that exact `low`-scope batch to a purpose curator at the lowest reliable reasoning and cost tier the host supports while the main task continues; otherwise process it in the main agent. Apply with the returned tokens through ProjectAtlas purpose APIs only.
+2.2. Before handoff, check the file and folder purposes affected by any change in responsibility. Verify against current source and correct outdated purposes through the purpose API.
+2.3. When the exact worktree has Memory Atlas, recover it with a read-only `atlas memory read` or opt-in MCP session brief. Read current governing skills before issue-specific skills. Record material changes in revision-conditional checkpoints and explicitly retire obsolete shared guidance.
 3. Refresh with `atlas watch --once` locally or `atlas_watch_once` for an MCP-routed worktree only when the index may be stale. Use a full `atlas scan` or `atlas_scan` only on typed guidance or an explicit rebuild.
 4. For task-directed MCP work, call `atlas_session_brief` once with `query`, the registered `worktree` alias or legacy `project_path` when needed, and `compact: true`; follow its typed next call directly. Never send both selectors.
 5. Use returned compact summaries and crisp connections for ordinary direct callers or dependencies. Use detailed relations only when resolution, completeness, ambiguity, omitted connections, or exact occurrences matter.
@@ -78,6 +80,34 @@ non-source summaries. Agents should read current repository intelligence from th
 surfaces, not from a checked-in static map snapshot. Purpose review batch files are replay inputs for
 `projectatlas purpose review`; SQLite remains authoritative after the ProjectAtlas command applies them.
 ```
+
+## Worktree memory and scoped reflection
+
+Memory Atlas keeps a brief SQLite record of the project goal, product context, architecture and patterns, technical context, and governing workflow or skill references. Each worktree holds its own authored state. A parent owns the assignment, and each admitted agent owns its checkpoint. The host supplies live tasks and todos. Use the existing GitHub and OpenSpec links for issue status and acceptance criteria.
+
+| Need | Short CLI |
+| --- | --- |
+| Restore reviewed project context | `atlas memory read` |
+| Recover an exact admitted agent | `atlas memory read --input request.json` |
+| Inspect revisions and retained capacity | `atlas memory status` |
+| Reflect on a meaningful change | `atlas memory update --input update.json` |
+| Verify authored accounting | `atlas memory validate` |
+| Preview eligible retention cleanup | `atlas memory compact` |
+| Apply that preview if still current | `atlas memory compact --apply --preview-token <preview_token>` |
+
+Use the exact worktree selected at the CLI or pass an MCP `worktree` alias or `project_path`. The read tool accepts an optional typed `request` object. For example, `atlas_memory` accepts `{"worktree":"issue-314","request":{"scope":{"view":"status"}}}`. An existing `atlas_session_brief` can request `{"compact":true,"recovery":{"scope":{"view":"shared_context"}}}`. Use `source: true` in a memory read when you want a verified structural generation. A stale generation can still return authored memory and identifies the need to verify the source separately. Recovery stays read-only.
+
+For shared recovery, pass `"initiative":{"kind":"issue","issue":{"number":314}}` to include that issue's reviewed context. Exact agent reads use the initiative from the assignment. A recovery session brief reports when ordinary structural discovery was omitted. Follow its navigation to inspect current paths and recheck unresolved symbols.
+
+At a milestone, decision, material blocker, issue change, or handoff, replace the relevant stable keys and explicitly retire obsolete guidance. Submit the observed scope revision with `atlas_memory_update` or `atlas memory update`. An agent checkpoint also carries the active assignment revision. Publish a handoff deliberately. The parent can read the shared handoff and promote verified evidence through a separate shared-context update. Several local agents may share one checkout: different lanes keep independent revisions, and a stale writer receives a conflict. An unavailable or unverified host route can use an explicit portable operator handoff. The raw local CLI and stdio MCP run under the existing operator trust boundary.
+
+For a new assignment, use the next worktree sequence followed by a hyphen and a label. If `atlas memory status` reports sequence `12`, the parent can propose `13-storage-review` with expected assignment revision `0`. After admission, reuse the exact accepted key and scope revision. If another write advances the sequence before admission, the parent can recover current state and propose a fresh key. Established lanes continue to write independently.
+
+Ordinary scan, watch, and source-index repair preserve authored memory and purpose records. The legacy `atlas reset-index --apply` removes the local database file, including its authored state. Back up the database before that explicit reset if the worktree must retain its memory or purposes.
+
+## Purpose maintenance during an agent task
+
+Act on an actionable low-scope purpose handoff for your assigned work. Before handoff, verify folder or file purposes affected by a responsibility change with current source and graph evidence. Correct them through `atlas purpose set`, `atlas_purpose_set`, or the bounded review workflow. Use `atlas watch --once` when ordinary source changes need incremental refresh. The packaged readiness hook prompts this practice, and the reviewed purpose changes remain explicit.
 
 ## Registered worktree routing
 
@@ -702,6 +732,14 @@ Codex's `PostCompact` event does not provide the additional developer-context ou
 an already-running subagent after compaction. After resuming without fresh guidance, re-read the complete version-matched
 skill and reselect the checkout before another Atlas call; hook delivery alone does not prove the
 skill was read.
+
+For Memory Atlas, the packaged Codex readiness reminder directs the agent to read-only recovery through the skill. Codex CLI 0.174.0 documents root `SessionStart` and `SubagentStart` context. Use the same manual recovery when hooks are disabled, untrusted, or missing after child compaction. Worktree selection and the parent assignment still require explicit admission. [Codex hooks](https://learn.chatgpt.com/docs/hooks)
+
+An isolated native Codex 0.174.0 run with a local model fixture received the packaged purpose and recovery guidance on both the parent and child requests. Separate runs verified that the guidance was absent when hooks were disabled or awaiting trust. Exact worktree selection and private assignment recovery are also verified through the normal CLI and MCP handoff.
+
+Claude Code 2.1.201 provides a documented child identity and working directory at `SubagentStart`. The current ProjectAtlas package uses its generated MCP configuration and explicit recovery. [Claude Code hooks](https://code.claude.com/docs/en/hooks)
+
+OpenCode 1.18.10 provides child session identifiers through ACP. ProjectAtlas uses its generated MCP configuration and explicit recovery. The installation does not infer a verified parent assignment from ACP state. [OpenCode ACP](https://opencode.ai/docs/cli/acp/#child-sessions)
 
 The read-only database check verifies schema and selected-root binding without running a full
 integrity scan on every event; `projectatlas root verify` remains the explicit integrity check. A
