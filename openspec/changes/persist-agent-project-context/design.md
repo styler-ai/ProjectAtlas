@@ -54,11 +54,11 @@ Use a closed `MemoryAtlasKind` with responsibility-owned records:
 - `plugin_route`: logical plugin/capability identifiers and applicability;
 - `checkpoint`: the current initiative/issue checkpoint, blockers, and next action.
 
-Each record has a stable key, short summary, optional bounded detail, lifecycle class, attribution, reviewed/current state, timestamps, and typed references/selectors. Stable facts replace by `(kind, stable_key)`. Volatile checkpoints use a stable initiative key and replace in place. Decisions may explicitly supersede earlier keys; old decisions are removed or marked superseded rather than retained as an unbounded narrative. Expiry is valid only for explicitly volatile records; durable goal, scope, architecture, pattern, decision, workflow, skill-route, and plugin-route records never expire automatically.
+Each record has a stable key, short summary, optional bounded detail, lifecycle class, attribution, reviewed/current state, timestamps, and typed references/selectors. Stable facts replace by `(kind, stable_key)`. Shared issue orientation uses a stable initiative key. A private agent checkpoint replaces the checkpoint for its admitted instance and assignment. Decisions may explicitly supersede earlier keys; old decisions are removed or marked superseded rather than retained as an unbounded narrative. Expiry is valid only for explicitly volatile records; durable goal, scope, architecture, pattern, decision, workflow, skill-route, and plugin-route records never expire automatically.
 
 Source selectors are portable and project-relative: folder, file, optional symbol identity/span, issue, OpenSpec change/task, or public documentation reference. Machine-specific absolute paths are rejected. A skill route uses a closed `project_goal` or `active_issue` scope and records required versus recommended status, deterministic read order, a concise applicability rationale, a portable logical host-resolvable selector, current/stale/unavailable resolution state, and an optional fingerprint or capability identity. It stores no copied skill body, install command, executable path, or machine-local path. Plugin routes follow the same portable-reference boundary.
 
-Recovery deduplicates a skill required by both scopes while retaining both applicability reasons and the strongest requirement. Project-goal routes remain visible and ordered ahead of issue-only routes; issue-scoped routes cannot hide them. When the active checkpoint or issue changes, its routes are replaced or retired rather than accumulating, while project-goal routes remain until explicitly replaced or removed. Memory Atlas routing stays below system, developer, user, repository-instruction, and current-skill authority; the harness resolves every returned route through its trusted registry and reads the complete current instructions before implementation.
+Recovery deduplicates a skill required by both scopes while retaining both applicability reasons and the strongest requirement. Project-goal routes remain visible and ordered ahead of issue-only routes; issue-scoped routes cannot hide them. The current assignment selects its exact issue or task routes. Changing one assignment changes which routes apply to that agent. Only a shared-context update can retire those routes, so another agent using the same issue retains access. Project-goal routes remain until explicitly replaced or removed. Memory Atlas routing stays below system, developer, user, repository-instruction, and current-skill authority; the harness resolves every returned route through its trusted registry and reads the complete current instructions before implementation.
 
 This preserves the useful Cline responsibilities without copying its file hierarchy:
 
@@ -74,17 +74,31 @@ Public documentation remains authoritative for full rationale. GitHub/OpenSpec r
 
 Alternative rejected: Markdown files. They are portable, but they cannot atomically enforce root binding, byte/row budgets, conditional updates, lifecycle cleanup, authored-state preservation, or coherent concurrent recovery. Export can be considered later only if an agent workflow proves it necessary.
 
-### Use one context revision and atomic reflection updates
+### Use scope revisions for writes and one database sequence for reads
 
-The database owns one nonnegative context revision. Read results return it as an opaque decimal string. `atlas_memory_update` carries the revision observed by the caller and one atomic batch:
+The worktree database owns one monotonic change sequence, returned as an opaque decimal string. A read returns the stamp of the selected mutation scope. `atlas_memory_update` carries the expected stamp and one typed batch for shared context, one assignment, or one agent checkpoint. A shared-context batch supports:
 
 - `upsert`: complete replacement records;
 - `remove`: exact stable identities no longer useful;
 - optional `supersedes` links and expiry for volatile records.
 
-Validation, expected-revision comparison, replacement/removal, deterministic cleanup, budget reconciliation, and revision advance occur in one transaction. A successful state-changing batch advances once. An exact no-op does not alter revision, timestamps, or cleanup metadata. A stale writer, malformed record, wrong root, busy database, exhausted revision, or irreducible pressure changes nothing.
+Validation, exact-scope comparison, write, deterministic cleanup, and budget reconciliation occur in one transaction. A changed batch advances the database sequence once and uses that value as the new stamp for each changed scope. Unrelated scopes retain their stamps, even though the next combined read observes a newer sequence. Exact no-ops preserve stamps, timestamps, and cleanup metadata. Stale input, invalid records, wrong root, a busy database, exhausted sequence, or irreducible pressure leave all state intact.
 
 The host guidance makes each meaningful checkpoint a reflection boundary. Before calling the update tool, the agent must compare the proposed bird's-eye state with returned stable identities, remove facts that became obsolete, replace facts that changed, and leave unrelated durable facts untouched. The Rust runtime performs deterministic lifecycle cleanup; it does not pretend to understand semantic obsolescence without an agent decision.
+
+### Keep each agent's assignment and checkpoint together
+
+The host runs the agent and owns checkout creation. An admitted agent instance has an opaque identity and a verified checkout binding. Its display name can be reused. Several agents may be admitted in the same checkout, including a read-only reviewer whose documented host route can use a manual handoff without a database write.
+
+The exact worktree database is the single authority for the parent-authored assignment and the agent-authored checkpoint. The parent or operator can reach that database through its registered worktree selector. A checkpoint write compares its own scope stamp and the exact active assignment revision. Assignment writes compare only the expected assignment revision for their exact lifecycle identity. Two writes to the same scope conflict. Different scopes in a shared checkout can both commit within the same resource limits, through SQLite's existing single-writer transactions.
+
+The assignment records the intended outcome, assigned scope, constraints, parent or operator attribution, and completion criteria. Use typed authority operations to admit, revise, complete, or cancel an assignment. A checkpoint operation can report progress, blockers, verified evidence, a next action, and a request to change scope. At commit the service checks the exact binding, active state and revisions. Narrowing or revising an active assignment invalidates old writes and rolls the previous checkpoint out of current recovery. Completion and cancellation refuse further checkpoint writes even at the latest revision. Reassignment to another instance admits a new assignment and terminates the prior one. Any published handoff from the previous revision ceases to be current. Retained history is bounded: reserve at most the most recent prior checkpoint per lane where retention permits, and expose an explicit unavailable state after expiry or cleanup.
+
+CLI and raw stdio MCP are operated under the local account's existing trust. They separate checkpoint and administrative payloads and filter by scope. Caller-supplied attribution does not protect records from an operator of those interfaces. An adapter promising enforcement binds the actor through the supported host route and checks it against the assignment or checkpoint ownership before a write. If such a host identity is unavailable, the integration reports it and routes the operation to an explicit trusted-operator handoff. The browser reads shared projections through a narrow adapter and never forwards arbitrary Memory Atlas storage requests.
+
+An operator admits an agent in an existing compatible target from that checkout's CLI or through a per-call registered MCP worktree. A registered alias must still resolve to the exact admitted checkout. Unregistered callers can work locally from the selected checkout, or explicitly register it before using the cross-worktree route. Missing or incompatible state and unavailable writes return typed guidance without creating or migrating a database. The fallback is an explicit portable assignment handoff to the child or operator, who can admit it locally when ready. A read-only reviewer can receive the handoff and produce a return summary manually without gaining write authority. Parent review of an existing shared checkpoint uses its exact lifecycle selector and read-only projection without changing a process default or writing a sibling database.
+
+The child's recovery combines applicable project guidance, the exact checkout context, the admitted assignment, and its own latest checkpoint. An optional parent handoff carries portable references to project guidance at admission. Follow those references explicitly if local guidance is unavailable or stale. Authorized consumers can read a bounded assignment projection with worktree and agent lifecycle identities, assignment revision, parent relationship, permitted scope and issue references. The projection omits packet contents, private constraints and checkpoint text. The agent publishes a checkpoint summary explicitly. A parent reviews that summary before completing the assignment, then can accept evidence in a separate shared-context update. Completion revokes the live summary. Reads and watchers never automatically copy lanes between databases. Hydration never clones live assignments or agent checkpoints into a new worktree. Active assignments protect their current checkpoints from automatic eviction.
 
 Alternative rejected: an append-only event log. The product needs current orientation, not transcript archaeology. Stable replacement plus authoritative external references is smaller and bounded.
 
@@ -109,9 +123,9 @@ Alternative rejected: periodic cleanup. It permits persistent overflow after cra
 
 Memory Atlas tables are authored state. Full scans, incremental graph publication, source deletion, watcher refresh, and derived-slot cleanup never replace them. Supported schema migration, repair, backup/restore, and rollback preserve them under the #308 database contracts.
 
-All reads and writes use the selected project's canonical/physical root and per-call `project_path` rules. Missing, wrong-root, incompatible, or refresh-required databases fail explicitly; memory operations never initialize, scan, migrate, switch active roots, or fall back to another repository.
+All reads and writes use the selected project's canonical/physical root and per-call `project_path` rules. Missing, wrong-root or incompatible databases fail explicitly. A stale source index leaves authored memory available and labels structural references with their own recovery state. Memory operations never initialize, scan, migrate, switch active roots, or fall back to another repository.
 
-The context revision is independent from the structural generation. Recovery returns both when structural selectors are included, and cursors bind each stamp independently.
+The database change sequence and structural generation are independent. Continuations bind the admitted scope and filter, database sequence, fixed lifecycle evaluation instant, and structural generation when requested. A cursor carries its original absolute expiry across pages. Check current admission and publication access on every read so the fixed lifecycle time cannot keep revoked records visible. Report exact omitted counts only when the bounded query established them.
 
 ### Expose two Memory Atlas tools and enrich session brief
 
@@ -119,6 +133,8 @@ The agent MCP surface gains only:
 
 - `atlas_memory`: bounded status/list/detail retrieval with kind/key/task filters, pressure, stable identities, and revision-bound pagination;
 - `atlas_memory_update`: atomic conditional upsert/remove/reflection batches.
+
+Use the same typed reads and bounded update entry point for assignment, checkpoint, and shared handoff scopes, with distinct payload variants. Task 2.5 verifies the #310 inventory and compatibility baseline before the CLI names, discovery schema, or host routes are frozen.
 
 `atlas_session_brief` gains an optional recovery mode that composes the highest-value Memory Atlas rows with existing project identity, freshness, and next-call orientation. `atlas_settings` reports capability, effective budgets, pressure, revision, and counts without content. CLI provides the same read/update behavior plus validation and explicit compaction administration.
 
@@ -130,7 +146,7 @@ TOON remains the default for uniform rows. The recovery projection may use a sma
 
 Recovery mode returns, in order:
 
-1. selected project identity, freshness, context revision, and pressure;
+1. selected project identity, freshness, database sequence, and pressure;
 2. overarching project goal and scope;
 3. architecture and system-pattern digest;
 4. current initiative checkpoint, blockers, and next action;
@@ -138,7 +154,7 @@ Recovery mode returns, in order:
 6. deduplicated project-goal and active-issue skill routes in deterministic required-read order, followed by applicable plugin routes;
 7. reusable folder/file/symbol/tracker selectors and the best next atlas call.
 
-Rows are deterministically ranked and bounded. Repeated reads are byte-stable for the same database state, request, and effective lifecycle evaluation instant. The service captures one concrete evaluation instant per operation so expiry cannot change midway through a projection; tests inject a fixed value without introducing a clock trait or dependency. Truncation includes returned/omitted counts and a revision-bound cursor. The default view never dumps all memory.
+Rows are deterministically ranked and bounded. Repeated reads are byte-stable for the same database state, request, and effective lifecycle evaluation instant. The service captures one concrete evaluation instant per operation so expiry cannot change midway through a projection; tests inject a fixed value without introducing a clock trait or dependency. Truncation includes the returned count, remaining coverage, and a bound continuation. Reuse its original lifecycle instant when paging. Include omitted counts only when the query can establish them within its budget. The default view never dumps all memory.
 
 This output rejoins the normal navigation sieve:
 
@@ -183,6 +199,8 @@ No stored field is interpolated into shell commands, SQL identifiers, filesystem
 
 Concrete structs/enums and existing service boundaries are sufficient. No trait objects, actors, background tasks, new dependency, or eighth crate are justified.
 
+`projectatlas-core` owns canonical root identity through `CanonicalProjectRoot`. `projectatlas-db` separates schema migration from `AtlasStore::begin_index_publication`. `AtlasStore::begin_index_read_snapshot` and `projectatlas-service`'s `with_index_read_snapshot` keep a composed read bound to one generation. The CLI MCP adapter's `state_for_target` resolves the selected root, `atlas_session_brief` dispatches the full or compact read, and `atlas_settings` reports capabilities for that target. The plugin's `hooks.json` and packaged skill own lifecycle instructions. Extend these owners only after task 2.5 verifies their installed behavior and compatibility together.
+
 ## Risks / Trade-offs
 
 - **[Facts become stale]** → Store attribution, review time, references, and optional fingerprints; surface stale/unresolved selectors and require replacement rather than silently trusting them.
@@ -197,7 +215,7 @@ Concrete structs/enums and existing service boundaries are sufficient. No trait 
 ## Migration Plan
 
 1. Land the lean OpenSpec and synchronized issue without Memory Atlas runtime code; retain #314 as one direct child of #493 and blocked by #310.
-2. After stable v0.5.0 and #310 land, revalidate the released #308 foundation, then add typed contracts, measured budgets, and migration/storage in one behavior slice.
+2. After #310 merges and closes against the stable baseline, revalidate the #308 foundation in task 2.5. Then add typed contracts, measured budgets, and migration/storage.
 3. Add shared service lifecycle, reflection batches, bounded reads, and recovery projection with shared tests.
 4. Add CLI/MCP/settings and replay every existing request/default.
 5. Add host guidance/hooks and ProjectAtlas dogfooding through the public tools.
@@ -206,6 +224,10 @@ Concrete structs/enums and existing service boundaries are sufficient. No trait 
 
 Before release, rollback removes the unshipped migration and additive surfaces together. After release, supported rollback uses the existing verified database backup/restore path; older runtimes reject the newer schema rather than downgrading it.
 
+## Dependencies / Cross-Issue Impact
+
+#310 must merge and close before implementation. Task 2.5 verifies the accepted tool inventory, root binding, and #308 schema, publication, freshness, and snapshot contracts. #493 owns installed release verification. #767 can consume deliberately shared handoffs and needs separate activity evidence for current architecture highlights. Task 2.3 selects exact numeric budgets from measured fixtures during implementation.
+
 ## Open Questions
 
-No architecture choice blocks the specification. Exact default and hard budgets must be selected from representative recovery fixtures during implementation and then exposed through settings and documentation.
+None.

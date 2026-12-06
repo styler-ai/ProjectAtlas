@@ -69,16 +69,19 @@ stateDiagram-v2
 
 ## Memory Atlas authored-state ownership
 
-Memory Atlas is project-authored orientation in the existing project database. Structural source state remains derived, and structural and context revisions advance independently.
+Each checkout uses its one existing SQLite database for its local agent assignments and checkpoints. `projectatlas-db` owns queries and transactions. Shared project orientation and explicitly published handoffs remain authored Memory Atlas records. Source and graph generations advance independently from Memory Atlas changes.
 
 ```mermaid
 flowchart TB
     files[Project files and filesystem] --> scan[Scan and graph publication]
-    scan --> derived[(Derived source, purpose, and graph state)]
-    author[Explicit reviewed reflection batch] --> service[projectatlas-service policy, budgets, and recovery]
-    service --> db[projectatlas-db transaction and query owner]
-    db --> memory[(Authored Memory Atlas rows)]
-    db --> context[Independent context revision]
+    scan --> derived[(Derived source and graph state)]
+    parent[Parent agent or operator] -->|sets assignment and completion criteria| service[projectatlas-service policy, budgets, and recovery]
+    agent[Assigned agent or subagent] -->|updates its checkpoint| service
+    author[Reviewed shared reflection batch] --> service
+    service --> db[One existing SQLite database per exact worktree]
+    db --> memory[(Shared orientation and published handoffs)]
+    db --> checkpoint[(Worktree assignments and agent checkpoints)]
+    db --> context[Database sequence and per-scope write revisions]
     scan --> structural[Independent structural generation]
     core[projectatlas-core closed records, keys, references, and errors] --> service
     core --> db
@@ -89,18 +92,20 @@ flowchart TB
     derived -. portable selectors .-> memory
 ```
 
+Recovery joins bounded shared context to the requested worktree assignment and checkpoint. A sibling worktree can supply a read-only summary explicitly published from its own database, with its worktree, assignment ID, and revision. The Architecture Steering Center can show this summary in the agent inspector. An architecture highlight requires separate activity evidence tied to the current source and assignment. [Architecture Steering Center #767](https://github.com/styler-ai/ProjectAtlas/issues/767)
+
 ## Conditional reflection, transaction, and recovery state
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Read: read bounded rows and context revision R
-    Read --> Validate: submit complete upsert/remove batch for R
-    Validate --> Reject: invalid, wrong root, stale, busy, or exhausted
+    [*] --> Read: read bounded rows and scope revision
+    Read --> Validate: submit a complete batch for one scope
+    Validate --> Reject: wrong root, stale scope or assignment, terminal assignment, invalid, busy, or exhausted
     Validate --> Noop: exact state already present
     Validate --> Reconcile: validate keys, bytes, rows, and eligible cleanup
     Reconcile --> Pressure: protected state cannot fit
     Reconcile --> Commit: all writes and cleanup fit
-    Commit --> Advanced: atomically publish revision R plus one
+    Commit --> Advanced: advance the database sequence and changed scope revisions together
     Reject --> Unchanged: rows and revision unchanged
     Noop --> Unchanged
     Pressure --> Unchanged
