@@ -3,6 +3,7 @@
 mod agent_efficiency;
 mod analysis;
 mod federation;
+pub mod memory;
 mod relations;
 mod summary_callers;
 

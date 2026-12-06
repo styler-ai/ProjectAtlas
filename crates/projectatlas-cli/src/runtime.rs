@@ -5796,6 +5796,8 @@ pub(crate) struct SettingsReport {
     pub(crate) index: Option<SettingsIndexStats>,
     /// Content-free telemetry retention and maintenance state, when the index exists.
     pub(crate) telemetry: Option<TelemetryRetentionState>,
+    /// Content-free Memory Atlas capability, budgets, and revisions.
+    pub(crate) memory_atlas: crate::memory::MemorySettings,
     /// Read-only schema, publication, coverage, and `SQLite` operating diagnostics.
     pub(crate) database: DatabaseSettingsReport,
     /// Content-free language capability registry identity and derived counts.
@@ -5992,7 +5994,7 @@ pub(crate) fn build_settings_report(
         .parent()
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf);
     let database = database_settings_report(&absolute_db)?;
-    let (index, telemetry, file_text_fts, db_root_identity, db_root_matches_config) =
+    let (index, telemetry, file_text_fts, db_root_identity, db_root_matches_config, memory_state) =
         if database.schema.compatibility == DatabaseSchemaCompatibility::Current {
             let store = AtlasStore::open_read_only(&absolute_db)?;
             let db_root_identity = store.project_root_identity()?;
@@ -6000,6 +6002,9 @@ pub(crate) fn build_settings_report(
                 .as_ref()
                 .is_some_and(|config_root| store.project_root_identity_matches(config_root));
             let snapshot_publication = store.index_publication()?;
+            let memory_state = db_root_matches_config
+                .then(|| store.memory_store_state())
+                .transpose()?;
             if settings_publication_matches(
                 database.publication.as_ref(),
                 snapshot_publication.as_ref(),
@@ -6010,12 +6015,20 @@ pub(crate) fn build_settings_report(
                     Some(store.file_text_fts_state()?),
                     db_root_identity,
                     db_root_matches_config,
+                    memory_state,
                 )
             } else {
-                (None, None, None, db_root_identity, db_root_matches_config)
+                (
+                    None,
+                    None,
+                    None,
+                    db_root_identity,
+                    db_root_matches_config,
+                    memory_state,
+                )
             }
         } else {
-            (None, None, None, None, false)
+            (None, None, None, None, false, None)
         };
     let repo_root = config_root_identity
         .as_ref()
@@ -6111,6 +6124,7 @@ pub(crate) fn build_settings_report(
         watcher: watcher_status_report(false),
         index,
         telemetry,
+        memory_atlas: crate::memory::MemorySettings::from_state(config.memory_atlas, memory_state),
         database,
         language_registry: language_registry_report(),
         classified_navigation: classified_navigation_capabilities(),
@@ -10968,6 +10982,7 @@ mod tests {
     fn drop_native_worktree_identity_schema(
         connection: &rusqlite::Connection,
     ) -> rusqlite::Result<()> {
+        crate::memory::drop_fixture_schema(connection)?;
         connection.execute_batch(
             "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
              DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
@@ -11068,6 +11083,63 @@ mod tests {
             &LEGACY_ROOT_CANDIDATE_READS.with(std::cell::Cell::get),
             &before.saturating_add(2),
             "explicit configuration lost its predecessor-authority checks",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn native_predecessor_discovery_reaches_the_read_only_migration_handoff()
+    -> Result<(), Box<dyn Error>> {
+        const NATIVE_WORKTREE_SCHEMA: i64 = 23;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("native-predecessor-root");
+        let project_dir = root.join(".projectatlas");
+        fs::create_dir_all(&project_dir)?;
+        let database = project_dir.join("projectatlas.db");
+        let config = project_dir.join("config.toml");
+        fs::write(&config, "[project]\nroot = \".\"\n")?;
+        drop(AtlasStore::open_for_project(&database, &root)?);
+        {
+            let connection = rusqlite::Connection::open(&database)?;
+            crate::memory::drop_fixture_schema(&connection)?;
+            connection.execute(
+                "UPDATE metadata SET value = ?1 WHERE key = 'schema_version'",
+                [NATIVE_WORKTREE_SCHEMA.to_string()],
+            )?;
+        }
+        let before = fs::read(&database)?;
+        let wal = db_sidecar_path(&database, "wal");
+        let wal_before = fs::read(&wal).unwrap_or_default();
+        let expected = canonical_source_project_root(&root)?;
+        for explicit_config in [None, Some(config.as_path())] {
+            for selected in [
+                default_cli_project_root(&database, explicit_config, false)?,
+                default_mcp_project_root(&database, explicit_config)?,
+            ] {
+                require_eq(&selected, &expected, "native predecessor root")?;
+                require_eq(
+                    &matches!(
+                        open_atlas_store_read_only_for_project(&database, &selected),
+                        Err(CliError::Db(DbError::SchemaVersion { found, expected }))
+                        if found == NATIVE_WORKTREE_SCHEMA
+                            && expected == projectatlas_db::CURRENT_SCHEMA_VERSION
+                    ),
+                    &true,
+                    "native predecessor did not report the supported read-only migration",
+                )?;
+            }
+            require_eq(
+                &resolved_mcp_config_path(&database, explicit_config)?
+                    .map(fs::canonicalize)
+                    .transpose()?,
+                &Some(fs::canonicalize(&config)?),
+                "native predecessor MCP configuration",
+            )?;
+        }
+        require_eq(
+            &(fs::read(&database)? == before && fs::read(wal).unwrap_or_default() == wal_before),
+            &true,
+            "read-only predecessor discovery changed database bytes or wrote WAL frames",
         )?;
         Ok(())
     }

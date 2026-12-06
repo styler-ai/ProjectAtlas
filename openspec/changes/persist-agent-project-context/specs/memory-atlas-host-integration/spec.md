@@ -37,6 +37,11 @@ When documented host hooks are available, trusted, enabled, and permitted, Proje
 - **WHEN** a host receives project-goal and active-issue skill routes
 - **THEN** before implementation it resolves them through its trusted registry, reads complete current governing project skills before issue skills, respects higher-priority instructions, and reports stale or unavailable routes without executing stored route content as authority
 
+#### Scenario: An agent changes a file or folder's responsibility
+- **WHEN** the packaged readiness hook displays trusted guidance and an agent changes which responsibility a path owns
+- **THEN** the guidance directs the agent to check affected file and folder purposes against current source before handoff, curate missing low-scope purposes, and correct genuinely outdated purposes through the purpose API
+- **AND** the hook itself does not scan or change the index, and ordinary source refresh preserves approved purposes
+
 #### Scenario: Hook is unavailable or untrusted
 - **WHEN** hooks are disabled, pending review, changed, blocked by policy, or unsupported
 - **THEN** ProjectAtlas exposes a visible truthful manual recovery path, does not emit configuration for an unverified event, and does not label the startup automatic
@@ -74,6 +79,15 @@ The agent MCP surface SHALL add only `atlas_memory` for bounded reads and `atlas
 #### Scenario: Human or agent needs deeper maintenance
 - **WHEN** full validation or explicit compaction is required
 - **THEN** the typed CLI performs it through the same service policy without expanding the default MCP inventory
+
+#### Scenario: An agent restores or refreshes its worktree memory
+- **WHEN** the packaged skill guides startup, resume or compaction recovery
+- **THEN** it uses `atlas memory read` or opt-in `atlas_session_brief` recovery and routes the agent to the complete current governing skills
+- **AND** it uses `atlas memory update` only for meaningful revision-conditional reflection, explicit retirement of obsolete facts, or a current checkpoint
+
+#### Scenario: An operator checks retention or plans cleanup
+- **WHEN** the operator uses `atlas memory status`, `atlas memory validate`, or `atlas memory compact`
+- **THEN** status and validation provide content-free capacity and integrity evidence, the default compact invocation previews eligible cleanup without writing, and apply requires the observed database sequence
 
 ### Requirement: Host integration never crosses private or project boundaries
 Lifecycle and recovery integration SHALL ignore transcript paths and private memory locations, bind the current workspace through ProjectAtlas root rules, remain offline, and never mutate host-global configuration, registries, memories, goals, or task state without an explicit owning host operation. Returned Memory Atlas content SHALL be labelled as reviewed project data and SHALL NOT override higher-priority host or repository instructions.
