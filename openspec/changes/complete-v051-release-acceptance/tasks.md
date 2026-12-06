@@ -13,8 +13,10 @@
 ## 3. Publish and close last
 
 - [x] 3.1 After candidate publication is authorized and all acceptance passes, publish a non-draft 0.5.1 RC with Latest excluded, independently verify tag/head, metadata, all assets/checksums and installed identities/behavior, and return confirmed defects to their owners before repeating affected candidate proof.
-- [ ] 3.2 After stable promotion is authorized and the candidate is accepted, repeat exact hosted and installed proof for stable 0.5.1, independently verify assets, checksums, runtime/plugin/skill/hooks/MCP/host bindings, Latest and supported downstream pins, reconcile current feedback and source/specification/task/graph state, and close the release owner last before finalizing its milestone.
+- [x] 3.2 After stable promotion is authorized and the candidate is accepted, repeat exact hosted and installed proof for stable 0.5.1, independently verify assets, checksums, runtime/plugin/skill/hooks/MCP/host bindings, Latest and supported downstream pins, and reconcile current feedback and source/specification/task/graph state for release-owner closeout.
 
 ## Verification routes
 
 The existing affected-check planner and normal push hook select required checks. Product changes retain locked workspace formatting, compilation, Clippy, unit/integration/E2E tests, doctests, warning-clean rustdoc and dependency policy. The release workflow owns native packaging and installed-platform proof; #708 owns causal indexing tests and the preregistered performance matrix. Planning does not replace any of those gates or mark future proof complete.
+
+Close the release owner after the implementation and acceptance checklists are complete. Finalize the milestone after closing the release owner.
