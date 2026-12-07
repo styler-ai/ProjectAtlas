@@ -53,7 +53,12 @@ The workspace SHALL render a readable, interactive representation of admitted ar
 
 ### Requirement: Current architecture is mapped from repository evidence
 
-The Architecture overview SHALL present available authored views and bounded source-derived mappings of the selected checkout. It SHALL reconcile explicit associations among system boundaries, flows, types, and deployment elements using versioned source selectors. Each generated element or edge SHALL retain its evidence, scope, revision, and coverage. Authored, source-derived and observed facts SHALL remain distinguishable. The viewer SHALL preserve authored diagrams and show explicit unmatched, ambiguous, stale and unsupported states.
+The Architecture overview SHALL combine authored views with bounded mappings from the selected checkout. It SHALL verify explicit associations among system boundaries, flows, types and deployment elements with versioned source selectors, retaining evidence, scope, revision and coverage for each generated element and edge. It SHALL preserve authored diagrams, distinguish authored, source-derived and observed facts, and show unmatched, ambiguous, stale and unsupported states.
+
+#### Scenario: An architect follows a boundary across multiple diagrams
+- **WHEN** a checkout contains authored diagrams and source evidence for the same boundary
+- **THEN** the viewer preserves the authored diagrams and uses verified associations to follow the boundary across System, Flow, Sequence, UML and Platform where applicable
+- **AND** authored, source-derived and observed facts remain distinguishable, with explicit unmatched, ambiguous, stale and unsupported states
 
 #### Scenario: A checkout contains Terraform and Kubernetes definitions
 - **WHEN** selected source declares supported Terraform modules or resources and Kubernetes resources
