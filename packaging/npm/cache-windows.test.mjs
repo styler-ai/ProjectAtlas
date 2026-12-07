@@ -22,17 +22,18 @@ async function traceAdmission(fixture) {
   let script = await readFile(new URL('./admit-windows-cache.ps1', import.meta.url), 'utf8');
   for (const [anchor, phase] of [
     ['$ErrorActionPreference', 'script started'],
-    ['$root =', 'request path validation'],
+    ['$requestedRoot =', 'request path validation'],
     ['$drive =', 'drive format and type'],
-    ['$physicalRoot =', 'Node drive canonicalization'],
+    ['[Console]::Out.WriteLine($drive.Name)', 'physical drive request'],
+    ['if ([Console]::In.ReadLine()', 'wait for physical drive proof'],
     ['$user =', 'Windows identity'],
     ['$ownedDirectory =', 'private ACL construction'],
     ['$chain =', 'parent path enumeration'],
     ['while ($chain.Count', 'parent ACL validation and directory creation'],
     ['$blocked =', 'cache slot validation'],
-    ['[Console]::Out.WriteLine', 'result serialization'],
+    ["[Console]::Out.WriteLine('['", 'result serialization'],
   ]) {
-    assert.ok(script.includes(anchor), `Missing Windows admission trace point: ${phase}`);
+    assert.equal(script.split(anchor).length, 2, `Invalid Windows admission trace point: ${phase}`);
     script = script.replace(anchor, `[Console]::Error.WriteLine('Phase: ${phase}')\n${anchor}`);
   }
   await writeFile(join(traceDirectory, 'admit-windows-cache.ps1'), script);
@@ -73,5 +74,13 @@ test('admits a new cache under the local Windows user profile', {
   assert.deepEqual(await admitWindowsCache(root, key, process.env), new Set([0, 7]));
   for (const slot of occupiedSlots) {
     assert.equal(await readFile(slot, 'utf8'), 'occupied');
+  }
+
+  for (const component of ['ambiguous.', 'ambiguous ']) {
+    await assert.rejects(
+      admitWindowsCache(join(fixture, component, 'projectatlas-npm'), key, process.env),
+      /requires unambiguous directory names/,
+    );
+    await assert.rejects(access(join(fixture, 'ambiguous')), { code: 'ENOENT' });
   }
 });

@@ -1,6 +1,10 @@
 $ErrorActionPreference = 'Stop'
 # Read the fixed request fields without autoloading PowerShell JSON cmdlets.
-$root = [IO.Path]::GetFullPath([string]$env:PROJECTATLAS_CACHE_ROOT)
+$requestedRoot = [string]$env:PROJECTATLAS_CACHE_ROOT
+if ($requestedRoot -cmatch '[. ](?:[/\\]|\z)') {
+    throw 'The Windows npm cache requires unambiguous directory names.'
+}
+$root = [IO.Path]::GetFullPath($requestedRoot)
 $key = [string]$env:PROJECTATLAS_CACHE_KEY
 if ($root -cnotmatch '^[A-Za-z]:\\[^:]+\z' -or $key -cnotmatch '^[a-z0-9._-]+\z') {
     throw 'The Windows npm cache requires a local absolute path and an exact cache key.'
@@ -9,15 +13,11 @@ $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($root))
 if ($drive.DriveType -notin @('Fixed', 'Removable') -or $drive.DriveFormat -notin @('NTFS', 'ReFS')) {
     throw 'The Windows npm cache requires a local filesystem with enforceable ownership.'
 }
-# Native realpath resolves DOS drive aliases. Reject a substituted directory
-# that would otherwise hide physical ancestors from the ownership walk.
-# Keep the drive's trailing separator out of native command-line parsing.
-$env:PROJECTATLAS_CACHE_DRIVE_ROOT = $drive.Name
-$physicalRoot = & ([string]$env:PROJECTATLAS_CACHE_NODE) -p "require('node:fs').realpathSync.native(process.env.PROJECTATLAS_CACHE_DRIVE_ROOT)"
-if ($LASTEXITCODE -ne 0) {
-    throw 'The Windows npm cache could not canonicalize the drive root.'
-}
-if ($physicalRoot -ine $drive.Name) {
+# Request the physical-drive comparison from the running npm process before
+# walking or creating any cache paths. Native realpath resolves DOS aliases.
+[Console]::Out.WriteLine($drive.Name)
+[Console]::Out.Flush()
+if ([Console]::In.ReadLine() -cne 'admit') {
     throw 'The Windows npm cache requires a physical drive root.'
 }
 
