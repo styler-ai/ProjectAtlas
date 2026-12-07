@@ -178,8 +178,11 @@ fn delimit_sql_server_batches<E>(
 
 /// The table and exact target names of source-declared foreign keys in one statement.
 struct DeclaredForeignKeys<'a> {
+    /// Exact AST name of the table declaring the references.
     table: &'a ObjectName,
+    /// Same-file declaration ordinal when the SQL source establishes the association.
     owner: Option<usize>,
+    /// Referenced table names with their original token locations.
     targets: Vec<&'a ObjectName>,
 }
 
