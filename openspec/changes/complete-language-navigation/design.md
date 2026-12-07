@@ -73,6 +73,19 @@ Use focused positive, negative, malformed, dynamic, dialect, and encoding fixtur
 
 A legacy-to-Rust example traces a bounded component, entry points, shared data and external boundaries, identifies affected callers, and cites original source while the agent plans Rust code and behavior-preservation tests. External SAP/database/runtime facts remain visible unknowns unless separately supplied and verified.
 
+### Installed regression and a Linux indexing baseline
+
+The Unix and Windows release jobs run the nine required-language navigation fixtures against the digest-verified installed runtime. These fixtures exercise ABAP call binding, COBOL outlines and copybook references, Fortran imports and calls, Ruby import resolution and method ownership, and SQL declarations and foreign-key evidence. Wider acceptance uses pinned repositories and the full four-platform matrix.
+
+One Linux run indexed 781 ABAP files totaling 6,355,140 source bytes from a pinned abapGit revision. A single interface method rename indexed and parsed one file and returned the new selector. The unchanged passes showed zero indexing candidates. These timings describe one host and one ABAP project. [Pinned abapGit source](https://github.com/abapGit/abapGit/tree/ce6deefd4627b532822501bfb81bbd959ef49df2/src)
+
+| Operation | Wall time | Peak RSS |
+| --- | ---: | ---: |
+| Fresh initialization | 4.92 s | 107,172 KiB |
+| Unchanged refresh before editing | 0.09 s | 44,728 KiB |
+| One interface method rename | 0.22 s | 53,772 KiB |
+| Unchanged refresh after editing | 0.08 s | 44,392 KiB |
+
 ### COBOL-to-Rust planning example
 
 Start with `DEPTPAY` from the pinned Open Mainframe COBOL course revision `780b1c9624e066b9d784a738896e493282c5fbf4`. The CLI and stdio MCP confirm a static path from `DEPTPAY` to `AVERAGE-SALARY`. Detailed navigation shows the exact `PERFORM` sites for `AVERAGE-SALARY` and `DISPLAY-DETAILS`. Inbound impact and dead-code analysis remain inconclusive where the graph lacks coverage. [Pinned program and call sites](https://github.com/openmainframeproject/cobol-programming-course/blob/780b1c9624e066b9d784a738896e493282c5fbf4/COBOL%20Programming%20Course%20%234%20-%20Testing/Labs/cbl/DEPTPAY.CBL#L1-L17)
