@@ -130,7 +130,7 @@ async function admitCacheDirectory(env, key) {
   const requested = cacheDirectory(env);
   if (process.platform === 'win32') {
     try {
-      return { root: requested, blocked: await admitWindowsCache(requested, key, env) };
+      return { root: requested, blocked: await admitWindowsCache(requested, key) };
     } catch {
       throw unsafeCacheDirectory();
     }

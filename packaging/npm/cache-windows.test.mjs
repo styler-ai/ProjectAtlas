@@ -7,7 +7,7 @@ import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
-import { admitWindowsCache } from './cache-windows.mjs';
+import { admitWindowsCache, windowsPowerShellContext } from './cache-windows.mjs';
 
 const runFile = promisify(execFile);
 const realpathNative = promisify(nativePath.native);
@@ -34,15 +34,16 @@ $rule = [Security.AccessControl.FileSystemAccessRule]::new(
 $security.AddAccessRule($rule)
 [IO.Directory]::SetAccessControl($root, $security)
 `;
-  const powershell = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  await runFile(powershell,
+  const { executable, cwd, env } = await windowsPowerShellContext();
+  await runFile(executable,
     ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
     {
+      cwd,
       windowsHide: true,
       timeout: 15_000,
       maxBuffer: 8 * 1024,
       env: {
-        ...process.env,
+        ...env,
         PROJECTATLAS_TEST_ACL_ROOT: directory,
         PROJECTATLAS_TEST_INHERIT_ONLY: String(inheritOnly),
       },
@@ -82,7 +83,7 @@ async function traceAdmission(fixture) {
   await writeFile(join(traceDirectory, 'admit-windows-cache.ps1'), script);
   const { admitWindowsCache: tracedAdmission } = await import(pathToFileURL(launcher));
   try {
-    await tracedAdmission(join(fixture, 'trace-appdata', 'projectatlas-npm'), 'test-cache-generation', process.env);
+    await tracedAdmission(join(fixture, 'trace-appdata', 'projectatlas-npm'), 'test-cache-generation');
     return 'The traced attempt returned successfully.';
   } catch (error) {
     return failureDetail(error);
@@ -100,7 +101,7 @@ test('admits a new cache under the local Windows user profile', {
   let blocked;
   const started = performance.now();
   try {
-    blocked = await admitWindowsCache(root, key, process.env);
+    blocked = await admitWindowsCache(root, key);
   } catch (error) {
     const elapsed = Math.round(performance.now() - started);
     const trace = await traceAdmission(fixture);
@@ -114,14 +115,14 @@ test('admits a new cache under the local Windows user profile', {
   for (const slot of occupiedSlots) {
     await writeFile(slot, 'occupied', { flag: 'wx' });
   }
-  assert.deepEqual(await admitWindowsCache(root, key, process.env), new Set([0, 7]));
+  assert.deepEqual(await admitWindowsCache(root, key), new Set([0, 7]));
   for (const slot of occupiedSlots) {
     assert.equal(await readFile(slot, 'utf8'), 'occupied');
   }
 
   for (const component of ['ambiguous.', 'ambiguous ']) {
     await assert.rejects(
-      admitWindowsCache(join(fixture, component, 'projectatlas-npm'), key, process.env),
+      admitWindowsCache(join(fixture, component, 'projectatlas-npm'), key),
       /requires unambiguous directory names/,
     );
     await assert.rejects(access(join(fixture, 'ambiguous')), { code: 'ENOENT' });
@@ -141,24 +142,32 @@ test('distinguishes inherited-only permissions from a grant on the cache ancesto
   await grantWeakerWrite(direct, false);
 
   const admitted = join(inherited, 'projectatlas-npm');
-  assert.deepEqual(await admitWindowsCache(admitted, 'generation', process.env), new Set());
+  assert.deepEqual(await admitWindowsCache(admitted, 'generation'), new Set());
   await access(admitted);
 
   const refused = join(direct, 'projectatlas-npm');
-  await assert.rejects(admitWindowsCache(refused, 'generation', process.env),
+  await assert.rejects(admitWindowsCache(refused, 'generation'),
     /A weaker principal can change the Windows npm cache path/);
   await assert.rejects(access(refused), { code: 'ENOENT' });
 });
 
-test('reports whether Node resolves the OS-defined System32 location', {
+test('uses the OS-defined System32 location independently of SystemRoot in the environment', {
   skip: nativeWindowsOnly,
 }, async t => {
-  const osSystemDirectory = String.raw`\\?\GLOBALROOT\SystemRoot\System32`;
-  const expected = join(process.env.SystemRoot, 'System32');
+  const originalSystemRoot = process.env.SystemRoot;
+  const system = await realpathNative(join(originalSystemRoot, 'System32'));
+  const fixture = await mkdtemp(join(process.env.LOCALAPPDATA, 'projectatlas-npm-system-'));
+  t.after(() => rm(fixture, { recursive: true, force: true }));
   try {
-    const actual = await realpathNative(osSystemDirectory);
-    t.diagnostic(`OS-defined System32 resolves to the current host directory: ${actual.toUpperCase() === expected.toUpperCase()}`);
-  } catch (error) {
-    t.diagnostic(`OS-defined System32 resolution unavailable: ${error.code ?? 'unknown'}`);
+    process.env.SystemRoot = join(fixture, 'missing-system-root');
+    const context = await windowsPowerShellContext();
+    assert.equal(context.cwd.toUpperCase(), system.toUpperCase());
+    assert.equal(context.executable.toUpperCase(),
+      join(system, 'WindowsPowerShell', 'v1.0', 'powershell.exe').toUpperCase());
+    const root = join(fixture, 'projectatlas-npm');
+    assert.deepEqual(await admitWindowsCache(root, 'generation'), new Set());
+    await access(root);
+  } finally {
+    process.env.SystemRoot = originalSystemRoot;
   }
 });

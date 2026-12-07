@@ -1,19 +1,35 @@
 import { execFile } from 'node:child_process';
 import { realpath } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, win32 } from 'node:path';
+import { win32 } from 'node:path';
 import { createInterface } from 'node:readline';
 import { promisify } from 'node:util';
 
 const realpathNative = promisify(realpath.native);
 const script = new URL('./admit-windows-cache.ps1', import.meta.url);
 
-export async function admitWindowsCache(root, key, env) {
-  const systemRoot = env.SystemRoot;
-  if (!systemRoot || !isAbsolute(systemRoot)) throw new Error('Windows system path is unavailable.');
-  const system = join(systemRoot, 'System32');
-  const powerShellHome = join(system, 'WindowsPowerShell', 'v1.0');
-  const powershell = join(powerShellHome, 'powershell.exe');
+export async function windowsPowerShellContext() {
+  // Resolve the operating system's device link independently of the caller environment.
+  const system = await realpathNative(String.raw`\\?\GLOBALROOT\SystemRoot\System32`);
+  const { root, dir: systemRoot, base } = win32.parse(system);
+  if (!/^[A-Za-z]:\\$/.test(root) || base.toLowerCase() !== 'system32') {
+    throw new Error('Windows system path is unavailable.');
+  }
+  const powerShellHome = win32.join(system, 'WindowsPowerShell', 'v1.0');
+  return {
+    executable: win32.join(powerShellHome, 'powershell.exe'),
+    cwd: system,
+    env: {
+      SystemRoot: systemRoot,
+      WINDIR: systemRoot,
+      PATH: system,
+      PSModulePath: win32.join(powerShellHome, 'Modules'),
+    },
+  };
+}
+
+export async function admitWindowsCache(root, key) {
+  const { executable, cwd, env } = await windowsPowerShellContext();
   const encoded = Buffer.from(await readFile(script, 'utf8'), 'utf16le').toString('base64');
   const requestedDrive = win32.parse(root).root.replaceAll('/', '\\').toUpperCase();
   const timeout = 15_000;
@@ -22,14 +38,11 @@ export async function admitWindowsCache(root, key, env) {
   let canonicalizationError;
   const stdout = await new Promise((resolve, reject) => {
     let finished = false;
-    const child = execFile(powershell,
+    const child = execFile(executable,
       ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-        cwd: system,
+        cwd,
         env: {
-          SystemRoot: systemRoot,
-          WINDIR: systemRoot,
-          PATH: system,
-          PSModulePath: join(powerShellHome, 'Modules'),
+          ...env,
           PROJECTATLAS_CACHE_ROOT: root,
           PROJECTATLAS_CACHE_KEY: key,
         },
