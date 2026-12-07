@@ -11,8 +11,13 @@ if ($drive.DriveType -notin @('Fixed', 'Removable') -or $drive.DriveFormat -noti
 }
 # Native realpath resolves DOS drive aliases. Reject a substituted directory
 # that would otherwise hide physical ancestors from the ownership walk.
-$physicalRoot = & ([string]$env:PROJECTATLAS_CACHE_NODE) -p "require('node:fs').realpathSync.native(process.argv[1])" -- $drive.Name
-if ($LASTEXITCODE -ne 0 -or $physicalRoot -ine $drive.Name) {
+# Keep the drive's trailing separator out of native command-line parsing.
+$env:PROJECTATLAS_CACHE_DRIVE_ROOT = $drive.Name
+$physicalRoot = & ([string]$env:PROJECTATLAS_CACHE_NODE) -p "require('node:fs').realpathSync.native(process.env.PROJECTATLAS_CACHE_DRIVE_ROOT)"
+if ($LASTEXITCODE -ne 0) {
+    throw 'The Windows npm cache could not canonicalize the drive root.'
+}
+if ($physicalRoot -ine $drive.Name) {
     throw 'The Windows npm cache requires a physical drive root.'
 }
 
