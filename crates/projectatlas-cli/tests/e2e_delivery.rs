@@ -48,8 +48,8 @@ use projectatlas_core::telemetry::{
 };
 use projectatlas_core::{NodeKind, PurposeSource, normalize_native_path_display};
 use projectatlas_db::{
-    AtlasStore, HealthResolution, IndexedFileText, PlannerStatisticsPolicy, PlannerStatisticsState,
-    RepositoryGraphRelationQuery, TelemetryCheckpointState,
+    AtlasStore, CURRENT_SCHEMA_VERSION, HealthResolution, IndexedFileText, PlannerStatisticsPolicy,
+    PlannerStatisticsState, RepositoryGraphRelationQuery, TelemetryCheckpointState,
 };
 use projectatlas_fs::{FsError, ScanOptions, scan_repo};
 use ratatui::buffer::CellWidth;
@@ -20938,13 +20938,13 @@ fn exercise_released_upgrade_migration_repair(
         |row| row.get(0),
     )?;
     drop(connection);
-    if migrated != 23
+    if migrated != CURRENT_SCHEMA_VERSION
         || integrity != "ok"
         || released_upgrade_authority(&database)? != original_authority
         || &original_authority != expected_authority
     {
         return Err(io::Error::other(format!(
-            "candidate migration retry did not publish schema 23 with the original authored authority: schema={migrated}"
+            "candidate migration retry did not publish schema {CURRENT_SCHEMA_VERSION} with the original authored authority: schema={migrated}"
         ))
         .into());
     }
