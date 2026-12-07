@@ -291,11 +291,11 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 
 ## Language & Ecosystem Support
 
-Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `2d038b339daf146a7557b9457762d60163b1f692566fafd84628f949a995d25b`.
+Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `34d74f40e1d5365c4ddd01f518f57ef37feb3926ddc60099d6332a9ef2c2df90`.
 
-`Complete` means conformance to the fixed ProjectAtlas navigation contract, not compiler, build-system, runtime, or whole-language completeness. Final v0.4 MCP navigation revalidation retained every runtime candidate at its achieved detected/parsed/symbol/semantic/benchmarked tier: none has the complete schema-bound capability and agent-navigation evidence required for promotion.
+`Complete` means conformance to the ProjectAtlas navigation contract. Runtime candidates show the achieved detection, parsing, symbol, semantic, and benchmark levels. Complete status requires independently reviewed, schema-bound capability and agent-navigation evidence.
 
-Catalog profile counts stay separate: **29** languages, **22** dialects, **11** domain formats, and **21** framework projections. Current assessment: **23** lower-tier runtime candidates, **12** planned documentation rows, **48** unavailable documentation rows, and **0** accepted complete profiles.
+Catalog profile counts stay separate: **29** languages, **22** dialects, **11** domain formats, and **21** framework projections. Current assessment: **24** lower-tier runtime candidates, **12** planned documentation rows, **47** unavailable documentation rows, and **0** accepted complete profiles.
 
 ### Detection-to-navigation pipeline
 
@@ -357,7 +357,7 @@ The `legacy-modernization` tag identifies source where trustworthy dependency an
 
 | Profile | Kind | Host | Assessment | Dialect evidence | Tags |
 | --- | --- | --- | --- | --- | --- |
-| ABAP | `language` | — | unavailable: no-runtime-capability | — | legacy-modernization |
+| ABAP | `language` | — | candidate: detected supported, parsed supported, symbols supported, semantic unavailable, benchmarked unavailable | — | legacy-modernization |
 | OpenEdge ABL | `language` | — | candidate: detected supported, parsed fallback, symbols fallback, semantic unavailable, benchmarked unavailable | — | legacy-modernization |
 | COBOL | `language` | — | candidate: detected supported, parsed supported, symbols supported, semantic unavailable, benchmarked unavailable | — | legacy-modernization |
 | COBOL fixed form | `dialect` | cobol | unavailable: missing-independent-dialect-evidence | content-signature | legacy-modernization |
