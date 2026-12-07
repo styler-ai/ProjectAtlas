@@ -3579,6 +3579,10 @@ class Client
   def run; end; def self.run; end
   class << self
     def self.second_level; end
+    class EigenClass; end
+    [1].each do
+      module EigenModule; end
+    end
   end
   Other.class_eval do
     def foreign; end

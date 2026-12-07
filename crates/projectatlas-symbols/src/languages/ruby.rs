@@ -58,15 +58,38 @@ pub(crate) fn is_unprovable_scope(node: Node<'_>) -> bool {
         "singleton_class" => node.has_error() || !has_provable_receiver(node, "value"),
         "module" | "class" => {
             node.has_error()
-                || !node
-                    .child_by_field_name("name")
-                    .is_some_and(|name| !name.has_error() && is_constant_path(name))
+                || !node.child_by_field_name("name").is_some_and(|name| {
+                    !name.has_error()
+                        && is_constant_path(name)
+                        && (name.kind() != "constant" || !in_singleton_namespace(node))
+                })
         }
         "method" => {
             node.has_error() || method_container(node).is_some_and(is_runtime_method_container)
         }
         _ => false,
     }
+}
+
+/// Blocks preserve the lexical namespace, including the singleton class's own constants.
+fn in_singleton_namespace(node: Node<'_>) -> bool {
+    std::iter::successors(node.parent(), Node::parent)
+        .find(|scope| matches!(scope.kind(), "singleton_class" | "class" | "module"))
+        .is_some_and(|scope| scope.kind() == "singleton_class")
+}
+
+/// A qualified type name has its own constant namespace, independent of the lexical container.
+fn qualified_type_name(node: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(node.kind(), "module" | "class") {
+        return None;
+    }
+    node.child_by_field_name("name")
+        .filter(|name| name.kind() == "scope_resolution")
+}
+
+/// A multi-component namespace needs constant resolution before publishing containment.
+pub(crate) fn has_unresolved_declaration_namespace(node: Node<'_>) -> bool {
+    qualified_type_name(node).is_some_and(|name| name.child_by_field_name("scope").is_some())
 }
 
 /// Prove an explicit constant receiver or an ordinary lexical `self`.
@@ -127,6 +150,9 @@ pub(crate) fn enclosing_name(mut node: Option<Node<'_>>, content: &str) -> Optio
 
 /// Singleton methods on a named constant belong to the explicit receiver.
 pub(crate) fn declaration_parent(node: Node<'_>, content: &str) -> Option<String> {
+    if qualified_type_name(node).is_some() {
+        return None;
+    }
     if node.kind() == "singleton_method"
         && let Some(receiver) = node.child_by_field_name("object")
         && receiver.kind() != "self"

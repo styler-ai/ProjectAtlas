@@ -2045,9 +2045,9 @@ fn visit_node<E>(
                 || is_import_node(node.kind())
                 || is_call_node(node.kind()));
     }
-    if ruby && graph.relations.len() >= MAX_RELATIONS_PER_FILE && is_call_node(node.kind()) {
-        *incomplete = true;
-    }
+    *incomplete |= ruby
+        && (languages::ruby::has_unresolved_declaration_namespace(node)
+            || (graph.relations.len() >= MAX_RELATIONS_PER_FILE && is_call_node(node.kind())));
     let kind = source_declaration_kind(node.kind(), graph.language.as_deref());
     if let Some(kind) = kind
         && should_emit_declaration_symbol(node, content)
@@ -7341,6 +7341,14 @@ end
     fn ruby_does_not_flatten_metaclass_or_block_method_receivers() {
         let source = r"class Client
   class << self
+    class EigenClass
+      def hidden
+        hidden_work()
+      end
+    end
+    [1].each do
+      module EigenModule; end
+    end
     def self.second_level
       second_level_work()
     end
@@ -7359,9 +7367,13 @@ end
     class Nested
       def lexical; end
     end
+    module LexicalModule; end
   end
   Class.new { def anonymous; end }
   callback = -> { def block_local; end }
+end
+class << Client
+  module ExplicitReceiverModule; end
 end
 ";
         let graph = extract_symbol_graph("lib/client.rb", Some("ruby"), source);
@@ -7378,14 +7390,58 @@ end
                 ("explicit", Some("Other")),
                 ("Nested", Some("Client")),
                 ("lexical", Some("Nested")),
+                ("LexicalModule", Some("Client")),
             ]
         );
         assert!(!graph.relations.iter().any(|relation| {
             matches!(
                 relation.target_name.as_str(),
-                "second_level_work" | "further_work" | "foreign_work"
+                "hidden_work" | "second_level_work" | "further_work" | "foreign_work"
             )
         }));
+    }
+
+    #[test]
+    fn ruby_qualified_type_names_do_not_inherit_the_lexical_owner() {
+        let source = r"module NamedOwner; end
+class LexicalOwner
+  class ::GlobalClass
+    def global_method; end
+  end
+  module NamedOwner::ExplicitModule; end
+  class << self
+    class ::ExplicitGlobal; end
+    module NamedOwner::FromSingleton; end
+  end
+end
+";
+        let graph = extract_symbol_graph("qualified.rb", Some("ruby"), source);
+        assert_eq!(graph.parser, ParserKind::Fallback);
+        assert_eq!(
+            graph
+                .symbols
+                .iter()
+                .map(|symbol| (symbol.name.as_str(), symbol.parent.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("NamedOwner", None),
+                ("LexicalOwner", None),
+                ("::GlobalClass", None),
+                ("global_method", Some("::GlobalClass")),
+                ("NamedOwner::ExplicitModule", None),
+                ("::ExplicitGlobal", None),
+                ("NamedOwner::FromSingleton", None),
+            ]
+        );
+        assert_eq!(
+            graph
+                .relations
+                .iter()
+                .filter(|relation| relation.kind == RelationKind::Contains)
+                .map(|relation| (relation.source_name.as_str(), relation.target_name.as_str()))
+                .collect::<Vec<_>>(),
+            [("::GlobalClass", "global_method")]
+        );
     }
 
     #[test]
