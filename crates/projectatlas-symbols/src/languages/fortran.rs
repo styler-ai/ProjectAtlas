@@ -61,6 +61,9 @@ pub(crate) fn extract_graph<E>(
         mark_graph_fallback(&mut graph);
     } else {
         references.bind_direct_calls(&graph, check)?;
+        if references.expressions_unresolved {
+            graph.parser = ParserKind::Fallback;
+        }
     }
     normalize_source_selector_columns(&mut graph, source, check)?;
     Ok(graph)
@@ -115,6 +118,8 @@ struct FortranReferenceFacts<'a> {
     contained: HashMap<(usize, String), Option<usize>>,
     /// Occurrence ordinals for plain calls directly in their owning program unit.
     direct_calls: Vec<usize>,
+    /// Expression syntax whose procedure references cannot be distinguished.
+    expressions_unresolved: bool,
 }
 
 impl FortranReferenceFacts<'_> {
@@ -247,6 +252,13 @@ fn record_reference(
 ) -> bool {
     let (kind, target) = match node.kind() {
         "subroutine_call" => (RelationKind::Calls, node.child_by_field_name("subroutine")),
+        "call_expression" | "user_defined_operator" => {
+            // Parenthesized references can name a function, array, or constructor.
+            // Defined operators can also invoke procedures. Neither invalidates
+            // the declarations or explicit CALL bindings we can still prove.
+            references.expressions_unresolved = true;
+            return true;
+        }
         "use_statement" => (
             RelationKind::Imports,
             node.named_children(&mut node.walk())
@@ -388,7 +400,7 @@ mod tests {
 
     #[test]
     fn fortran_use_and_call_retain_exact_occurrences_without_guessing_a_binding() {
-        let source = "program Analysis\n  use Output, only: display\ncontains\n  subroutine run()\n    call display(1)\n    call object%display()\n    value = cache(1)\n  end subroutine run\nend program Analysis\n";
+        let source = "program Analysis\n  use Output, only: display\ncontains\n  subroutine run()\n    value = cache(1)\n    call display(1)\n    call object%display()\n  end subroutine run\nend program Analysis\n";
         let mut facts = crate::SourceSemanticFacts::default();
         let graph = super::extract_graph(
             "analysis.f90",
@@ -398,7 +410,13 @@ mod tests {
             Some(&mut facts),
         )
         .unwrap_or_else(|never| match never {});
-        assert_eq!(graph.parser, ParserKind::TreeSitter);
+        assert_eq!(graph.parser, ParserKind::Fallback);
+        assert!(
+            graph
+                .relations
+                .iter()
+                .all(|relation| relation.parser == ParserKind::TreeSitter)
+        );
         assert_eq!(facts.imports().len(), 1);
         let import = &facts.imports()[0];
         assert_eq!(
@@ -510,6 +528,25 @@ mod tests {
                 crate::SourceCallBinding::Unresolved,
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn fortran_function_expressions_keep_declarations_and_mark_coverage_partial() {
+        let free = "program reporter\n  print *, value()\ncontains\n  integer function value()\n    value = 2\n  end function value\nend program reporter\n";
+        let fixed = "      PROGRAM REPORTER\n      PRINT *, VALUE()\n      CONTAINS\n      INTEGER FUNCTION VALUE()\n      VALUE = 2\n      END FUNCTION VALUE\n      END PROGRAM REPORTER\n";
+        let defined_operator = "module values\n  interface operator(.plus.)\n    module procedure value\n  end interface\ncontains\n  integer function value(left, right)\n    integer, intent(in) :: left, right\n    value = left + right\n  end function value\n  subroutine report()\n    print *, 1 .plus. 2\n  end subroutine report\nend module values\n";
+        for (path, source) in [
+            ("reporter.f90", free),
+            ("reporter.f", fixed),
+            ("values.f90", defined_operator),
+        ] {
+            let graph = extract_symbol_graph(path, Some("fortran"), source);
+            assert_eq!(graph.parser, ParserKind::Fallback, "{path}");
+            assert!(graph.symbols.iter().any(|symbol| {
+                symbol.name.eq_ignore_ascii_case("value") && symbol.parser == ParserKind::TreeSitter
+            }));
+            assert!(graph.relations.is_empty());
         }
     }
 

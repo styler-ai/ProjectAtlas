@@ -243,6 +243,23 @@ fn dead_code_findings(
                     && symbol.parent.as_deref() == parent
                     && symbol.signature == signature
                 {
+                    // A referring file may have no admitted edge when it uses a
+                    // Fortran function in an expression. The definition's own
+                    // coverage cannot establish the missing inbound evidence.
+                    if symbol.language.as_deref() == Some("fortran")
+                        && symbol.detail.as_deref() == Some("function")
+                    {
+                        return Ok(vec![AnalysisFinding {
+                            kind: AnalysisFindingKind::DeadCode,
+                            status: AnalysisStatus::Inconclusive,
+                            summary: "Fortran function references in expressions are not resolved"
+                                .to_string(),
+                            nodes: analysis_nodes_for(nodes, std::slice::from_ref(key)),
+                            metric: None,
+                            evidence: None,
+                            community: None,
+                        }]);
+                    }
                     candidate = Some(key.clone());
                     break;
                 }

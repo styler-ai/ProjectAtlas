@@ -4203,10 +4203,21 @@ fn fortran_direct_calls_keep_scope_and_fixed_form_positions() -> Result<(), Box<
     let repo = temp.path().join(TEST_REPO_DIR);
     fs::create_dir(&repo)?;
     let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
-    let free = "program driver\n  implicit none\n  call wRiTe_It()\n  block\n    procedure(write_it), pointer :: routine\n    routine => write_it\n    call routine()\n  end block\ncontains\n  subroutine write_it()\n  end subroutine\nend program\nsubroutine write_it()\nend subroutine\n";
+    let free = "program driver\n  implicit none\n  call wRiTe_It()\n  block\n    procedure(write_it), pointer :: routine\n    routine => write_it\n    call routine()\n  end block\n  print *, abs(-1)\ncontains\n  subroutine write_it()\n  end subroutine\nend program\nsubroutine write_it()\nend subroutine\n";
     let fixed = "      PROGRAM LEGACY\n      CALL REPORT\n      CONTAINS\n      SUBROUTINE REPORT\n      END SUBROUTINE REPORT\n      END PROGRAM LEGACY\n";
     fs::write(repo.join("driver.F90"), free)?;
     fs::write(repo.join("legacy.FOR"), fixed)?;
+    let caller = "expression_caller.f90";
+    let callee = "expression_callee.f90";
+    let callee_signature = "integer function measure()";
+    fs::write(
+        repo.join(caller),
+        "program reporter\n  integer, external :: measure\n  print *, measure()\nend program reporter\n",
+    )?;
+    fs::write(
+        repo.join(callee),
+        format!("{callee_signature}\n  measure = 2\nend function measure\n"),
+    )?;
     run_scan(&repo, &database)?;
 
     let executable = mcp_contract_executable();
@@ -4280,6 +4291,63 @@ fn fortran_direct_calls_keep_scope_and_fixed_form_positions() -> Result<(), Box<
                     require_json_usize(call, &["occurrences", "0", "span", "end_column"], 17)?;
                 }
             }
+        }
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &["symbols", "relations", "--file", caller],
+        )?;
+        let wire: Value = toon_format::decode_default(
+            &mcp.call_tool("atlas_symbol_relations", &json!({"file": caller}))?,
+        )?;
+        for response in [&cli, &wire] {
+            require_json_string(
+                response,
+                &["symbol_relations", "anchor", "coverage", "0", "state"],
+                "partial",
+            )?;
+            require_json_array_len(response, &["symbol_relations", "rows"], 0)?;
+        }
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &[
+                "symbols",
+                "relations",
+                "--file",
+                callee,
+                "--symbol",
+                "measure",
+                "--symbol-kind",
+                "function",
+                "--symbol-signature",
+                callee_signature,
+                "--direction",
+                "inbound",
+                "--resolution",
+                "resolved",
+                "--view",
+                "analysis",
+                "--analysis-mode",
+                "impact",
+                "--include-dead-code",
+            ],
+        )?;
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbol_relations",
+            &json!({"file": callee, "symbol": "measure", "symbol_kind": "function",
+                "symbol_signature": callee_signature, "direction": "inbound", "resolution": "resolved",
+                "view": "analysis", "analysis_mode": "impact", "include_dead_code": true}),
+        )?)?;
+        for response in [&cli, &wire] {
+            let finding = require_pinned_analysis_finding(response, "dead_code", "inconclusive")?;
+            require_json_string(
+                finding,
+                &["summary"],
+                "Fortran function references in expressions are not resolved",
+            )?;
         }
         Ok(())
     })();

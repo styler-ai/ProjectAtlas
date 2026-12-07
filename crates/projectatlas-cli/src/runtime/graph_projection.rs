@@ -7143,7 +7143,20 @@ fn coverage_for_graph(
         )
         .unwrap_or(u64::MAX)
     } else {
-        u64::try_from(graph.relations.len()).unwrap_or(u64::MAX)
+        // Unmodeled Fortran expressions can leave exact declarations even when
+        // there are no explicit USE or CALL facts in the file.
+        let declarations = if graph.language.as_deref() == Some("fortran")
+            && graph.parser == ParserKind::Fallback
+        {
+            graph
+                .symbols
+                .iter()
+                .filter(|symbol| symbol.parser == ParserKind::TreeSitter)
+                .count()
+        } else {
+            0
+        };
+        u64::try_from(graph.relations.len().saturating_add(declarations)).unwrap_or(u64::MAX)
     };
     if omitted > 0 {
         let state = if covered > 0 {
