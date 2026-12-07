@@ -3943,20 +3943,46 @@ require_relative 'feature.RB'
 
     let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
     let result = (|| {
-        for imports in [3, 0] {
-            if imports == 0 {
-                let revised = r"Object.send(:define_method, :require_relative) { |path| nil }
+        let revised = r"Object.send(:define_method, :require_relative) { |path| nil }
 class Client
   def run; end; def self.run; end
   class << self
     def self.second_level; end
+    class EigenClass; end
+    [1].each do
+      module EigenModule; end
+    end
   end
   Other.class_eval do
     def foreign; end
   end
 end
 ";
-                fs::write(repo.join(filename), format!("{static_loads}{revised}"))?;
+        let explicit_loads = static_loads.replace("require_relative", "::Kernel.require_relative");
+        for (source, imports) in [
+            (None, 3),
+            (Some(format!("{revised}{static_loads}")), 0),
+            (
+                Some(format!(
+                    "Object.send(:attr_accessor, :other, :require_relative)\n{static_loads}{fixture}"
+                )),
+                0,
+            ),
+            (
+                Some(format!(
+                    "Object.send(:attr_writer, :require_relative)\n{static_loads}{fixture}"
+                )),
+                3,
+            ),
+            (
+                Some(format!(
+                    "::Kernel.private_class_method(:puts, :require_relative)\n{explicit_loads}{fixture}"
+                )),
+                0,
+            ),
+        ] {
+            if let Some(source) = source {
+                fs::write(repo.join(filename), source)?;
                 run_watch_once(&repo, &database)?;
             }
             let cli_symbols = run_packaged_cli_json(

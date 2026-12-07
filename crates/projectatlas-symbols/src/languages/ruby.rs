@@ -10,16 +10,21 @@ use crate::{
 
 /// Built-in Ruby request whose base is the containing source file.
 const REQUIRE_RELATIVE: &str = "require_relative";
-/// Calls that can alter method lookup for the current receiver.
-const METHOD_MUTATORS: &[&str] = &[
-    "alias_method",
-    "define_method",
-    "define_singleton_method",
+/// Calls whose first selector can replace the load method.
+const METHOD_MUTATORS: &[&str] = &["alias_method", "define_method", "define_singleton_method"];
+/// Calls whose name list can replace, hide, or remove the load method.
+const VARIADIC_METHOD_MUTATORS: &[&str] = &[
+    "attr",
+    "attr_reader",
+    "attr_accessor",
+    "private",
+    "protected",
+    "private_class_method",
     "remove_method",
     "undef_method",
 ];
-/// Calls that can replace the source-local Kernel constant.
-const CONSTANT_MUTATORS: &[&str] = &["const_set", "remove_const"];
+/// Calls that can replace or hide the source-local Kernel constant.
+const CONSTANT_MUTATORS: &[&str] = &["const_set", "remove_const", "private_constant"];
 /// Calls that evaluate Ruby in a runtime-selected scope.
 const SCOPE_EVALUATORS: &[&str] = &[
     "eval",
@@ -58,15 +63,38 @@ pub(crate) fn is_unprovable_scope(node: Node<'_>) -> bool {
         "singleton_class" => node.has_error() || !has_provable_receiver(node, "value"),
         "module" | "class" => {
             node.has_error()
-                || !node
-                    .child_by_field_name("name")
-                    .is_some_and(|name| !name.has_error() && is_constant_path(name))
+                || !node.child_by_field_name("name").is_some_and(|name| {
+                    !name.has_error()
+                        && is_constant_path(name)
+                        && (name.kind() != "constant" || !in_singleton_namespace(node))
+                })
         }
         "method" => {
             node.has_error() || method_container(node).is_some_and(is_runtime_method_container)
         }
         _ => false,
     }
+}
+
+/// Blocks preserve the lexical namespace, including the singleton class's own constants.
+fn in_singleton_namespace(node: Node<'_>) -> bool {
+    std::iter::successors(node.parent(), Node::parent)
+        .find(|scope| matches!(scope.kind(), "singleton_class" | "class" | "module"))
+        .is_some_and(|scope| scope.kind() == "singleton_class")
+}
+
+/// A qualified type name has its own constant namespace, independent of the lexical container.
+fn qualified_type_name(node: Node<'_>) -> Option<Node<'_>> {
+    if !matches!(node.kind(), "module" | "class") {
+        return None;
+    }
+    node.child_by_field_name("name")
+        .filter(|name| name.kind() == "scope_resolution")
+}
+
+/// A multi-component namespace needs constant resolution before publishing containment.
+pub(crate) fn has_unresolved_declaration_namespace(node: Node<'_>) -> bool {
+    qualified_type_name(node).is_some_and(|name| name.child_by_field_name("scope").is_some())
 }
 
 /// Prove an explicit constant receiver or an ordinary lexical `self`.
@@ -127,6 +155,9 @@ pub(crate) fn enclosing_name(mut node: Option<Node<'_>>, content: &str) -> Optio
 
 /// Singleton methods on a named constant belong to the explicit receiver.
 pub(crate) fn declaration_parent(node: Node<'_>, content: &str) -> Option<String> {
+    if qualified_type_name(node).is_some() {
+        return None;
+    }
     if node.kind() == "singleton_method"
         && let Some(receiver) = node.child_by_field_name("object")
         && receiver.kind() != "self"
@@ -281,7 +312,8 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
     if SCOPE_EVALUATORS.contains(&method) {
         return true;
     }
-    let expected = if METHOD_MUTATORS.contains(&method) {
+    let variadic_method = VARIADIC_METHOD_MUTATORS.contains(&method);
+    let expected = if METHOD_MUTATORS.contains(&method) || variadic_method {
         Some(REQUIRE_RELATIVE)
     } else if CONSTANT_MUTATORS.contains(&method) {
         Some("Kernel")
@@ -291,14 +323,33 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
         return false;
     };
     let Some(arguments) = node.child_by_field_name("arguments") else {
-        return true;
+        // These calls without selectors only set the visibility of future declarations.
+        return !matches!(method, "private" | "protected");
     };
     let mut cursor = arguments.walk();
     let mut selectors = arguments
         .named_children(&mut cursor)
-        .filter(|argument| argument.kind() != "comment");
+        .filter(|argument| argument.kind() != "comment")
+        .peekable();
     match expected {
-        Some(name) if matches!(method, "remove_method" | "undef_method") => {
+        Some(name) if method == "attr" => {
+            let first = selectors.next();
+            // Ruby's legacy second argument toggles a writer alongside the reader.
+            if selectors
+                .peek()
+                .is_some_and(|argument| matches!(argument.kind(), "true" | "false"))
+            {
+                selectors.next();
+                if selectors.peek().is_some() {
+                    return true;
+                }
+            }
+            first
+                .into_iter()
+                .chain(selectors)
+                .any(|selector| argument_may_name_binding(selector, source, name))
+        }
+        Some(name) if variadic_method || method == "private_constant" => {
             selectors.any(|selector| argument_may_name_binding(selector, source, name))
         }
         Some(name) => selectors
@@ -307,6 +358,7 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
         None => selectors.next().is_none_or(|selector| {
             METHOD_MUTATORS
                 .iter()
+                .chain(VARIADIC_METHOD_MUTATORS)
                 .chain(CONSTANT_MUTATORS)
                 .chain(SCOPE_EVALUATORS)
                 .chain(REFLECTIVE_CALLS)
