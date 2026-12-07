@@ -3,6 +3,11 @@ name: optional-parser-pack
 on:
   workflow_dispatch:
     inputs:
+      windows_npm_console_probe:
+        description: "Re-run the Windows npm console case on verified rehearsal inputs"
+        required: false
+        default: false
+        type: boolean
       clean_construction:
         description: Bypass dependency-cache restore and save for release acceptance
         required: true
@@ -29,9 +34,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  windows-npm-console-probe:
+    name: Diagnose the Windows npm console regression
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_npm_console_probe
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.21.0'
+          package-manager-cache: false
+      - name: Download the exact npm tarball from the failed rehearsal
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47747575911
+          name: npm-native-distribution
+          path: npm-candidate
+      - name: Download the exact verified Windows archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47747575911
+          name: projectatlas-x86_64-pc-windows-msvc
+          path: native-archives
+      - name: Verify the inputs and capture console process status
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum --check <<'CHECKSUMS'
+          d3f7e3e52302354f0067ae087b594ac7f644367d4be5afd318aa4f6a5830a4c8  npm-candidate/projectatlas-0.5.1.tgz
+          878c78c6abf2f2f6bd6d5417f3fc8d94a7b070da3985c82619c5a89c7e7f8911  native-archives/projectatlas-v0.5.1-x86_64-pc-windows-msvc.zip
+          CHECKSUMS
+          pwsh --version
+          npm install --prefix "$RUNNER_TEMP/npm-consumer-floor" --ignore-scripts --no-fund --no-audit npm@9.0.0
+          python packaging/npm/smoke-release.py \
+            --tarball npm-candidate/projectatlas-0.5.1.tgz \
+            --archive native-archives/projectatlas-v0.5.1-x86_64-pc-windows-msvc.zip \
+            --version 0.5.1 \
+            --npm-cli "$RUNNER_TEMP/npm-consumer-floor/node_modules/npm/bin/npm-cli.js"
+
   construct:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' && !inputs.windows_npm_console_probe) ||
       github.event.label.name == 'optional-parser-pack-proof'
     name: construct ${{ matrix.target }}
     runs-on: ${{ matrix.target == 'x86_64-unknown-linux-gnu' && 'ubuntu-24.04' || 'windows-2025' }}

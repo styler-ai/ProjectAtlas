@@ -49,16 +49,62 @@ def interrupt_console(pid, cwd, env):
     # The target and its children share a separate console. Attach only this
     # short-lived sender and deliver the same event as an interactive Ctrl+C.
     source = """
-import ctypes, sys, time
+import ctypes, json, os, sys, time
+from ctypes import wintypes
+
 api = ctypes.WinDLL('kernel32', use_last_error=True)
+api.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+api.OpenProcess.restype = wintypes.HANDLE
+api.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                                         wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+api.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+api.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+api.WaitForSingleObject.restype = wintypes.DWORD
+api.CloseHandle.argtypes = [wintypes.HANDLE]
 api.FreeConsole()
 if not api.AttachConsole(int(sys.argv[1])):
     raise ctypes.WinError(ctypes.get_last_error())
-if not api.SetConsoleCtrlHandler(None, True) or not api.GenerateConsoleCtrlEvent(0, 0):
-    raise ctypes.WinError(ctypes.get_last_error())
-time.sleep(0.25)
+
+pids = (wintypes.DWORD * 64)()
+count = api.GetConsoleProcessList(pids, len(pids))
+if not 0 < count <= len(pids):
+    raise RuntimeError(f'Unexpected process count in test console: {count}')
+processes = []
+try:
+    for pid in pids[:count]:
+        if pid == os.getpid():
+            continue
+        handle = api.OpenProcess(0x00101000, False, pid)  # SYNCHRONIZE | QUERY_LIMITED_INFORMATION
+        name = ctypes.create_unicode_buffer(4096)
+        size = wintypes.DWORD(len(name))
+        if handle:
+            api.QueryFullProcessImageNameW(handle, 0, name, ctypes.byref(size))
+        processes.append((pid, handle, os.path.basename(name.value)))
+    if not api.SetConsoleCtrlHandler(None, True) or not api.GenerateConsoleCtrlEvent(0, 0):
+        raise ctypes.WinError(ctypes.get_last_error())
+    time.sleep(0.25)
+    if not api.FreeConsole():
+        raise ctypes.WinError(ctypes.get_last_error())
+    time.sleep(0.25)
+    observations = []
+    for pid, handle, name in processes:
+        status = 'unavailable'
+        if handle:
+            waited = api.WaitForSingleObject(handle, 0)
+            if waited == 258:
+                status = 'running'
+            elif waited == 0:
+                code = wintypes.DWORD()
+                if api.GetExitCodeProcess(handle, ctypes.byref(code)):
+                    status = f'0x{code.value:08x}'
+        observations.append({'pid': pid, 'image': name, 'status': status})
+    print(json.dumps(observations), flush=True)
+finally:
+    for _, handle, _ in processes:
+        if handle:
+            api.CloseHandle(handle)
 """
-    run([sys.executable], "-c", source, pid, cwd=cwd, env=env)
+    return run([sys.executable], "-c", source, pid, cwd=cwd, env=env).stdout.decode("utf-8").strip()
 
 
 def windows_console_command(command):
@@ -115,7 +161,7 @@ def verify_mcp(command, cwd, env, version, source, interrupt=False):
     invocation = command_line(command, ["mcp"])
     if interrupt:
         invocation = windows_console_command(invocation)
-    with subprocess.Popen(
+    with tempfile.TemporaryFile(dir=cwd.parent) as stderr, subprocess.Popen(
         invocation,
         cwd=cwd,
         env=env,
@@ -123,9 +169,13 @@ def verify_mcp(command, cwd, env, version, source, interrupt=False):
         encoding="utf-8",
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=stderr,
         creationflags=subprocess.CREATE_NEW_CONSOLE if interrupt else 0,
     ) as process:
+        def diagnostics():
+            stderr.seek(0)
+            return stderr.read(8192).decode("utf-8", errors="replace")
+
         def send(**params):
             process.stdin.write(json.dumps({"jsonrpc": "2.0", **params}) + "\n")
             process.stdin.flush()
@@ -152,18 +202,24 @@ def verify_mcp(command, cwd, env, version, source, interrupt=False):
             })
             assert not reply.get("isError") and "npm_release_probe" in json.dumps(reply), reply
             if interrupt:
-                interrupt_console(process.pid, cwd, env)
-                status = process.wait(timeout=10)
-                diagnostics = process.stderr.read()
+                members = interrupt_console(process.pid, cwd, env)
+                try:
+                    status = process.wait(timeout=10)
+                except subprocess.TimeoutExpired as error:
+                    raise AssertionError(
+                        f"Ctrl+C timed out for {command!r}\n"
+                        f"Console members after delivery: {members}\n{diagnostics()}"
+                    ) from error
+                output = diagnostics()
                 receipt = f"Ctrl+C observed in console {process.pid}, child "
                 assert any(
                     line.startswith(receipt) and line.endswith(f", status {status}")
-                    for line in diagnostics.splitlines()
-                ), (command, status, diagnostics)
-                print(diagnostics.strip())
+                    for line in output.splitlines()
+                ), (command, status, output, members)
+                print(output.strip())
                 return status
             process.stdin.close()
-            assert process.wait(timeout=10) == 0, process.stderr.read()
+            assert process.wait(timeout=10) == 0, diagnostics()
             return 0
         finally:
             if not process.stdin.closed:
@@ -302,9 +358,25 @@ def verify_consumer(tarball, archive, version, root, npm_cli=None):
         verify_mcp(cmd_shim, repository, env, version, source)
         native_status = verify_mcp(native_command, repository, env, version, source, interrupt=True)
         assert native_status != 0, native_status
+        failures = []
         for launcher in (projectatlas, cmd_shim):
-            shim_status = verify_mcp(launcher, repository, env, version, source, interrupt=True)
-            assert shim_status == native_status, (launcher, shim_status, native_status)
+            try:
+                shim_status = verify_mcp(launcher, repository, env, version, source, interrupt=True)
+                assert shim_status == native_status, (launcher, shim_status, native_status)
+            except (AssertionError, subprocess.TimeoutExpired) as error:
+                failures.append(str(error))
+        if failures:
+            direct_node = ["node", consumer / "node_modules" / "projectatlas" / "bin.mjs"]
+            control = root / "native-control.ps1"
+            control.write_text('& $env:PROJECTATLAS_SMOKE_NATIVE @args\nexit $LASTEXITCODE\n', encoding="ascii")
+            control_env = {**env, "PROJECTATLAS_SMOKE_NATIVE": str(native)}
+            for launcher in (direct_node, ["pwsh", "-NoProfile", "-File", control]):
+                try:
+                    status = verify_mcp(launcher, repository, control_env, version, source, interrupt=True)
+                    print(f"Windows interrupt control {launcher!r}: status {status}")
+                except (AssertionError, subprocess.TimeoutExpired) as error:
+                    print(f"Windows interrupt control {launcher!r}: {error}")
+            raise AssertionError("\n".join(failures))
 
     run(npm, "uninstall", "projectatlas", "--ignore-scripts", cwd=consumer, env=env)
     assert native.is_file() and not list(shims.glob("atlas*")), native
