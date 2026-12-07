@@ -4556,6 +4556,7 @@ fn fortran_defined_assignment_keeps_cross_file_dead_code_inconclusive() -> Resul
     let fixture = tempfile::tempdir()?;
     let repo = fixture.path();
     let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let caller_path = repo.join("main.f90");
     let module = r"module conversions
   implicit none
   private
@@ -4583,7 +4584,7 @@ end module conversions
 end program demo
 ";
     fs::write(repo.join(FILE), module)?;
-    fs::write(repo.join("main.f90"), program)?;
+    fs::write(&caller_path, program)?;
     run_scan(repo, &database)?;
     let executable = mcp_contract_executable();
     let mut mcp = McpContractSession::spawn(&executable, repo, &database)?;
@@ -4597,10 +4598,7 @@ end program demo
                         "",
                     ),
                 )?;
-                fs::write(
-                    repo.join("main.f90"),
-                    program.replace("lhs = 7", "lhs%value = 8"),
-                )?;
+                fs::write(&caller_path, program.replace("lhs = 7", "lhs%value = 8"))?;
                 run_watch_once(repo, &database)?;
             }
             let cli = run_packaged_cli_json(
