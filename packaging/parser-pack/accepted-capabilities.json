@@ -25,9 +25,9 @@
   },
   "registry": {
     "registry_version": 5,
-    "registry_digest": "7ec7240cb1e5f1a2d9c7fa314270d01e0688946a341baa6a20c509c179e4ccd2",
-    "accepted_set_version": 28,
-    "accepted_set_digest": "7ec7240cb1e5f1a2d9c7fa314270d01e0688946a341baa6a20c509c179e4ccd2"
+    "registry_digest": "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd",
+    "accepted_set_version": 29,
+    "accepted_set_digest": "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd"
   },
   "required_platforms": [
     "x86_64-unknown-linux-gnu",
@@ -275,15 +275,6 @@
       "revision": "ca627bb5828616b6246aafdc3c3222789e728e37",
       "text": " The MIT License (MIT)\n\nCopyright (c) 2025 Uy Ha\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
       "text_blake3": "dee266ed601f2b7729260c3177ee236fd0c276ea44111f23e4df4c4ccb484791",
-      "spdx_expression": null
-    },
-    {
-      "id": "cobol.license.435662ce0307853d9fe6ef86c8782f0111bf96c6a6d420a55cf4569d3016414a",
-      "repository_url": "https://github.com/nolanlwin/tree-sitter-cobol",
-      "source_path": "LICENSE",
-      "revision": "6f1a60ad52b52ccb5e794985454c6743531f17d7",
-      "text": "The MIT License (MIT)\n\nCopyright (c) 2016 Max Brunsfeld\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
-      "text_blake3": "d124fa3b3ea5d2f4370552d4bcdde5f5ec75327c20dff622888d727097c7efc8",
       "spdx_expression": null
     },
     {
@@ -2457,47 +2448,6 @@
       ],
       "built_in_precedence": "built-in-authoritative",
       "capability_digest": "838923027355bd3df1741795b07f6333d5d4cf8fb106f6ea76b2857d89ae53a1"
-    },
-    {
-      "language_id": "cobol",
-      "source": {
-        "repository_url": "https://github.com/nolanlwin/tree-sitter-cobol",
-        "revision": "6f1a60ad52b52ccb5e794985454c6743531f17d7",
-        "subdirectory": ".",
-        "compile_input_sha256": "2396e0e41cb9d4d82048ec167613ee6b8487efba24b60126a93ed8e1b4594e0b"
-      },
-      "license_record_ids": [
-        "cobol.license.435662ce0307853d9fe6ef86c8782f0111bf96c6a6d420a55cf4569d3016414a"
-      ],
-      "abi_export": {
-        "minimum_abi": 13,
-        "maximum_abi": 15,
-        "expected_abi": 14,
-        "export_symbol": "tree_sitter_cobol",
-        "library_stem": "tree_sitter_cobol"
-      },
-      "fixtures": {
-        "positive": {
-          "origin": "upstream-tree-sitter-corpus",
-          "path": "test/corpus/comment.txt",
-          "case_name": "comment",
-          "source": "aaaaaa identification division.\naaaaaa program-id. a.  ,,, ;;;                                          aaaaa\n      *aaaa\n",
-          "source_blake3": "393255df232d5991e07936924e5b9dd475e059729ea3852620e17e1a056e5b65"
-        },
-        "negative": {
-          "origin": "projectatlas-incomplete-upstream-case",
-          "path": "test/corpus/comment.txt",
-          "case_name": "comment incomplete",
-          "source": "aaaaaa identification division.\naaaaaa program-id. a",
-          "source_blake3": "039dcd4f7b58d718c489e93dc85234dabf3751a421e9118190cc88af4621a9da"
-        }
-      },
-      "required_platforms": [
-        "x86_64-unknown-linux-gnu",
-        "x86_64-pc-windows-msvc"
-      ],
-      "built_in_precedence": "built-in-authoritative",
-      "capability_digest": "e73de9715b13b57e6f98bee8eee0778b24b288706d2ee897941103d57586af4d"
     },
     {
       "language_id": "commonlisp",
@@ -7547,5 +7497,5 @@
       "capability_digest": "d11ac33f63f87c732d6bcac6b300eace2a4eba4775097f03c0f835f5fa2db4e9"
     }
   ],
-  "capability_set_digest": "c891bf06e18c8c0506b181d41f4bdc1fbdd17277c213c0932115872ed941c276"
+  "capability_set_digest": "4aca46c31f405d03efb1daaed0b502bcae97d648664c6b07a6c6bdbc63856e29"
 }

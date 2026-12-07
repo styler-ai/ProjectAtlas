@@ -8,7 +8,7 @@
     "bibtex=.bib", "bicep=.bicep", "bitbake=.bb", "blade=.blade", "brightscript=.brs",
     "bsl=.bsl", "c3=.c3", "caddy=.caddyfile", "cairo=.cairo", "capnp=.capnp",
     "cedar=.cedar", "cedarschema=.cedarschema", "cel=.cel", "cfml=.cfc", "chatito=.chatito",
-    "chuck=.ck", "circom=.circom", "clarity=.clar", "cmake=.cmake", "cobol=.cobol",
+    "chuck=.ck", "circom=.circom", "clarity=.clar", "cmake=.cmake",
     "commonlisp=.lisp", "cooklang=.cook", "corn=.corn", "cpon=.cpon", "crystal=.cr",
     "cst=.cst", "csv=.csv", "cuda=.cu", "cue=.cue", "cylc=.cylc",
     "d=.d", "desktop=.desktop", "devicetree=.dts", "dhall=.dhall", "diff=.diff",

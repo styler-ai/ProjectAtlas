@@ -2,6 +2,7 @@
 
 pub(super) mod abap;
 mod c_family;
+pub(super) mod cobol;
 pub(super) mod fortran;
 mod fortran_source;
 mod gradle;

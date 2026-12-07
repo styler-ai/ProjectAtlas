@@ -238,6 +238,10 @@ fn extract_symbol_graph_with_semantics_checked<E>(
             return extract_fallback_graph_checked(path, language, parse_content.as_ref(), check)
                 .map(|graph| (graph.parser, graph));
         }
+        SymbolParserOwner::Cobol => {
+            let graph = languages::cobol::extract_graph(path, language, content, check, semantics)?;
+            return Ok((graph.parser, graph));
+        }
         SymbolParserOwner::Markdown => {
             let facts = markdown::extract_markdown_facts_checked(parse_content.as_ref(), check)?;
             let graph = facts.symbol_graph(path, language);

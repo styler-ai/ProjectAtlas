@@ -4891,29 +4891,29 @@ fn project_graph_rows(
     for (relation_index, source_relation) in graph.relations.iter().enumerate() {
         control.check(IndexWorkStage::SymbolParsing)?;
         let declared_owner = resolution_keys.source_dependency_owner(relation_index);
-        let source = if declared_owner.is_some() || is_sql_source_dependency(graph, source_relation)
-        {
-            let digest = declared_owner
-                .flatten()
-                .and_then(|owner| owners.symbol_digests.get(owner))
-                .and_then(Option::as_ref)
-                .unwrap_or(&owners.file_digest);
-            entities.entity_by_digest.get(digest).ok_or_else(|| {
-                CliError::InvalidInput(
-                    "source-declared dependency owner was not staged".to_string(),
-                )
-            })?
-        } else {
-            relation_source(
-                &owners,
-                &entities.entity_by_digest,
-                graph,
-                &symbol_index,
-                source_relation,
-                Some(relation_index),
-                control,
-            )?
-        };
+        let source =
+            if declared_owner.is_some() || is_declared_source_dependency(graph, source_relation) {
+                let digest = declared_owner
+                    .flatten()
+                    .and_then(|owner| owners.symbol_digests.get(owner))
+                    .and_then(Option::as_ref)
+                    .unwrap_or(&owners.file_digest);
+                entities.entity_by_digest.get(digest).ok_or_else(|| {
+                    CliError::InvalidInput(
+                        "source-declared dependency owner was not staged".to_string(),
+                    )
+                })?
+            } else {
+                relation_source(
+                    &owners,
+                    &entities.entity_by_digest,
+                    graph,
+                    &symbol_index,
+                    source_relation,
+                    Some(relation_index),
+                    control,
+                )?
+            };
         let dependency_keys = keys_by_relation
             .get(&relation_index)
             .copied()
@@ -7086,9 +7086,9 @@ fn coverage_for_graph(
     let identity_omitted =
         identity_admission.rejected_facts_for_graph(&graph.path, derived_identity_admission)?;
     let parser_omitted = identity_admission.parser_rejection_for_graph(&graph.path);
-    // The ABAP grammar produces a source outline. Generic statement nodes do not
-    // establish call or dependency coverage even when every outline node parsed.
-    let outline_only = graph.language.as_deref() == Some("abap");
+    // These outlines leave calls and dependencies unanalyzed even when their
+    // declaration extraction completed.
+    let outline_only = matches!(graph.language.as_deref(), Some("abap" | "cobol"));
     let document_gaps = graph
         .symbols
         .iter()
@@ -7818,15 +7818,16 @@ fn source_graph_retained_bytes(graph: &SymbolGraph) -> u64 {
     bytes
 }
 
-/// SQL dependency ordinals belong to the exact source capture.
-fn is_sql_source_dependency(graph: &SymbolGraph, relation: &SymbolRelation) -> bool {
-    relation.kind == RelationKind::DependsOn && graph.language.as_deref() == Some("sql")
+/// Schema and copybook dependency ordinals belong to the exact source capture.
+fn is_declared_source_dependency(graph: &SymbolGraph, relation: &SymbolRelation) -> bool {
+    relation.kind == RelationKind::DependsOn
+        && matches!(graph.language.as_deref(), Some("sql" | "cobol"))
 }
 
 /// Recover source only when the current projection consumes binding evidence.
 fn graph_requires_source_bindings(graph: &SymbolGraph) -> bool {
     if graph.relations.iter().any(|relation| {
-        relation.kind == RelationKind::Calls || is_sql_source_dependency(graph, relation)
+        relation.kind == RelationKind::Calls || is_declared_source_dependency(graph, relation)
     }) {
         return true;
     }

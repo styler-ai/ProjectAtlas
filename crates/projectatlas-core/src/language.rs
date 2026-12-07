@@ -20,7 +20,7 @@ const SQLPARSER_VERSION: &str = "0.64.0";
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 28;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 29;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -194,6 +194,10 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V28_DIGEST: &str =
     "7ec7240cb1e5f1a2d9c7fa314270d01e0688946a341baa6a20c509c179e4ccd2";
 
+/// Acceptance seal for the built-in COBOL fixed and explicit free source outline.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V29_DIGEST: &str =
+    "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -225,6 +229,7 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V28_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V29_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
@@ -240,8 +245,8 @@ pub const OPTIONAL_GRAMMAR_CATALOG_VERSION: &str = "1.13.2";
 pub const OPTIONAL_GRAMMAR_CATALOG_RELEASE_REVISION: &str =
     "6258abac30304283763a0d2dc8a48cb87fbcf438";
 
-/// Minimum additional non-built-in grammars after Fortran moved into the native runtime.
-pub const OPTIONAL_PACK_MINIMUM_ADDITIONAL_GRAMMARS: usize = 149;
+/// Minimum additional grammars after Fortran and COBOL moved into the native runtime.
+pub const OPTIONAL_PACK_MINIMUM_ADDITIONAL_GRAMMARS: usize = 148;
 
 /// Stable owner identity for the one logical optional broad parser pack.
 pub const BROAD_PARSER_PACK_ID: &str = "broad-parser";
@@ -486,6 +491,8 @@ pub enum SymbolParserOwner {
     PowerShell,
     /// SQL object declarations from a pinned vendor-aware structural parser.
     Sql,
+    /// `ProjectAtlas` COBOL source-record outline extraction.
+    Cobol,
     /// `ProjectAtlas` Markdown heading and explicit-reference extraction.
     Markdown,
     /// Bounded PDF and DOCX text and evidence extraction.
@@ -1267,6 +1274,7 @@ define_language_registry! {
         "php" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Php), structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.php", negative: "fixture.php.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Php) },
         "fortran" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Fortran), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Fortran, positive: "fixture.f90", negative: "fixture.f90.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Fortran) },
         "abap" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Abap), structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.abap", negative: "fixture.abap.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Abap) },
+        "cobol" => { aliases: [], parser_support: Structural, symbol_parser: SymbolParserOwner::Cobol, structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.cobol", negative: "fixture.cobol.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "swift" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.swift", negative: "fixture.swift.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "scala" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.scala", negative: "fixture.scala.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "shell" => { aliases: ["sh"], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.sh", negative: "fixture.sh.bak", provenance: CapabilityProvenance::ProjectAtlas },
@@ -1312,7 +1320,6 @@ define_language_registry! {
         "circom" => { aliases: [], extension: ".circom" },
         "clarity" => { aliases: [], extension: ".clar" },
         "cmake" => { aliases: [], extension: ".cmake" },
-        "cobol" => { aliases: [], extension: ".cobol", alternate_extensions: [".cob", ".cbl", ".cpy"] },
         "commonlisp" => { aliases: [], extension: ".lisp" },
         "cooklang" => { aliases: [], extension: ".cook" },
         "corn" => { aliases: [], extension: ".corn" },
@@ -1505,7 +1512,8 @@ define_language_registry! {
     native_extensions {
         ".pdf" => "pdf", ".docx" => "docx", ".mariadb" => "sql",
         ".f" => "fortran", ".for" => "fortran", ".ftn" => "fortran", ".f90" => "fortran", ".f95" => "fortran", ".f03" => "fortran", ".f08" => "fortran",
-        ".abap" => "abap"
+        ".abap" => "abap",
+        ".cobol" => "cobol", ".cob" => "cobol", ".cbl" => "cobol", ".cpy" => "cobol"
     }
     additional_extensions {
         ".env" => "config", ".gitignore" => "config", ".dockerignore" => "config", ".editorconfig" => "config"
@@ -1591,6 +1599,7 @@ pub fn tree_sitter_grammar(language: &str) -> Option<TreeSitterGrammar> {
         | SymbolParserOwner::Vue
         | SymbolParserOwner::PowerShell
         | SymbolParserOwner::Sql
+        | SymbolParserOwner::Cobol
         | SymbolParserOwner::Markdown
         | SymbolParserOwner::Document
         | SymbolParserOwner::Fallback
@@ -2086,6 +2095,7 @@ fn symbol_parser_label(owner: SymbolParserOwner) -> String {
         SymbolParserOwner::Vue => "projectatlas:vue".to_string(),
         SymbolParserOwner::PowerShell => "projectatlas:powershell".to_string(),
         SymbolParserOwner::Sql => format!("sqlparser@{SQLPARSER_VERSION}"),
+        SymbolParserOwner::Cobol => "projectatlas:cobol-records".to_string(),
         SymbolParserOwner::Markdown => "projectatlas:markdown".to_string(),
         SymbolParserOwner::Document => "projectatlas:documents".to_string(),
         SymbolParserOwner::Fallback => "projectatlas:fallback".to_string(),
@@ -2403,6 +2413,7 @@ pub fn validate_language_registry() -> Result<(), LanguageRegistryError> {
                 | SymbolParserOwner::Vue
                 | SymbolParserOwner::PowerShell
                 | SymbolParserOwner::Sql
+                | SymbolParserOwner::Cobol
                 | SymbolParserOwner::Markdown
                 | SymbolParserOwner::Document,
             ) => {}

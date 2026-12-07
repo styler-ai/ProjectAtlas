@@ -154,6 +154,7 @@ fn core_pipeline(capability: &LanguageCapability) -> LanguagePipeline {
             SymbolParserOwner::Vue => "vue-structural",
             SymbolParserOwner::PowerShell => "powershell-structural",
             SymbolParserOwner::Sql => "sql-structural",
+            SymbolParserOwner::Cobol => "cobol-structural",
             SymbolParserOwner::Markdown => "markdown-structural",
             SymbolParserOwner::Document => "documents",
             SymbolParserOwner::Fallback => "fallback",
@@ -244,7 +245,7 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
     historical_pipelines.retain(|pipeline| {
         !matches!(
             pipeline.language.as_str(),
-            "pdf" | "docx" | "fortran" | "abap"
+            "pdf" | "docx" | "fortran" | "abap" | "cobol"
         )
     });
     if let Some(markdown) = historical_pipelines
@@ -275,6 +276,11 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
     assert_eq!(historical_pipelines, fixture.language_pipelines);
     assert!(pipelines.iter().any(|pipeline| {
         pipeline.language == "markdown" && pipeline.symbol_adapter == "markdown-structural"
+    }));
+    assert!(pipelines.iter().any(|pipeline| {
+        pipeline.language == "cobol"
+            && pipeline.support == "structural"
+            && pipeline.symbol_adapter == "cobol-structural"
     }));
     let markdown = extract_symbol_graph("docs/guide.md", Some("markdown"), "# Guide\n");
     assert!(

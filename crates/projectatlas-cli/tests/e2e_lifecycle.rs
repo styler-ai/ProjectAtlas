@@ -2993,7 +2993,7 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
         require_json_string(&summary, &["language"], "cobol")?;
         if store
             .load_source_parse_metadata(path)?
-            .is_none_or(|metadata| metadata.parser != ParserKind::TreeSitter)
+            .is_none_or(|metadata| metadata.parser != ParserKind::Structural)
         {
             return Err(
                 io::Error::other(format!("missing COBOL parse provenance for {path}")).into(),
@@ -3319,11 +3319,13 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
     for path in cobol_paths.into_iter().chain([copybook_path]) {
         if disabled_store
             .load_node_by_path(path)?
-            .is_none_or(|row| row.node.language.is_some())
-            || disabled_store.load_source_parse_metadata(path)?.is_some()
+            .is_none_or(|row| row.node.language.as_deref() != Some("cobol"))
+            || disabled_store
+                .load_source_parse_metadata(path)?
+                .is_none_or(|metadata| metadata.parser != ParserKind::Structural)
         {
             return Err(io::Error::other(format!(
-                "disabled pack retained COBOL metadata for {path}"
+                "disabled pack changed built-in COBOL metadata for {path}"
             ))
             .into());
         }

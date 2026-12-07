@@ -3195,8 +3195,8 @@ mod tests {
     }
 
     #[test]
-    fn cobol_source_and_copybook_extensions_share_optional_admission() -> Result<(), Box<dyn Error>>
-    {
+    fn cobol_source_and_copybook_extensions_are_default_with_or_without_pack()
+    -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let program = "       IDENTIFICATION DIVISION.\n";
         let fixtures = [
@@ -3220,8 +3220,7 @@ mod tests {
                 ..ScanOptions::default()
             };
             let nodes = scan_repo(temp.path(), &options)?;
-            for (name, _, detected_language) in fixtures {
-                let expected = detected_language.filter(|_| admit_optional_languages);
+            for (name, _, expected) in fixtures {
                 let full_scan = nodes.iter().find(|node| node.path == name);
                 let selected = scan_path(temp.path(), &temp.path().join(name), &options)?;
                 require(

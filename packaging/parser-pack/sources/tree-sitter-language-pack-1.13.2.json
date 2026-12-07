@@ -1103,49 +1103,6 @@
       }
     },
     {
-      "language_id": "cobol",
-      "source": {
-        "repository": "https://github.com/nolanlwin/tree-sitter-cobol",
-        "revision": "6f1a60ad52b52ccb5e794985454c6743531f17d7",
-        "subdirectory": null,
-        "compile_input_digest_algorithm": "sha256-file-tree-v1",
-        "compile_input_digest": "2396e0e41cb9d4d82048ec167613ee6b8487efba24b60126a93ed8e1b4594e0b",
-        "compile_files": 5
-      },
-      "license_label": "MIT",
-      "licenses": [
-        {
-          "source_path": "LICENSE",
-          "source_blob": "ff8ed93cb0dd57d68feeefe4829dbc9083584b5e",
-          "byte_length": 1080,
-          "sha256": "d724405ce238a22c0d35769c5a36b386ad5958192efe8bbb304fb2896254575f",
-          "text": "The MIT License (MIT)\n\nCopyright (c) 2016 Max Brunsfeld\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n"
-        }
-      ],
-      "abi": 14,
-      "export_symbol": "tree_sitter_cobol",
-      "library_stem": "tree_sitter_cobol",
-      "fixtures": {
-        "positive": {
-          "origin": "upstream-tree-sitter-corpus",
-          "source_path": "test/corpus/comment.txt",
-          "case_name": "comment",
-          "source": "aaaaaa identification division.\naaaaaa program-id. a.  ,,, ;;;                                          aaaaa\n      *aaaa\n",
-          "source_sha256": "f47ac0d69c67ba897cc20b06494d90868656eb800cad80da674f32c22d21b069",
-          "expected_tree": "(start\n  (program_definition\n    (identification_division\n      (program_name))))\n",
-          "expected_tree_sha256": "4e2987e79a685ecf86b76edf0301cc0eea1756067882ba81d68524f87052bf73"
-        },
-        "negative": {
-          "origin": "projectatlas-incomplete-upstream-case",
-          "source_path": "test/corpus/comment.txt",
-          "case_name": "comment incomplete",
-          "source": "aaaaaa identification division.\naaaaaa program-id. a",
-          "source_sha256": "190f9ce3e3813645ed293a1a97a4d8008b8742bb7997f17096dc6d9ce14d9a0f",
-          "expected_error": true
-        }
-      }
-    },
-    {
       "language_id": "commonlisp",
       "source": {
         "repository": "https://github.com/theHamsta/tree-sitter-commonlisp",

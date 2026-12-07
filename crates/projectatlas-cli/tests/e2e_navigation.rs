@@ -4130,6 +4130,199 @@ fn abap_outline_keeps_exact_declarations_and_partial_relation_coverage()
 }
 
 #[test]
+fn cobol_outline_is_default_and_keeps_exact_partial_coverage() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "orders.CBL";
+    let source = concat!(
+        "000100 IDENTIFICATION DIVISION.\r\n",
+        "000200 PROGRAM-ID. ORDERS.\r\n",
+        "000300 PROCEDURE DIVISION.\r\n",
+        "000400 MAIN-PARAGRAPH.\r\n",
+        "000500     PERFORM work-item.\r\n",
+        "000600     GOBACK.\r\n",
+        "000700 WORK-ITEM.\r\n",
+        "000800     EXIT.\r\n",
+    );
+    fs::write(repo.join(file), source)?;
+    fs::write(
+        repo.join("other.cbl"),
+        source.replace("PROGRAM-ID. ORDERS.", "PROGRAM-ID. OTHER-PROGRAM."),
+    )?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let symbols = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &["symbols", "list", "--file", file],
+    )?;
+    let cli = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "MAIN-PARAGRAPH",
+            "--relation",
+            "calls",
+            "--include-occurrences",
+        ],
+    )?;
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbols",
+            &json!({"file": file, "content_selection": "source"}),
+        )?)?;
+        let position = source
+            .find("MAIN-PARAGRAPH")
+            .ok_or_else(|| io::Error::other("missing COBOL paragraph"))?;
+        for rows in [&symbols, &wire["symbols"]] {
+            require_json_array_len(rows, &[], 3)?;
+            require_json_string(rows, &["0", "name"], "ORDERS")?;
+            require_json_string(rows, &["1", "name"], "MAIN-PARAGRAPH")?;
+            require_json_string(rows, &["1", "parser"], "structural")?;
+            require_json_usize(rows, &["1", "source_selector", "byte_start"], position)?;
+        }
+        let arguments = json!({
+            "file": file, "symbol": "MAIN-PARAGRAPH", "relation": "calls", "include_occurrences": true,
+        });
+        let graph: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        for result in [&cli, &graph] {
+            require_json_string(
+                result,
+                &["symbol_relations", "anchor", "coverage", "0", "state"],
+                "partial",
+            )?;
+            let rows = &result["symbol_relations"]["rows"];
+            require_json_array_len(rows, &[], 1)?;
+            require_json_string(rows, &["0", "relation", "resolution", "status"], "resolved")?;
+            require_json_string(
+                rows,
+                &["0", "target", "entity", "selector", "symbol", "name"],
+                "WORK-ITEM",
+            )?;
+            require_json_string(
+                rows,
+                &["0", "target", "entity", "selector", "symbol", "file"],
+                file,
+            )?;
+            require_json_usize(rows, &["0", "occurrences", "0", "span", "start_column"], 19)?;
+        }
+        fs::write(
+            repo.join(file),
+            source.replace("000700 WORK-ITEM.", "000700 NEW-NAME."),
+        )?;
+        run_packaged_cli_json(&executable, &repo, &database, &["watch", "--once"])?;
+        let current: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        require_json_string(
+            &current,
+            &[
+                "symbol_relations",
+                "rows",
+                "0",
+                "relation",
+                "resolution",
+                "status",
+            ],
+            "unresolved",
+        )?;
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn cobol_copy_reference_retains_its_exact_owner_after_watch() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "copy-user.cbl";
+    let prefix = concat!(
+        "       IDENTIFICATION DIVISION.\r\n",
+        "       PROGRAM-ID. COPY-USER.\r\n",
+        "       DATA DIVISION.\r\n",
+        "       WORKING-STORAGE SECTION.\r\n",
+    );
+    let suffix = "       PROCEDURE DIVISION.\r\n           GOBACK.\r\n";
+    let source = |file_name| format!("{prefix}       COPY \"{file_name}\".\r\n{suffix}");
+    for book in ["customer.cpy", "replacement.cpy"] {
+        fs::write(repo.join(book), "       01 CUSTOMER-ID PIC 9.\r\n")?;
+    }
+    let original = "customer.cpy";
+    let replacement = "replacement.cpy";
+    fs::write(repo.join(file), source(original))?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let cli = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "WORKING-STORAGE",
+            "--relation",
+            "depends-on",
+            "--include-occurrences",
+        ],
+    )?;
+    let check = |response: &Value, target: &str| -> Result<(), Box<dyn Error>> {
+        let rows = &response["symbol_relations"]["rows"];
+        require_json_array_len(rows, &[], 1)?;
+        require_json_string(
+            rows,
+            &["0", "source", "entity", "selector", "symbol", "name"],
+            "WORKING-STORAGE",
+        )?;
+        require_json_string(
+            rows,
+            &["0", "relation", "resolution", "status"],
+            "unresolved",
+        )?;
+        require_json_string(rows, &["0", "relation", "resolution", "reference"], target)?;
+        require_json_array_len(rows, &["0", "occurrences"], 1)?;
+        require_json_usize(rows, &["0", "occurrences", "0", "span", "start_line"], 5)?;
+        require_json_usize(rows, &["0", "occurrences", "0", "span", "start_column"], 12)?;
+        require_json_usize(
+            rows,
+            &["0", "occurrences", "0", "span", "end_column"],
+            12 + target.len() + 2,
+        )?;
+        Ok(())
+    };
+    check(&cli, original)?;
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        let arguments = json!({
+            "file": file, "symbol": "WORKING-STORAGE", "relation": "depends-on", "include_occurrences": true,
+        });
+        let old: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        check(&old, original)?;
+        fs::write(repo.join(file), source(replacement))?;
+        run_packaged_cli_json(&executable, &repo, &database, &["watch", "--once"])?;
+        let current: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        check(&current, replacement)
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
 fn parenthesized_python_imports_resolve_and_converge_after_refresh() -> Result<(), Box<dyn Error>> {
     let require = |condition: bool, message: &str| -> Result<(), io::Error> {
         if condition {

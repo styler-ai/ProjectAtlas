@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "source_manifest_sha256": "8c8059c836eaad895e07f28fdceaa47a343abbed88cf605d10b48f3da0aa167b",
+  "source_manifest_sha256": "f7d416248405fb118b4332d21b8138eb9f8cdd70794a1635d38b40c3ab32fdb8",
   "rows": [
     {
       "language_id": "abl",
@@ -548,28 +548,6 @@
           "case_name": "Escape sequence of \"\\;\" [escape_sequence] incomplete",
           "source": "set(var \"It is \\;\n",
           "source_sha256": "02d0979511a5c9e06b63316ee42d68799e489975b7035cdadd697f89fa87d0e2",
-          "expected_error": true
-        }
-      }
-    },
-    {
-      "language_id": "cobol",
-      "fixtures": {
-        "positive": {
-          "origin": "upstream-tree-sitter-corpus",
-          "source_path": "test/corpus/comment.txt",
-          "case_name": "comment",
-          "source": "aaaaaa identification division.\naaaaaa program-id. a.  ,,, ;;;                                          aaaaa\n      *aaaa\n",
-          "source_sha256": "f47ac0d69c67ba897cc20b06494d90868656eb800cad80da674f32c22d21b069",
-          "expected_tree": "(start\n  (program_definition\n    (identification_division\n      (program_name))))\n",
-          "expected_tree_sha256": "4e2987e79a685ecf86b76edf0301cc0eea1756067882ba81d68524f87052bf73"
-        },
-        "negative": {
-          "origin": "projectatlas-incomplete-upstream-case",
-          "source_path": "test/corpus/comment.txt",
-          "case_name": "comment incomplete",
-          "source": "aaaaaa identification division.\naaaaaa program-id. a",
-          "source_sha256": "190f9ce3e3813645ed293a1a97a4d8008b8742bb7997f17096dc6d9ce14d9a0f",
           "expected_error": true
         }
       }
