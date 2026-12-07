@@ -20,7 +20,7 @@ const SQLPARSER_VERSION: &str = "0.64.0";
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 26;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 27;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -186,6 +186,10 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST: &str =
     "1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d";
 
+/// Acceptance seal for explicit MariaDB SQL source selection.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST: &str =
+    "459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -215,6 +219,7 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V24_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
@@ -1487,7 +1492,7 @@ define_language_registry! {
         ".py" => "python", ".pyw" => "python", ".js" => "javascript", ".jsx" => "javascript", ".ts" => "typescript", ".tsx" => "tsx", ".mjs" => "javascript", ".cjs" => "javascript", ".d.ts" => "typescript", ".java" => "java", ".c" => "c", ".cpp" => "cpp", ".h" => "h", ".hpp" => "hpp", ".cxx" => "cpp", ".cc" => "cpp", ".hxx" => "hpp", ".hh" => "hpp", ".cs" => "csharp", ".go" => "go", ".m" => "objective-c", ".mm" => "objective-c", ".rb" => "ruby", ".php" => "php", ".swift" => "swift", ".kt" => "kotlin", ".kts" => "kotlin", ".rs" => "rust", ".scala" => "scala", ".sh" => "shell", ".bash" => "shell", ".zsh" => "shell", ".ps1" => "powershell", ".psm1" => "powershell", ".psd1" => "powershell", ".bat" => "batch", ".cmd" => "batch", ".r" => "r", ".R" => "r", ".pl" => "perl", ".pm" => "perl", ".lua" => "lua", ".dart" => "dart", ".hs" => "haskell", ".ml" => "ocaml", ".mli" => "ocaml", ".fs" => "fsharp", ".fsx" => "fsharp", ".clj" => "clojure", ".cljs" => "clojure", ".vim" => "vim", ".zig" => "zig", ".zon" => "zig", ".html" => "html", ".htm" => "html", ".css" => "css", ".scss" => "css", ".sass" => "css", ".less" => "css", ".stylus" => "css", ".styl" => "css", ".md" => "markdown", ".mdx" => "markdown", ".json" => "json", ".jsonc" => "json", ".xml" => "xml", ".yml" => "yaml", ".yaml" => "yaml", ".toml" => "toml", ".toon" => "toon", ".txt" => "text", ".ini" => "config", ".cfg" => "config", ".conf" => "config", ".vue" => "vue", ".svelte" => "svelte", ".astro" => "astro", ".jsp" => "jsp", ".jspx" => "jsp", ".jspf" => "jsp", ".tag" => "jsp-tag", ".tagx" => "jsp-tag", ".gsp" => "gsp", ".properties" => "config", ".gradle" => "groovy", ".groovy" => "groovy", ".proto" => "protobuf", ".hbs" => "handlebars", ".handlebars" => "handlebars", ".ejs" => "ejs", ".pug" => "pug", ".ftl" => "freemarker", ".mustache" => "mustache", ".liquid" => "liquid", ".erb" => "erb", ".sql" => "sql", ".ddl" => "sql", ".dml" => "sql", ".mysql" => "sql", ".postgresql" => "sql", ".psql" => "sql", ".sqlite" => "sql", ".mssql" => "sql", ".oracle" => "sql", ".ora" => "sql", ".db2" => "sql", ".proc" => "sql", ".procedure" => "sql", ".func" => "sql", ".function" => "sql", ".view" => "sql", ".trigger" => "sql", ".index" => "sql", ".migration" => "sql", ".seed" => "sql", ".fixture" => "sql", ".schema" => "sql", ".cql" => "sql", ".cypher" => "sql", ".sparql" => "sql", ".gql" => "graphql", ".liquibase" => "sql", ".flyway" => "sql"
     }
     native_extensions {
-        ".pdf" => "pdf", ".docx" => "docx",
+        ".pdf" => "pdf", ".docx" => "docx", ".mariadb" => "sql",
         ".f" => "fortran", ".for" => "fortran", ".ftn" => "fortran", ".f90" => "fortran", ".f95" => "fortran", ".f03" => "fortran", ".f08" => "fortran"
     }
     additional_extensions {

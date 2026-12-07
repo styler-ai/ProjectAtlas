@@ -25,9 +25,9 @@
   },
   "registry": {
     "registry_version": 5,
-    "registry_digest": "1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d",
-    "accepted_set_version": 26,
-    "accepted_set_digest": "1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d"
+    "registry_digest": "459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81",
+    "accepted_set_version": 27,
+    "accepted_set_digest": "459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81"
   },
   "required_platforms": [
     "x86_64-unknown-linux-gnu",
@@ -7547,5 +7547,5 @@
       "capability_digest": "d11ac33f63f87c732d6bcac6b300eace2a4eba4775097f03c0f835f5fa2db4e9"
     }
   ],
-  "capability_set_digest": "42a5bc1cc50db96016a3383a2a5e1c4ceb960210684b7a4e4bff3b4cdd25db92"
+  "capability_set_digest": "60319f6591b64e048dcd71da29c7c990e0d7af92b2e014110e652bc1008be389"
 }

@@ -3857,6 +3857,91 @@ fn sql_structural_name_selectors_follow_cli_mcp_and_watch() -> Result<(), Box<dy
 }
 
 #[test]
+fn sql_mariadb_reference_follows_the_live_cli_and_mcp_source() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "schema.mariadb";
+    let ddl = |table| {
+        format!(
+            "CREATE TABLE parent (id BIGINT AUTO_INCREMENT PRIMARY KEY);\r\nCREATE TABLE {table} (parent_id BIGINT);\r\nALTER TABLE {table} ADD FOREIGN KEY (parent_id) REFERENCES parent(id);\r\n"
+        )
+    };
+    fs::write(repo.join(file), ddl("`child`"))?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        for table in ["`child`", "`updated_child`"] {
+            if table != "`child`" {
+                fs::write(repo.join(file), ddl(table))?;
+                run_watch_once(&repo, &database)?;
+            }
+            let cli_symbols = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &["symbols", "list", "--file", file],
+            )?;
+            let wire_symbols: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbols",
+                &json!({"file": file, "content_selection": "source"}),
+            )?)?;
+            for symbols in [&cli_symbols, &wire_symbols["symbols"]] {
+                require_json_array_len(symbols, &[], 2)?;
+                require_json_string(symbols, &["1", "name"], table)?;
+                require_json_string(symbols, &["1", "parser"], "structural")?;
+            }
+            let cli = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &[
+                    "symbols",
+                    "relations",
+                    "--file",
+                    file,
+                    "--symbol",
+                    table,
+                    "--relation",
+                    "depends-on",
+                    "--include-occurrences",
+                ],
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbol_relations",
+                &json!({"file": file, "symbol": table, "relation": "depends-on", "include_occurrences": true}),
+            )?)?;
+            for response in [&cli, &wire] {
+                let rows = &response["symbol_relations"]["rows"];
+                require_json_array_len(rows, &[], 1)?;
+                require_json_string(
+                    rows,
+                    &["0", "source", "entity", "selector", "symbol", "name"],
+                    table,
+                )?;
+                require_json_string(
+                    rows,
+                    &["0", "relation", "resolution", "reference"],
+                    "parent",
+                )?;
+                require_json_string(
+                    rows,
+                    &["0", "relation", "resolution", "status"],
+                    "unresolved",
+                )?;
+                let occurrences = &rows[0]["occurrences"];
+                require_json_array_len(occurrences, &[], 1)?;
+                require_json_usize(occurrences, &["0", "span", "start_line"], 3)?;
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
 fn sql_declared_dependencies_keep_distinct_source_occurrences() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let repo = temp.path().join(TEST_REPO_DIR);
@@ -9840,10 +9925,12 @@ fn fixture_content_for_extension(extension: &str) -> &'static str {
         ".hbs" | ".handlebars" | ".ejs" | ".pug" | ".ftl" | ".mustache" | ".liquid" | ".erb" => {
             "fixture {{name}}\n"
         }
-        ".sql" | ".ddl" | ".dml" | ".mysql" | ".postgresql" | ".psql" | ".sqlite" | ".mssql"
-        | ".oracle" | ".ora" | ".db2" | ".proc" | ".procedure" | ".func" | ".function"
-        | ".view" | ".trigger" | ".index" | ".migration" | ".seed" | ".fixture" | ".schema"
-        | ".cql" | ".cypher" | ".sparql" | ".gql" | ".liquibase" | ".flyway" => "SELECT 1;\n",
+        ".sql" | ".ddl" | ".dml" | ".mysql" | ".mariadb" | ".postgresql" | ".psql" | ".sqlite"
+        | ".mssql" | ".oracle" | ".ora" | ".db2" | ".proc" | ".procedure" | ".func"
+        | ".function" | ".view" | ".trigger" | ".index" | ".migration" | ".seed" | ".fixture"
+        | ".schema" | ".cql" | ".cypher" | ".sparql" | ".gql" | ".liquibase" | ".flyway" => {
+            "SELECT 1;\n"
+        }
         _ => "fixture\n",
     }
 }

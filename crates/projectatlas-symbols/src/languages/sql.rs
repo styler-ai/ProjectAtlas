@@ -45,14 +45,20 @@ pub(crate) fn extract_graph<E>(
         return Ok(None);
     }
     let extension = normalized_language_extension(Path::new(path));
+    // The shared parser has no MariaDB version or comment execution contract.
+    if extension.as_deref() == Some(".mariadb")
+        && (source.contains("/*!") || source.contains("/*M!"))
+    {
+        return Ok(None);
+    }
     let bare_begin_is_transaction = matches!(
         extension.as_deref(),
-        Some(".postgresql" | ".psql" | ".sqlite" | ".mysql")
+        Some(".postgresql" | ".psql" | ".sqlite" | ".mysql" | ".mariadb")
     );
     let dialect: &dyn Dialect = match extension.as_deref() {
         Some(".postgresql" | ".psql") => &PostgreSqlDialect {},
         Some(".sqlite") => &SQLiteDialect {},
-        Some(".mysql") => &MySqlDialect {},
+        Some(".mysql" | ".mariadb") => &MySqlDialect {},
         Some(".mssql") => &MsSqlDialect {},
         Some(".ora" | ".oracle") => &OracleDialect {},
         Some(".sql" | ".ddl" | ".schema") => &GenericDialect {},
@@ -219,7 +225,7 @@ fn declared_foreign_keys<'a, E>(
                     targets.push(&key.foreign_table);
                 }
             }
-            if extension != Some(".mysql") {
+            if !matches!(extension, Some(".mysql" | ".mariadb")) {
                 for column in &table.columns {
                     check()?;
                     for option in &column.options {
@@ -488,6 +494,11 @@ mod tests {
                 "`item`",
             ),
             (
+                "schema.mariadb",
+                "CREATE TABLE `item` (id INT AUTO_INCREMENT);",
+                "`item`",
+            ),
+            (
                 "schema.mssql",
                 "CREATE TABLE [dbo].[Item] (id INT IDENTITY);",
                 "[dbo].[Item]",
@@ -649,6 +660,10 @@ mod tests {
                 "BEGIN; CREATE TABLE kept (id INT); COMMIT;",
             ),
             ("schema.mysql", "BEGIN; CREATE TABLE kept (id INT); COMMIT;"),
+            (
+                "schema.mariadb",
+                "BEGIN; CREATE TABLE kept (id INT); COMMIT;",
+            ),
             (
                 "schema.postgresql",
                 "BEGIN; CREATE TABLE kept (id INT); COMMIT;",
@@ -819,5 +834,20 @@ mod tests {
             parse("schema.mysql", source).unwrap_or_else(|| panic!("expected MySQL source"));
         assert_eq!(graph.relations.len(), 1);
         assert_eq!(graph.relations[0].target_name, "table_dependency");
+    }
+
+    #[test]
+    fn sql_mariadb_preserves_explicit_foreign_keys_and_defers_versioned_forms() {
+        let source = "CREATE TABLE child (a INT REFERENCES version_dependent(id), b INT);\r\n\
+                      ALTER TABLE child ADD CONSTRAINT fk FOREIGN KEY (b) REFERENCES table_dependency(id);";
+        let (graph, facts) = parse_dependencies("schema.mariadb", source);
+        assert_eq!(graph.parser, ParserKind::Structural);
+        assert_eq!(facts.dependencies().len(), 1);
+        assert_eq!(facts.dependencies()[0].owner, Some(0));
+        assert_eq!(graph.relations[0].target_name, "table_dependency");
+        for marker in ["/*!", "/*M!"] {
+            let source = format!("{marker}100100 USE other */;\r\n{source}");
+            assert!(parse("schema.mariadb", &source).is_none());
+        }
     }
 }

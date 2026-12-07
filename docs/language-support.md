@@ -2,7 +2,7 @@
 
 This document is generated from the versioned Rust language capability registry. Do not edit the capability table or totals by hand. Canonical rows count once; aliases and extensions never increase a capability total.
 
-Registry version: `5`. Accepted capability-set version: `26`. Detection policy version: `1`. Registry digest: `1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d`. Accepted-set digest: `1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d`. Semantic-provider digest: `b389256907ebada1c8cf64b314825b98bcf75efae5d01cbfa9ab04951e414e69`.
+Registry version: `5`. Accepted capability-set version: `27`. Detection policy version: `1`. Registry digest: `459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81`. Accepted-set digest: `459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81`. Semantic-provider digest: `b389256907ebada1c8cf64b314825b98bcf75efae5d01cbfa9ab04951e414e69`.
 
 Optional catalog input: `tree-sitter-language-pack@1.13.2` revision `6258abac30304283763a0d2dc8a48cb87fbcf438` under `MIT` metadata license. This catalog identity is not a grammar-license or runtime-support claim.
 
@@ -60,7 +60,7 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 | `mustache` | `source` | — | `.mustache` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `liquid` | `source` | — | `.liquid` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `erb` | `source` | — | `.erb` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
-| `sql` | `source` | — | `.sql`, `.ddl`, `.dml`, `.mysql`, `.postgresql`, `.psql`, `.sqlite`, `.mssql`, `.oracle`, `.ora`, `.db2`, `.proc`, `.procedure`, `.func`, `.function`, `.view`, `.trigger`, `.index`, `.migration`, `.seed`, `.fixture`, `.schema`, `.cql`, `.cypher`, `.sparql`, `.liquibase`, `.flyway` | sqlparser@0.64.0 | supported | supported | unavailable | — | unavailable | — | `sqlparser@0.64.0` | `Apache-2.0` |
+| `sql` | `source` | — | `.sql`, `.ddl`, `.dml`, `.mysql`, `.postgresql`, `.psql`, `.sqlite`, `.mssql`, `.oracle`, `.ora`, `.db2`, `.proc`, `.procedure`, `.func`, `.function`, `.view`, `.trigger`, `.index`, `.migration`, `.seed`, `.fixture`, `.schema`, `.cql`, `.cypher`, `.sparql`, `.liquibase`, `.flyway`, `.mariadb` | sqlparser@0.64.0 | supported | supported | unavailable | — | unavailable | — | `sqlparser@0.64.0` | `Apache-2.0` |
 | `graphql` | `source` | `gql` | `.gql` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `config` | `configuration_data` | — | `.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.gitignore`, `.dockerignore`, `.editorconfig` | unavailable | supported | unavailable | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `ruby` | `source` | `rb` | `.rb`, shebang `ruby` | tree-sitter-ruby@0.23.1 | supported | supported | supported (ruby) | — | unavailable | — | `tree-sitter-ruby@0.23.1` | `MIT` |
@@ -290,7 +290,7 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 
 ## Language & Ecosystem Support
 
-Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `d20326caf16b8aa3ef95c3ed0959e039c6f329fc172c9e570cdbb1ac84dbaba8`.
+Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `b141dd29cda3e230f44a67cab108987481f53ff67f8d8dc6f93d6ffcaf83aa37`.
 
 `Complete` means conformance to the fixed ProjectAtlas navigation contract, not compiler, build-system, runtime, or whole-language completeness. Final v0.4 MCP navigation revalidation retained every runtime candidate at its achieved detected/parsed/symbol/semantic/benchmarked tier: none has the complete schema-bound capability and agent-navigation evidence required for promotion.
 
