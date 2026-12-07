@@ -3548,6 +3548,203 @@ fn real_scan_resolves_import_alias_called_by_across_core_languages() -> Result<(
 }
 
 #[test]
+fn ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
+{
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let filename = "client.rb";
+    let fixture = r"class Client
+  def run; end; def self.run; end
+end
+";
+    let static_loads = r"require_relative 'present'
+require_relative 'feature.v1'
+require_relative 'feature.RB'
+";
+    fs::write(repo.join(filename), format!("{static_loads}{fixture}"))?;
+    for name in ["present.rb", "feature.v1.rb", "feature.RB", "feature.RB.rb"] {
+        fs::write(repo.join(name), "PRESENT = true\n")?;
+    }
+    let executable = mcp_contract_executable();
+    run_scan(&repo, &database)?;
+
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        let revised = r"Object.send(:define_method, :require_relative) { |path| nil }
+class Client
+  def run; end; def self.run; end
+  class << self
+    def self.second_level; end
+    class EigenClass; end
+    [1].each do
+      module EigenModule; end
+    end
+  end
+  Other.class_eval do
+    def foreign; end
+  end
+end
+";
+        let explicit_loads = static_loads.replace("require_relative", "::Kernel.require_relative");
+        for (source, imports) in [
+            (None, 3),
+            (Some(format!("{revised}{static_loads}")), 0),
+            (
+                Some(format!(
+                    "Object.send(:attr_accessor, :other, :require_relative)\n{static_loads}{fixture}"
+                )),
+                0,
+            ),
+            (
+                Some(format!(
+                    "Object.send(:attr_writer, :require_relative)\n{static_loads}{fixture}"
+                )),
+                3,
+            ),
+            (
+                Some(format!(
+                    "::Kernel.private_class_method(:puts, :require_relative)\n{explicit_loads}{fixture}"
+                )),
+                0,
+            ),
+        ] {
+            if let Some(source) = source {
+                fs::write(repo.join(filename), source)?;
+                run_watch_once(&repo, &database)?;
+            }
+            let cli_symbols = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &["symbols", "list", "--file", filename],
+            )?;
+            let mcp_symbols: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbols",
+                &json!({"file": filename, "content_selection": "source"}),
+            )?)?;
+            for symbols in [&cli_symbols, &mcp_symbols["symbols"]] {
+                require_json_array_len(symbols, &[], 3)?;
+                require_json_string(symbols, &["1", "method_dispatch"], "instance")?;
+                require_json_string(symbols, &["2", "method_dispatch"], "singleton")?;
+            }
+            let cli_relations = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &[
+                    "symbols",
+                    "relations",
+                    "--file",
+                    filename,
+                    "--relation",
+                    "imports",
+                ],
+            )?;
+            let mcp_relations: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbol_relations",
+                &json!({"file": filename, "relation": "imports"}),
+            )?)?;
+            for relations in [&cli_relations, &mcp_relations] {
+                require_json_usize(relations, &["symbol_relations", "returned"], imports)?;
+                if imports != 0 {
+                    let rows = relations["symbol_relations"]["rows"]
+                        .as_array()
+                        .ok_or("missing Ruby import rows")?;
+                    let resolved_paths = rows
+                        .iter()
+                        .map(|row| row["target"]["entity"]["selector"]["path"].as_str())
+                        .collect::<BTreeSet<_>>();
+                    let expected = BTreeSet::from([
+                        Some("present.rb"),
+                        Some("feature.v1.rb"),
+                        Some("feature.RB.rb"),
+                    ]);
+                    if resolved_paths != expected {
+                        return Err(format!("Ruby import paths differ: {resolved_paths:?}").into());
+                    }
+                }
+            }
+            let method_signatures = [
+                cli_symbols[1]["signature"]
+                    .as_str()
+                    .ok_or("missing Ruby instance signature")?,
+                cli_symbols[2]["signature"]
+                    .as_str()
+                    .ok_or("missing Ruby singleton signature")?,
+            ];
+            assert_ruby_method_containment(
+                &executable,
+                &repo,
+                &database,
+                filename,
+                &mut mcp,
+                method_signatures,
+            )?;
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+/// Require both same-line declarations to have their own resolved target.
+fn assert_ruby_method_containment(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    filename: &str,
+    mcp: &mut McpContractSession,
+    method_signatures: [&str; 2],
+) -> Result<(), Box<dyn Error>> {
+    let cli = run_packaged_cli_json(
+        executable,
+        repo,
+        database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            filename,
+            "--symbol",
+            "Client",
+            "--relation",
+            "contains",
+            "--output-bytes",
+            "65536",
+        ],
+    )?;
+    let mcp_result: Value = toon_format::decode_default(&mcp.call_tool(
+        "atlas_symbol_relations",
+        &json!({"file": filename, "symbol": "Client", "relation": "contains", "output_bytes": 65536}),
+    )?)?;
+    for relations in [&cli, &mcp_result] {
+        let rows = relations["symbol_relations"]["rows"]
+            .as_array()
+            .ok_or("missing Ruby containment rows")?;
+        require_json_array_len(relations, &["symbol_relations", "rows"], 2)?;
+        let mut signatures = BTreeSet::new();
+        for row in rows {
+            require_json_string(row, &["relation", "resolution", "status"], "resolved")?;
+            let source = &row["source"]["entity"]["selector"]["symbol"];
+            let target = &row["target"]["entity"]["selector"]["symbol"];
+            require_json_string(source, &["name"], "Client")?;
+            require_json_string(target, &["name"], "run")?;
+            let signature = target["signature"]
+                .as_str()
+                .ok_or("missing Ruby target signature")?;
+            signatures.insert(signature);
+        }
+        if signatures != BTreeSet::from(method_signatures) {
+            return Err(
+                format!("Ruby containment target signatures differ: {signatures:?}").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn parenthesized_python_imports_resolve_and_converge_after_refresh() -> Result<(), Box<dyn Error>> {
     let require = |condition: bool, message: &str| -> Result<(), io::Error> {
         if condition {
@@ -5562,8 +5759,8 @@ fn default_scan_indexes_complete_accepted_core_surface() -> Result<(), Box<dyn E
             .into());
         }
         if expected_language == "ruby" {
-            require_json_string(&summary, &["parser_kind"], "fallback-symbol-graph")?;
-            require_json_string(&summary, &["summary_status"], "fallback")?;
+            require_json_string(&summary, &["parser_kind"], "tree-sitter-symbol-graph")?;
+            require_json_string(&summary, &["summary_status"], "ok")?;
         }
     }
 

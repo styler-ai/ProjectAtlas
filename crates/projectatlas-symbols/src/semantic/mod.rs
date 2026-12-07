@@ -85,7 +85,8 @@ pub(super) fn emits_source_module_keys(graph: &SymbolGraph) -> bool {
     match capability.semantic_provider {
         SemanticProviderOwner::Rust
         | SemanticProviderOwner::EcmaScript
-        | SemanticProviderOwner::Python => return true,
+        | SemanticProviderOwner::Python
+        | SemanticProviderOwner::Ruby => return true,
         SemanticProviderOwner::Cargo => return false,
         SemanticProviderOwner::Unavailable => {}
     }
@@ -110,7 +111,9 @@ pub(super) fn parse_imports(
         SemanticProviderOwner::Rust => rust::parse_import(import_text),
         SemanticProviderOwner::EcmaScript => ecmascript::parse_import(import_text),
         SemanticProviderOwner::Python => python::parse_import(import_text),
-        SemanticProviderOwner::Cargo | SemanticProviderOwner::Unavailable => Vec::new(),
+        SemanticProviderOwner::Ruby
+        | SemanticProviderOwner::Cargo
+        | SemanticProviderOwner::Unavailable => Vec::new(),
     }
 }
 
@@ -141,7 +144,7 @@ pub(super) fn is_export_candidate(
         SemanticProviderOwner::Cargo => {
             cargo::is_export_candidate(graph.symbols[symbol_index].kind)
         }
-        SemanticProviderOwner::Unavailable => false,
+        SemanticProviderOwner::Ruby | SemanticProviderOwner::Unavailable => false,
     }
 }
 
@@ -158,6 +161,30 @@ pub(super) fn import_scopes(
             ecmascript::import_scopes(caller_path, reference, configured_source)
         }
         SemanticProviderOwner::Python => python::import_scopes(caller_path, reference),
+        SemanticProviderOwner::Ruby => {
+            let module = reference.module();
+            let relative = if module.starts_with("./") || module.starts_with("../") {
+                std::borrow::Cow::Borrowed(module)
+            } else {
+                std::borrow::Cow::Owned(format!("./{module}"))
+            };
+            let Some(mut path) = ecmascript::relative_import_path(caller_path, &relative) else {
+                return Vec::new();
+            };
+            // Ruby compares the final feature suffix case-sensitively and
+            // recognizes a suffix even on a basename such as ".rb".
+            let suffix = path
+                .rsplit('/')
+                .next()
+                .and_then(|basename| basename.rsplit_once('.'))
+                .map(|(_, suffix)| suffix);
+            match suffix {
+                Some("so" | "o" | "dll" | "bundle" | "dylib") => return Vec::new(),
+                Some("rb") => {}
+                _ => path.push_str(".rb"),
+            }
+            vec![path]
+        }
         SemanticProviderOwner::Cargo | SemanticProviderOwner::Unavailable => Vec::new(),
     }
 }
@@ -169,6 +196,7 @@ pub(super) const fn supports_source_dependencies(provider: SemanticProviderOwner
         SemanticProviderOwner::Rust
             | SemanticProviderOwner::EcmaScript
             | SemanticProviderOwner::Python
+            | SemanticProviderOwner::Ruby
     )
 }
 
@@ -220,7 +248,7 @@ fn module_reference(syntax: ImportSyntax, module: &str, local: &str) -> Option<I
 /// Module literal contents are source data; identifier-style modules permit trivia trimming.
 fn import_module_text(syntax: ImportSyntax, module: &str) -> &str {
     match syntax {
-        ImportSyntax::EcmaScript => module,
+        ImportSyntax::EcmaScript | ImportSyntax::Ruby => module,
         ImportSyntax::Rust | ImportSyntax::Python => module.trim(),
     }
 }
@@ -231,6 +259,8 @@ fn valid_import_module(syntax: ImportSyntax, module: &str) -> bool {
         // Invalid identity scalars remain facts for canonical graph admission
         // to reject and report, rather than being silently dropped here.
         ImportSyntax::EcmaScript => !module.is_empty(),
+        // Ruby feature paths are admitted only from complete AST arguments.
+        ImportSyntax::Ruby => false,
         ImportSyntax::Rust | ImportSyntax::Python => is_compact_module(module),
     }
 }

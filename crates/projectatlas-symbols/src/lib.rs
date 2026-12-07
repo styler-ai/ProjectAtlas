@@ -264,19 +264,21 @@ fn extract_symbol_graph_with_semantics_checked<E>(
         if parsed.incomplete || parsed.graph.parser == ParserKind::Fallback {
             mark_graph_fallback(&mut parsed.graph);
         }
-        // PHP partial facts retain their grammar origin; a rescue below owns
+        // Partial PHP and Ruby facts retain their grammar origin; a rescue below owns
         // fallback provenance independently of the file's language capability.
-        let source_parser =
-            if language.and_then(tree_sitter_grammar) == Some(TreeSitterGrammar::Php) {
-                ParserKind::TreeSitter
-            } else {
-                parsed.graph.parser
-            };
+        let source_parser = if matches!(
+            language.and_then(tree_sitter_grammar),
+            Some(TreeSitterGrammar::Php | TreeSitterGrammar::Ruby)
+        ) {
+            ParserKind::TreeSitter
+        } else {
+            parsed.graph.parser
+        };
         if !parsed.graph.symbols.is_empty() || !parsed.graph.relations.is_empty() {
             check()?;
             return Ok((source_parser, parsed.graph));
         }
-        if parsed.had_errors {
+        if parsed.had_errors && language != Some("ruby") {
             let fallback =
                 extract_fallback_graph_checked(path, language, parse_content.as_ref(), check)?;
             if !fallback.symbols.is_empty() || !fallback.relations.is_empty() {
@@ -1263,7 +1265,8 @@ fn extract_tree_sitter_graph<E>(
         }));
     }
     let had_errors = trees.iter().any(|tree| tree.root_node().has_error());
-    let mut incomplete = has_php_opening_tag == Some(true) && had_errors;
+    let mut incomplete =
+        (has_php_opening_tag == Some(true) || grammar == TreeSitterGrammar::Ruby) && had_errors;
     let mut traversal = ControlFlow::Continue(());
     for (tree_index, tree) in trees.iter().enumerate() {
         check()?;
@@ -1271,6 +1274,14 @@ fn extract_tree_sitter_graph<E>(
         let import_start = semantics.as_ref().map(|facts| facts.imports.len());
         let mut php_namespace_context = if has_php_opening_tag == Some(true) {
             Some(PhpNamespaceContext::from_program(root, content, check)?)
+        } else {
+            None
+        };
+        let ruby_scope = if grammar == TreeSitterGrammar::Ruby {
+            Some(RubyVisitScope {
+                declaration: None,
+                relative_imports: languages::ruby::allows_relative_imports(root, content, check)?,
+            })
         } else {
             None
         };
@@ -1283,6 +1294,7 @@ fn extract_tree_sitter_graph<E>(
             php_namespace_context.as_mut(),
             &mut incomplete,
             semantics.as_deref_mut(),
+            ruby_scope,
         )?;
         if matches!(language_name, "javascript" | "typescript" | "tsx")
             && let (Some(start), Some(facts)) = (import_start, semantics.as_deref_mut())
@@ -1527,6 +1539,7 @@ fn tree_sitter_language(language: &str) -> Option<Language> {
         TreeSitterGrammar::C => tree_sitter_c::LANGUAGE.into(),
         TreeSitterGrammar::Cpp => tree_sitter_cpp::LANGUAGE.into(),
         TreeSitterGrammar::Php => tree_sitter_php::LANGUAGE_PHP_ONLY.into(),
+        TreeSitterGrammar::Ruby => tree_sitter_ruby::LANGUAGE.into(),
     })
 }
 
@@ -1972,6 +1985,15 @@ fn is_php_compiler_halt(node: Node<'_>, content: &str) -> bool {
         .all(|child| child.kind() == "comment")
 }
 
+/// Ruby ownership and import proof carried with the current syntax scope.
+#[derive(Clone, Copy)]
+struct RubyVisitScope {
+    /// Currently enclosing admitted declaration, if any.
+    declaration: Option<usize>,
+    /// The file allows static literal source-relative requests.
+    relative_imports: bool,
+}
+
 /// Recursively inspect one tree-sitter node.
 fn visit_node<E>(
     node: Node<'_>,
@@ -1982,6 +2004,7 @@ fn visit_node<E>(
     mut php_namespace_context: Option<&mut PhpNamespaceContext>,
     incomplete: &mut bool,
     mut semantics: Option<&mut SourceSemanticFacts>,
+    mut ruby_scope: Option<RubyVisitScope>,
 ) -> Result<ControlFlow<()>, E> {
     check()?;
     if depth >= MAX_TREE_SITTER_AST_DEPTH {
@@ -2008,6 +2031,11 @@ fn visit_node<E>(
         *incomplete = true;
         return Ok(ControlFlow::Continue(()));
     }
+    let ruby = ruby_scope.is_some();
+    if ruby && languages::ruby::is_unprovable_scope(node) {
+        *incomplete = true;
+        return Ok(ControlFlow::Continue(()));
+    }
     if is_php_language(graph.language.as_deref()) && php_node_is_incomplete(node, content) {
         *incomplete = true;
     }
@@ -2017,6 +2045,9 @@ fn visit_node<E>(
                 || is_import_node(node.kind())
                 || is_call_node(node.kind()));
     }
+    *incomplete |= ruby
+        && (languages::ruby::has_unresolved_declaration_namespace(node)
+            || (graph.relations.len() >= MAX_RELATIONS_PER_FILE && is_call_node(node.kind())));
     let kind = source_declaration_kind(node.kind(), graph.language.as_deref());
     if let Some(kind) = kind
         && should_emit_declaration_symbol(node, content)
@@ -2044,12 +2075,18 @@ fn visit_node<E>(
                 facts.bindings_incomplete = true;
             }
         }
-        if !admitted && is_php_language(graph.language.as_deref()) {
+        if !admitted && (ruby || is_php_language(graph.language.as_deref())) {
             *incomplete = true;
             return Ok(ControlFlow::Continue(()));
         }
+        if admitted && let Some(scope) = &mut ruby_scope {
+            scope.declaration = Some(graph.symbols.len() - 1);
+        }
     }
-    let import_like = owns_import_occurrence(node, graph);
+    let ruby_import = ruby_scope
+        .filter(|scope| scope.relative_imports)
+        .and_then(|_| languages::ruby::require_relative_target(node, content));
+    let import_like = ruby_import.is_some() || owns_import_occurrence(node, graph);
     if graph.relations.len() >= MAX_RELATIONS_PER_FILE && import_like {
         graph.parser = ParserKind::Fallback;
         *incomplete = true;
@@ -2060,6 +2097,14 @@ fn visit_node<E>(
     if graph.relations.len() < MAX_RELATIONS_PER_FILE {
         if is_php_trait_use_declaration(node) {
             push_php_trait_use_relations(graph, node, content);
+        } else if let Some(target) = ruby_import {
+            languages::ruby::push_relative_import(
+                node,
+                content,
+                target,
+                graph,
+                semantics.as_deref_mut(),
+            );
         } else if import_like {
             let relation_start = graph.relations.len();
             let rust_sources = push_import_relation(graph, node, content, check)?;
@@ -2079,14 +2124,18 @@ fn visit_node<E>(
             }
         } else if is_call_node(node.kind()) {
             let relation_start = graph.relations.len();
-            push_call_relation(graph, node, content, php_namespace_context.as_deref_mut());
+            let admitted =
+                push_call_relation(graph, node, content, php_namespace_context.as_deref_mut());
+            if ruby && !admitted {
+                *incomplete = true;
+            }
             if let Some(facts) = semantics.as_deref_mut() {
                 for relation in relation_start..graph.relations.len() {
                     if graph.relations[relation].kind == RelationKind::Calls {
                         facts.calls.push(SourceCallFact {
                             relation,
                             source_span: None,
-                            owner: None,
+                            owner: ruby_scope.and_then(|scope| scope.declaration),
                             span: SourceByteSpan {
                                 start: node.start_byte(),
                                 end: node.end_byte(),
@@ -2113,6 +2162,7 @@ fn visit_node<E>(
             php_namespace_context.as_deref_mut(),
             incomplete,
             semantics.as_deref_mut(),
+            ruby_scope,
         )?
         .is_break()
         {
@@ -2500,8 +2550,18 @@ fn push_tree_symbol(
         return false;
     };
     let signature = declaration_signature(node, content);
-    let parent = symbol_parent(node, content, php_namespace_context)
-        .and_then(|parent| compact_symbol_identity(&parent));
+    let ruby = graph.language.as_deref() == Some("ruby");
+    let parent = if ruby {
+        languages::ruby::declaration_parent(node, content)
+    } else {
+        symbol_parent(node, content, php_namespace_context)
+    }
+    .and_then(|parent| compact_symbol_identity(&parent));
+    let detail = if ruby && languages::ruby::is_singleton_method(node) {
+        projectatlas_core::symbols::RUBY_SINGLETON_METHOD_DETAIL
+    } else {
+        node.kind()
+    };
     let exported = has_direct_export_parent(node)
         || object_literal_method_owner(node, content).is_some_and(|owner| owner.exported)
         || is_exported_symbol(graph.language.as_deref(), node, content, &name, &signature);
@@ -2521,25 +2581,28 @@ fn push_tree_symbol(
         span_start.start_position().row + 1,
         node.end_position().row + 1,
         parent.clone(),
-        Some(node.kind()),
+        Some(detail),
         &signature,
         exported,
         documentation.as_deref(),
     );
     if admitted
-        && is_php_language(graph.language.as_deref())
+        && (ruby || is_php_language(graph.language.as_deref()))
         && let Some(symbol) = graph.symbols.last_mut()
     {
         symbol.source_selector = Some(tree_source_selector(span_start, node));
     }
     if admitted && let Some(parent_name) = parent {
+        if ruby && graph.relations.len() >= MAX_RELATIONS_PER_FILE {
+            graph.parser = ParserKind::Fallback;
+        }
         push_relation(
             graph,
             &parent_name,
             &name,
             RelationKind::Contains,
             span_start.start_position().row + 1,
-            node.kind(),
+            detail,
         );
     }
     admitted
@@ -2743,6 +2806,9 @@ fn php_semicolon_namespace_parent(
 /// Map tree-sitter node kinds to `ProjectAtlas` symbol kinds.
 /// Share actual native declaration admission with source-evidence consumers.
 fn source_declaration_kind(kind: &str, language: Option<&str>) -> Option<SymbolKind> {
+    if language == Some("ruby") {
+        return languages::ruby::declaration_kind(kind);
+    }
     declaration_kind(kind).or_else(|| {
         (kind == "variable_declaration"
             && matches!(
@@ -3425,23 +3491,29 @@ fn push_call_relation(
     node: Node<'_>,
     content: &str,
     php_namespace_context: Option<&mut PhpNamespaceContext>,
-) {
+) -> bool {
     if is_php_language(graph.language.as_deref()) && is_inside_php_anonymous_class(node) {
-        return;
+        return false;
     }
     if is_php_language(graph.language.as_deref()) && is_php_first_class_callable_acquisition(node) {
-        return;
+        return false;
     }
     let target_node = node
         .child_by_field_name("function")
         .or_else(|| first_named_child(node));
     let Some(target_node) = target_node else {
-        return;
+        return false;
     };
     let is_php = is_php_language(graph.language.as_deref());
+    let ruby = graph.language.as_deref() == Some("ruby");
     let target = if is_php {
         let Some(target) = php_call_target(node, content) else {
-            return;
+            return false;
+        };
+        target
+    } else if ruby {
+        let Some(target) = languages::ruby::call_target(node, content) else {
+            return false;
         };
         target
     } else if node.kind() == "method_invocation"
@@ -3451,7 +3523,7 @@ fn push_call_relation(
             .child_by_field_name("name")
             .and_then(|name| node_text(name, content))
         else {
-            return;
+            return false;
         };
         node.child_by_field_name("object")
             .and_then(|object| node_text(object, content))
@@ -3463,15 +3535,19 @@ fn push_call_relation(
         compact_text(node_text(target_node, content).as_deref().unwrap_or(""))
     };
     if target.is_empty() || (!is_php && target.len() > MAX_SNIPPET_CHARS) {
-        return;
+        return false;
     }
-    let source = enclosing_symbol_name(node.parent(), content)
-        .or_else(|| {
-            is_php
-                .then(|| php_namespace_context.and_then(|context| context.parent_for(node)))
-                .flatten()
-        })
-        .unwrap_or_else(|| MODULE_RELATION_SOURCE.into());
+    let source = if ruby {
+        languages::ruby::enclosing_name(node.parent(), content)
+    } else {
+        enclosing_symbol_name(node.parent(), content)
+    }
+    .or_else(|| {
+        is_php
+            .then(|| php_namespace_context.and_then(|context| context.parent_for(node)))
+            .flatten()
+    })
+    .unwrap_or_else(|| MODULE_RELATION_SOURCE.into());
     let context = compact_text(node_text(node, content).as_deref().unwrap_or(""));
     push_relation(
         graph,
@@ -3499,6 +3575,7 @@ fn push_call_relation(
             );
         }
     }
+    true
 }
 
 /// Return whether one Rust method target proves that its function-item argument is invoked.
@@ -7087,6 +7164,469 @@ function helper(string $value): void {}
             checks, 20,
             "the Unicode source walk must remain cancellable"
         );
+    }
+
+    #[test]
+    fn ruby_singleton_and_instance_methods_keep_distinct_source_owners() {
+        let source = r"module Billing
+  class Invoice
+    def self.build(total)
+      new(total)
+    end
+
+    def lines
+      @lines
+    end
+  end
+end
+";
+        let graph = extract_symbol_graph("lib/invoice.rb", Some("ruby"), source);
+        assert_eq!(graph.parser, ParserKind::TreeSitter);
+        for (name, kind, parent, start, end) in [
+            ("Billing", SymbolKind::Module, None, 1, 11),
+            ("Invoice", SymbolKind::Class, Some("Billing"), 2, 10),
+            ("build", SymbolKind::Method, Some("Invoice"), 3, 5),
+            ("lines", SymbolKind::Method, Some("Invoice"), 7, 9),
+        ] {
+            let symbol = graph.symbols.iter().find(|symbol| symbol.name == name);
+            let observed = symbol.map(|symbol| {
+                (
+                    symbol.kind,
+                    symbol.parent.as_deref(),
+                    symbol.line_start,
+                    symbol.line_end,
+                )
+            });
+            assert_eq!(observed, Some((kind, parent, start, end)), "{graph:?}");
+        }
+        assert!(!graph.symbols.iter().any(|symbol| symbol.name == "self"));
+        let build = graph.symbols.iter().find(|symbol| symbol.name == "build");
+        assert!(build.is_some_and(|symbol| {
+            symbol.signature.contains("total") && symbol.source_selector.is_some()
+        }));
+        assert!(graph.relations.iter().any(|relation| {
+            relation.kind == RelationKind::Calls
+                && relation.source_name == "build"
+                && relation.target_name == "new"
+        }));
+    }
+
+    #[test]
+    fn ruby_keeps_named_singleton_scopes_and_skips_dynamic_receivers() {
+        let source = r"module Billing
+  def Invoice.build(total)
+    Client.checkout(total)
+  end
+
+  class << supplier
+    def hidden; end
+  end
+
+  class << self
+    def charge(value)
+      gateway.checkout(value)
+    end
+  end
+end
+";
+        let graph = extract_symbol_graph("lib/checkout.rb", Some("ruby"), source);
+        assert!(
+            graph.symbols.iter().any(|symbol| {
+                symbol.name == "build" && symbol.parent.as_deref() == Some("Invoice")
+            }),
+            "{graph:?}"
+        );
+        assert!(graph.symbols.iter().any(|symbol| {
+            symbol.name == "charge" && symbol.parent.as_deref() == Some("Billing")
+        }));
+        assert!(!graph.symbols.iter().any(|symbol| symbol.name == "hidden"));
+        for (caller, target) in [("build", "Client.checkout"), ("charge", "gateway.checkout")] {
+            assert!(
+                graph.relations.iter().any(|relation| {
+                    relation.kind == RelationKind::Calls
+                        && relation.source_name == caller
+                        && relation.target_name == target
+                }),
+                "{graph:?}"
+            );
+        }
+        assert_eq!(graph.parser, ParserKind::Fallback);
+    }
+
+    #[test]
+    fn ruby_distinguishes_same_named_instance_and_singleton_class_methods() {
+        let source = r"class Client
+  def run
+    instance_work()
+  end
+
+  class << self
+    def run
+      singleton_work()
+    end
+  end
+end
+";
+        let graph = extract_symbol_graph("lib/client.rb", Some("ruby"), source);
+        let methods = graph.symbols.iter().filter(|symbol| symbol.name == "run");
+        let identities = methods
+            .map(|symbol| {
+                (
+                    symbol.parent.as_deref(),
+                    symbol.detail.as_deref(),
+                    symbol.line_start,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            identities,
+            [
+                (Some("Client"), Some("method"), 2),
+                (
+                    Some("Client"),
+                    Some(projectatlas_core::symbols::RUBY_SINGLETON_METHOD_DETAIL),
+                    7
+                ),
+            ]
+        );
+        assert!(graph.relations.iter().any(|relation| {
+            relation.kind == RelationKind::Contains
+                && relation.source_name == "Client"
+                && relation.target_name == "run"
+                && relation.context == projectatlas_core::symbols::RUBY_SINGLETON_METHOD_DETAIL
+        }));
+    }
+
+    #[test]
+    fn ruby_reports_partial_coverage_only_after_call_limit() {
+        for (calls, expected) in [
+            (MAX_RELATIONS_PER_FILE, ParserKind::TreeSitter),
+            (MAX_RELATIONS_PER_FILE + 1, ParserKind::Fallback),
+        ] {
+            let source = "invoke()\n".repeat(calls);
+            let graph = extract_symbol_graph("lib/warnings.rb", Some("ruby"), &source);
+            assert_eq!(graph.parser, expected);
+            assert_eq!(graph.relations.len(), MAX_RELATIONS_PER_FILE);
+        }
+    }
+
+    #[test]
+    fn ruby_nested_self_and_rejected_methods_do_not_attribute_calls_to_outer_owners() {
+        let overflow_name = "x".repeat(MAX_SNIPPET_CHARS + 1);
+        let source = format!(
+            "class Customer\n  def outer\n    def self.inner\n      receiver_work()\n    end\n    class << self\n      def contextual\n        scoped_work()\n      end\n    end\n    outer_work()\n  end\n  def {overflow_name}\n    oversized_work()\n  end\nend\n"
+        );
+        let graph = extract_symbol_graph("lib/customer.rb", Some("ruby"), &source);
+        assert_eq!(graph.parser, ParserKind::Fallback);
+        assert_eq!(
+            graph
+                .symbols
+                .iter()
+                .map(|symbol| symbol.name.as_str())
+                .collect::<Vec<_>>(),
+            ["Customer", "outer"]
+        );
+        assert_eq!(
+            graph
+                .relations
+                .iter()
+                .filter(|relation| relation.kind == RelationKind::Calls)
+                .map(|relation| (relation.source_name.as_str(), relation.target_name.as_str()))
+                .collect::<Vec<_>>(),
+            [("outer", "outer_work")]
+        );
+    }
+
+    #[test]
+    fn ruby_does_not_flatten_metaclass_or_block_method_receivers() {
+        let source = r"class Client
+  class << self
+    class EigenClass
+      def hidden
+        hidden_work()
+      end
+    end
+    [1].each do
+      module EigenModule; end
+    end
+    def self.second_level
+      second_level_work()
+    end
+    class << self
+      def further
+        further_work()
+      end
+    end
+    def on_client; end
+    def Other.explicit; end
+  end
+  Other.class_eval do
+    def foreign
+      foreign_work()
+    end
+    class Nested
+      def lexical; end
+    end
+    module LexicalModule; end
+  end
+  Class.new { def anonymous; end }
+  callback = -> { def block_local; end }
+end
+class << Client
+  module ExplicitReceiverModule; end
+end
+";
+        let graph = extract_symbol_graph("lib/client.rb", Some("ruby"), source);
+        assert_eq!(graph.parser, ParserKind::Fallback);
+        assert_eq!(
+            graph
+                .symbols
+                .iter()
+                .map(|symbol| (symbol.name.as_str(), symbol.parent.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("Client", None),
+                ("on_client", Some("Client")),
+                ("explicit", Some("Other")),
+                ("Nested", Some("Client")),
+                ("lexical", Some("Nested")),
+                ("LexicalModule", Some("Client")),
+            ]
+        );
+        assert!(!graph.relations.iter().any(|relation| {
+            matches!(
+                relation.target_name.as_str(),
+                "hidden_work" | "second_level_work" | "further_work" | "foreign_work"
+            )
+        }));
+    }
+
+    #[test]
+    fn ruby_qualified_type_names_do_not_inherit_the_lexical_owner() {
+        let source = r"module NamedOwner; end
+class LexicalOwner
+  class ::GlobalClass
+    def global_method; end
+  end
+  module NamedOwner::ExplicitModule; end
+  class << self
+    class ::ExplicitGlobal; end
+    module NamedOwner::FromSingleton; end
+  end
+end
+";
+        let graph = extract_symbol_graph("qualified.rb", Some("ruby"), source);
+        assert_eq!(graph.parser, ParserKind::Fallback);
+        assert_eq!(
+            graph
+                .symbols
+                .iter()
+                .map(|symbol| (symbol.name.as_str(), symbol.parent.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("NamedOwner", None),
+                ("LexicalOwner", None),
+                ("::GlobalClass", None),
+                ("global_method", Some("::GlobalClass")),
+                ("NamedOwner::ExplicitModule", None),
+                ("::ExplicitGlobal", None),
+                ("NamedOwner::FromSingleton", None),
+            ]
+        );
+        assert_eq!(
+            graph
+                .relations
+                .iter()
+                .filter(|relation| relation.kind == RelationKind::Contains)
+                .map(|relation| (relation.source_name.as_str(), relation.target_name.as_str()))
+                .collect::<Vec<_>>(),
+            [("::GlobalClass", "global_method")]
+        );
+    }
+
+    #[test]
+    fn ruby_require_relative_resolves_only_complete_static_source_arguments() {
+        let source = r##"require_relative "lib/client"
+Kernel.require_relative('../utilities.rb')
+::Kernel.require_relative('../../outside')
+require_relative 'feature.v1'
+require_relative 'feature.RB'
+require_relative '.rb'
+require_relative 'native.so'
+require_relative 'native.bundle'
+require_relative 'native.dll'
+require_relative "#{feature}"
+custom.require_relative('foreign')
+require 'global'
+"##;
+        let mut facts = super::SourceSemanticFacts::default();
+        let (_, graph) = super::extract_symbol_graph_with_semantics_checked(
+            "src/app.rb",
+            Some("ruby"),
+            source,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+            Some(&mut facts),
+        )
+        .unwrap_or_else(|never| match never {});
+        let imports = facts
+            .imports()
+            .iter()
+            .map(|fact| {
+                let relation = &graph.relations[fact.relation];
+                assert_eq!(relation.kind, RelationKind::Imports);
+                let scopes = super::semantic::import_scopes(
+                    projectatlas_core::language::SemanticProviderOwner::Ruby,
+                    "src/app.rb",
+                    &fact.references[0],
+                    None,
+                );
+                (relation.target_name.as_str(), scopes)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            imports,
+            [
+                ("lib/client", vec!["src/lib/client.rb".into()]),
+                ("../utilities.rb", vec!["utilities.rb".into()]),
+                ("../../outside", Vec::new()),
+                ("feature.v1", vec!["src/feature.v1.rb".into()]),
+                ("feature.RB", vec!["src/feature.RB.rb".into()]),
+                (".rb", vec!["src/.rb".into()]),
+                ("native.so", Vec::new()),
+                ("native.bundle", Vec::new()),
+                ("native.dll", Vec::new()),
+            ]
+        );
+        assert_eq!(facts.calls().len(), 3);
+    }
+
+    #[test]
+    fn ruby_shadowed_load_requests_keep_calls_unresolved() {
+        for source in [
+            "def require_relative(path); end\nrequire_relative 'present'\n",
+            "module Feature\n  module Kernel; end\n  Kernel.require_relative('present')\nend\n",
+            "Kernel = SomethingElse\nKernel.require_relative('present')\n",
+            "define_method(:require_relative) { |path| nil }\nrequire_relative 'present'\n",
+            "undef_method(:other, :require_relative)\nrequire_relative 'present'\n",
+            "Object.send(:define_method, :require_relative) { |path| nil }\nrequire_relative 'present'\n",
+            "Object.__send__(:define_method, :require_relative) { |path| nil }\nrequire_relative 'present'\n",
+            "Object.public_send(:class_exec) { define_method(:require_relative) { nil } }\nrequire_relative 'present'\n",
+            "operation = :define_method\nObject.send(operation, :require_relative) { |path| nil }\nrequire_relative 'present'\n",
+        ] {
+            let mut facts = super::SourceSemanticFacts::default();
+            let (_, graph) = super::extract_symbol_graph_with_semantics_checked(
+                "src/app.rb",
+                Some("ruby"),
+                source,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+                Some(&mut facts),
+            )
+            .unwrap_or_else(|never| match never {});
+            assert!(facts.imports().is_empty(), "{source}: {graph:?}");
+            assert!(
+                facts.calls().iter().any(|call| {
+                    graph.relations[call.relation]
+                        .target_name
+                        .ends_with("require_relative")
+                        && call.binding == super::SourceCallBinding::Unresolved
+                }),
+                "{source}: {graph:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn ruby_attribute_readers_can_shadow_relative_loads() {
+        for (setup, resolves) in [
+            ("class Object; attr_reader :require_relative; end", false),
+            (
+                r#"class Object; attr_reader :other, "require_relative"; end"#,
+                false,
+            ),
+            (
+                "class Object; attr_accessor :other, :require_relative; end",
+                false,
+            ),
+            ("class Object; attr :require_relative, true; end", false),
+            ("class Object; attr :other, :require_relative; end", false),
+            ("class Object; attr_reader *[:require_relative]; end", false),
+            ("Object.send(:attr_reader, :require_relative)", false),
+            ("class Object; attr :unrelated, true; end", true),
+            ("class Object; attr :unrelated, false; end", true),
+            ("class Object; attr_reader :other, :unrelated; end", true),
+            ("class Object; attr_writer :require_relative; end", true),
+        ] {
+            let source = format!("{setup}\nrequire_relative 'present'\n");
+            let mut facts = super::SourceSemanticFacts::default();
+            let (_, graph) = super::extract_symbol_graph_with_semantics_checked(
+                "src/app.rb",
+                Some("ruby"),
+                &source,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+                Some(&mut facts),
+            )
+            .unwrap_or_else(|never| match never {});
+            assert_eq!(facts.imports().len(), usize::from(resolves), "{source}");
+            if !resolves {
+                assert!(
+                    facts.calls().iter().any(|call| {
+                        graph.relations[call.relation].target_name == "require_relative"
+                            && call.binding == super::SourceCallBinding::Unresolved
+                    }),
+                    "{source}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ruby_visibility_mutations_can_hide_explicit_kernel_loads() {
+        for (setup, resolves) in [
+            (
+                "::Kernel.private_class_method(:puts, :require_relative)",
+                false,
+            ),
+            ("class << ::Kernel; private :require_relative; end", false),
+            ("class << ::Kernel; protected :require_relative; end", false),
+            (
+                "Hidden = true; Object.private_constant(:Hidden, :Kernel)",
+                false,
+            ),
+            (
+                "::Kernel.send(:private_class_method, :require_relative)",
+                false,
+            ),
+            (
+                "module Example; def self.unrelated; end; private_class_method :unrelated; end",
+                true,
+            ),
+            ("class Object; private; def unrelated; end; end", true),
+            (
+                "module Example; Hidden = true; private_constant :Hidden; end",
+                true,
+            ),
+        ] {
+            let source = format!("{setup}\n::Kernel.require_relative 'present'\n");
+            let mut facts = super::SourceSemanticFacts::default();
+            let (_, graph) = super::extract_symbol_graph_with_semantics_checked(
+                "src/app.rb",
+                Some("ruby"),
+                &source,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+                Some(&mut facts),
+            )
+            .unwrap_or_else(|never| match never {});
+            assert_eq!(facts.imports().len(), usize::from(resolves), "{source}");
+            if !resolves {
+                assert!(
+                    facts.calls().iter().any(|call| {
+                        graph.relations[call.relation].target_name == "::Kernel.require_relative"
+                            && call.binding == super::SourceCallBinding::Unresolved
+                    }),
+                    "{source}"
+                );
+            }
+        }
     }
 
     #[test]

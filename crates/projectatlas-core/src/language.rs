@@ -17,7 +17,7 @@ pub const LANGUAGE_CAPABILITY_REGISTRY_VERSION: u32 = 5;
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 22;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 23;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -167,6 +167,10 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST: &str =
     "b5bcf576a82ce8073aa8ee75fa1c74dc1b4cdce309553be6f0be3232b7674fd9";
 
+/// Acceptance seal for built-in Ruby declarations and source-relative imports.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V23_DIGEST: &str =
+    "18705f570aacbda9c57781bacfc6ccb8619a712104fda6e6ceb2abc48e21b803";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -192,6 +196,7 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V20_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V23_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
@@ -367,6 +372,8 @@ pub enum TreeSitterGrammar {
     Cpp,
     /// PHP grammar.
     Php,
+    /// Ruby grammar.
+    Ruby,
 }
 
 impl TreeSitterGrammar {
@@ -386,6 +393,7 @@ impl TreeSitterGrammar {
         Self::C,
         Self::Cpp,
         Self::Php,
+        Self::Ruby,
     ];
 
     /// Return the exact Cargo package that provides this built-in grammar.
@@ -405,6 +413,7 @@ impl TreeSitterGrammar {
             Self::C => "tree-sitter-c",
             Self::Cpp => "tree-sitter-cpp",
             Self::Php => "tree-sitter-php",
+            Self::Ruby => "tree-sitter-ruby",
         }
     }
 
@@ -413,6 +422,7 @@ impl TreeSitterGrammar {
     pub const fn version(self) -> &'static str {
         match self {
             Self::Rust | Self::C | Self::Php => "0.24.2",
+            Self::Ruby => "0.23.1",
             Self::Python | Self::JavaScript | Self::Go => "0.25.0",
             Self::TypeScript | Self::Tsx => "0.23.2",
             Self::Java | Self::CSharp => "0.23.5",
@@ -456,6 +466,8 @@ pub enum SemanticProviderOwner {
     EcmaScript,
     /// Python modules, imports, exports, and references.
     Python,
+    /// Ruby source-relative import paths.
+    Ruby,
     /// Cargo package and dependency identities.
     Cargo,
     /// No independently validated project-wide semantic provider is available.
@@ -470,6 +482,7 @@ impl SemanticProviderOwner {
             Self::Rust => "rust",
             Self::EcmaScript => "ecma-script",
             Self::Python => "python",
+            Self::Ruby => "ruby",
             Self::Cargo => "cargo",
             Self::Unavailable => "unavailable",
         }
@@ -486,6 +499,7 @@ impl SemanticProviderOwner {
             Self::Rust => Some("rust"),
             Self::EcmaScript => Some("ecmascript"),
             Self::Python => Some("python"),
+            Self::Ruby => Some("ruby"),
             Self::Cargo => Some("cargo"),
             Self::Unavailable => None,
         }
@@ -1193,7 +1207,7 @@ define_language_registry! {
         "sql" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.sql", negative: "fixture.sql.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "graphql" => { aliases: ["gql"], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.gql", negative: "fixture.gql.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "config" => { aliases: [], classification: ContentClassification::ConfigurationData, parser_support: Structural, symbol_parser: SymbolParserOwner::Unavailable, structural_summary: Some(StructuralSummaryOwner::ConfigText), support: SUPPORTED_STRUCTURAL, positive: "fixture.ini", negative: "fixture.ini.bak", provenance: CapabilityProvenance::ProjectAtlas },
-        "ruby" => { aliases: ["rb"], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.rb", negative: "fixture.rb.bak", provenance: CapabilityProvenance::ProjectAtlas },
+        "ruby" => { aliases: ["rb"], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Ruby), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Ruby, positive: "fixture.rb", negative: "fixture.rb.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Ruby) },
         "php" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Php), structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.php", negative: "fixture.php.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Php) },
         "swift" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.swift", negative: "fixture.swift.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "scala" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.scala", negative: "fixture.scala.bak", provenance: CapabilityProvenance::ProjectAtlas },
@@ -2341,6 +2355,7 @@ pub fn validate_language_registry() -> Result<(), LanguageRegistryError> {
                 SemanticProviderOwner::Rust
                 | SemanticProviderOwner::EcmaScript
                 | SemanticProviderOwner::Python
+                | SemanticProviderOwner::Ruby
                 | SemanticProviderOwner::Cargo,
             ) => {}
             (support, owner) => {

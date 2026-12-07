@@ -405,7 +405,7 @@ pub(crate) fn resolve_relative_import_path(caller_path: &str, module_spec: &str)
 }
 
 /// Normalize repository components without discarding explicit file identity.
-fn relative_import_path(caller_path: &str, module_spec: &str) -> Option<String> {
+pub(super) fn relative_import_path(caller_path: &str, module_spec: &str) -> Option<String> {
     if !(module_spec.starts_with("./") || module_spec.starts_with("../")) {
         return None;
     }
