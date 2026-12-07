@@ -1,0 +1,215 @@
+{
+  "schema_version": 1,
+  "projects": [
+    {
+      "name": "abap",
+      "repository": "abapGit/abapGit",
+      "revision": "ce6deefd4627b532822501bfb81bbd959ef49df2",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 1087,
+          "sha256": "00006635c99be9c8b21ac770bd1aedf3e171eb6fa9b6199097d092e71babab07",
+          "git_blob": "6b8c5ff0d5e699be7887b14b851fea48402ae89e"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/utils/zcl_abapgit_string_map.clas.abap",
+          "bytes": 5444,
+          "sha256": "f8d5be2de45da49d86e0883ead914d279ffd2b5b940efcb0e6958985aa89e969",
+          "git_blob": "18721b97e2ec1280b5766c1daf0c3be155bd87ac"
+        }
+      ],
+      "query": {
+        "file": "src/utils/zcl_abapgit_string_map.clas.abap",
+        "relation": "calls",
+        "symbol": "to_abap",
+        "symbol_signature": "METHOD to_abap.",
+        "matches": [
+          {
+            "status": "unresolved",
+            "reference": "zcx_abapgit_exception=>raise",
+            "lines": [
+              227,
+              239
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "cobol",
+      "repository": "openmainframeproject/cobol-programming-course",
+      "revision": "780b1c9624e066b9d784a738896e493282c5fbf4",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 16674,
+          "sha256": "8d3fceb4cb62663775f02c1c551cfbf332d1c736667c17817c16c635caba21e0",
+          "git_blob": "c43ce7174cfa92ec6c6e3b28cb96b99a655ac02e"
+        }
+      ],
+      "sources": [
+        {
+          "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL",
+          "bytes": 1418,
+          "sha256": "cdac72e76397e77140f9e0788bc756e8402c752b8b8e41bef423e1b7aa77fc18",
+          "git_blob": "28ab07f58667ac00e7df5aec2c4be05111db2fca"
+        }
+      ],
+      "query": {
+        "file": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL",
+        "relation": "calls",
+        "symbol": "DEPTPAY",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_symbol": "AVERAGE-SALARY",
+            "lines": [
+              15
+            ]
+          },
+          {
+            "status": "resolved",
+            "target_symbol": "DISPLAY-DETAILS",
+            "lines": [
+              16
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "fortran",
+      "repository": "fortran-lang/stdlib",
+      "revision": "4f03b3f4136daa013039c52132150cc72289b9cd",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 1081,
+          "sha256": "d04c7ac7af8eb6b9d57f57765560dddc779a7e0f01c96fae178e7a35988b0a68",
+          "git_blob": "06ca7c6aee39c2a4731c9ee8f238031ed7a00c73"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/ansi/stdlib_ansi.f90",
+          "bytes": 6991,
+          "sha256": "573a71e17b3b6a099da8d281dcbb0cd91a01e869f87061243ee549cd6c928370",
+          "git_blob": "8c995770d617a79a838d00ae318248250f125124"
+        },
+        {
+          "path": "example/ansi/example_ansi_color.f90",
+          "bytes": 406,
+          "sha256": "a25d24add9679b93f8f69dec096cf1700459ab201156807d4d1e18c7ba04f786",
+          "git_blob": "731dd10a7a9b7727a992874fc8675138fcf3d571"
+        }
+      ],
+      "query": {
+        "file": "example/ansi/example_ansi_color.f90",
+        "relation": "imports",
+        "symbol": "example_ansi_color",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_symbol": "stdlib_ansi",
+            "target_path": "src/ansi/stdlib_ansi.f90",
+            "lines": [
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ruby",
+      "repository": "ruby/rubygems",
+      "revision": "1df238a47214b14abc8ce9f894ee756850b05e72",
+      "licenses": [
+        {
+          "path": "LICENSE.txt",
+          "bytes": 2265,
+          "sha256": "a47865226d6998fc4da794f7fbfd11c3c21aa64e258b131a867eec8a2908438c",
+          "git_blob": "8a0a51dec1c81025c3ec6fd4916daca6c094f312"
+        },
+        {
+          "path": "MIT.txt",
+          "bytes": 1173,
+          "sha256": "ac84efffd19f98b16cdbc0e66397144e696a2bb150c2f59664170509d55d2c2f",
+          "git_blob": "68a50f6f9957d3ec7e59453c4e24a84e6e86a190"
+        }
+      ],
+      "sources": [
+        {
+          "path": "lib/rubygems/commands/install_command.rb",
+          "bytes": 7724,
+          "sha256": "cdb5681de38a70301827223929a4591b14d648fb3fbbed2c67d528f07a8ed9c1",
+          "git_blob": "288da7c31feee702c49ebd1df581240d69e1580d"
+        },
+        {
+          "path": "lib/rubygems/command.rb",
+          "bytes": 15925,
+          "sha256": "2c620b99518f588ca1518ab5790a196c13c030e0b7ad51cbc426f73581ff9098",
+          "git_blob": "deb82f9109d040516542060f27ee6ecc39f8043d"
+        }
+      ],
+      "query": {
+        "file": "lib/rubygems/commands/install_command.rb",
+        "relation": "imports",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_path": "lib/rubygems/command.rb",
+            "lines": [
+              3
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "sql",
+      "repository": "MariaDB/server",
+      "revision": "aa6a2e6bf05d43c3bb44db50566937a5f97a6580",
+      "licenses": [
+        {
+          "path": "COPYING",
+          "git_blob": "6e475df55260ed81f3bc8502fea2363c31d13bf7",
+          "sha256": "240a15a1d0f34d3abca462cdb7e5fb89470967563f16b0e71169e51c1e74cf2b",
+          "bytes": 17987
+        }
+      ],
+      "sources": [
+        {
+          "path": "mysql-test/suite/innodb/t/add_foreign_key.test",
+          "git_blob": "d0febfd62f03b2a42b9253bfadffbc9fdc66f37a",
+          "sha256": "1c8884c0392748141e831a4723d50861a68a9fa75fa825af9dc67aabdbac8065",
+          "bytes": 1381,
+          "selected_bytes": [
+            143,
+            724
+          ],
+          "fixture_path": "schema.mariadb",
+          "fixture_sha256": "5de0785ca1c47252fbd92fe08f565d0a9e2bccc8fc4b669bb8e8d50a350d0520"
+        }
+      ],
+      "query": {
+        "file": "schema.mariadb",
+        "relation": "depends-on",
+        "symbol": "`child1`",
+        "matches": [
+          {
+            "status": "unresolved",
+            "reference": "`parent`",
+            "lines": [
+              7,
+              10,
+              11
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -3548,6 +3548,187 @@ fn real_scan_resolves_import_alias_called_by_across_core_languages() -> Result<(
 }
 
 #[test]
+#[ignore = "requires verified upstream sources prepared for installed release acceptance"]
+fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
+    let fixture_root = std::env::var_os("PROJECTATLAS_PINNED_LANGUAGE_ROOT")
+        .map(PathBuf::from)
+        .ok_or("missing prepared pinned-language fixture root")?;
+    let manifest: PinnedNavigationManifest = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/languages/v060-pinned-navigation.json"
+    )))?;
+    if manifest.schema_version != 1 || manifest.projects.len() != 5 {
+        return Err("unsupported pinned-language fixture manifest".into());
+    }
+
+    let executable = mcp_contract_executable();
+    let output_bytes = 131_072;
+    let output_bytes_cli = output_bytes.to_string();
+    for PinnedNavigationProject { name, query } in manifest.projects {
+        let repo = fixture_root.join(&name);
+        let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+        run_packaged_cli_json(&executable, &repo, &database, &["init"])?;
+        let mut arguments = vec![
+            "symbols",
+            "relations",
+            "--file",
+            query.file.as_str(),
+            "--relation",
+            query.relation.as_str(),
+            "--include-occurrences",
+            "--output-bytes",
+            output_bytes_cli.as_str(),
+        ];
+        if let Some(symbol) = query.symbol.as_deref() {
+            arguments.extend(["--symbol", symbol]);
+        }
+        if let Some(signature) = query.symbol_signature.as_deref() {
+            arguments.extend(["--symbol-signature", signature]);
+        }
+        let cli = run_packaged_cli_json(&executable, &repo, &database, &arguments)?;
+        verify_pinned_relation_rows(&cli, &query, "CLI")?;
+
+        let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+        let result = (|| {
+            let relations: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbol_relations",
+                &json!({
+                    "file": query.file,
+                    "relation": query.relation,
+                    "symbol": query.symbol,
+                    "symbol_signature": query.symbol_signature,
+                    "include_occurrences": true,
+                    "output_bytes": output_bytes,
+                }),
+            )?)?;
+            verify_pinned_relation_rows(&relations, &query, "MCP")?;
+            Ok(())
+        })();
+        complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
+    }
+    Ok(())
+}
+
+/// Versioned witness queries for authentic source indexed by the installed release.
+#[derive(serde::Deserialize)]
+struct PinnedNavigationManifest {
+    /// Schema shared with the source-preparation command.
+    schema_version: u32,
+    /// One pinned project per required language.
+    projects: Vec<PinnedNavigationProject>,
+}
+
+/// A prepared checkout and its navigation witness.
+#[derive(serde::Deserialize)]
+struct PinnedNavigationProject {
+    /// Directory below the prepared fixture root.
+    name: String,
+    /// Exact graph anchor and expected facts.
+    query: PinnedNavigationQuery,
+}
+
+/// A bounded detailed navigation request.
+#[derive(serde::Deserialize)]
+struct PinnedNavigationQuery {
+    /// Repository-relative source anchor.
+    file: String,
+    /// Exact edge family selected by the request.
+    relation: String,
+    /// Optional declaration name for the anchor.
+    symbol: Option<String>,
+    /// Optional signature disambiguating the anchor declaration.
+    symbol_signature: Option<String>,
+    /// Witnesses that must match individual non-truncated result rows.
+    matches: Vec<PinnedRelationWitness>,
+}
+
+/// The required resolution and source occurrences for one graph row.
+#[derive(serde::Deserialize)]
+struct PinnedRelationWitness {
+    /// Typed resolution status rendered on the wire.
+    status: String,
+    /// Literal unresolved reference, when required.
+    reference: Option<String>,
+    /// Resolved target declaration name, when required.
+    target_symbol: Option<String>,
+    /// Repository-relative target path, when required.
+    target_path: Option<String>,
+    /// Exact one-based start lines of the row's source occurrences.
+    lines: Vec<u64>,
+}
+
+/// Check the same structured navigation rows for CLI and decoded MCP responses.
+fn verify_pinned_relation_rows(
+    payload: &Value,
+    query: &PinnedNavigationQuery,
+    surface: &str,
+) -> Result<(), Box<dyn Error>> {
+    let graph = &payload["symbol_relations"];
+    if graph["truncated"].as_bool() != Some(false) {
+        return Err(format!(
+            "{surface} relation response is truncated for {}",
+            query.file
+        )
+        .into());
+    }
+    let rows = graph["rows"]
+        .as_array()
+        .ok_or("missing detailed relation rows")?;
+    for witness in &query.matches {
+        let candidates: Vec<_> =
+            rows.iter()
+                .filter(|row| {
+                    let resolution = &row["relation"]["resolution"];
+                    let selector = &row["target"]["entity"]["selector"];
+                    let symbol = &selector["symbol"];
+                    let target_path = selector["path"]
+                        .as_str()
+                        .or_else(|| symbol["file"].as_str());
+                    resolution["status"].as_str() == Some(witness.status.as_str())
+                        && witness.reference.as_deref().is_none_or(|reference| {
+                            resolution["reference"].as_str() == Some(reference)
+                        })
+                        && witness
+                            .target_symbol
+                            .as_deref()
+                            .is_none_or(|name| symbol["name"].as_str() == Some(name))
+                        && witness
+                            .target_path
+                            .as_deref()
+                            .is_none_or(|path| target_path == Some(path))
+                })
+                .collect();
+        let [row] = candidates.as_slice() else {
+            return Err(format!(
+                "{surface} did not return one matching row for {}",
+                query.file
+            )
+            .into());
+        };
+        let occurrences = row["occurrences"]
+            .as_array()
+            .ok_or("missing pinned relation occurrences")?;
+        let mut lines = occurrences
+            .iter()
+            .map(|occurrence| {
+                occurrence["span"]["start_line"]
+                    .as_u64()
+                    .ok_or("missing occurrence line")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        lines.sort_unstable();
+        if lines != witness.lines {
+            return Err(format!(
+                "{surface} occurrence lines differ for {}: {lines:?}",
+                query.file
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
 {
     let temp = tempfile::tempdir()?;

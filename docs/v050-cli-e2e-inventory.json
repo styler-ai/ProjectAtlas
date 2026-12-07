@@ -6,7 +6,7 @@
       "crates/projectatlas-cli/tests/e2e_delivery.rs": "8d0f4f631b11ef8fa0619fe73acd3c70c4ab6b6af0b9b22d37d047a05d63c85c",
       "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "0f8a6bd7a029ef6d0ec44d2da54e366fe286ad685477c26a17f648cc4dc99e23",
       "crates/projectatlas-cli/tests/e2e_maintenance.rs": "eef39e20e6e40bcafaef4cbf61c5fd394aa2f530a266f3a734f3b612ccb99339",
-      "crates/projectatlas-cli/tests/e2e_navigation.rs": "1e982b01b9ca776746968f38d9d8e47ea631fa81bc892ac696049ebc37119818",
+      "crates/projectatlas-cli/tests/e2e_navigation.rs": "e93d8192c2ed05266aa222dc73b622a110d66c54f4ff8417065ed6eae4222f5e",
       "crates/projectatlas-cli/tests/e2e_worktrees.rs": "773bb8eaaadc9cc6fb390c0fa13c1c70f7fb09567806f0fc8c6c3d0da304f2ae"
     }
   },
@@ -14,7 +14,7 @@
   "source": "crates/projectatlas-cli/tests/e2e.rs",
   "source_sha256_baseline": "e26c7b9d450b105e09c2259b243f95a1fddb26cd8b64e176379149ca8050b43c",
   "source_sha256_before_deletion": "942b802ab4c215f1742d2c41f35eb29654946da8e8372218e0d1a787cc3c4757",
-  "test_count": 239,
+  "test_count": 240,
   "symbol_count": 440,
   "binaries": {
     "e2e_lifecycle": "lifecycle and database contracts",
@@ -83,6 +83,14 @@
       "owner": "e2e_navigation",
       "attributes": [
         "#[test]"
+      ]
+    },
+    {
+      "name": "pinned_legacy_language_navigation",
+      "owner": "e2e_navigation",
+      "attributes": [
+        "#[test]",
+        "#[ignore = \"requires verified upstream sources prepared for installed release acceptance\"]"
       ]
     },
     {

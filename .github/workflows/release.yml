@@ -368,7 +368,7 @@ jobs:
               binary=e2e_delivery ;;
             parenthesized_python_imports_resolve_and_converge_after_refresh|rust_root_aliases_follow_manifest_and_module_changes|rust_namespace_aliases_keep_values_types_and_toolchain_identity|rust_absolute_and_bare_use_paths_follow_the_owning_edition|rust_added_automatic_roots_and_broken_cycles_repair_unchanged_consumers|same_line_call_occurrences_keep_exact_ranges_after_refresh_and_rebuild|lexical_capacity_preserves_navigation_and_repairs_after_source_reduction|go_clause_bindings_agree_across_cli_mcp_and_refresh|python_directive_calls_agree_across_cli_mcp_and_refresh|bare_var_redeclarations_preserve_cli_mcp_calls_and_export_refresh|ecmascript_source_contexts_preserve_cli_mcp_targets_and_host_roles|reopened_container_calls_agree_across_cli_mcp_and_refresh|mcp_tools_list_*|csharp_symbol_*|deep_qualified_*|partial_markdown_*|classified_document_*|docx_symbols_*|map_response_*|full_repository_*|installed_candidate_without_git_*|compiler_config_*|pdf_rendering_resource_stop_preserves_source_and_repairs|pdf_parser_limits_preserve_cli_and_mcp_publication|bounded_pdf_and_docx_reach_cli_and_mcp_navigation)
               binary=e2e_navigation ;;
-            abap_*|cobol_*|fortran_*|ruby_*|sql_*)
+            abap_*|cobol_*|fortran_*|ruby_*|sql_*|pinned_legacy_language_navigation)
               binary=e2e_navigation ;;
             lint_formats_*|token_tui_*|token_cli_*|conditional_purpose_*|persistent_mcp_purpose_*)
               binary=e2e_maintenance ;;
@@ -561,6 +561,7 @@ jobs:
               "fortran_*" { return "e2e_navigation.exe" }
               "ruby_*" { return "e2e_navigation.exe" }
               "sql_*" { return "e2e_navigation.exe" }
+              "pinned_legacy_language_navigation" { return "e2e_navigation.exe" }
               "lint_formats_*" { return "e2e_maintenance.exe" }
               "token_tui_*" { return "e2e_maintenance.exe" }
               "conditional_purpose_*" { return "e2e_maintenance.exe" }
@@ -1072,10 +1073,17 @@ jobs:
           export PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT="$GITHUB_WORKSPACE/plugins/projectatlas"
           bash .github/scripts/native-project-state-contracts.sh macos-volumes --contract-bin contract-artifacts/bin
 
+      - name: Prepare verified upstream navigation fixtures
+        timeout-minutes: 10
+        run: |
+          python3 .github/scripts/prepare-pinned-language-navigation.py \
+            --destination "$RUNNER_TEMP/projectatlas-pinned-language"
+
       - name: Installed-candidate regression and upgrade contracts
         timeout-minutes: 20
         env:
           PROJECTATLAS_NO_TELEMETRY: "1"
+          PROJECTATLAS_PINNED_LANGUAGE_ROOT: ${{ runner.temp }}/projectatlas-pinned-language
         run: |
           set -euo pipefail
           runtime="${PROJECTATLAS_PACKAGED_RUNTIME:?packaged runtime was not installed}"
@@ -1093,6 +1101,7 @@ jobs:
             fortran_direct_calls_keep_scope_and_fixed_form_positions \
             fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch \
             ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch \
+            pinned_legacy_language_navigation \
             sql_declared_dependencies_keep_distinct_source_occurrences \
             sql_mariadb_reference_follows_the_live_cli_and_mcp_source \
             sql_structural_name_selectors_follow_cli_mcp_and_watch \
@@ -1544,11 +1553,20 @@ jobs:
           PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT: ${{ github.workspace }}/plugins/projectatlas
         run: bash .github/scripts/native-project-state-contracts.sh ownership --contract-bin contract-artifacts/bin
 
+      - name: Prepare verified upstream navigation fixtures
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $fixtures = Join-Path $env:RUNNER_TEMP "projectatlas-pinned-language"
+          python .github/scripts/prepare-pinned-language-navigation.py --destination $fixtures
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Installed-candidate regression and upgrade contracts
         timeout-minutes: 10
         shell: pwsh
         env:
           PROJECTATLAS_NO_TELEMETRY: "1"
+          PROJECTATLAS_PINNED_LANGUAGE_ROOT: ${{ runner.temp }}/projectatlas-pinned-language
         run: |
           $env:PROJECTATLAS_MCP_CONTRACT_EXECUTABLE = Join-Path $env:RUNNER_TEMP "projectatlas-prepublish\projectatlas.exe"
           $env:PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT = Join-Path $env:GITHUB_WORKSPACE "plugins\projectatlas"
@@ -1565,6 +1583,7 @@ jobs:
             "fortran_direct_calls_keep_scope_and_fixed_form_positions",
             "fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch",
             "ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch",
+            "pinned_legacy_language_navigation",
             "sql_declared_dependencies_keep_distinct_source_occurrences",
             "sql_mariadb_reference_follows_the_live_cli_and_mcp_source",
             "sql_structural_name_selectors_follow_cli_mcp_and_watch",

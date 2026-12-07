@@ -75,7 +75,7 @@ A legacy-to-Rust example traces a bounded component, entry points, shared data a
 
 ### Installed regression and a Linux indexing baseline
 
-The Unix and Windows release jobs run the nine required-language navigation fixtures against the digest-verified installed runtime. These fixtures exercise ABAP call binding, COBOL outlines and copybook references, Fortran imports and calls, Ruby import resolution and method ownership, and SQL declarations and foreign-key evidence. Wider acceptance uses pinned repositories and the full four-platform matrix.
+The Unix and Windows release jobs run the nine required-language navigation fixtures against the digest-verified installed runtime. These fixtures exercise ABAP call binding, COBOL outlines and copybook references, Fortran imports and calls, Ruby import resolution and method ownership, and SQL declarations and foreign-key evidence. The installed lanes also verify the five upstream samples pinned in `fixtures/languages/v060-pinned-navigation.json`. The verifier checks the source and license bytes against their recorded digests before indexing, and matches each expected target or unresolved reference with its exact occurrence lines in one complete result row through the CLI and stdio MCP. The downloaded samples stay in an isolated fixture.
 
 One Linux run indexed 781 ABAP files totaling 6,355,140 source bytes from a pinned abapGit revision. A single interface method rename indexed and parsed one file and returned the new selector. The unchanged passes showed zero indexing candidates. These timings describe one host and one ABAP project. [Pinned abapGit source](https://github.com/abapGit/abapGit/tree/ce6deefd4627b532822501bfb81bbd959ef49df2/src)
 
