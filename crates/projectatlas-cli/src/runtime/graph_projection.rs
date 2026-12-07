@@ -6223,6 +6223,8 @@ fn local_relation_matches<'a>(
             .language
             .as_deref()
             .is_some_and(|language| language.eq_ignore_ascii_case("php"));
+    let has_containment_identity = is_php_contains
+        || (relation.kind == RelationKind::Contains && graph.language.as_deref() == Some("ruby"));
     let php_containment_source = if is_php_contains {
         unique_php_containment_source(graph, symbol_index, relation, control)?
             .and_then(|index| graph.symbols.get(index))
@@ -6376,16 +6378,17 @@ fn local_relation_matches<'a>(
             RelationKind::Contains => {
                 symbol.name == lookup_name
                     && symbol.parent.as_deref() == Some(relation.source_name.as_str())
+                    && (!has_containment_identity
+                        || (symbol.line_start == relation.line
+                            && symbol.detail.as_deref() == Some(relation.context.as_str())))
                     && if is_php_contains {
                         if let Some(source) = php_containment_source {
-                            symbol.line_start == relation.line
-                                && symbol.detail.as_deref() == Some(relation.context.as_str())
-                                && php_entity_matches_qualified_scope(
-                                    staged_entities,
-                                    digest.as_ref(),
-                                    &source.name,
-                                    source.parent.as_deref().unwrap_or(""),
-                                )?
+                            php_entity_matches_qualified_scope(
+                                staged_entities,
+                                digest.as_ref(),
+                                &source.name,
+                                source.parent.as_deref().unwrap_or(""),
+                            )?
                         } else {
                             false
                         }
