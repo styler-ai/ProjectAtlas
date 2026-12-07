@@ -406,16 +406,33 @@
             314,
             388,
             490,
-            563
+            563,
+            790
           ]
         },
         "563": {
+          "blocked_by": [
+            790
+          ]
+        },
+        "790": {
           "blocked_by": []
         }
       }
     }
   },
   "changes": {
+    "patch-serialization-dependency": {
+      "contract": "checklist-v1",
+      "primary_issue": 790,
+      "owners": [
+        {
+          "issue": 790,
+          "first_task": "1.1",
+          "last_task": "2.2"
+        }
+      ]
+    },
     "normalize-supported-import-bindings": {
       "contract": "checklist-v1",
       "primary_issue": 731,
