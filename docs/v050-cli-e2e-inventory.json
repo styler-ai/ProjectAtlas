@@ -14,7 +14,7 @@
   "source": "crates/projectatlas-cli/tests/e2e.rs",
   "source_sha256_baseline": "e26c7b9d450b105e09c2259b243f95a1fddb26cd8b64e176379149ca8050b43c",
   "source_sha256_before_deletion": "942b802ab4c215f1742d2c41f35eb29654946da8e8372218e0d1a787cc3c4757",
-  "test_count": 243,
+  "test_count": 244,
   "symbol_count": 440,
   "binaries": {
     "e2e_lifecycle": "lifecycle and database contracts",
@@ -80,6 +80,13 @@
     },
     {
       "name": "fortran_direct_calls_keep_scope_and_fixed_form_positions",
+      "owner": "e2e_navigation",
+      "attributes": [
+        "#[test]"
+      ]
+    },
+    {
+      "name": "fortran_defined_assignment_keeps_cross_file_dead_code_inconclusive",
       "owner": "e2e_navigation",
       "attributes": [
         "#[test]"
