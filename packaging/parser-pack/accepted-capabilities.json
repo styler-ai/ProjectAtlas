@@ -25,9 +25,9 @@
   },
   "registry": {
     "registry_version": 5,
-    "registry_digest": "18705f570aacbda9c57781bacfc6ccb8619a712104fda6e6ceb2abc48e21b803",
-    "accepted_set_version": 23,
-    "accepted_set_digest": "18705f570aacbda9c57781bacfc6ccb8619a712104fda6e6ceb2abc48e21b803"
+    "registry_digest": "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd",
+    "accepted_set_version": 29,
+    "accepted_set_digest": "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd"
   },
   "required_platforms": [
     "x86_64-unknown-linux-gnu",
@@ -278,15 +278,6 @@
       "spdx_expression": null
     },
     {
-      "id": "cobol.license.435662ce0307853d9fe6ef86c8782f0111bf96c6a6d420a55cf4569d3016414a",
-      "repository_url": "https://github.com/nolanlwin/tree-sitter-cobol",
-      "source_path": "LICENSE",
-      "revision": "6f1a60ad52b52ccb5e794985454c6743531f17d7",
-      "text": "The MIT License (MIT)\n\nCopyright (c) 2016 Max Brunsfeld\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
-      "text_blake3": "d124fa3b3ea5d2f4370552d4bcdde5f5ec75327c20dff622888d727097c7efc8",
-      "spdx_expression": null
-    },
-    {
       "id": "commonlisp.license.19b3374607df49f1bdbe2f760620ac9f2e4cf66be98c5fffb407e3cc966eee09",
       "repository_url": "https://github.com/theHamsta/tree-sitter-commonlisp",
       "source_path": "LICENSE.md",
@@ -500,15 +491,6 @@
       "revision": "7190f2173060d19a2174c96bfb5b7c6f9745512b",
       "text": "MIT License\n\nCopyright (c) 2023 AlexanderBrevig\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
       "text_blake3": "f8ea7e5cbbdd23e00658d43c439b26363a64f4414231cedda5c955f486dfd994",
-      "spdx_expression": null
-    },
-    {
-      "id": "fortran.license.e779de5bc60ecdcec879fab38b14351cf97d39e2f477c727ffdac361a46d3d11",
-      "repository_url": "https://github.com/stadelmanma/tree-sitter-fortran",
-      "source_path": "LICENSE",
-      "revision": "7edacd2b21aa80057d9725384a1304a1c758e0f8",
-      "text": "The MIT License (MIT)\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
-      "text_blake3": "cddf5490021cf391d85a1cd7b545838a3482cac2d5918931a48163bb069c890a",
       "spdx_expression": null
     },
     {
@@ -2468,47 +2450,6 @@
       "capability_digest": "838923027355bd3df1741795b07f6333d5d4cf8fb106f6ea76b2857d89ae53a1"
     },
     {
-      "language_id": "cobol",
-      "source": {
-        "repository_url": "https://github.com/nolanlwin/tree-sitter-cobol",
-        "revision": "6f1a60ad52b52ccb5e794985454c6743531f17d7",
-        "subdirectory": ".",
-        "compile_input_sha256": "2396e0e41cb9d4d82048ec167613ee6b8487efba24b60126a93ed8e1b4594e0b"
-      },
-      "license_record_ids": [
-        "cobol.license.435662ce0307853d9fe6ef86c8782f0111bf96c6a6d420a55cf4569d3016414a"
-      ],
-      "abi_export": {
-        "minimum_abi": 13,
-        "maximum_abi": 15,
-        "expected_abi": 14,
-        "export_symbol": "tree_sitter_cobol",
-        "library_stem": "tree_sitter_cobol"
-      },
-      "fixtures": {
-        "positive": {
-          "origin": "upstream-tree-sitter-corpus",
-          "path": "test/corpus/comment.txt",
-          "case_name": "comment",
-          "source": "aaaaaa identification division.\naaaaaa program-id. a.  ,,, ;;;                                          aaaaa\n      *aaaa\n",
-          "source_blake3": "393255df232d5991e07936924e5b9dd475e059729ea3852620e17e1a056e5b65"
-        },
-        "negative": {
-          "origin": "projectatlas-incomplete-upstream-case",
-          "path": "test/corpus/comment.txt",
-          "case_name": "comment incomplete",
-          "source": "aaaaaa identification division.\naaaaaa program-id. a",
-          "source_blake3": "039dcd4f7b58d718c489e93dc85234dabf3751a421e9118190cc88af4621a9da"
-        }
-      },
-      "required_platforms": [
-        "x86_64-unknown-linux-gnu",
-        "x86_64-pc-windows-msvc"
-      ],
-      "built_in_precedence": "built-in-authoritative",
-      "capability_digest": "e73de9715b13b57e6f98bee8eee0778b24b288706d2ee897941103d57586af4d"
-    },
-    {
       "language_id": "commonlisp",
       "source": {
         "repository_url": "https://github.com/theHamsta/tree-sitter-commonlisp",
@@ -3411,47 +3352,6 @@
       ],
       "built_in_precedence": "built-in-authoritative",
       "capability_digest": "5d5fca79251fe52c4ba7c15ac6e79ea572a8537f5d4ae7f67a00bb67756dfca6"
-    },
-    {
-      "language_id": "fortran",
-      "source": {
-        "repository_url": "https://github.com/stadelmanma/tree-sitter-fortran",
-        "revision": "7edacd2b21aa80057d9725384a1304a1c758e0f8",
-        "subdirectory": ".",
-        "compile_input_sha256": "b52df55d3d3b37d893c30a86ba99b608049e06b6e80667bf9ebb103e0f9d5a0f"
-      },
-      "license_record_ids": [
-        "fortran.license.e779de5bc60ecdcec879fab38b14351cf97d39e2f477c727ffdac361a46d3d11"
-      ],
-      "abi_export": {
-        "minimum_abi": 13,
-        "maximum_abi": 15,
-        "expected_abi": 15,
-        "export_symbol": "tree_sitter_fortran",
-        "library_stem": "tree_sitter_fortran"
-      },
-      "fixtures": {
-        "positive": {
-          "origin": "upstream-tree-sitter-corpus",
-          "path": "test/corpus/cudafortran.txt",
-          "case_name": "Variable declaration (with attributes)",
-          "source": "program test\n    real, constant :: alpha\n    integer :: i\n    attributes(device) :: i\nend program test\n",
-          "source_blake3": "7b142cc43f100af5271a67e4d23abaf416f10ae0dbaf820210a2173471ab4acc"
-        },
-        "negative": {
-          "origin": "projectatlas-incomplete-upstream-case",
-          "path": "test/corpus/cudafortran.txt",
-          "case_name": "Variable declaration (with attributes) incomplete",
-          "source": "program test\n    real, constant :: alpha\n    integer :: i\n    attributes(\n",
-          "source_blake3": "3eb167d61b1b4ba6d3cd437cca855fb4fc85e7705f077397f474ae280f98c229"
-        }
-      },
-      "required_platforms": [
-        "x86_64-unknown-linux-gnu",
-        "x86_64-pc-windows-msvc"
-      ],
-      "built_in_precedence": "built-in-authoritative",
-      "capability_digest": "9f71407a7978a6ec7d85bc2feb4dbf0ae5a71ac5adee8b844b889d7c13f143e3"
     },
     {
       "language_id": "fsharp_signature",
@@ -7597,5 +7497,5 @@
       "capability_digest": "d11ac33f63f87c732d6bcac6b300eace2a4eba4775097f03c0f835f5fa2db4e9"
     }
   ],
-  "capability_set_digest": "d6363cd6bebe0456e5a7e6bd35ae5194f66d438c37d11924abab1e6e81ded74b"
+  "capability_set_digest": "4aca46c31f405d03efb1daaed0b502bcae97d648664c6b07a6c6bdbc63856e29"
 }

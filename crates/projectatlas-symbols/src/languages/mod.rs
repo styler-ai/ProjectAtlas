@@ -1,10 +1,15 @@
 //! Language-specific symbol graph augmenters.
 
+pub(super) mod abap;
 mod c_family;
+pub(super) mod cobol;
+pub(super) mod fortran;
+mod fortran_source;
 mod gradle;
 mod kotlin;
 mod objective_c;
 pub(super) mod ruby;
+pub(super) mod sql;
 mod zig;
 
 use projectatlas_core::symbols::{RelationKind, SymbolGraph, SymbolKind};
@@ -101,4 +106,59 @@ fn push_contains_relation(
     detail: &str,
 ) {
     push_relation(graph, parent, child, RelationKind::Contains, line, detail);
+}
+
+#[cfg(test)]
+mod test_checks {
+    use std::{error::Error, fmt};
+
+    pub(super) type TestResult = Result<(), Box<dyn Error>>;
+
+    pub(super) fn verify_condition(condition: bool, message: fmt::Arguments<'_>) -> TestResult {
+        if condition {
+            Ok(())
+        } else {
+            Err(message.to_string().into())
+        }
+    }
+
+    pub(super) fn verify_equality<L, R>(
+        left: &L,
+        right: &R,
+        message: fmt::Arguments<'_>,
+    ) -> TestResult
+    where
+        L: PartialEq<R> + fmt::Debug + ?Sized,
+        R: fmt::Debug + ?Sized,
+    {
+        if left == right {
+            Ok(())
+        } else {
+            Err(format!("{message}: left {left:?}, right {right:?}").into())
+        }
+    }
+
+    macro_rules! check {
+        ($condition:expr $(,)?) => {
+            $crate::languages::test_checks::verify_condition(
+                $condition, format_args!("{}", stringify!($condition))
+            )
+        };
+        ($condition:expr, $($message:tt)+) => {
+            $crate::languages::test_checks::verify_condition($condition, format_args!($($message)+))
+        };
+    }
+
+    macro_rules! check_eq {
+        ($left:expr, $right:expr $(,)?) => {
+            $crate::languages::test_checks::verify_equality(
+                &$left, &$right, format_args!("{} == {}", stringify!($left), stringify!($right))
+            )
+        };
+        ($left:expr, $right:expr, $($message:tt)+) => {
+            $crate::languages::test_checks::verify_equality(&$left, &$right, format_args!($($message)+))
+        };
+    }
+
+    pub(super) use {check, check_eq};
 }

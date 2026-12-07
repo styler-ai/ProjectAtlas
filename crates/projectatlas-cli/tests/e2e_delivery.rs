@@ -28257,15 +28257,20 @@ fn assert_packaged_readme_command_order(readme: &str, package_version: &str) -> 
     }
     Ok(())
 }
-/// Exact canonical matcher attribution inputs and their release archive members.
-const MATCHER_PACKAGE_NOTICES: [(&str, &str); 2] = [
+/// Upstream attribution inputs and their exact native release archive members.
+const NATIVE_PACKAGE_NOTICES: [(&str, &str); 4] = [
     ("vendor/ignore/LICENSE-MIT", "IGNORE-LICENSE-MIT"),
     ("vendor/ignore/PROJECTATLAS.md", "IGNORE-POLICY-INPUTS.md"),
+    ("vendor/tree-sitter-abap/LICENSE", "ABAP-GRAMMAR-LICENSE"),
+    (
+        "vendor/tree-sitter-abap/LICENSE-TREE-SITTER",
+        "ABAP-TREE-SITTER-LICENSE",
+    ),
 ];
 
 /// Stage real upstream attribution for the actual release package producers.
-fn stage_matcher_package_notices(workspace: &Path, fixture: &Path) -> io::Result<()> {
-    for (input, _member) in MATCHER_PACKAGE_NOTICES {
+fn stage_native_package_notices(workspace: &Path, fixture: &Path) -> io::Result<()> {
+    for (input, _member) in NATIVE_PACKAGE_NOTICES {
         let destination = fixture.join(input);
         let parent = destination
             .parent()
@@ -28325,7 +28330,7 @@ fn assert_windows_packaged_digest_admission() -> Result<(), Box<dyn Error>> {
         workspace.join(RELEASE_README_TEMPLATE),
         temp.path().join(RELEASE_README_TEMPLATE),
     )?;
-    stage_matcher_package_notices(&workspace, temp.path())?;
+    stage_native_package_notices(&workspace, temp.path())?;
     let script = temp.path().join("digest-admission.ps1");
     fs::write(
         &script,
@@ -28371,7 +28376,7 @@ fn assert_windows_packaged_digest_admission() -> Result<(), Box<dyn Error>> {
     archive_reader
         .by_name("README.md")?
         .read_to_string(&mut readme)?;
-    for (input, member) in MATCHER_PACKAGE_NOTICES {
+    for (input, member) in NATIVE_PACKAGE_NOTICES {
         let mut actual = Vec::new();
         archive_reader.by_name(member)?.read_to_end(&mut actual)?;
         if actual != fs::read(workspace.join(input))? {
@@ -28522,7 +28527,7 @@ fn assert_unix_packaged_readme_admission() -> Result<(), Box<dyn Error>> {
         workspace.join(RELEASE_README_TEMPLATE),
         temp.path().join(RELEASE_README_TEMPLATE),
     )?;
-    stage_matcher_package_notices(&workspace, temp.path())?;
+    stage_native_package_notices(&workspace, temp.path())?;
     let script = temp.path().join("package.sh");
     fs::write(&script, format!("set -eu\n{producer}"))?;
     let package_version = "0.5.0-rc1";
@@ -28540,7 +28545,7 @@ fn assert_unix_packaged_readme_admission() -> Result<(), Box<dyn Error>> {
     let archive = temp.path().join(format!(
         "release-assets/projectatlas-{release_version}-x86_64-unknown-linux-gnu.tar.gz"
     ));
-    for (input, member) in MATCHER_PACKAGE_NOTICES {
+    for (input, member) in NATIVE_PACKAGE_NOTICES {
         let output = StdCommand::new("tar")
             .args(["-xOf"])
             .arg(&archive)

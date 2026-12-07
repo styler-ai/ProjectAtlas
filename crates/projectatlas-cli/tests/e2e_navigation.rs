@@ -3548,6 +3548,377 @@ fn real_scan_resolves_import_alias_called_by_across_core_languages() -> Result<(
 }
 
 #[test]
+#[ignore = "requires verified upstream sources prepared for installed release acceptance"]
+fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
+    let fixture_root = std::env::var_os("PROJECTATLAS_PINNED_LANGUAGE_ROOT")
+        .map(PathBuf::from)
+        .ok_or("missing prepared pinned-language fixture root")?;
+    let manifest: PinnedNavigationManifest = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/languages/v060-pinned-navigation.json"
+    )))?;
+    if manifest.schema_version != 1 || manifest.projects.len() != 5 {
+        return Err("unsupported pinned-language fixture manifest".into());
+    }
+
+    let executable = mcp_contract_executable();
+    let output_bytes = 131_072;
+    let output_bytes_cli = output_bytes.to_string();
+    for PinnedNavigationProject { name, query } in manifest.projects {
+        let repo = fixture_root.join(&name);
+        let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+        run_packaged_cli_json(&executable, &repo, &database, &["init"])?;
+        let mut arguments = vec![
+            "symbols",
+            "relations",
+            "--file",
+            query.file.as_str(),
+            "--relation",
+            query.relation.as_str(),
+            "--output-bytes",
+            output_bytes_cli.as_str(),
+        ];
+        if let Some(symbol) = query.symbol.as_deref() {
+            arguments.extend(["--symbol", symbol]);
+        }
+        if let Some(signature) = query.symbol_signature.as_deref() {
+            arguments.extend(["--symbol-signature", signature]);
+        }
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &[arguments.as_slice(), &["--include-occurrences"]].concat(),
+        )?;
+        let evidence = verify_pinned_relation_rows(&cli, &query, "CLI")?;
+        let request = json!({
+            "file": query.file,
+            "relation": query.relation,
+            "symbol": query.symbol,
+            "symbol_signature": query.symbol_signature,
+            "output_bytes": output_bytes,
+        });
+
+        let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+        let result = (|| {
+            let mut detailed_request = request.clone();
+            detailed_request["include_occurrences"] = json!(true);
+            let relations: Value = toon_format::decode_default(
+                &mcp.call_tool("atlas_symbol_relations", &detailed_request)?,
+            )?;
+            if verify_pinned_relation_rows(&relations, &query, "MCP")? != evidence {
+                return Err(format!(
+                    "CLI and MCP selected different pinned entities for {}",
+                    query.file
+                )
+                .into());
+            }
+            verify_pinned_graph_analyses(
+                &executable,
+                &repo,
+                &database,
+                &mut mcp,
+                &arguments,
+                &request,
+                &evidence,
+            )
+        })();
+        complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
+    }
+    Ok(())
+}
+
+/// Versioned witness queries for authentic source indexed by the installed release.
+#[derive(serde::Deserialize)]
+struct PinnedNavigationManifest {
+    /// Schema shared with the source-preparation command.
+    schema_version: u32,
+    /// One pinned project per required language.
+    projects: Vec<PinnedNavigationProject>,
+}
+
+/// A prepared checkout and its navigation witness.
+#[derive(serde::Deserialize)]
+struct PinnedNavigationProject {
+    /// Directory below the prepared fixture root.
+    name: String,
+    /// Exact graph anchor and expected facts.
+    query: PinnedNavigationQuery,
+}
+
+/// A bounded detailed navigation request.
+#[derive(serde::Deserialize)]
+struct PinnedNavigationQuery {
+    /// Repository-relative source anchor.
+    file: String,
+    /// Exact edge family selected by the request.
+    relation: String,
+    /// Optional declaration name for the anchor.
+    symbol: Option<String>,
+    /// Optional signature disambiguating the anchor declaration.
+    symbol_signature: Option<String>,
+    /// Witnesses that must match individual non-truncated result rows.
+    matches: Vec<PinnedRelationWitness>,
+}
+
+/// The required resolution and source occurrences for one graph row.
+#[derive(serde::Deserialize)]
+struct PinnedRelationWitness {
+    /// Typed resolution status rendered on the wire.
+    status: String,
+    /// Literal unresolved reference, when required.
+    reference: Option<String>,
+    /// Resolved target declaration name, when required.
+    target_symbol: Option<String>,
+    /// Repository-relative target path, when required.
+    target_path: Option<String>,
+    /// Exact one-based start lines of the row's source occurrences.
+    lines: Vec<u64>,
+}
+
+/// Check the same structured navigation rows for CLI and decoded MCP responses.
+fn verify_pinned_relation_rows<'a>(
+    payload: &'a Value,
+    query: &PinnedNavigationQuery,
+    surface: &str,
+) -> Result<PinnedRelationEvidence<'a>, Box<dyn Error>> {
+    let graph = &payload["symbol_relations"];
+    if graph["truncated"].as_bool() != Some(false) {
+        return Err(format!(
+            "{surface} relation response is truncated for {}",
+            query.file
+        )
+        .into());
+    }
+    let source = &graph["anchor"]["entity"]["selector"];
+    let source_matches = match query.symbol.as_deref() {
+        Some(name) => {
+            source["kind"] == "symbol"
+                && source["symbol"]["file"] == query.file
+                && source["symbol"]["name"] == name
+        }
+        None => source["kind"] == "file" && source["path"] == query.file,
+    };
+    if !source_matches || query.matches.is_empty() {
+        return Err(format!(
+            "{surface} omitted the pinned source or witnesses for {}",
+            query.file
+        )
+        .into());
+    }
+    let rows = graph["rows"]
+        .as_array()
+        .ok_or("missing detailed relation rows")?;
+    let mut targets = Vec::new();
+    for witness in &query.matches {
+        let candidates: Vec<_> =
+            rows.iter()
+                .filter(|row| {
+                    let resolution = &row["relation"]["resolution"];
+                    let selector = &row["target"]["entity"]["selector"];
+                    let symbol = &selector["symbol"];
+                    let target_path = selector["path"]
+                        .as_str()
+                        .or_else(|| symbol["file"].as_str());
+                    resolution["status"].as_str() == Some(witness.status.as_str())
+                        && witness.reference.as_deref().is_none_or(|reference| {
+                            resolution["reference"].as_str() == Some(reference)
+                        })
+                        && witness
+                            .target_symbol
+                            .as_deref()
+                            .is_none_or(|name| symbol["name"].as_str() == Some(name))
+                        && witness
+                            .target_path
+                            .as_deref()
+                            .is_none_or(|path| target_path == Some(path))
+                })
+                .collect();
+        let [row] = candidates.as_slice() else {
+            return Err(format!(
+                "{surface} did not return one matching row for {}",
+                query.file
+            )
+            .into());
+        };
+        let occurrences = row["occurrences"]
+            .as_array()
+            .ok_or("missing pinned relation occurrences")?;
+        let mut lines = occurrences
+            .iter()
+            .map(|occurrence| {
+                occurrence["span"]["start_line"]
+                    .as_u64()
+                    .ok_or("missing occurrence line")
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        lines.sort_unstable();
+        if lines != witness.lines {
+            return Err(format!(
+                "{surface} occurrence lines differ for {}: {lines:?}",
+                query.file
+            )
+            .into());
+        }
+        if witness.status == "resolved" {
+            targets.push(&row["target"]["entity"]["selector"]);
+        }
+    }
+    Ok(PinnedRelationEvidence {
+        source,
+        targets,
+        has_unresolved_witness: query
+            .matches
+            .iter()
+            .any(|witness| witness.status == "unresolved"),
+    })
+}
+
+/// Exact local anchors returned by a complete detailed response on pinned source.
+#[derive(PartialEq)]
+struct PinnedRelationEvidence<'a> {
+    /// Original source anchor selected by the installed command.
+    source: &'a Value,
+    /// Local targets with verified direct edge and occurrence evidence.
+    targets: Vec<&'a Value>,
+    /// Whether a checked occurrence deliberately has no resolved destination.
+    has_unresolved_witness: bool,
+}
+
+/// Check known static paths and keep uncertain analysis visible on both installed surfaces.
+fn verify_pinned_graph_analyses(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    mcp: &mut McpContractSession,
+    selector: &[&str],
+    request: &Value,
+    evidence: &PinnedRelationEvidence<'_>,
+) -> Result<(), Box<dyn Error>> {
+    let analysis = [selector, &["--view", "analysis", "--depth", "2"]].concat();
+    let mut base_request = request.clone();
+    base_request["view"] = json!("analysis");
+    base_request["depth"] = json!(2);
+    for (mode, cli_flag, request_flag, findings) in [
+        (
+            "architecture",
+            "--include-cycles",
+            "include_cycles",
+            &["dependency_cycle"][..],
+        ),
+        (
+            "impact",
+            "--include-dead-code",
+            "include_dead_code",
+            &["impact", "dead_code"][..],
+        ),
+    ] {
+        let cli = run_packaged_cli_json(
+            executable,
+            repo,
+            database,
+            &[analysis.as_slice(), &["--analysis-mode", mode, cli_flag]].concat(),
+        )?;
+        let mut request = base_request.clone();
+        request["analysis_mode"] = json!(mode);
+        request[request_flag] = json!(true);
+        let wire: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &request)?)?;
+        for response in [&cli, &wire] {
+            for kind in findings {
+                require_pinned_analysis_finding(response, kind, "inconclusive")?;
+                let outcomes = response["symbol_relations"]["findings"]
+                    .as_array()
+                    .ok_or("pinned analysis omitted its findings")?;
+                if outcomes
+                    .iter()
+                    .any(|f| f["kind"] == *kind && f["status"] != "inconclusive")
+                {
+                    return Err(format!(
+                        "pinned analysis reported {kind} beyond its fixture evidence"
+                    )
+                    .into());
+                }
+            }
+            if evidence.has_unresolved_witness {
+                require_pinned_analysis_finding(response, "resolution_gap", "inconclusive")?;
+            }
+        }
+    }
+
+    for target in &evidence.targets {
+        let mut request = base_request.clone();
+        request["analysis_mode"] = json!("trace");
+        let anchor = match target["kind"].as_str() {
+            Some("file") => {
+                request["trace_target_file"] = target["path"].clone();
+                json!({"kind":"file", "file":target["path"]})
+            }
+            Some("symbol") => {
+                let symbol = &target["symbol"];
+                request["trace_target_file"] = symbol["file"].clone();
+                request["trace_target"] = symbol["name"].clone();
+                request["trace_target_kind"] = symbol["kind"].clone();
+                request["trace_target_parent"] = symbol["parent"].clone();
+                request["trace_target_signature"] = symbol["signature"].clone();
+                json!({
+                    "kind":"symbol", "file":symbol["file"], "name":symbol["name"],
+                    "symbol_kind":symbol["kind"], "parent":symbol["parent"], "signature":symbol["signature"],
+                })
+            }
+            _ => return Err("expected a pinned source file or declaration target".into()),
+        }.to_string();
+        let cli = run_packaged_cli_json(
+            executable,
+            repo,
+            database,
+            &[
+                analysis.as_slice(),
+                &[
+                    "--analysis-mode",
+                    "trace",
+                    "--trace-target",
+                    anchor.as_str(),
+                ],
+            ]
+            .concat(),
+        )?;
+        let wire: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &request)?)?;
+        for response in [&cli, &wire] {
+            let trace = require_pinned_analysis_finding(response, "static_trace", "confirmed")?;
+            let nodes = trace["nodes"]
+                .as_array()
+                .ok_or("pinned trace omitted its nodes")?;
+            let path: Vec<_> = nodes
+                .iter()
+                .map(|node| &node["node"]["entity"]["selector"])
+                .collect();
+            if path != [evidence.source, *target] {
+                return Err(format!("pinned trace returned an unexpected path: {path:?}").into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Require an exact analysis outcome without treating partial traversal as absence.
+fn require_pinned_analysis_finding<'a>(
+    response: &'a Value,
+    kind: &str,
+    status: &str,
+) -> Result<&'a Value, Box<dyn Error>> {
+    response["symbol_relations"]["findings"]
+        .as_array()
+        .and_then(|findings| {
+            findings
+                .iter()
+                .find(|f| f["kind"] == kind && f["status"] == status)
+        })
+        .ok_or_else(|| format!("pinned analysis expected {kind} with status {status}").into())
+}
+
+#[test]
 fn ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
 {
     let temp = tempfile::tempdir()?;
@@ -3742,6 +4113,950 @@ fn assert_ruby_method_containment(
         }
     }
     Ok(())
+}
+
+#[test]
+fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
+{
+    const PROVIDER_FILE: &str = "repository.f90";
+
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let source = "program Consumer\n  use, NON_INTRINSIC :: ISO_C_BINDING, only: fixture_value\nend program Consumer\n\
+                  program ImplicitNature\n  use ISO_C_BINDING\nend program ImplicitNature\n\
+                  program IntrinsicNature\n  use, INTRINSIC :: ISO_C_BINDING\nend program IntrinsicNature\n";
+    let module = "module iso_c_binding\n  integer, parameter :: fixture_value = 1\nend module iso_c_binding\n";
+    fs::write(repo.join("consumer.F90"), source)?;
+    let provider = repo.join(PROVIDER_FILE);
+    fs::write(&provider, module)?;
+    let executable = mcp_contract_executable();
+    run_scan(&repo, &database)?;
+
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        for expected in ["resolved", "ambiguous", "unresolved", "resolved"] {
+            let duplicate = repo.join("duplicate.f90");
+            match expected {
+                "ambiguous" => fs::write(duplicate, module.to_ascii_uppercase())?,
+                "unresolved" => {
+                    fs::remove_file(duplicate)?;
+                    fs::write(&provider, module.replace("iso_c_binding", "renamed_module"))?;
+                }
+                _ => fs::write(&provider, module)?,
+            }
+            run_watch_once(&repo, &database)?;
+
+            for (symbol, status) in [
+                ("Consumer", expected),
+                ("ImplicitNature", "unresolved"),
+                ("IntrinsicNature", "unresolved"),
+            ] {
+                let cli: Value = run_packaged_cli_json(
+                    &executable,
+                    &repo,
+                    &database,
+                    &[
+                        "symbols",
+                        "relations",
+                        "--file",
+                        "consumer.F90",
+                        "--symbol",
+                        symbol,
+                        "--relation",
+                        "imports",
+                    ],
+                )?;
+                let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                    "atlas_symbol_relations",
+                    &json!({"file": "consumer.F90", "symbol": symbol, "relation": "imports"}),
+                )?)?;
+                for response in [&cli, &wire] {
+                    let rows = &response["symbol_relations"]["rows"];
+                    require_json_array_len(rows, &[], 1)?;
+                    require_json_string(rows, &["0", "relation", "resolution", "status"], status)?;
+                    if status == "resolved" {
+                        require_json_string(
+                            rows,
+                            &["0", "target", "entity", "selector", "symbol", "file"],
+                            PROVIDER_FILE,
+                        )?;
+                    } else if status == "ambiguous" {
+                        require_json_usize(
+                            rows,
+                            &["0", "relation", "resolution", "candidates"],
+                            2,
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn fortran_direct_calls_keep_scope_and_fixed_form_positions() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let free = "program driver\n  implicit none\n  call wRiTe_It()\n  block\n    procedure(write_it), pointer :: routine\n    routine => write_it\n    call routine()\n  end block\ncontains\n  subroutine write_it()\n  end subroutine\nend program\nsubroutine write_it()\nend subroutine\n";
+    let fixed = "      PROGRAM LEGACY\n      CALL REPORT\n      CONTAINS\n      SUBROUTINE REPORT\n      END SUBROUTINE REPORT\n      END PROGRAM LEGACY\n";
+    fs::write(repo.join("driver.F90"), free)?;
+    fs::write(repo.join("legacy.FOR"), fixed)?;
+    run_scan(&repo, &database)?;
+
+    let executable = mcp_contract_executable();
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        for (file, host, occurrence_line, target_status) in [
+            ("driver.F90", "driver", 3, "resolved"),
+            ("legacy.FOR", "LEGACY", 2, "resolved"),
+            ("driver.F90", "driver", 3, "unresolved"),
+        ] {
+            if target_status == "unresolved" {
+                fs::write(
+                    repo.join(file),
+                    free.replace("  subroutine write_it()", "  subroutine another_name()"),
+                )?;
+                run_watch_once(&repo, &database)?;
+            }
+            let cli = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &[
+                    "symbols",
+                    "relations",
+                    "--file",
+                    file,
+                    "--symbol",
+                    host,
+                    "--relation",
+                    "calls",
+                    "--include-occurrences",
+                ],
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbol_relations",
+                &json!({"file": file, "symbol": host, "relation": "calls", "include_occurrences": true}),
+            )?)?;
+            for response in [&cli, &wire] {
+                let relation_rows = &response["symbol_relations"]["rows"];
+                let expected_rows = if file == "driver.F90" { 2 } else { 1 };
+                require_json_array_len(relation_rows, &[], expected_rows)?;
+                let rows = relation_rows
+                    .as_array()
+                    .ok_or_else(|| io::Error::other("Fortran calls omitted relation rows"))?;
+                let call = rows
+                    .iter()
+                    .find(|row| row["occurrences"][0]["span"]["start_line"] == occurrence_line)
+                    .ok_or_else(|| io::Error::other("Fortran call omitted its physical line"))?;
+                require_json_string(call, &["relation", "resolution", "status"], target_status)?;
+                if target_status == "resolved" {
+                    require_json_string(
+                        call,
+                        &["target", "entity", "selector", "symbol", "parent"],
+                        host,
+                    )?;
+                }
+                if file == "driver.F90" {
+                    let pointer = rows
+                        .iter()
+                        .find(|row| row["occurrences"][0]["span"]["start_line"] == 7)
+                        .ok_or_else(|| {
+                            io::Error::other("Fortran pointer call omitted its source")
+                        })?;
+                    require_json_string(
+                        pointer,
+                        &["relation", "resolution", "status"],
+                        "unresolved",
+                    )?;
+                } else {
+                    require_json_usize(call, &["occurrences", "0", "span", "start_column"], 6)?;
+                    require_json_usize(call, &["occurrences", "0", "span", "end_column"], 17)?;
+                }
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn sql_structural_name_selectors_follow_cli_mcp_and_watch() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "schema.sql";
+    let source = "-- déclaration\r\n/* λ */ CREATE TABLE sales.\"Données\"(id int);\r\nCREATE VIEW \"Résumé\" AS SELECT 1;\r\n";
+    fs::write(repo.join(file), source)?;
+    run_scan(&repo, &database)?;
+
+    let executable = mcp_contract_executable();
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        for name in ["\"Résumé\"", "\"Vue Renommée\""] {
+            let current = source.replace("\"Résumé\"", name);
+            if name != "\"Résumé\"" {
+                fs::write(repo.join(file), &current)?;
+                run_watch_once(&repo, &database)?;
+            }
+            let cli = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &["symbols", "list", "--file", file],
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbols",
+                &json!({"file": file, "content_selection": "source"}),
+            )?)?;
+            for symbols in [&cli, &wire["symbols"]] {
+                require_json_array_len(symbols, &[], 2)?;
+                for (ordinal, label, line) in [("0", "sales.\"Données\"", 2), ("1", name, 3)] {
+                    let start = current
+                        .find(label)
+                        .ok_or_else(|| io::Error::other("missing fixture name"))?;
+                    require_json_string(symbols, &[ordinal, "name"], label)?;
+                    require_json_string(symbols, &[ordinal, "parser"], "structural")?;
+                    require_json_usize(symbols, &[ordinal, "start"], line)?;
+                    require_json_usize(
+                        symbols,
+                        &[ordinal, "source_selector", "byte_start"],
+                        start,
+                    )?;
+                    require_json_usize(
+                        symbols,
+                        &[ordinal, "source_selector", "byte_end"],
+                        start + label.len(),
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn sql_sqlite_closed_schema_dependencies_feed_installed_analyses() -> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let repo = fixture.path();
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "schema.sqlite";
+    let schema = r#"CREATE TABLE main.first(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES second(id));
+CREATE TABLE "SECOND"(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES "FiRsT"(id));
+"#;
+    let target = r#""SECOND""#;
+    let executable = mcp_contract_executable();
+    fs::write(repo.join(file), schema)?;
+    run_scan(repo, &database)?;
+    let symbols = run_packaged_cli_json(
+        &executable,
+        repo,
+        &database,
+        &["symbols", "list", "--file", file],
+    )?;
+    let declaration = symbols
+        .as_array()
+        .ok_or("missing SQLite declarations")?
+        .iter()
+        .find(|symbol| symbol["name"] == target)
+        .ok_or("missing SQLite foreign-key target declaration")?;
+    let parent = declaration["parent"]
+        .as_str()
+        .filter(|parent| !parent.is_empty());
+    let target_anchor = json!({
+        "kind":"symbol","file":file,"name":target,"symbol_kind":declaration["kind"],
+        "signature":declaration["signature"],"parent":parent,
+    });
+    let target_json = target_anchor.to_string();
+    let mut mcp = McpContractSession::spawn(&executable, repo, &database)?;
+    let result = (|| {
+        let selector = [
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "main.first",
+            "--relation",
+            "depends-on",
+        ];
+        for (change, status) in [
+            (None, "resolved"),
+            (
+                Some(r#"ALTER TABLE "SECOND" RENAME TO renamed;"#),
+                "unresolved",
+            ),
+            (Some(""), "resolved"),
+        ] {
+            if let Some(change) = change {
+                fs::write(repo.join(file), format!("{schema}{change}\n"))?;
+                run_watch_once(repo, &database)?;
+            }
+            let cli = run_packaged_cli_json(
+                &executable,
+                repo,
+                &database,
+                &[selector.as_slice(), &["--include-occurrences"]].concat(),
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &json!({
+                "file":file,"symbol":"main.first","relation":"depends-on","include_occurrences":true,
+            }))?)?;
+            for response in [&cli, &wire] {
+                let rows = &response["symbol_relations"]["rows"];
+                require_json_array_len(rows, &[], 1)?;
+                let row = &rows[0];
+                require_json_string(row, &["relation", "resolution", "status"], status)?;
+                require_json_usize(row, &["occurrences", "0", "span", "start_line"], 1)?;
+                if status == "resolved" {
+                    require_json_string(
+                        row,
+                        &["target", "entity", "selector", "symbol", "name"],
+                        target,
+                    )?;
+                } else {
+                    require_json_string(row, &["relation", "resolution", "reference"], "second")?;
+                }
+            }
+            for (mode, finding_kind, expected_status, flag) in [
+                (
+                    "trace",
+                    "static_trace",
+                    "confirmed",
+                    &["--trace-target", target_json.as_str()][..],
+                ),
+                (
+                    "architecture",
+                    "dependency_cycle",
+                    "candidate",
+                    &["--include-cycles"][..],
+                ),
+            ] {
+                let cli = run_packaged_cli_json(
+                    &executable,
+                    repo,
+                    &database,
+                    &[
+                        selector.as_slice(),
+                        &[
+                            "--view",
+                            "analysis",
+                            "--depth",
+                            "3",
+                            "--analysis-mode",
+                            mode,
+                        ],
+                        flag,
+                    ]
+                    .concat(),
+                )?;
+                let mut request = json!({
+                    "file":file,"symbol":"main.first","relation":"depends-on","view":"analysis",
+                    "depth":3,"analysis_mode":mode,
+                });
+                if mode == "trace" {
+                    request["trace_target"] = json!(target);
+                    request["trace_target_file"] = json!(file);
+                    request["trace_target_kind"] = declaration["kind"].clone();
+                    request["trace_target_parent"] = json!(parent);
+                    request["trace_target_signature"] = declaration["signature"].clone();
+                } else {
+                    request["include_cycles"] = json!(true);
+                }
+                let wire: Value = toon_format::decode_default(
+                    &mcp.call_tool("atlas_symbol_relations", &request)?,
+                )?;
+                for response in [&cli, &wire] {
+                    let findings = response["symbol_relations"]["findings"]
+                        .as_array()
+                        .ok_or("missing SQLite graph findings")?;
+                    let finding = findings
+                        .iter()
+                        .find(|f| f["kind"] == finding_kind)
+                        .ok_or("missing requested SQLite graph finding")?;
+                    if status == "resolved" {
+                        require_json_string(finding, &["status"], expected_status)?;
+                        let names = finding["nodes"]
+                            .as_array()
+                            .ok_or("missing SQLite analysis nodes")?
+                            .iter()
+                            .map(|n| {
+                                n["node"]["entity"]["selector"]["symbol"]["name"]
+                                    .as_str()
+                                    .ok_or("missing SQLite analysis symbol")
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let expected = ["main.first", target];
+                        let matches_expected = if mode == "trace" {
+                            names == expected
+                        } else {
+                            names.len() == expected.len()
+                                && names.iter().copied().collect::<BTreeSet<_>>()
+                                    == BTreeSet::from(expected)
+                        };
+                        if !matches_expected {
+                            return Err(format!("unexpected SQLite {mode} nodes: {names:?}").into());
+                        }
+                    } else {
+                        require_json_string(finding, &["status"], "inconclusive")?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn sql_mariadb_reference_follows_the_live_cli_and_mcp_source() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "schema.mariadb";
+    let ddl = |table| {
+        format!(
+            "CREATE TABLE parent (id BIGINT AUTO_INCREMENT PRIMARY KEY);\r\nCREATE TABLE {table} (parent_id BIGINT);\r\nALTER TABLE {table} ADD FOREIGN KEY (parent_id) REFERENCES parent(id);\r\n"
+        )
+    };
+    fs::write(repo.join(file), ddl("`child`"))?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        for table in ["`child`", "`updated_child`"] {
+            if table != "`child`" {
+                fs::write(repo.join(file), ddl(table))?;
+                run_watch_once(&repo, &database)?;
+            }
+            let cli_symbols = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &["symbols", "list", "--file", file],
+            )?;
+            let wire_symbols: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbols",
+                &json!({"file": file, "content_selection": "source"}),
+            )?)?;
+            for symbols in [&cli_symbols, &wire_symbols["symbols"]] {
+                require_json_array_len(symbols, &[], 2)?;
+                require_json_string(symbols, &["1", "name"], table)?;
+                require_json_string(symbols, &["1", "parser"], "structural")?;
+            }
+            let cli = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &[
+                    "symbols",
+                    "relations",
+                    "--file",
+                    file,
+                    "--symbol",
+                    table,
+                    "--relation",
+                    "depends-on",
+                    "--include-occurrences",
+                ],
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbol_relations",
+                &json!({"file": file, "symbol": table, "relation": "depends-on", "include_occurrences": true}),
+            )?)?;
+            for response in [&cli, &wire] {
+                let rows = &response["symbol_relations"]["rows"];
+                require_json_array_len(rows, &[], 1)?;
+                require_json_string(
+                    rows,
+                    &["0", "source", "entity", "selector", "symbol", "name"],
+                    table,
+                )?;
+                require_json_string(
+                    rows,
+                    &["0", "relation", "resolution", "reference"],
+                    "parent",
+                )?;
+                require_json_string(
+                    rows,
+                    &["0", "relation", "resolution", "status"],
+                    "unresolved",
+                )?;
+                let occurrences = &rows[0]["occurrences"];
+                require_json_array_len(occurrences, &[], 1)?;
+                require_json_usize(occurrences, &["0", "span", "start_line"], 3)?;
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn sql_declared_dependencies_keep_distinct_source_occurrences() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "schema.postgresql";
+    let definition = "  a INT REFERENCES sales.parent(id), b INT REFERENCES sales.parent(id),";
+    let alter =
+        "ALTER TABLE sales.child ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES sales.parent(id);";
+    let migration = "migration.postgresql";
+    fs::write(
+        repo.join(file),
+        format!(
+            "CREATE TABLE sales.parent (id INT);\r\nCREATE TABLE sales.child (\r\n{definition}\r\n  label VARCHAR(80) DEFAULT 'REFERENCES fake');\r\nCREATE TABLE sales.unrelated (id INT);\r\n{alter}\r\n"
+        ),
+    )?;
+    fs::write(
+        repo.join(migration),
+        "ALTER TABLE pending ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES migration_parent(id);\r\nBROKEN STATEMENT;",
+    )?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let cli = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "sales.child",
+            "--relation",
+            "depends-on",
+            "--include-occurrences",
+        ],
+    )?;
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbol_relations",
+            &json!({"file": file, "symbol": "sales.child", "relation": "depends-on", "include_occurrences": true}),
+        )?)?;
+        for response in [&cli, &wire] {
+            let rows = &response["symbol_relations"]["rows"];
+            require_json_array_len(rows, &[], 1)?;
+            require_json_string(
+                rows,
+                &["0", "relation", "resolution", "status"],
+                "unresolved",
+            )?;
+            require_json_string(
+                rows,
+                &["0", "relation", "resolution", "reference"],
+                "sales.parent",
+            )?;
+            require_json_string(
+                rows,
+                &["0", "source", "entity", "selector", "symbol", "name"],
+                "sales.child",
+            )?;
+            let occurrences = &rows[0]["occurrences"];
+            require_json_array_len(occurrences, &[], 3)?;
+            let spans = [(3, definition), (6, alter)]
+                .into_iter()
+                .flat_map(|(line, text)| {
+                    text.match_indices("sales.parent")
+                        .map(move |(column, reference)| (line, column, reference))
+                });
+            for (index, (line, column, reference)) in spans.enumerate() {
+                let ordinal = index.to_string();
+                require_json_usize(occurrences, &[&ordinal, "span", "start_line"], line)?;
+                require_json_usize(occurrences, &[&ordinal, "span", "start_column"], column)?;
+                require_json_usize(
+                    occurrences,
+                    &[&ordinal, "span", "end_column"],
+                    column + reference.len(),
+                )?;
+            }
+        }
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &[
+                "symbols",
+                "relations",
+                "--file",
+                migration,
+                "--relation",
+                "depends-on",
+                "--include-occurrences",
+            ],
+        )?;
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbol_relations",
+            &json!({"file": migration, "relation": "depends-on", "include_occurrences": true}),
+        )?)?;
+        for response in [&cli, &wire] {
+            let rows = &response["symbol_relations"]["rows"];
+            require_json_array_len(rows, &[], 1)?;
+            require_json_string(rows, &["0", "source", "entity", "selector", "kind"], "file")?;
+            require_json_string(
+                rows,
+                &["0", "source", "entity", "selector", "path"],
+                migration,
+            )?;
+            require_json_string(
+                rows,
+                &["0", "relation", "resolution", "reference"],
+                "migration_parent",
+            )?;
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn abap_outline_keeps_exact_declarations_and_partial_relation_coverage()
+-> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "zcl_worker.ABAP";
+    let source = concat!(
+        "CLASS zcl_worker DEFINITION.\r\n",
+        "  PUBLIC SECTION.\r\n",
+        "    INTERFACES zif_remote.\r\n",
+        "    METHODS run.\r\n",
+        "    CLASS-METHODS check.\r\n",
+        "ENDCLASS.\r\n",
+        "CLASS zcl_worker IMPLEMENTATION.\r\n",
+        "  METHOD run.\r\n",
+        "    CALL METHOD (unknown).\r\n",
+        "    zcl_remote=>check( ).\r\n",
+        "    ZCL_WORKER=>CHECK( ).\r\n",
+        "  ENDMETHOD.\r\n",
+        "  METHOD check. ENDMETHOD.\r\n",
+        "ENDCLASS.\r\n",
+    );
+    fs::write(repo.join(file), source)?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let cli = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &["symbols", "list", "--file", file],
+    )?;
+    let cli_graph = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "run",
+            "--symbol-signature",
+            "METHOD run.",
+            "--relation",
+            "calls",
+            "--include-occurrences",
+        ],
+    )?;
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbols",
+            &json!({"file": file, "content_selection": "source"}),
+        )?)?;
+        let arguments = json!({
+            "file": file, "symbol": "run", "symbol_signature": "METHOD run.",
+            "relation": "calls", "include_occurrences": true,
+        });
+        let wire_graph: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        let interfaces: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbol_relations",
+            &json!({"file": file, "symbol": "zcl_worker", "relation": "depends-on", "include_occurrences": true}),
+        )?)?;
+        for symbols in [&cli, &wire["symbols"]] {
+            require_json_array_len(symbols, &[], 5)?;
+            require_json_string(symbols, &["0", "name"], "zcl_worker")?;
+            require_json_string(symbols, &["0", "parser"], "tree-sitter")?;
+            require_json_string(symbols, &["3", "name"], "run")?;
+            require_json_string(symbols, &["3", "parent"], "zcl_worker")?;
+            let start = source
+                .find("METHOD run.")
+                .ok_or_else(|| io::Error::other("missing ABAP body"))?;
+            require_json_usize(symbols, &["3", "start"], 8)?;
+            require_json_usize(symbols, &["3", "source_selector", "byte_start"], start)?;
+        }
+        for graph in [&cli_graph, &wire_graph] {
+            require_json_usize(graph, &["symbol_relations", "returned"], 2)?;
+            require_json_string(
+                graph,
+                &["symbol_relations", "anchor", "coverage", "0", "state"],
+                "partial",
+            )?;
+            let rows = graph["symbol_relations"]["rows"]
+                .as_array()
+                .ok_or_else(|| io::Error::other("expected ABAP relation rows"))?;
+            let unresolved = rows
+                .iter()
+                .find(|row| row["relation"]["resolution"]["status"] == "unresolved")
+                .ok_or_else(|| io::Error::other("expected unresolved remote method"))?;
+            require_json_string(
+                unresolved,
+                &["relation", "resolution", "reference"],
+                "zcl_remote=>check",
+            )?;
+            require_json_usize(unresolved, &["occurrences", "0", "span", "start_line"], 10)?;
+            let resolved = rows
+                .iter()
+                .find(|row| row["relation"]["resolution"]["status"] == "resolved")
+                .ok_or_else(|| io::Error::other("expected the local method body"))?;
+            require_json_string(
+                resolved,
+                &["target", "entity", "selector", "symbol", "name"],
+                "check",
+            )?;
+            require_json_usize(resolved, &["occurrences", "0", "span", "start_line"], 11)?;
+        }
+        let rows = &interfaces["symbol_relations"]["rows"];
+        require_json_array_len(rows, &[], 1)?;
+        require_json_string(
+            rows,
+            &["0", "source", "entity", "selector", "symbol", "name"],
+            "zcl_worker",
+        )?;
+        require_json_string(
+            rows,
+            &["0", "relation", "resolution", "reference"],
+            "zif_remote",
+        )?;
+        require_json_usize(rows, &["0", "occurrences", "0", "span", "start_line"], 3)?;
+        fs::write(
+            repo.join(file),
+            source.replace("METHOD check. ENDMETHOD.", "METHOD missing. ENDMETHOD."),
+        )?;
+        run_packaged_cli_json(&executable, &repo, &database, &["watch", "--once"])?;
+        let current: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        let rows = current["symbol_relations"]["rows"]
+            .as_array()
+            .ok_or_else(|| io::Error::other("expected refreshed ABAP relation rows"))?;
+        if !rows.iter().any(|row| {
+            row["relation"]["resolution"]["status"] == "unresolved"
+                && row["relation"]["resolution"]["reference"] == "ZCL_WORKER=>CHECK"
+        }) {
+            return Err(
+                io::Error::other("removed ABAP method body retained a resolved call").into(),
+            );
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn cobol_outline_is_default_and_keeps_exact_partial_coverage() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "orders.CBL";
+    let source = concat!(
+        "000100 IDENTIFICATION DIVISION.\r\n",
+        "000200 PROGRAM-ID. ORDERS.\r\n",
+        "000300 PROCEDURE DIVISION.\r\n",
+        "000400 MAIN-PARAGRAPH.\r\n",
+        "000500     PERFORM work-item.\r\n",
+        "000600     GOBACK.\r\n",
+        "000700 WORK-ITEM.\r\n",
+        "000800     EXIT.\r\n",
+    );
+    fs::write(repo.join(file), source)?;
+    fs::write(
+        repo.join("other.cbl"),
+        source.replace("PROGRAM-ID. ORDERS.", "PROGRAM-ID. OTHER-PROGRAM."),
+    )?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let symbols = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &["symbols", "list", "--file", file],
+    )?;
+    let cli = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "MAIN-PARAGRAPH",
+            "--relation",
+            "calls",
+            "--include-occurrences",
+        ],
+    )?;
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbols",
+            &json!({"file": file, "content_selection": "source"}),
+        )?)?;
+        let position = source
+            .find("MAIN-PARAGRAPH")
+            .ok_or_else(|| io::Error::other("missing COBOL paragraph"))?;
+        for rows in [&symbols, &wire["symbols"]] {
+            require_json_array_len(rows, &[], 3)?;
+            require_json_string(rows, &["0", "name"], "ORDERS")?;
+            require_json_string(rows, &["1", "name"], "MAIN-PARAGRAPH")?;
+            require_json_string(rows, &["1", "parser"], "structural")?;
+            require_json_usize(rows, &["1", "source_selector", "byte_start"], position)?;
+        }
+        let arguments = json!({
+            "file": file, "symbol": "MAIN-PARAGRAPH", "relation": "calls", "include_occurrences": true,
+        });
+        let graph: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        for result in [&cli, &graph] {
+            require_json_string(
+                result,
+                &["symbol_relations", "anchor", "coverage", "0", "state"],
+                "partial",
+            )?;
+            let rows = &result["symbol_relations"]["rows"];
+            require_json_array_len(rows, &[], 1)?;
+            require_json_string(rows, &["0", "relation", "resolution", "status"], "resolved")?;
+            require_json_string(
+                rows,
+                &["0", "target", "entity", "selector", "symbol", "name"],
+                "WORK-ITEM",
+            )?;
+            require_json_string(
+                rows,
+                &["0", "target", "entity", "selector", "symbol", "file"],
+                file,
+            )?;
+            require_json_usize(rows, &["0", "occurrences", "0", "span", "start_column"], 19)?;
+        }
+        fs::write(
+            repo.join(file),
+            source.replace("000700 WORK-ITEM.", "000700 NEW-NAME."),
+        )?;
+        run_packaged_cli_json(&executable, &repo, &database, &["watch", "--once"])?;
+        let current: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        require_json_string(
+            &current,
+            &[
+                "symbol_relations",
+                "rows",
+                "0",
+                "relation",
+                "resolution",
+                "status",
+            ],
+            "unresolved",
+        )?;
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn cobol_copy_reference_retains_its_exact_owner_after_watch() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "copy-user.cbl";
+    let prefix = concat!(
+        "       IDENTIFICATION DIVISION.\r\n",
+        "       PROGRAM-ID. COPY-USER.\r\n",
+        "       DATA DIVISION.\r\n",
+        "       WORKING-STORAGE SECTION.\r\n",
+    );
+    let suffix = "       PROCEDURE DIVISION.\r\n           GOBACK.\r\n";
+    let source = |file_name| format!("{prefix}       COPY \"{file_name}\".\r\n{suffix}");
+    for book in ["customer.cpy", "replacement.cpy"] {
+        fs::write(repo.join(book), "       01 CUSTOMER-ID PIC 9.\r\n")?;
+    }
+    let original = "customer.cpy";
+    let replacement = "replacement.cpy";
+    fs::write(repo.join(file), source(original))?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let cli = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "WORKING-STORAGE",
+            "--relation",
+            "depends-on",
+            "--include-occurrences",
+        ],
+    )?;
+    let check = |response: &Value, target: &str| -> Result<(), Box<dyn Error>> {
+        let rows = &response["symbol_relations"]["rows"];
+        require_json_array_len(rows, &[], 1)?;
+        require_json_string(
+            rows,
+            &["0", "source", "entity", "selector", "symbol", "name"],
+            "WORKING-STORAGE",
+        )?;
+        require_json_string(
+            rows,
+            &["0", "relation", "resolution", "status"],
+            "unresolved",
+        )?;
+        require_json_string(rows, &["0", "relation", "resolution", "reference"], target)?;
+        require_json_array_len(rows, &["0", "occurrences"], 1)?;
+        require_json_usize(rows, &["0", "occurrences", "0", "span", "start_line"], 5)?;
+        require_json_usize(rows, &["0", "occurrences", "0", "span", "start_column"], 12)?;
+        require_json_usize(
+            rows,
+            &["0", "occurrences", "0", "span", "end_column"],
+            12 + target.len() + 2,
+        )?;
+        Ok(())
+    };
+    check(&cli, original)?;
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        let arguments = json!({
+            "file": file, "symbol": "WORKING-STORAGE", "relation": "depends-on", "include_occurrences": true,
+        });
+        let old: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        check(&old, original)?;
+        fs::write(repo.join(file), source(replacement))?;
+        run_packaged_cli_json(&executable, &repo, &database, &["watch", "--once"])?;
+        let current: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        check(&current, replacement)
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
 }
 
 #[test]
@@ -9608,10 +10923,12 @@ fn fixture_content_for_extension(extension: &str) -> &'static str {
         ".hbs" | ".handlebars" | ".ejs" | ".pug" | ".ftl" | ".mustache" | ".liquid" | ".erb" => {
             "fixture {{name}}\n"
         }
-        ".sql" | ".ddl" | ".dml" | ".mysql" | ".postgresql" | ".psql" | ".sqlite" | ".mssql"
-        | ".oracle" | ".ora" | ".db2" | ".proc" | ".procedure" | ".func" | ".function"
-        | ".view" | ".trigger" | ".index" | ".migration" | ".seed" | ".fixture" | ".schema"
-        | ".cql" | ".cypher" | ".sparql" | ".gql" | ".liquibase" | ".flyway" => "SELECT 1;\n",
+        ".sql" | ".ddl" | ".dml" | ".mysql" | ".mariadb" | ".postgresql" | ".psql" | ".sqlite"
+        | ".mssql" | ".oracle" | ".ora" | ".db2" | ".proc" | ".procedure" | ".func"
+        | ".function" | ".view" | ".trigger" | ".index" | ".migration" | ".seed" | ".fixture"
+        | ".schema" | ".cql" | ".cypher" | ".sparql" | ".gql" | ".liquibase" | ".flyway" => {
+            "SELECT 1;\n"
+        }
         _ => "fixture\n",
     }
 }

@@ -23,9 +23,9 @@ pub use rust_binding_source::{
     cargo_automatic_target_directory, cargo_root_cohort_key, cargo_target_inventory_key,
 };
 pub use source_semantics::{
-    SourceByteSpan, SourceCallBinding, SourceCallFact, SourceExportBinding, SourceExportFact,
-    SourceExportNamespace, SourceExtraction, SourceImportFact, SourceSemanticFacts,
-    SourceSemanticRemapError,
+    SourceByteSpan, SourceCallBinding, SourceCallFact, SourceDependencyFact, SourceExportBinding,
+    SourceExportFact, SourceExportNamespace, SourceExtraction, SourceImportFact,
+    SourceSemanticFacts, SourceSemanticRemapError,
 };
 
 pub use configured_modules::{
@@ -229,6 +229,19 @@ fn extract_symbol_graph_with_semantics_checked<E>(
             return extract_powershell_graph_checked(path, language, parse_content.as_ref(), check)
                 .map(|graph| (graph.parser, graph));
         }
+        SymbolParserOwner::Sql => {
+            if let Some(graph) =
+                languages::sql::extract_graph(path, language, content, check, semantics)?
+            {
+                return Ok((graph.parser, graph));
+            }
+            return extract_fallback_graph_checked(path, language, parse_content.as_ref(), check)
+                .map(|graph| (graph.parser, graph));
+        }
+        SymbolParserOwner::Cobol => {
+            let graph = languages::cobol::extract_graph(path, language, content, check, semantics)?;
+            return Ok((graph.parser, graph));
+        }
         SymbolParserOwner::Markdown => {
             let facts = markdown::extract_markdown_facts_checked(parse_content.as_ref(), check)?;
             let graph = facts.symbol_graph(path, language);
@@ -249,6 +262,15 @@ fn extract_symbol_graph_with_semantics_checked<E>(
                 ParserKind::Structural,
                 empty_graph(path, language, ParserKind::Structural),
             ));
+        }
+        SymbolParserOwner::TreeSitter(TreeSitterGrammar::Fortran) => {
+            let graph =
+                languages::fortran::extract_graph(path, language, content, check, semantics)?;
+            return Ok((graph.parser, graph));
+        }
+        SymbolParserOwner::TreeSitter(TreeSitterGrammar::Abap) => {
+            let graph = languages::abap::extract_graph(path, language, content, check, semantics)?;
+            return Ok((graph.parser, graph));
         }
         SymbolParserOwner::TreeSitter(_) | SymbolParserOwner::Fallback => {}
     }
@@ -1540,6 +1562,8 @@ fn tree_sitter_language(language: &str) -> Option<Language> {
         TreeSitterGrammar::Cpp => tree_sitter_cpp::LANGUAGE.into(),
         TreeSitterGrammar::Php => tree_sitter_php::LANGUAGE_PHP_ONLY.into(),
         TreeSitterGrammar::Ruby => tree_sitter_ruby::LANGUAGE.into(),
+        TreeSitterGrammar::Fortran => tree_sitter_fortran::LANGUAGE.into(),
+        TreeSitterGrammar::Abap => tree_sitter_abap::LANGUAGE.into(),
     })
 }
 

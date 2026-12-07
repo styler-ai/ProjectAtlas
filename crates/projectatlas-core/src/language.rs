@@ -13,11 +13,14 @@ use std::sync::OnceLock;
 /// Version of the generated language registry contract.
 pub const LANGUAGE_CAPABILITY_REGISTRY_VERSION: u32 = 5;
 
+/// Pinned SQL syntax parser package version used by the language registry.
+const SQLPARSER_VERSION: &str = "0.64.0";
+
 /// Version of the direct and embedded semantic-provider projection.
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 23;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 29;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -171,6 +174,30 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V23_DIGEST: &str =
     "18705f570aacbda9c57781bacfc6ccb8619a712104fda6e6ceb2abc48e21b803";
 
+/// Acceptance seal for built-in Fortran source recognition and declarations.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V24_DIGEST: &str =
+    "61374b5c1597792e558fd360202b98e4352025fb038c689d08e99a5ea31a235d";
+
+/// Acceptance seal for source-proven repository Fortran module dependencies.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST: &str =
+    "608c482bc6efeb2b54d917340c69955f2927e6af3a963a4b83cfd692314ff3d4";
+
+/// Acceptance seal for structural SQL table and view declarations.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST: &str =
+    "1840fb84f698c8511a913807892398889b3dd1a9c443242c63e775701e78742d";
+
+/// Acceptance seal for explicit MariaDB SQL source selection.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST: &str =
+    "459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81";
+
+/// Acceptance seal for built-in ABAP class, interface, and method declarations.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V28_DIGEST: &str =
+    "7ec7240cb1e5f1a2d9c7fa314270d01e0688946a341baa6a20c509c179e4ccd2";
+
+/// Acceptance seal for the built-in COBOL fixed and explicit free source outline.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V29_DIGEST: &str =
+    "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -197,6 +224,12 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V21_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V22_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V23_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V24_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V28_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V29_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
@@ -212,8 +245,8 @@ pub const OPTIONAL_GRAMMAR_CATALOG_VERSION: &str = "1.13.2";
 pub const OPTIONAL_GRAMMAR_CATALOG_RELEASE_REVISION: &str =
     "6258abac30304283763a0d2dc8a48cb87fbcf438";
 
-/// Minimum additional non-built-in grammars required for the broad-pack claim.
-pub const OPTIONAL_PACK_MINIMUM_ADDITIONAL_GRAMMARS: usize = 150;
+/// Minimum additional grammars after Fortran and COBOL moved into the native runtime.
+pub const OPTIONAL_PACK_MINIMUM_ADDITIONAL_GRAMMARS: usize = 148;
 
 /// Stable owner identity for the one logical optional broad parser pack.
 pub const BROAD_PARSER_PACK_ID: &str = "broad-parser";
@@ -374,6 +407,10 @@ pub enum TreeSitterGrammar {
     Php,
     /// Ruby grammar.
     Ruby,
+    /// Fortran grammar.
+    Fortran,
+    /// ABAP grammar.
+    Abap,
 }
 
 impl TreeSitterGrammar {
@@ -394,6 +431,8 @@ impl TreeSitterGrammar {
         Self::Cpp,
         Self::Php,
         Self::Ruby,
+        Self::Fortran,
+        Self::Abap,
     ];
 
     /// Return the exact Cargo package that provides this built-in grammar.
@@ -414,6 +453,8 @@ impl TreeSitterGrammar {
             Self::Cpp => "tree-sitter-cpp",
             Self::Php => "tree-sitter-php",
             Self::Ruby => "tree-sitter-ruby",
+            Self::Fortran => "tree-sitter-fortran",
+            Self::Abap => "tree-sitter-abap",
         }
     }
 
@@ -423,6 +464,8 @@ impl TreeSitterGrammar {
         match self {
             Self::Rust | Self::C | Self::Php => "0.24.2",
             Self::Ruby => "0.23.1",
+            Self::Fortran => "0.6.0",
+            Self::Abap => "0.1.0",
             Self::Python | Self::JavaScript | Self::Go => "0.25.0",
             Self::TypeScript | Self::Tsx => "0.23.2",
             Self::Java | Self::CSharp => "0.23.5",
@@ -446,6 +489,10 @@ pub enum SymbolParserOwner {
     Vue,
     /// `ProjectAtlas` `PowerShell` extraction.
     PowerShell,
+    /// SQL object declarations from a pinned vendor-aware structural parser.
+    Sql,
+    /// `ProjectAtlas` COBOL source-record outline extraction.
+    Cobol,
     /// `ProjectAtlas` Markdown heading and explicit-reference extraction.
     Markdown,
     /// Bounded PDF and DOCX text and evidence extraction.
@@ -468,6 +515,8 @@ pub enum SemanticProviderOwner {
     Python,
     /// Ruby source-relative import paths.
     Ruby,
+    /// Fortran module declarations and `USE` references.
+    Fortran,
     /// Cargo package and dependency identities.
     Cargo,
     /// No independently validated project-wide semantic provider is available.
@@ -483,6 +532,7 @@ impl SemanticProviderOwner {
             Self::EcmaScript => "ecma-script",
             Self::Python => "python",
             Self::Ruby => "ruby",
+            Self::Fortran => "fortran",
             Self::Cargo => "cargo",
             Self::Unavailable => "unavailable",
         }
@@ -500,6 +550,7 @@ impl SemanticProviderOwner {
             Self::EcmaScript => Some("ecmascript"),
             Self::Python => Some("python"),
             Self::Ruby => Some("ruby"),
+            Self::Fortran => Some("fortran"),
             Self::Cargo => Some("cargo"),
             Self::Unavailable => None,
         }
@@ -573,6 +624,8 @@ pub enum CapabilityProvenance {
     ProjectAtlas,
     /// A pinned Cargo Tree-sitter grammar dependency.
     TreeSitter(TreeSitterGrammar),
+    /// A pinned native SQL syntax parser dependency.
+    SqlParser,
     /// ProjectAtlas-accepted detection metadata from the pinned optional catalog.
     ///
     /// This does not claim that the corresponding grammar binary, its subtree
@@ -586,6 +639,7 @@ impl CapabilityProvenance {
     pub const fn license(self) -> &'static str {
         match self {
             Self::ProjectAtlas | Self::TreeSitter(_) | Self::PinnedOptionalCatalog => "MIT",
+            Self::SqlParser => "Apache-2.0",
         }
     }
 
@@ -595,6 +649,7 @@ impl CapabilityProvenance {
         match self {
             Self::ProjectAtlas => "projectatlas",
             Self::TreeSitter(grammar) => grammar.package(),
+            Self::SqlParser => "sqlparser",
             Self::PinnedOptionalCatalog => OPTIONAL_GRAMMAR_CATALOG,
         }
     }
@@ -605,6 +660,7 @@ impl CapabilityProvenance {
         match self {
             Self::ProjectAtlas => env!("CARGO_PKG_VERSION"),
             Self::TreeSitter(grammar) => grammar.version(),
+            Self::SqlParser => SQLPARSER_VERSION,
             Self::PinnedOptionalCatalog => OPTIONAL_GRAMMAR_CATALOG_VERSION,
         }
     }
@@ -1016,6 +1072,7 @@ macro_rules! define_language_registry {
         exact_filenames { $($exact:literal => $exact_language:literal),* $(,)? }
         compound_extensions { $($compound:literal => $compound_language:literal),* $(,)? }
         broad_extensions { $($extension:literal => $extension_language:literal),* $(,)? }
+        native_extensions { $($native:literal => $native_language:literal),* $(,)? }
         additional_extensions { $($additional:literal => $additional_language:literal),* $(,)? }
         content_interpreters {
             $(
@@ -1083,9 +1140,13 @@ macro_rules! define_language_registry {
         /// Broad source extensions supported by the 0.3.26 scanner contract.
         pub const BROAD_SOURCE_EXTENSIONS: &[&str] = &[$($extension),*];
 
+        /// Native extension additions outside the frozen historical broad source list.
+        pub const ADDITIONAL_NATIVE_SOURCE_EXTENSIONS: &[&str] = &[$($native),*];
+
         /// Complete registry-known extension projection, including recognition-only pack rows.
         pub const DETECTED_SOURCE_EXTENSIONS: &[&str] = &[
             $($extension,)*
+            $($native,)*
             $($optional_extension, $($($optional_alternate,)*)?)*
         ];
 
@@ -1106,6 +1167,7 @@ macro_rules! define_language_registry {
                 LanguageDetectionRule { value: $optional_extension, language: $optional_id },
                 $($(LanguageDetectionRule { value: $optional_alternate, language: $optional_id },)*)?
             )*
+            $(LanguageDetectionRule { value: $native, language: $native_language },)*
             $(LanguageDetectionRule { value: $additional, language: $additional_language }),*
         ];
 
@@ -1129,6 +1191,7 @@ macro_rules! define_language_registry {
             match extension {
                 $($extension => Some($extension_language),)*
                 $($optional_extension $($(| $optional_alternate)*)? => Some($optional_id),)*
+                $($native => Some($native_language),)*
                 $($additional => Some($additional_language),)*
                 _ => None,
             }
@@ -1204,11 +1267,14 @@ define_language_registry! {
         "mustache" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.mustache", negative: "fixture.mustache.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "liquid" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.liquid", negative: "fixture.liquid.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "erb" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.erb", negative: "fixture.erb.bak", provenance: CapabilityProvenance::ProjectAtlas },
-        "sql" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.sql", negative: "fixture.sql.bak", provenance: CapabilityProvenance::ProjectAtlas },
+        "sql" => { aliases: [], parser_support: Structural, symbol_parser: SymbolParserOwner::Sql, structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.sql", negative: "fixture.sql.bak", provenance: CapabilityProvenance::SqlParser },
         "graphql" => { aliases: ["gql"], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.gql", negative: "fixture.gql.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "config" => { aliases: [], classification: ContentClassification::ConfigurationData, parser_support: Structural, symbol_parser: SymbolParserOwner::Unavailable, structural_summary: Some(StructuralSummaryOwner::ConfigText), support: SUPPORTED_STRUCTURAL, positive: "fixture.ini", negative: "fixture.ini.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "ruby" => { aliases: ["rb"], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Ruby), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Ruby, positive: "fixture.rb", negative: "fixture.rb.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Ruby) },
         "php" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Php), structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.php", negative: "fixture.php.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Php) },
+        "fortran" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Fortran), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Fortran, positive: "fixture.f90", negative: "fixture.f90.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Fortran) },
+        "abap" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Abap), structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.abap", negative: "fixture.abap.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Abap) },
+        "cobol" => { aliases: [], parser_support: Structural, symbol_parser: SymbolParserOwner::Cobol, structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.cobol", negative: "fixture.cobol.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "swift" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.swift", negative: "fixture.swift.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "scala" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.scala", negative: "fixture.scala.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "shell" => { aliases: ["sh"], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.sh", negative: "fixture.sh.bak", provenance: CapabilityProvenance::ProjectAtlas },
@@ -1254,7 +1320,6 @@ define_language_registry! {
         "circom" => { aliases: [], extension: ".circom" },
         "clarity" => { aliases: [], extension: ".clar" },
         "cmake" => { aliases: [], extension: ".cmake" },
-        "cobol" => { aliases: [], extension: ".cobol", alternate_extensions: [".cob", ".cbl", ".cpy"] },
         "commonlisp" => { aliases: [], extension: ".lisp" },
         "cooklang" => { aliases: [], extension: ".cook" },
         "corn" => { aliases: [], extension: ".corn" },
@@ -1290,7 +1355,6 @@ define_language_registry! {
         "firrtl" => { aliases: [], extension: ".fir" },
         "fish" => { aliases: [], extension: ".fish" },
         "forth" => { aliases: [], extension: ".fth" },
-        "fortran" => { aliases: [], extension: ".f90" },
         "fsharp_signature" => { aliases: [], extension: ".fsi" },
         "func" => { aliases: [], extension: ".fc" },
         "gap" => { aliases: [], extension: ".g" },
@@ -1445,8 +1509,14 @@ define_language_registry! {
     broad_extensions {
         ".py" => "python", ".pyw" => "python", ".js" => "javascript", ".jsx" => "javascript", ".ts" => "typescript", ".tsx" => "tsx", ".mjs" => "javascript", ".cjs" => "javascript", ".d.ts" => "typescript", ".java" => "java", ".c" => "c", ".cpp" => "cpp", ".h" => "h", ".hpp" => "hpp", ".cxx" => "cpp", ".cc" => "cpp", ".hxx" => "hpp", ".hh" => "hpp", ".cs" => "csharp", ".go" => "go", ".m" => "objective-c", ".mm" => "objective-c", ".rb" => "ruby", ".php" => "php", ".swift" => "swift", ".kt" => "kotlin", ".kts" => "kotlin", ".rs" => "rust", ".scala" => "scala", ".sh" => "shell", ".bash" => "shell", ".zsh" => "shell", ".ps1" => "powershell", ".psm1" => "powershell", ".psd1" => "powershell", ".bat" => "batch", ".cmd" => "batch", ".r" => "r", ".R" => "r", ".pl" => "perl", ".pm" => "perl", ".lua" => "lua", ".dart" => "dart", ".hs" => "haskell", ".ml" => "ocaml", ".mli" => "ocaml", ".fs" => "fsharp", ".fsx" => "fsharp", ".clj" => "clojure", ".cljs" => "clojure", ".vim" => "vim", ".zig" => "zig", ".zon" => "zig", ".html" => "html", ".htm" => "html", ".css" => "css", ".scss" => "css", ".sass" => "css", ".less" => "css", ".stylus" => "css", ".styl" => "css", ".md" => "markdown", ".mdx" => "markdown", ".json" => "json", ".jsonc" => "json", ".xml" => "xml", ".yml" => "yaml", ".yaml" => "yaml", ".toml" => "toml", ".toon" => "toon", ".txt" => "text", ".ini" => "config", ".cfg" => "config", ".conf" => "config", ".vue" => "vue", ".svelte" => "svelte", ".astro" => "astro", ".jsp" => "jsp", ".jspx" => "jsp", ".jspf" => "jsp", ".tag" => "jsp-tag", ".tagx" => "jsp-tag", ".gsp" => "gsp", ".properties" => "config", ".gradle" => "groovy", ".groovy" => "groovy", ".proto" => "protobuf", ".hbs" => "handlebars", ".handlebars" => "handlebars", ".ejs" => "ejs", ".pug" => "pug", ".ftl" => "freemarker", ".mustache" => "mustache", ".liquid" => "liquid", ".erb" => "erb", ".sql" => "sql", ".ddl" => "sql", ".dml" => "sql", ".mysql" => "sql", ".postgresql" => "sql", ".psql" => "sql", ".sqlite" => "sql", ".mssql" => "sql", ".oracle" => "sql", ".ora" => "sql", ".db2" => "sql", ".proc" => "sql", ".procedure" => "sql", ".func" => "sql", ".function" => "sql", ".view" => "sql", ".trigger" => "sql", ".index" => "sql", ".migration" => "sql", ".seed" => "sql", ".fixture" => "sql", ".schema" => "sql", ".cql" => "sql", ".cypher" => "sql", ".sparql" => "sql", ".gql" => "graphql", ".liquibase" => "sql", ".flyway" => "sql"
     }
+    native_extensions {
+        ".pdf" => "pdf", ".docx" => "docx", ".mariadb" => "sql",
+        ".f" => "fortran", ".for" => "fortran", ".ftn" => "fortran", ".f90" => "fortran", ".f95" => "fortran", ".f03" => "fortran", ".f08" => "fortran",
+        ".abap" => "abap",
+        ".cobol" => "cobol", ".cob" => "cobol", ".cbl" => "cobol", ".cpy" => "cobol"
+    }
     additional_extensions {
-        ".env" => "config", ".gitignore" => "config", ".dockerignore" => "config", ".editorconfig" => "config", ".pdf" => "pdf", ".docx" => "docx"
+        ".env" => "config", ".gitignore" => "config", ".dockerignore" => "config", ".editorconfig" => "config"
     }
     content_interpreters {
         "python" => { language: "python", version_suffix: true },
@@ -1528,6 +1598,8 @@ pub fn tree_sitter_grammar(language: &str) -> Option<TreeSitterGrammar> {
         SymbolParserOwner::CargoManifest
         | SymbolParserOwner::Vue
         | SymbolParserOwner::PowerShell
+        | SymbolParserOwner::Sql
+        | SymbolParserOwner::Cobol
         | SymbolParserOwner::Markdown
         | SymbolParserOwner::Document
         | SymbolParserOwner::Fallback
@@ -2022,6 +2094,8 @@ fn symbol_parser_label(owner: SymbolParserOwner) -> String {
         SymbolParserOwner::CargoManifest => "projectatlas:cargo-manifest".to_string(),
         SymbolParserOwner::Vue => "projectatlas:vue".to_string(),
         SymbolParserOwner::PowerShell => "projectatlas:powershell".to_string(),
+        SymbolParserOwner::Sql => format!("sqlparser@{SQLPARSER_VERSION}"),
+        SymbolParserOwner::Cobol => "projectatlas:cobol-records".to_string(),
         SymbolParserOwner::Markdown => "projectatlas:markdown".to_string(),
         SymbolParserOwner::Document => "projectatlas:documents".to_string(),
         SymbolParserOwner::Fallback => "projectatlas:fallback".to_string(),
@@ -2338,6 +2412,8 @@ pub fn validate_language_registry() -> Result<(), LanguageRegistryError> {
                 | SymbolParserOwner::CargoManifest
                 | SymbolParserOwner::Vue
                 | SymbolParserOwner::PowerShell
+                | SymbolParserOwner::Sql
+                | SymbolParserOwner::Cobol
                 | SymbolParserOwner::Markdown
                 | SymbolParserOwner::Document,
             ) => {}
@@ -2356,6 +2432,7 @@ pub fn validate_language_registry() -> Result<(), LanguageRegistryError> {
                 | SemanticProviderOwner::EcmaScript
                 | SemanticProviderOwner::Python
                 | SemanticProviderOwner::Ruby
+                | SemanticProviderOwner::Fortran
                 | SemanticProviderOwner::Cargo,
             ) => {}
             (support, owner) => {
@@ -2894,13 +2971,63 @@ mod tests {
         for grammar in TreeSitterGrammar::ALL {
             let package = grammar.package();
             if checked.insert(package) {
-                let pin = format!("{package} = \"={}\"", grammar.version());
+                let pin = if *grammar == TreeSitterGrammar::Abap {
+                    format!(
+                        "{package} = {{ version = \"={}\", path = \"vendor/{package}\" }}",
+                        grammar.version()
+                    )
+                } else {
+                    format!("{package} = \"={}\"", grammar.version())
+                };
                 assert!(
                     workspace.lines().any(|line| line.trim() == pin),
                     "workspace dependency pin drifted from registry provenance: {pin}"
                 );
             }
         }
+    }
+
+    #[test]
+    fn vendored_abap_inputs_match_recorded_upstream_bytes() -> Result<(), Box<dyn Error>> {
+        use std::fmt::Write as _;
+
+        use sha2::{Digest, Sha256};
+
+        let provenance = include_str!("../../../vendor/tree-sitter-abap/PROJECTATLAS.md");
+        let inputs: [(&str, &[u8]); 5] = [
+            (
+                "LICENSE",
+                include_bytes!("../../../vendor/tree-sitter-abap/LICENSE"),
+            ),
+            (
+                "LICENSE-TREE-SITTER",
+                include_bytes!("../../../vendor/tree-sitter-abap/LICENSE-TREE-SITTER"),
+            ),
+            (
+                "src/parser.c",
+                include_bytes!("../../../vendor/tree-sitter-abap/src/parser.c"),
+            ),
+            (
+                "src/scanner.c",
+                include_bytes!("../../../vendor/tree-sitter-abap/src/scanner.c"),
+            ),
+            (
+                "src/tree_sitter/parser.h",
+                include_bytes!("../../../vendor/tree-sitter-abap/src/tree_sitter/parser.h"),
+            ),
+        ];
+        for (file, bytes) in inputs {
+            let mut row = format!("| `{file}` | `");
+            for byte in Sha256::digest(bytes) {
+                write!(row, "{byte:02x}")?;
+            }
+            row.push_str("` |");
+            require_test(
+                provenance.lines().any(|line| line == row),
+                format!("ABAP upstream input differs: {file}"),
+            )?;
+        }
+        Ok(())
     }
 
     #[test]

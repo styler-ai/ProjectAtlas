@@ -74,6 +74,21 @@ pub struct SourceCallFact {
     pub binding: SourceCallBinding,
 }
 
+/// One source-declared dependency with an exact owner and referenced span.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct SourceDependencyFact {
+    /// Ordinal of the dependency relation in the same graph.
+    pub relation: usize,
+    /// Original source byte extent of the explicit reference.
+    pub span: SourceByteSpan,
+    /// Exact source lines and scalar columns after final source mapping.
+    pub source_span: Option<SourceSpan>,
+    /// Ordinal of its declaring source symbol, when that declaration survives admission.
+    pub owner: Option<usize>,
+    /// Same-file target declaration proved by the source provider.
+    pub target: Option<usize>,
+}
+
 /// One import declaration's independently visible references.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceImportFact {
@@ -192,6 +207,8 @@ pub struct SourceSemanticFacts {
     pub(crate) bindings_incomplete: bool,
     /// Call occurrences in raw relation order.
     pub(crate) calls: Vec<SourceCallFact>,
+    /// Exact declared dependencies, independent of resolution authority.
+    pub(crate) dependencies: Vec<SourceDependencyFact>,
     /// Explicit module export slots in captured source order.
     pub(crate) exports: Vec<SourceExportFact>,
     /// Export cardinality exceeded its bound; no export target may be narrowed.
@@ -225,6 +242,12 @@ impl SourceSemanticFacts {
     #[must_use]
     pub fn calls(&self) -> &[SourceCallFact] {
         &self.calls
+    }
+
+    /// Borrow exact source-declared dependency occurrences.
+    #[must_use]
+    pub fn dependencies(&self) -> &[SourceDependencyFact] {
+        &self.dependencies
     }
 
     /// Borrow explicit module exports and their source-owned targets.
@@ -270,6 +293,10 @@ impl SourceSemanticFacts {
             .saturating_add(
                 (self.calls.capacity() as u64)
                     .saturating_mul(std::mem::size_of::<SourceCallFact>() as u64),
+            )
+            .saturating_add(
+                (self.dependencies.capacity() as u64)
+                    .saturating_mul(std::mem::size_of::<SourceDependencyFact>() as u64),
             );
         for import in &self.imports {
             if let Some(reference) = &import.rust_toolchain {
@@ -365,6 +392,16 @@ impl SourceSemanticFacts {
                     && self.binding_is_in_bounds(&fact.binding, &mut checked_declarations)
                     && fact.owner.is_none_or(|owner| owner < self.symbol_count)
             })
+            && self.dependencies.iter().all(|fact| {
+                graph
+                    .relations
+                    .get(fact.relation)
+                    .is_some_and(|relation| relation.kind == RelationKind::DependsOn)
+                    && fact.owner.is_none_or(|owner| owner < self.symbol_count)
+                    && fact
+                        .target
+                        .is_none_or(|target| fact.owner.is_some() && target < self.symbol_count)
+            })
             && self.exports.iter().all(|fact| match &fact.binding {
                 SourceExportBinding::LocalDeclaration(symbol) => *symbol < self.symbol_count,
                 SourceExportBinding::AmbiguousDeclarations(symbols)
@@ -455,6 +492,7 @@ impl SourceSemanticFacts {
             imports,
             bindings_incomplete: self.bindings_incomplete,
             calls,
+            dependencies: self.remap_dependencies(symbols, relations),
             exports,
             exports_incomplete: self.exports_incomplete,
             rust: self.remap_rust(symbols, relations),
@@ -509,6 +547,7 @@ impl SourceSemanticFacts {
         self.graph_digest = graph_ordinal_digest(graph);
         self.imports = imports;
         self.calls = calls;
+        self.dependencies = self.remap_dependencies(&symbol_ordinals, &relation_ordinals);
         self.exports = exports;
         self.rust = rust;
         Ok(())
@@ -555,6 +594,7 @@ impl SourceSemanticFacts {
         validate_ordinal_map(relations, graph.relations.len())?;
         let (imports, calls) = source.remap_associations(&retained_symbols, relations);
         let exports = source.remap_exports(&retained_symbols, Some(symbols));
+        let dependencies = source.remap_dependencies(&retained_symbols, relations);
         let mut mapped = Self {
             path: source.path,
             content_hash: String::new(),
@@ -564,6 +604,7 @@ impl SourceSemanticFacts {
             imports,
             bindings_incomplete: source.bindings_incomplete,
             calls,
+            dependencies,
             exports,
             exports_incomplete: source.exports_incomplete,
             rust: None,
@@ -582,6 +623,7 @@ impl SourceSemanticFacts {
         self.bindings_incomplete |= mapped.bindings_incomplete;
         self.imports.extend(mapped.imports);
         self.calls.extend(mapped.calls);
+        self.dependencies.extend(mapped.dependencies);
         self.exports.extend(mapped.exports);
         self.exports_incomplete |= mapped.exports_incomplete;
         self.path = mapped.path;
@@ -589,6 +631,30 @@ impl SourceSemanticFacts {
         self.relation_count = mapped.relation_count;
         self.graph_digest = mapped.graph_digest;
         Ok(())
+    }
+
+    /// Keep exact dependency locations even when their declaring symbol is filtered out.
+    fn remap_dependencies(
+        &self,
+        symbols: &[Option<usize>],
+        relations: &[Option<usize>],
+    ) -> Vec<SourceDependencyFact> {
+        self.dependencies
+            .iter()
+            .filter_map(|fact| {
+                let owner = fact
+                    .owner
+                    .and_then(|owner| symbols.get(owner).copied().flatten());
+                Some(SourceDependencyFact {
+                    relation: relations.get(fact.relation).copied().flatten()?,
+                    owner,
+                    target: owner
+                        .and(fact.target)
+                        .and_then(|target| symbols.get(target).copied().flatten()),
+                    ..*fact
+                })
+            })
+            .collect()
     }
 
     /// Remap validated ordinals once, preserving shared overload-set allocation.
@@ -849,6 +915,7 @@ impl SourceSemanticFacts {
             self.calls
                 .len()
                 .saturating_add(self.imports.len())
+                .saturating_add(self.dependencies.len())
                 .saturating_mul(2),
         );
         for span in self
@@ -856,6 +923,7 @@ impl SourceSemanticFacts {
             .iter()
             .map(|fact| fact.span)
             .chain(self.imports.iter().map(|fact| fact.span))
+            .chain(self.dependencies.iter().map(|fact| fact.span))
         {
             check()?;
             offsets.push(span.start);
@@ -868,6 +936,11 @@ impl SourceSemanticFacts {
             .map(|fact| (fact.span, &mut fact.source_span))
             .chain(
                 self.imports
+                    .iter_mut()
+                    .map(|fact| (fact.span, &mut fact.source_span)),
+            )
+            .chain(
+                self.dependencies
                     .iter_mut()
                     .map(|fact| (fact.span, &mut fact.source_span)),
             )

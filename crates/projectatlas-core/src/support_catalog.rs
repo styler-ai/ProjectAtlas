@@ -524,7 +524,7 @@ pub const ECOSYSTEM_CATALOG: &[EcosystemCatalogRow] = &[
         LEGACY,
         None,
         None,
-        unavailable(CatalogUnavailableReason::NoRuntimeCapability),
+        candidate("abap"),
     ),
     catalog_row(
         "abl",
@@ -1672,7 +1672,7 @@ pub fn append_support_catalog_markdown(output: &mut String) -> fmt::Result {
         identity.schema_version, identity.catalog_version, identity.digest
     )?;
     output.push_str(
-        "\n`Complete` means conformance to the fixed ProjectAtlas navigation contract, not compiler, build-system, runtime, or whole-language completeness. Final v0.4 MCP navigation revalidation retained every runtime candidate at its achieved detected/parsed/symbol/semantic/benchmarked tier: none has the complete schema-bound capability and agent-navigation evidence required for promotion.\n\n",
+        "\n`Complete` means conformance to the ProjectAtlas navigation contract. Runtime candidates show the achieved detection, parsing, symbol, semantic, and benchmark levels. Complete status requires independently reviewed, schema-bound capability and agent-navigation evidence.\n\n",
     );
     writeln!(
         output,
@@ -1735,7 +1735,7 @@ pub fn render_language_support_html() -> Result<String, fmt::Error> {
         "<p class=\"meta\">Complete-support schema <code>{}</code>; ecosystem catalog <code>{}</code>; catalog digest <code>{}</code>.</p>",
         identity.schema_version, identity.catalog_version, identity.digest
     )?;
-    output.push_str("<p><strong>Complete</strong> means the fixed ProjectAtlas navigation contract, not compiler, runtime, or whole-language completeness. Final v0.4 MCP navigation revalidation retained every runtime candidate at its achieved tier because none has complete schema-bound capability and agent-navigation evidence. Planned and unavailable rows are documentation only and add nothing to runtime capability totals.</p>");
+    output.push_str("<p><strong>Complete</strong> means conformance to the ProjectAtlas navigation contract. Runtime candidates show the achieved detection, parsing, symbol, semantic, and benchmark levels. Complete status requires independently reviewed, schema-bound capability and agent-navigation evidence. Runtime capability totals exclude planned and unavailable profiles.</p>");
     output.push_str("<p>Detection selects a registry row; contained parsing and concrete fact providers retain honest provenance; typed resolution and atomic SQLite publication preserve exact occurrences; freshness-aware MCP navigation returns bounded selectors and exact source evidence. Maintained compatible grammars and standard queries are reused first. ProjectAtlas does not execute repository code, and absent optional packs do not burden core.</p>");
     output.push_str("<p>The <code>legacy-modernization</code> tag is navigation context, not an automatic-conversion or target-language claim. See the <a href=\"https://github.com/styler-ai/ProjectAtlas/blob/main/docs/language-support.md\">generated Markdown authority</a>.</p>");
     output.push_str("<h2>Architecture paths</h2><ul>");

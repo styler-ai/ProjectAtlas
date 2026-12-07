@@ -115,7 +115,7 @@ pub enum RelationKind {
     Imports,
     /// A source symbol calls a target symbol or expression.
     Calls,
-    /// A package or manifest depends on another package.
+    /// A manifest, schema, or source declaration has an explicit dependency.
     DependsOn,
 }
 

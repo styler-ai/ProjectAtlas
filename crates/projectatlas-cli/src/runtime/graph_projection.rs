@@ -4890,21 +4890,46 @@ fn project_graph_rows(
     let mut document_unresolved_reasons = BTreeMap::new();
     for (relation_index, source_relation) in graph.relations.iter().enumerate() {
         control.check(IndexWorkStage::SymbolParsing)?;
-        let source = relation_source(
-            &owners,
-            &entities.entity_by_digest,
-            graph,
-            &symbol_index,
-            source_relation,
-            Some(relation_index),
-            control,
-        )?;
+        let declared_owner = resolution_keys.source_dependency_owner(relation_index);
+        let source =
+            if declared_owner.is_some() || is_declared_source_dependency(graph, source_relation) {
+                let digest = declared_owner
+                    .flatten()
+                    .and_then(|owner| owners.symbol_digests.get(owner))
+                    .and_then(Option::as_ref)
+                    .unwrap_or(&owners.file_digest);
+                entities.entity_by_digest.get(digest).ok_or_else(|| {
+                    CliError::InvalidInput(
+                        "source-declared dependency owner was not staged".to_string(),
+                    )
+                })?
+            } else {
+                relation_source(
+                    &owners,
+                    &entities.entity_by_digest,
+                    graph,
+                    &symbol_index,
+                    source_relation,
+                    Some(relation_index),
+                    control,
+                )?
+            };
         let dependency_keys = keys_by_relation
             .get(&relation_index)
             .copied()
             .unwrap_or(&[]);
         let binding = call_bindings.get(&relation_index);
-        let resolution = if let Some(binding) = binding {
+        let declared_target = declared_owner
+            .flatten()
+            .and_then(|owner| owners.symbol_digests.get(owner))
+            .and_then(Option::as_ref)
+            .and_then(|_| resolution_keys.source_dependency_target(relation_index))
+            .and_then(|ordinal| owners.symbol_digests.get(ordinal))
+            .and_then(Option::as_ref)
+            .and_then(|digest| entities.entity_by_digest.get(digest));
+        let resolution = if let Some(target) = declared_target {
+            RelationResolution::resolved(target).map_err(invalid_graph_contract)?
+        } else if let Some(binding) = binding {
             if let Some(target) = binding.external_target() {
                 insert_entity(&mut external_entities, target.clone())?;
             }
@@ -6868,6 +6893,7 @@ fn explicit_external_selector(
             Some(
                 SemanticProviderOwner::Python
                 | SemanticProviderOwner::Ruby
+                | SemanticProviderOwner::Fortran
                 | SemanticProviderOwner::Unavailable
                 | SemanticProviderOwner::Cargo
                 | SemanticProviderOwner::EcmaScript,
@@ -7073,6 +7099,9 @@ fn coverage_for_graph(
     let identity_omitted =
         identity_admission.rejected_facts_for_graph(&graph.path, derived_identity_admission)?;
     let parser_omitted = identity_admission.parser_rejection_for_graph(&graph.path);
+    // These outlines leave calls and dependencies unanalyzed even when their
+    // declaration extraction completed.
+    let outline_only = matches!(graph.language.as_deref(), Some("abap" | "cobol"));
     let document_gaps = graph
         .symbols
         .iter()
@@ -7081,6 +7110,7 @@ fn coverage_for_graph(
     let omitted = identity_omitted
         .checked_add(parser_omitted)
         .and_then(|omitted| omitted.checked_add(u64::from(document_gaps.is_some())))
+        .and_then(|omitted| omitted.checked_add(u64::from(outline_only)))
         .ok_or_else(|| CliError::InvalidInput("identity rejection count overflowed".to_string()))?;
     let identity_details_dropped = identity_admission.rejection_details_dropped_for(&graph.path)
         || derived_identity_admission.rejection_details_dropped_for(&graph.path);
@@ -7103,7 +7133,7 @@ fn coverage_for_graph(
     } else {
         None
     };
-    let covered = if identity_omitted > 0 || document_gaps.is_some() {
+    let covered = if identity_omitted > 0 || document_gaps.is_some() || outline_only {
         u64::try_from(
             graph
                 .symbols
@@ -7801,13 +7831,17 @@ fn source_graph_retained_bytes(graph: &SymbolGraph) -> u64 {
     bytes
 }
 
+/// Declared SQL, ABAP, and COBOL dependencies require the exact source capture.
+fn is_declared_source_dependency(graph: &SymbolGraph, relation: &SymbolRelation) -> bool {
+    relation.kind == RelationKind::DependsOn
+        && matches!(graph.language.as_deref(), Some("sql" | "abap" | "cobol"))
+}
+
 /// Recover source only when the current projection consumes binding evidence.
 fn graph_requires_source_bindings(graph: &SymbolGraph) -> bool {
-    if graph
-        .relations
-        .iter()
-        .any(|relation| relation.kind == RelationKind::Calls)
-    {
+    if graph.relations.iter().any(|relation| {
+        relation.kind == RelationKind::Calls || is_declared_source_dependency(graph, relation)
+    }) {
         return true;
     }
     let provider = graph
@@ -7821,7 +7855,11 @@ fn graph_requires_source_bindings(graph: &SymbolGraph) -> bool {
         .and_then(language_capability)
         .is_some_and(|capability| capability.embedded_language.is_some());
     match provider {
-        Some(SemanticProviderOwner::Rust | SemanticProviderOwner::Ruby) => graph
+        Some(
+            SemanticProviderOwner::Rust
+            | SemanticProviderOwner::Ruby
+            | SemanticProviderOwner::Fortran,
+        ) => graph
             .relations
             .iter()
             .any(|relation| relation.kind == RelationKind::Imports),
