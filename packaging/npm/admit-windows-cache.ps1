@@ -74,7 +74,8 @@ function Assert-Authority([string]$path, [IO.FileAttributes]$attributes, [bool]$
             throw 'The Windows npm cache path has an unsupported access rule.'
         }
         $sid = $ace.SecurityIdentifier.Value
-        $inheritOnly = $ace.AceFlags -band [Security.AccessControl.AceFlags]::InheritOnly
+        # Windows PowerShell -band cannot operate on this byte-backed enum.
+        $inheritOnly = $ace.AceFlags.HasFlag([Security.AccessControl.AceFlags]::InheritOnly)
         if ($sid -in $trusted -or $sid -eq 'S-1-3-4' -or
             ($inheritOnly -and (!$managed -or $sid -eq 'S-1-3-0'))) { continue }
         $access = [BitConverter]::ToUInt32([BitConverter]::GetBytes([int]$ace.AccessMask), 0)
