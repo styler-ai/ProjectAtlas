@@ -570,6 +570,7 @@ fn record_reference(
                 span,
                 source_span: None,
                 owner,
+                target: None,
             }),
             _ => {}
         }

@@ -4919,7 +4919,17 @@ fn project_graph_rows(
             .copied()
             .unwrap_or(&[]);
         let binding = call_bindings.get(&relation_index);
-        let resolution = if let Some(binding) = binding {
+        let declared_target = declared_owner
+            .flatten()
+            .and_then(|owner| owners.symbol_digests.get(owner))
+            .and_then(Option::as_ref)
+            .and_then(|_| resolution_keys.source_dependency_target(relation_index))
+            .and_then(|ordinal| owners.symbol_digests.get(ordinal))
+            .and_then(Option::as_ref)
+            .and_then(|digest| entities.entity_by_digest.get(digest));
+        let resolution = if let Some(target) = declared_target {
+            RelationResolution::resolved(target).map_err(invalid_graph_contract)?
+        } else if let Some(binding) = binding {
             if let Some(target) = binding.external_target() {
                 insert_entity(&mut external_entities, target.clone())?;
             }

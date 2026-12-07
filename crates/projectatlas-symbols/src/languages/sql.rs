@@ -85,6 +85,8 @@ pub(crate) fn extract_graph<E>(
     let mut graph = empty_graph(path, language, ParserKind::Structural);
     let mut positions = SqlSourcePositions::new(source);
     let mut table_owners = BTreeMap::new();
+    let mut sqlite_bindings = (extension.as_deref() == Some(".sqlite") && semantics.is_some())
+        .then(SqliteTableBindings::default);
     let mut statement_count = 0;
     let complete = loop {
         check()?;
@@ -123,10 +125,16 @@ pub(crate) fn extract_graph<E>(
         if !record_declared_object(&statement, source, &mut positions, &mut graph, check)? {
             break false;
         }
+        let last_symbol = graph.symbols.len().checked_sub(1);
+        if let Some(bindings) = sqlite_bindings.as_mut()
+            && !bindings.observe(&statement, last_symbol)
+        {
+            sqlite_bindings = None;
+        }
         if let Some(keys) = declared_foreign_keys(
             &statement,
             extension.as_deref(),
-            graph.symbols.len().checked_sub(1),
+            last_symbol,
             track_table_owners,
             &mut table_owners,
             check,
@@ -136,12 +144,16 @@ pub(crate) fn extract_graph<E>(
             &mut positions,
             &mut graph,
             semantics.as_deref_mut(),
+            sqlite_bindings.as_mut(),
             check,
         )? {
             break false;
         }
         statement_count += 1;
     };
+    if complete && let (Some(bindings), Some(facts)) = (sqlite_bindings, semantics) {
+        bindings.resolve(&mut facts.dependencies, check)?;
+    }
     if !complete {
         if graph.symbols.is_empty() && graph.relations.is_empty() {
             return Ok(None);
@@ -149,6 +161,66 @@ pub(crate) fn extract_graph<E>(
         mark_graph_fallback(&mut graph);
     }
     Ok(Some(graph))
+}
+
+/// Source-local table names and reference facts for a complete SQLite main-schema batch.
+#[derive(Default)]
+struct SqliteTableBindings {
+    /// SQLite folds decoded identifier spelling using ASCII case rules.
+    tables: BTreeMap<String, usize>,
+    /// A dependency fact ordinal and its unqualified table name, allowing forward references.
+    references: Vec<(usize, String)>,
+}
+
+impl SqliteTableBindings {
+    /// Admit ordinary CREATE TABLE statements that introduce distinct objects in main.
+    fn observe(&mut self, statement: &Statement, declaration: Option<usize>) -> bool {
+        let (Statement::CreateTable(table), Some(declaration)) = (statement, declaration) else {
+            return false;
+        };
+        if table.temporary
+            || table.if_not_exists
+            || table.or_replace
+            || table.external
+            || table.query.is_some()
+            || table.like.is_some()
+            || table.clone.is_some()
+        {
+            return false;
+        }
+        let name = match table.name.0.as_slice() {
+            [ObjectNamePart::Identifier(name)] => name,
+            [
+                ObjectNamePart::Identifier(schema),
+                ObjectNamePart::Identifier(name),
+            ] if schema.value.eq_ignore_ascii_case("main") => name,
+            _ => return false,
+        };
+        self.tables
+            .insert(name.value.to_ascii_lowercase(), declaration)
+            .is_none()
+    }
+
+    /// SQLite REFERENCES syntax selects one table name in the owner's schema.
+    fn record_reference(&mut self, fact: usize, target: &ObjectName) {
+        if let [ObjectNamePart::Identifier(name)] = target.0.as_slice() {
+            self.references
+                .push((fact, name.value.to_ascii_lowercase()));
+        }
+    }
+
+    /// Resolve only after the parser accepted every statement in the batch.
+    fn resolve<E>(
+        self,
+        dependencies: &mut [SourceDependencyFact],
+        check: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<(), E> {
+        for (index, (fact, name)) in self.references.into_iter().enumerate() {
+            check_parser_iteration(index, check)?;
+            dependencies[fact].target = self.tables.get(&name).copied();
+        }
+        Ok(())
+    }
 }
 
 /// Mark a standalone SQL Server client command as a delimiter without changing source spans.
@@ -280,6 +352,7 @@ fn record_foreign_keys<E>(
     positions: &mut SqlSourcePositions<'_>,
     graph: &mut SymbolGraph,
     mut semantics: Option<&mut SourceSemanticFacts>,
+    mut sqlite_bindings: Option<&mut SqliteTableBindings>,
     check: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<bool, E> {
     let DeclaredForeignKeys {
@@ -316,11 +389,15 @@ fn record_foreign_keys<E>(
             return Ok(false);
         }
         if let Some(facts) = semantics.as_deref_mut() {
+            if let Some(bindings) = sqlite_bindings.as_deref_mut() {
+                bindings.record_reference(facts.dependencies.len(), name);
+            }
             facts.dependencies.push(SourceDependencyFact {
                 relation,
                 span: SourceByteSpan { start, end },
                 source_span: None,
                 owner,
+                target: None,
             });
         }
     }
@@ -810,6 +887,93 @@ mod tests {
         assert_eq!(facts.dependencies()[0].owner, None);
         assert!(facts.matches_graph(&graph));
         assert!(parse("schema.sqlite", source).is_none_or(|graph| graph.relations.is_empty()));
+    }
+
+    #[test]
+    fn sqlite_complete_main_schema_binds_forward_and_circular_dependencies() {
+        let source = r#"
+            CREATE TABLE main.first(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES second(id));
+            CREATE TABLE "SECOND"(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES "FiRsT"(id));
+        "#;
+        let (mut graph, mut facts) = parse_dependencies("schema.sqlite", source);
+        assert_eq!(graph.symbols.len(), 2);
+        assert!(facts.matches_graph(&graph));
+        let [first, second] = facts.dependencies() else {
+            panic!("expected both foreign-key occurrences");
+        };
+        assert_eq!((first.owner, first.target), (Some(0), Some(1)));
+        assert_eq!((second.owner, second.target), (Some(1), Some(0)));
+        assert_eq!(&source[first.span.start..first.span.end], "second");
+        assert_eq!(&source[second.span.start..second.span.end], r#""FiRsT""#);
+
+        facts
+            .retain_graph_facts(&mut graph, &[true, false], &[true, true])
+            .unwrap_or_else(|error| panic!("expected exact occurrence remapping: {error}"));
+        assert!(facts.matches_graph(&graph));
+        assert_eq!(facts.dependencies()[0].owner, Some(0));
+        assert_eq!(facts.dependencies()[1].owner, None);
+        assert!(
+            facts
+                .dependencies()
+                .iter()
+                .all(|fact| fact.target.is_none())
+        );
+    }
+
+    #[test]
+    fn sqlite_unproved_or_other_dialect_targets_retain_reference_spans() {
+        let child = "CREATE TABLE child(id INTEGER REFERENCES parent(id));";
+        let parent = "CREATE TABLE parent(id INTEGER PRIMARY KEY);";
+        for (path, setup, suffix) in [
+            ("schema.sql", parent, ""),
+            (
+                "schema.sqlite",
+                "CREATE TEMP TABLE parent(id INTEGER PRIMARY KEY);",
+                "",
+            ),
+            (
+                "schema.sqlite",
+                "CREATE TABLE aux.parent(id INTEGER PRIMARY KEY);",
+                "",
+            ),
+            (
+                "schema.sqlite",
+                "CREATE TABLE IF NOT EXISTS parent(id INTEGER PRIMARY KEY);",
+                "",
+            ),
+            (
+                "schema.sqlite",
+                parent,
+                "CREATE TABLE PARENT(id INTEGER PRIMARY KEY);",
+            ),
+            (
+                "schema.sqlite",
+                parent,
+                "ALTER TABLE parent RENAME TO renamed;",
+            ),
+            ("schema.sqlite", parent, "CREATE TABLE broken ("),
+            (
+                "schema.sqlite",
+                "CREATE TABLE parent AS SELECT 1 AS id;",
+                "",
+            ),
+            ("schema.sqlite", "", ""),
+        ] {
+            let source = format!("{setup}{child}{suffix}");
+            let (graph, facts) = parse_dependencies(path, &source);
+            let [fact] = facts.dependencies() else {
+                panic!("expected exact unresolved evidence for {source}");
+            };
+            assert!(facts.matches_graph(&graph));
+            assert_eq!(fact.target, None, "{source}");
+            assert_eq!(&source[fact.span.start..fact.span.end], "parent");
+        }
+        let (_, facts) = parse_dependencies(
+            "schema.sqlite",
+            r#"CREATE TABLE "Å"(id INTEGER PRIMARY KEY);
+               CREATE TABLE child(id INTEGER REFERENCES "å"(id));"#,
+        );
+        assert_eq!(facts.dependencies()[0].target, None);
     }
 
     fn parse_dependencies(path: &str, source: &str) -> (SymbolGraph, SourceSemanticFacts) {

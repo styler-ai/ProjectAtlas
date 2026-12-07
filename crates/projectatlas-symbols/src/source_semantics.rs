@@ -85,6 +85,8 @@ pub struct SourceDependencyFact {
     pub source_span: Option<SourceSpan>,
     /// Ordinal of its declaring source symbol, when that declaration survives admission.
     pub owner: Option<usize>,
+    /// Same-file target declaration proved by the source provider.
+    pub target: Option<usize>,
 }
 
 /// One import declaration's independently visible references.
@@ -396,6 +398,9 @@ impl SourceSemanticFacts {
                     .get(fact.relation)
                     .is_some_and(|relation| relation.kind == RelationKind::DependsOn)
                     && fact.owner.is_none_or(|owner| owner < self.symbol_count)
+                    && fact
+                        .target
+                        .is_none_or(|target| fact.owner.is_some() && target < self.symbol_count)
             })
             && self.exports.iter().all(|fact| match &fact.binding {
                 SourceExportBinding::LocalDeclaration(symbol) => *symbol < self.symbol_count,
@@ -637,11 +642,15 @@ impl SourceSemanticFacts {
         self.dependencies
             .iter()
             .filter_map(|fact| {
+                let owner = fact
+                    .owner
+                    .and_then(|owner| symbols.get(owner).copied().flatten());
                 Some(SourceDependencyFact {
                     relation: relations.get(fact.relation).copied().flatten()?,
-                    owner: fact
-                        .owner
-                        .and_then(|owner| symbols.get(owner).copied().flatten()),
+                    owner,
+                    target: owner
+                        .and(fact.target)
+                        .and_then(|target| symbols.get(target).copied().flatten()),
                     ..*fact
                 })
             })

@@ -1103,6 +1103,7 @@ jobs:
             ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch \
             pinned_legacy_language_navigation \
             sql_declared_dependencies_keep_distinct_source_occurrences \
+            sql_sqlite_closed_schema_dependencies_feed_installed_analyses \
             sql_mariadb_reference_follows_the_live_cli_and_mcp_source \
             sql_structural_name_selectors_follow_cli_mcp_and_watch \
             rust_root_aliases_follow_manifest_and_module_changes \
@@ -1585,6 +1586,7 @@ jobs:
             "ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch",
             "pinned_legacy_language_navigation",
             "sql_declared_dependencies_keep_distinct_source_occurrences",
+            "sql_sqlite_closed_schema_dependencies_feed_installed_analyses",
             "sql_mariadb_reference_follows_the_live_cli_and_mcp_source",
             "sql_structural_name_selectors_follow_cli_mcp_and_watch",
             "rust_root_aliases_follow_manifest_and_module_changes",

@@ -4126,6 +4126,178 @@ fn sql_structural_name_selectors_follow_cli_mcp_and_watch() -> Result<(), Box<dy
 }
 
 #[test]
+fn sql_sqlite_closed_schema_dependencies_feed_installed_analyses() -> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let repo = fixture.path();
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "schema.sqlite";
+    let schema = r#"CREATE TABLE main.first(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES second(id));
+CREATE TABLE "SECOND"(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES "FiRsT"(id));
+"#;
+    let target = r#""SECOND""#;
+    let executable = mcp_contract_executable();
+    fs::write(repo.join(file), schema)?;
+    run_scan(repo, &database)?;
+    let symbols = run_packaged_cli_json(
+        &executable,
+        repo,
+        &database,
+        &["symbols", "list", "--file", file],
+    )?;
+    let declaration = symbols
+        .as_array()
+        .ok_or("missing SQLite declarations")?
+        .iter()
+        .find(|symbol| symbol["name"] == target)
+        .ok_or("missing SQLite foreign-key target declaration")?;
+    let parent = declaration["parent"]
+        .as_str()
+        .filter(|parent| !parent.is_empty());
+    let target_anchor = json!({
+        "kind":"symbol","file":file,"name":target,"symbol_kind":declaration["kind"],
+        "signature":declaration["signature"],"parent":parent,
+    });
+    let target_json = target_anchor.to_string();
+    let mut mcp = McpContractSession::spawn(&executable, repo, &database)?;
+    let result = (|| {
+        let selector = [
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "main.first",
+            "--relation",
+            "depends-on",
+        ];
+        for (change, status) in [
+            (None, "resolved"),
+            (
+                Some(r#"ALTER TABLE "SECOND" RENAME TO renamed;"#),
+                "unresolved",
+            ),
+            (Some(""), "resolved"),
+        ] {
+            if let Some(change) = change {
+                fs::write(repo.join(file), format!("{schema}{change}\n"))?;
+                run_watch_once(repo, &database)?;
+            }
+            let cli = run_packaged_cli_json(
+                &executable,
+                repo,
+                &database,
+                &[selector.as_slice(), &["--include-occurrences"]].concat(),
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &json!({
+                "file":file,"symbol":"main.first","relation":"depends-on","include_occurrences":true,
+            }))?)?;
+            for response in [&cli, &wire] {
+                let rows = &response["symbol_relations"]["rows"];
+                require_json_array_len(rows, &[], 1)?;
+                let row = &rows[0];
+                require_json_string(row, &["relation", "resolution", "status"], status)?;
+                require_json_usize(row, &["occurrences", "0", "span", "start_line"], 1)?;
+                if status == "resolved" {
+                    require_json_string(
+                        row,
+                        &["target", "entity", "selector", "symbol", "name"],
+                        target,
+                    )?;
+                } else {
+                    require_json_string(row, &["relation", "resolution", "reference"], "second")?;
+                }
+            }
+            for (mode, finding_kind, expected_status, flag) in [
+                (
+                    "trace",
+                    "static_trace",
+                    "confirmed",
+                    &["--trace-target", target_json.as_str()][..],
+                ),
+                (
+                    "architecture",
+                    "dependency_cycle",
+                    "candidate",
+                    &["--include-cycles"][..],
+                ),
+            ] {
+                let cli = run_packaged_cli_json(
+                    &executable,
+                    repo,
+                    &database,
+                    &[
+                        selector.as_slice(),
+                        &[
+                            "--view",
+                            "analysis",
+                            "--depth",
+                            "3",
+                            "--analysis-mode",
+                            mode,
+                        ],
+                        flag,
+                    ]
+                    .concat(),
+                )?;
+                let mut request = json!({
+                    "file":file,"symbol":"main.first","relation":"depends-on","view":"analysis",
+                    "depth":3,"analysis_mode":mode,
+                });
+                if mode == "trace" {
+                    request["trace_target"] = json!(target);
+                    request["trace_target_file"] = json!(file);
+                    request["trace_target_kind"] = declaration["kind"].clone();
+                    request["trace_target_parent"] = json!(parent);
+                    request["trace_target_signature"] = declaration["signature"].clone();
+                } else {
+                    request["include_cycles"] = json!(true);
+                }
+                let wire: Value = toon_format::decode_default(
+                    &mcp.call_tool("atlas_symbol_relations", &request)?,
+                )?;
+                for response in [&cli, &wire] {
+                    let findings = response["symbol_relations"]["findings"]
+                        .as_array()
+                        .ok_or("missing SQLite graph findings")?;
+                    let finding = findings
+                        .iter()
+                        .find(|f| f["kind"] == finding_kind)
+                        .ok_or("missing requested SQLite graph finding")?;
+                    if status == "resolved" {
+                        require_json_string(finding, &["status"], expected_status)?;
+                        let names = finding["nodes"]
+                            .as_array()
+                            .ok_or("missing SQLite analysis nodes")?
+                            .iter()
+                            .map(|n| {
+                                n["node"]["entity"]["selector"]["symbol"]["name"]
+                                    .as_str()
+                                    .ok_or("missing SQLite analysis symbol")
+                            })
+                            .collect::<Result<Vec<_>, _>>()?;
+                        let expected = ["main.first", target];
+                        let matches_expected = if mode == "trace" {
+                            names == expected
+                        } else {
+                            names.len() == expected.len()
+                                && names.iter().copied().collect::<BTreeSet<_>>()
+                                    == BTreeSet::from(expected)
+                        };
+                        if !matches_expected {
+                            return Err(format!("unexpected SQLite {mode} nodes: {names:?}").into());
+                        }
+                    } else {
+                        require_json_string(finding, &["status"], "inconclusive")?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
 fn sql_mariadb_reference_follows_the_live_cli_and_mcp_source() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
     let repo = temp.path().join(TEST_REPO_DIR);
