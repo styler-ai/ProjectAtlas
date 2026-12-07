@@ -1,6 +1,6 @@
 //! SQL object declarations with exact original name selectors.
 
-use std::{iter::Peekable, path::Path, str::CharIndices};
+use std::{collections::BTreeMap, iter::Peekable, path::Path, str::CharIndices};
 
 use projectatlas_core::language::normalized_language_extension;
 use projectatlas_core::symbols::{
@@ -8,7 +8,8 @@ use projectatlas_core::symbols::{
 };
 use sqlparser::{
     ast::{
-        ColumnOption, CreateTable, ObjectName, ObjectNamePart, Spanned, Statement, TableConstraint,
+        AlterTableOperation, ColumnOption, ObjectName, ObjectNamePart, Spanned, Statement,
+        TableConstraint,
     },
     dialect::{
         Dialect, GenericDialect, MsSqlDialect, MySqlDialect, OracleDialect, PostgreSqlDialect,
@@ -69,11 +70,15 @@ pub(crate) fn extract_graph<E>(
     if extension.as_deref() == Some(".mssql") {
         delimit_sql_server_batches(source, &mut tokens, check)?;
     }
+    // The MySQL tokenizer expands executable comments. Even a possible opener
+    // is enough to keep ALTER dependencies at file scope instead of guessing ownership.
+    let track_table_owners = extension.as_deref() != Some(".mysql") || !source.contains("/*!");
     let mut parser = Parser::new(dialect)
         .with_recursion_limit(MAX_SQL_RECURSION)
         .with_tokens_with_locations(tokens);
     let mut graph = empty_graph(path, language, ParserKind::Structural);
     let mut positions = SqlSourcePositions::new(source);
+    let mut table_owners = BTreeMap::new();
     let mut statement_count = 0;
     let complete = loop {
         check()?;
@@ -112,23 +117,27 @@ pub(crate) fn extract_graph<E>(
         if !record_declared_object(&statement, source, &mut positions, &mut graph, check)? {
             break false;
         }
-        if let Statement::CreateTable(table) = &statement
-            && !record_foreign_keys(
-                table,
-                extension.as_deref() != Some(".mysql"),
-                source,
-                &mut positions,
-                &mut graph,
-                semantics.as_deref_mut(),
-                check,
-            )?
-        {
+        if let Some(keys) = declared_foreign_keys(
+            &statement,
+            extension.as_deref(),
+            graph.symbols.len().checked_sub(1),
+            track_table_owners,
+            &mut table_owners,
+            check,
+        )? && !record_foreign_keys(
+            keys,
+            source,
+            &mut positions,
+            &mut graph,
+            semantics.as_deref_mut(),
+            check,
+        )? {
             break false;
         }
         statement_count += 1;
     };
     if !complete {
-        if graph.symbols.is_empty() {
+        if graph.symbols.is_empty() && graph.relations.is_empty() {
             return Ok(None);
         }
         mark_graph_fallback(&mut graph);
@@ -167,37 +176,110 @@ fn delimit_sql_server_batches<E>(
     Ok(())
 }
 
+/// The table and exact target names of source-declared foreign keys in one statement.
+struct DeclaredForeignKeys<'a> {
+    table: &'a ObjectName,
+    owner: Option<usize>,
+    targets: Vec<&'a ObjectName>,
+}
+
+/// Keep lexical ownership across statements that leave table identity unambiguous.
+fn declared_foreign_keys<'a, E>(
+    statement: &'a Statement,
+    extension: Option<&str>,
+    last_symbol: Option<usize>,
+    track_table_owners: bool,
+    table_owners: &mut BTreeMap<ObjectName, Option<usize>>,
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Option<DeclaredForeignKeys<'a>>, E> {
+    let (table, owner, targets) = match statement {
+        Statement::CreateTable(table) => {
+            let sql_server_temporary = extension == Some(".mssql")
+                && matches!(table.name.0.last(), Some(ObjectNamePart::Identifier(name)) if name.value.starts_with('#'));
+            if track_table_owners
+                && !table.if_not_exists
+                && !table.temporary
+                && !table.or_replace
+                && !sql_server_temporary
+            {
+                table_owners
+                    .entry(table.name.clone())
+                    .and_modify(|prior| *prior = None)
+                    .or_insert(last_symbol);
+            } else {
+                table_owners.clear();
+            }
+            let mut targets = Vec::new();
+            for constraint in &table.constraints {
+                check()?;
+                if let TableConstraint::ForeignKey(key) = constraint {
+                    targets.push(&key.foreign_table);
+                }
+            }
+            if extension != Some(".mysql") {
+                for column in &table.columns {
+                    check()?;
+                    for option in &column.options {
+                        check()?;
+                        if let ColumnOption::ForeignKey(key) = &option.option {
+                            targets.push(&key.foreign_table);
+                        }
+                    }
+                }
+            }
+            (&table.name, last_symbol, targets)
+        }
+        Statement::AlterTable(table) if extension != Some(".sqlite") => {
+            let mut targets = Vec::new();
+            for operation in &table.operations {
+                check()?;
+                if let AlterTableOperation::AddConstraint {
+                    constraint: TableConstraint::ForeignKey(key),
+                    ..
+                } = operation
+                {
+                    targets.push(&key.foreign_table);
+                }
+            }
+            let owner = if !targets.is_empty() && targets.len() == table.operations.len() {
+                table_owners.get(&table.name).copied().flatten()
+            } else {
+                table_owners.clear();
+                None
+            };
+            (&table.name, owner, targets)
+        }
+        Statement::CreateIndex(_) => return Ok(None),
+        _ => {
+            table_owners.clear();
+            return Ok(None);
+        }
+    };
+    Ok(
+        (is_named_object(table) && !targets.is_empty()).then_some(DeclaredForeignKeys {
+            table,
+            owner,
+            targets,
+        }),
+    )
+}
+
 /// Publish table dependencies only for AST-proven `REFERENCES` target names.
 fn record_foreign_keys<E>(
-    table: &CreateTable,
-    include_inline: bool,
+    keys: DeclaredForeignKeys<'_>,
     source: &str,
     positions: &mut SqlSourcePositions<'_>,
     graph: &mut SymbolGraph,
     mut semantics: Option<&mut SourceSemanticFacts>,
     check: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<bool, E> {
-    let owner = graph.symbols.len().checked_sub(1);
-    let mut targets = Vec::new();
-    for constraint in &table.constraints {
-        check()?;
-        if let TableConstraint::ForeignKey(key) = constraint {
-            targets.push(&key.foreign_table);
-        }
-    }
-    if include_inline {
-        for column in &table.columns {
-            check()?;
-            for option in &column.options {
-                check()?;
-                if let ColumnOption::ForeignKey(key) = &option.option {
-                    targets.push(&key.foreign_table);
-                }
-            }
-        }
-    }
+    let DeclaredForeignKeys {
+        table,
+        owner,
+        mut targets,
+    } = keys;
     targets.sort_unstable_by_key(|name| name.span().start);
-    let table_name = table.name.to_string();
+    let table_name = table.to_string();
     for name in targets {
         check()?;
         if !is_named_object(name) {
@@ -625,6 +707,106 @@ mod tests {
                 .all(|fact| fact.owner.is_none() && fact.source_span.is_some())
         );
         assert_eq!(facts.dependencies()[1].relation, 1);
+    }
+
+    #[test]
+    fn sql_alter_foreign_keys_keep_the_prior_table_and_distinct_source_spans() {
+        let source = "CREATE TABLE \"café\".\"p.arent\" (id INT);\r\n\
+                      CREATE TABLE child (id INT);\r\n\
+                      CREATE TABLE unrelated (id INT);\r\n\
+                      CREATE INDEX child_id ON child (id);\r\n\
+                      ALTER TABLE child ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES \"café\".\"p.arent\"(id),\r\n\
+                        ADD CONSTRAINT fk_two FOREIGN KEY (id) REFERENCES \"café\".\"p.arent\"(id);";
+        let (graph, facts) = parse_dependencies("schema.postgresql", source);
+        assert_eq!(graph.symbols.len(), 3);
+        assert_eq!(graph.relations.len(), 2);
+        assert_eq!(facts.dependencies().len(), 2);
+        for (index, fact) in facts.dependencies().iter().enumerate() {
+            assert_eq!(fact.relation, index);
+            assert_eq!(fact.owner, Some(1));
+            assert_eq!(
+                &source[fact.span.start..fact.span.end],
+                "\"café\".\"p.arent\""
+            );
+            assert_eq!(graph.relations[index].source_name, "child");
+            assert_eq!(graph.relations[index].line, 5 + index);
+        }
+    }
+
+    #[test]
+    fn sql_alter_unproven_table_owners_stay_at_file_scope() {
+        for (file, prefix, table) in [
+            ("schema.postgresql", "", "child"),
+            (
+                "schema.postgresql",
+                "CREATE TABLE child (id INT); CREATE TABLE child (id INT);",
+                "child",
+            ),
+            (
+                "schema.postgresql",
+                "CREATE TABLE child (id INT); SET search_path TO other;",
+                "child",
+            ),
+            (
+                "schema.postgresql",
+                "CREATE TABLE child (id INT); ALTER TABLE child RENAME TO old_child;",
+                "child",
+            ),
+            (
+                "schema.postgresql",
+                "CREATE TABLE IF NOT EXISTS child (id INT);",
+                "child",
+            ),
+            (
+                "schema.postgresql",
+                "CREATE TABLE child (id INT);",
+                "other.child",
+            ),
+            (
+                "schema.mysql",
+                "CREATE TABLE child (id INT); /*!40101 CREATE INDEX child_id ON child (id) */;",
+                "child",
+            ),
+        ] {
+            let source = format!(
+                "{prefix}\r\nALTER TABLE {table} ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES parent(id);"
+            );
+            let (graph, facts) = parse_dependencies(file, &source);
+            assert_eq!(graph.relations.len(), 1, "{source}");
+            let [fact] = facts.dependencies() else {
+                panic!("expected one dependency for {source}");
+            };
+            assert_eq!(fact.owner, None, "{source}");
+            assert_eq!(&source[fact.span.start..fact.span.end], "parent");
+        }
+    }
+
+    #[test]
+    fn sql_alter_migration_retains_a_dependency_before_invalid_syntax() {
+        let source = "ALTER TABLE child ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES parent(id);\r\nBROKEN STATEMENT;";
+        let (graph, facts) = parse_dependencies("migration.postgresql", source);
+        assert_eq!(graph.parser, ParserKind::Fallback);
+        assert!(graph.symbols.is_empty());
+        assert_eq!(graph.relations.len(), 1);
+        assert_eq!(facts.dependencies().len(), 1);
+        assert_eq!(facts.dependencies()[0].owner, None);
+        assert!(facts.matches_graph(&graph));
+        assert!(parse("schema.sqlite", source).is_none_or(|graph| graph.relations.is_empty()));
+    }
+
+    fn parse_dependencies(path: &str, source: &str) -> (SymbolGraph, SourceSemanticFacts) {
+        let mut facts = SourceSemanticFacts::default();
+        let graph = extract_graph(
+            path,
+            Some("sql"),
+            source,
+            &mut || Ok::<(), Infallible>(()),
+            Some(&mut facts),
+        )
+        .unwrap_or_else(|never| match never {})
+        .unwrap_or_else(|| panic!("expected SQL graph for {source}"));
+        facts.bind_source(&graph, source);
+        (graph, facts)
     }
 
     #[test]

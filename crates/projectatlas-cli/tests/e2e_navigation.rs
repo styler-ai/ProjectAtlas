@@ -3864,11 +3864,18 @@ fn sql_declared_dependencies_keep_distinct_source_occurrences() -> Result<(), Bo
     let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
     let file = "schema.postgresql";
     let definition = "  a INT REFERENCES sales.parent(id), b INT REFERENCES sales.parent(id),";
+    let alter =
+        "ALTER TABLE sales.child ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES sales.parent(id);";
+    let migration = "migration.postgresql";
     fs::write(
         repo.join(file),
         format!(
-            "CREATE TABLE sales.parent (id INT);\r\nCREATE TABLE sales.child (\r\n{definition}\r\n  label VARCHAR(80) DEFAULT 'REFERENCES fake');\r\n"
+            "CREATE TABLE sales.parent (id INT);\r\nCREATE TABLE sales.child (\r\n{definition}\r\n  label VARCHAR(80) DEFAULT 'REFERENCES fake');\r\nCREATE TABLE sales.unrelated (id INT);\r\n{alter}\r\n"
         ),
+    )?;
+    fs::write(
+        repo.join(migration),
+        "ALTER TABLE pending ADD CONSTRAINT fk FOREIGN KEY (a) REFERENCES migration_parent(id);\r\nBROKEN STATEMENT;",
     )?;
     run_scan(&repo, &database)?;
     let executable = mcp_contract_executable();
@@ -3913,19 +3920,56 @@ fn sql_declared_dependencies_keep_distinct_source_occurrences() -> Result<(), Bo
                 "sales.child",
             )?;
             let occurrences = &rows[0]["occurrences"];
-            require_json_array_len(occurrences, &[], 2)?;
-            for (ordinal, (column, reference)) in ["0", "1"]
+            require_json_array_len(occurrences, &[], 3)?;
+            let spans = [(3, definition), (6, alter)]
                 .into_iter()
-                .zip(definition.match_indices("sales.parent"))
-            {
-                require_json_usize(occurrences, &[ordinal, "span", "start_line"], 3)?;
-                require_json_usize(occurrences, &[ordinal, "span", "start_column"], column)?;
+                .flat_map(|(line, text)| {
+                    text.match_indices("sales.parent")
+                        .map(move |(column, reference)| (line, column, reference))
+                });
+            for (index, (line, column, reference)) in spans.enumerate() {
+                let ordinal = index.to_string();
+                require_json_usize(occurrences, &[&ordinal, "span", "start_line"], line)?;
+                require_json_usize(occurrences, &[&ordinal, "span", "start_column"], column)?;
                 require_json_usize(
                     occurrences,
-                    &[ordinal, "span", "end_column"],
+                    &[&ordinal, "span", "end_column"],
                     column + reference.len(),
                 )?;
             }
+        }
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &[
+                "symbols",
+                "relations",
+                "--file",
+                migration,
+                "--relation",
+                "depends-on",
+                "--include-occurrences",
+            ],
+        )?;
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbol_relations",
+            &json!({"file": migration, "relation": "depends-on", "include_occurrences": true}),
+        )?)?;
+        for response in [&cli, &wire] {
+            let rows = &response["symbol_relations"]["rows"];
+            require_json_array_len(rows, &[], 1)?;
+            require_json_string(rows, &["0", "source", "entity", "selector", "kind"], "file")?;
+            require_json_string(
+                rows,
+                &["0", "source", "entity", "selector", "path"],
+                migration,
+            )?;
+            require_json_string(
+                rows,
+                &["0", "relation", "resolution", "reference"],
+                "migration_parent",
+            )?;
         }
         Ok(())
     })();
