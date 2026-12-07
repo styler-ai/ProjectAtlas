@@ -210,6 +210,72 @@
           }
         ]
       }
+    },
+    {
+      "name": "abap-recursion",
+      "repository": "abap2xlsx/abap2xlsx",
+      "revision": "3bdf779f490717bfe0553c95f686e6371ffc326e",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 11353,
+          "sha256": "a872b4a4f3ea1235cd427b038c58c1e02cf9e69034f97ba3cb677c5cb6b04ba3",
+          "git_blob": "083d277cd570af224c5f13d5735b65147ca6cd3a"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/zcl_excel_common.clas.abap",
+          "bytes": 67663,
+          "sha256": "40b4af89e09f1d3ff5c8f8bc88c827e70068ba3aa9ffca1ae0b10a104fa140d3",
+          "git_blob": "0c5c593348a0eda65e7eec589fa430ff56a02228"
+        }
+      ],
+      "query": {
+        "file": "src/zcl_excel_common.clas.abap",
+        "relation": "calls",
+        "symbol": "recursive_struct_to_class",
+        "symbol_signature": "METHOD recursive_struct_to_class.",
+        "matches": [],
+        "self_cycle": {
+          "line": 1167,
+          "start_column": 10,
+          "end_column": 53
+        }
+      }
+    },
+    {
+      "name": "fortran-recursion",
+      "repository": "fortran-lang/fpm",
+      "revision": "058aa35c6a958cc7af2dfe4f44f35846b8f53c1c",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 1073,
+          "sha256": "b7e33601c0130d1a674fcc772ed9b7804460d1896469a5b219ba4062efcd9fb9",
+          "git_blob": "e3f75628d649f2620e9a251a707d9e0973661a25"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/fpm_source_parsing.f90",
+          "bytes": 51207,
+          "sha256": "63da3ab74c7504fc146b689e36a5e26d53ed3fc4cbdb36c1b24dab48d2f16314",
+          "git_blob": "81db3f71d4717351c1b14d85bc234b112ebb2fa1"
+        }
+      ],
+      "query": {
+        "file": "src/fpm_source_parsing.f90",
+        "relation": "calls",
+        "symbol": "add_include_digest",
+        "symbol_signature": "recursive subroutine add_include_digest(filename, include_dirs, digest, visited)",
+        "matches": [],
+        "self_cycle": {
+          "line": 161,
+          "start_column": 8,
+          "end_column": 68
+        }
+      }
     }
   ]
 }

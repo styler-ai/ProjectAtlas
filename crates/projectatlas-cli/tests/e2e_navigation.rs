@@ -3557,7 +3557,7 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/languages/v060-pinned-navigation.json"
     )))?;
-    if manifest.schema_version != 1 || manifest.projects.len() != 5 {
+    if manifest.schema_version != 1 || manifest.projects.len() != 7 {
         return Err("unsupported pinned-language fixture manifest".into());
     }
 
@@ -3567,6 +3567,10 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
     for PinnedNavigationProject { name, query } in manifest.projects {
         let repo = fixture_root.join(&name);
         let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+        if let Some(witness) = &query.self_cycle {
+            verify_pinned_self_cycle(&executable, &repo, &database, &query, witness)?;
+            continue;
+        }
         let changed_path = query
             .matches
             .iter()
@@ -3686,7 +3690,7 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
 struct PinnedNavigationManifest {
     /// Schema shared with the source-preparation command.
     schema_version: u32,
-    /// One pinned project per required language.
+    /// One project per required language and positive recursive call witnesses.
     projects: Vec<PinnedNavigationProject>,
 }
 
@@ -3712,6 +3716,126 @@ struct PinnedNavigationQuery {
     symbol_signature: Option<String>,
     /// Witnesses that must match individual non-truncated result rows.
     matches: Vec<PinnedRelationWitness>,
+    /// Expected self-cycle when the traversal excludes the recursive edge itself.
+    self_cycle: Option<PinnedSelfCycle>,
+}
+
+/// Original physical span of one admitted recursive statement.
+#[derive(serde::Deserialize)]
+struct PinnedSelfCycle {
+    /// The one-based physical source line.
+    line: i64,
+    /// The zero-based start column.
+    start_column: i64,
+    /// The exclusive zero-based end column.
+    end_column: i64,
+}
+
+/// Check a pinned self-cycle on both interfaces and the resolved occurrence in their publication.
+fn verify_pinned_self_cycle(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    query: &PinnedNavigationQuery,
+    witness: &PinnedSelfCycle,
+) -> Result<(), Box<dyn Error>> {
+    let symbol = query
+        .symbol
+        .as_deref()
+        .ok_or("pinned cycle is missing its declaration name")?;
+    let signature = query
+        .symbol_signature
+        .as_deref()
+        .ok_or("pinned cycle is missing its declaration signature")?;
+    run_packaged_cli_json(executable, repo, database, &["init"])?;
+    let cli = run_packaged_cli_json(
+        executable,
+        repo,
+        database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            &query.file,
+            "--symbol",
+            symbol,
+            "--symbol-signature",
+            signature,
+            "--relation",
+            &query.relation,
+            "--view",
+            "analysis",
+            "--analysis-mode",
+            "architecture",
+            "--include-cycles",
+        ],
+    )?;
+    let mut mcp = McpContractSession::spawn(executable, repo, database)?;
+    let result = (|| {
+        let wire: Value = toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &json!({
+            "file": query.file, "symbol": symbol, "symbol_signature": signature,
+            "relation": query.relation, "view": "analysis", "analysis_mode": "architecture", "include_cycles": true,
+        }))?)?;
+        let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut statement = connection.prepare(
+            "SELECT e.entity_key, p.active_generation, o.file_path, o.start_line, o.start_column, o.end_line, o.end_column
+             FROM project_identity p
+             JOIN graph_entities e ON e.project_instance_id = p.project_instance_id
+             JOIN graph_relations r ON r.project_instance_id = e.project_instance_id
+                  AND r.source_entity_key = e.entity_key AND r.target_entity_key = e.entity_key
+             JOIN graph_relation_occurrences o ON o.relation_key = r.relation_key
+             WHERE e.repository_path = ?1 AND e.symbol_name = ?2 AND e.symbol_signature = ?3
+                   AND r.relation_kind = ?4 AND r.resolution_status = 'resolved' LIMIT 2",
+        )?;
+        let hits = statement
+            .query_map(
+                rusqlite::params![query.file, symbol, signature, query.relation],
+                |row| {
+                    Ok((
+                        row.get::<_, Vec<u8>>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, i64>(5)?,
+                        row.get::<_, i64>(6)?,
+                    ))
+                },
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let [(key, generation, path, start_line, start_column, end_line, end_column)] =
+            hits.as_slice()
+        else {
+            return Err("expected one persisted recursive call occurrence".into());
+        };
+        if (path, *start_line, *start_column, *end_line, *end_column)
+            != (
+                &query.file,
+                witness.line,
+                witness.start_column,
+                witness.line,
+                witness.end_column,
+            )
+        {
+            return Err("pinned recursive occurrence differs from its original source span".into());
+        }
+        let mut key_digest = String::new();
+        for byte in key {
+            write!(key_digest, "{byte:02x}")?;
+        }
+        for response in [&cli, &wire] {
+            let cycle = require_pinned_analysis_finding(response, "dependency_cycle", "candidate")?;
+            require_json_usize(cycle, &["metric"], 1)?;
+            require_json_array_len(cycle, &["nodes"], 1)?;
+            let entity = &cycle["nodes"][0]["node"]["entity"];
+            require_json_string(entity, &["key", "stable", "digest"], &key_digest)?;
+            if entity["generation"].as_i64() != Some(*generation) {
+                return Err("pinned cycle was returned from a different graph publication".into());
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
 }
 
 /// The required resolution and source occurrences for one graph row.
@@ -4747,6 +4871,16 @@ fn fortran_direct_calls_keep_scope_and_fixed_form_positions() -> Result<(), Box<
     let fixed = "      PROGRAM LEGACY\n      CALL REPORT\n      CONTAINS\n      SUBROUTINE REPORT\n      END SUBROUTINE REPORT\n      END PROGRAM LEGACY\n";
     fs::write(repo.join("driver.F90"), free)?;
     fs::write(repo.join("legacy.FOR"), fixed)?;
+    let generic = "generic_dispatch.f90";
+    fs::write(
+        repo.join(generic),
+        "program dispatch\n  implicit none\n  interface visit\n    procedure visit, visit_real\n  end interface\n  call visit(1.5)\ncontains\n  subroutine visit(value)\n    integer, intent(in) :: value\n  end subroutine visit\n  subroutine visit_real(value)\n    real, intent(in) :: value\n  end subroutine visit_real\nend program dispatch\n",
+    )?;
+    let recursive = "recursive_procedure.f90";
+    fs::write(
+        repo.join(recursive),
+        "module walker\n  use constants, only: initial_depth\ncontains\n  recursive subroutine traverse(depth)\n    integer, intent(in) :: depth\n    integer :: index\n    do index = 1, depth\n      call traverse(depth - index)\n    end do\n  end subroutine traverse\nend module walker\n",
+    )?;
     let caller = "expression_caller.f90";
     let callee = "expression_callee.f90";
     let callee_signature = "integer function measure()";
@@ -4848,6 +4982,72 @@ fn fortran_direct_calls_keep_scope_and_fixed_form_positions() -> Result<(), Box<
                 "partial",
             )?;
             require_json_array_len(response, &["symbol_relations", "rows"], 0)?;
+        }
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &[
+                "symbols",
+                "relations",
+                "--file",
+                generic,
+                "--symbol",
+                "dispatch",
+                "--relation",
+                "calls",
+                "--include-occurrences",
+            ],
+        )?;
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbol_relations",
+            &json!({"file":generic,"symbol":"dispatch","relation":"calls","include_occurrences":true}),
+        )?)?;
+        for response in [&cli, &wire] {
+            let rows = &response["symbol_relations"]["rows"];
+            require_json_array_len(rows, &[], 1)?;
+            let row = &rows[0];
+            require_json_string(row, &["relation", "resolution", "status"], "unresolved")?;
+            require_json_string(row, &["relation", "resolution", "reference"], "visit")?;
+            require_json_usize(row, &["occurrences", "0", "span", "start_line"], 6)?;
+        }
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &[
+                "symbols",
+                "relations",
+                "--file",
+                recursive,
+                "--symbol",
+                "traverse",
+                "--relation",
+                "calls",
+                "--view",
+                "analysis",
+                "--analysis-mode",
+                "architecture",
+                "--include-cycles",
+            ],
+        )?;
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbol_relations",
+            &json!({"file":recursive,"symbol":"traverse","relation":"calls","view":"analysis","analysis_mode":"architecture","include_cycles":true}),
+        )?)?;
+        for response in [&cli, &wire] {
+            let cycle = require_pinned_analysis_finding(response, "dependency_cycle", "candidate")?;
+            require_json_usize(cycle, &["metric"], 1)?;
+            require_json_array_len(cycle, &["nodes"], 1)?;
+            let selector = &cycle["nodes"][0]["node"]["entity"]["selector"]["symbol"];
+            require_json_string(selector, &["file"], recursive)?;
+            require_json_string(selector, &["name"], "traverse")?;
+            require_json_string(selector, &["parent"], "walker")?;
+            require_json_string(
+                selector,
+                &["signature"],
+                "recursive subroutine traverse(depth)",
+            )?;
         }
         let cli = run_packaged_cli_json(
             &executable,

@@ -98,6 +98,8 @@ struct FortranDeclaration<'a> {
     ordinal: usize,
     /// Identity of the owning AST node within this parse.
     node_id: usize,
+    /// Host of an explicit recursive subroutine whose name visibility is proven.
+    recursive_host: Option<usize>,
 }
 
 /// Distinguish real definitions from prototypes while visiting reference syntax.
@@ -114,10 +116,12 @@ struct FortranScope<'a> {
 struct FortranReferenceFacts<'a> {
     /// Shared occurrence and binding output, when requested by the caller.
     semantics: Option<&'a mut SourceSemanticFacts>,
-    /// A contained subroutine ordinal by host and folded name. A function or collision blocks it.
+    /// A contained subroutine ordinal by host and name. Functions, generic interfaces, and collisions block it.
     contained: HashMap<(usize, String), Option<usize>>,
     /// Occurrence ordinals for plain calls directly in their owning program unit.
     direct_calls: Vec<usize>,
+    /// Same-name calls within a recursive subroutine, paired with its lexical host.
+    recursive_calls: Vec<(usize, usize)>,
     /// Expression syntax whose procedure references cannot be distinguished.
     expressions_unresolved: bool,
 }
@@ -172,6 +176,19 @@ impl FortranReferenceFacts<'_> {
                 call.binding = SourceCallBinding::LocalDeclaration(*target);
             }
         }
+        for &(ordinal, host) in &self.recursive_calls {
+            check()?;
+            if let Some(call) = semantics.calls.get_mut(ordinal)
+                && let Some(owner) = call.owner
+                && let Some(relation) = graph.relations.get(call.relation)
+                && self
+                    .contained
+                    .get(&(host, relation.target_name.to_ascii_lowercase()))
+                    == Some(&Some(owner))
+            {
+                call.binding = SourceCallBinding::LocalDeclaration(owner);
+            }
+        }
         Ok(())
     }
 }
@@ -205,6 +222,14 @@ fn visit_node<'source, E>(
         let Some(signature) = source.original_text(header) else {
             return Ok(false);
         };
+        if kind == SymbolKind::Interface
+            && references.semantics.is_some()
+            && let Some(host) = scope.declaration
+        {
+            references
+                .contained
+                .insert((host.ordinal, name.to_ascii_lowercase()), None);
+        }
         let end = node.end_position();
         if !push_symbol_with_metadata(
             graph,
@@ -229,6 +254,11 @@ fn visit_node<'source, E>(
             name,
             ordinal: graph.symbols.len() - 1,
             node_id: node.id(),
+            recursive_host: if references.semantics.is_some() {
+                recursive_host(node, header, name, scope.declaration, source, check)?
+            } else {
+                None
+            },
         };
         references.record_contained_procedure(node, scope.declaration, declaration);
         scope.declaration = Some(declaration);
@@ -240,6 +270,125 @@ fn visit_node<'source, E>(
         complete &= visit_node(child, depth + 1, scope, source, graph, check, references)?;
     }
     Ok(complete)
+}
+
+/// Admit explicit recursion only where an ordinary CALL cannot select a different name binding.
+fn recursive_host<E>(
+    node: Node<'_>,
+    header: Node<'_>,
+    name: &str,
+    host: Option<FortranDeclaration<'_>>,
+    source: &FortranSource<'_>,
+    check: &mut impl FnMut() -> Result<(), E>,
+) -> Result<Option<usize>, E> {
+    let Some(host) = host else { return Ok(None) };
+    if node.kind() != "subroutine"
+        || !header.named_children(&mut header.walk()).any(|child| {
+            child.kind() == "procedure_qualifier"
+                && source
+                    .original_text(child)
+                    .is_some_and(|text| text.eq_ignore_ascii_case("recursive"))
+        })
+    {
+        return Ok(None);
+    }
+    let mut unit = node;
+    loop {
+        check()?;
+        for declaration in unit.named_children(&mut unit.walk()) {
+            check()?;
+            let can_compete = match declaration.kind() {
+                "use_statement" => use_may_supply_name(declaration, name, source),
+                "interface" => declaration
+                    .named_children(&mut declaration.walk())
+                    .find(|child| child.kind() == "interface_statement")
+                    .and_then(|statement| statement.named_children(&mut statement.walk()).next())
+                    .is_none_or(|child| child.kind() == "name" && same_name(child, name, source)),
+                "import_statement" => true,
+                "variable_declaration"
+                | "variable_modification"
+                | "procedure_statement"
+                | "external_statement"
+                | "intrinsic_statement"
+                | "entry_statement" => source.original_text(declaration).is_none_or(|text| {
+                    text.split(|character: char| {
+                        !(character.is_ascii_alphanumeric() || character == '_')
+                    })
+                    .any(|identifier| identifier.eq_ignore_ascii_case(name))
+                }),
+                _ => false,
+            };
+            if can_compete {
+                return Ok(None);
+            }
+        }
+        match unit.parent() {
+            Some(parent) if parent.kind() == "translation_unit" => return Ok(Some(host.ordinal)),
+            Some(parent) if parent.kind() == "internal_procedures" => {
+                let Some(outer) = parent.parent().filter(|outer| {
+                    matches!(
+                        outer.kind(),
+                        "module" | "program" | "function" | "subroutine"
+                    )
+                }) else {
+                    return Ok(None);
+                };
+                unit = outer;
+            }
+            _ => return Ok(None),
+        }
+    }
+}
+
+/// Selective imports can compete only under their local spelling. Broad imports are opaque.
+fn use_may_supply_name(node: Node<'_>, name: &str, source: &FortranSource<'_>) -> bool {
+    let Some(items) = node
+        .named_children(&mut node.walk())
+        .find(|child| child.kind() == "included_items")
+    else {
+        return true;
+    };
+    items
+        .named_children(&mut items.walk())
+        .any(|item| match item.kind() {
+            "identifier" => same_name(item, name, source),
+            "use_alias" => item
+                .named_children(&mut item.walk())
+                .find(|child| child.kind() == "local_name")
+                .is_none_or(|alias| same_name(alias, name, source)),
+            "operator" | "assignment" => false,
+            _ => true,
+        })
+}
+
+/// A missing spelling cannot establish that the binding is unrelated.
+fn same_name(node: Node<'_>, name: &str, source: &FortranSource<'_>) -> bool {
+    source
+        .original_text(node)
+        .is_none_or(|text| text.eq_ignore_ascii_case(name))
+}
+
+/// Ordinary IF and DO preserve the procedure's lexical scope; other constructs need proof.
+fn in_recursive_execution_scope(call: Node<'_>, owner: usize) -> bool {
+    let mut parent = call.parent();
+    while let Some(node) = parent {
+        if node.id() == owner {
+            return true;
+        }
+        match node.kind() {
+            "if_statement" | "elseif_clause" | "else_clause" => {}
+            "do_loop"
+                if node.named_children(&mut node.walk()).any(|header| {
+                    header.kind() == "do_statement"
+                        && !header
+                            .named_children(&mut header.walk())
+                            .any(|child| child.kind() == "concurrent_statement")
+                }) => {}
+            _ => return false,
+        }
+        parent = node.parent();
+    }
+    false
 }
 
 /// Retain real `USE` and `CALL` occurrences and identify direct lexical call candidates.
@@ -299,12 +448,20 @@ fn record_reference(
         };
         if kind == RelationKind::Calls {
             if target_node.kind() == "identifier"
-                && owner.is_some_and(|host| {
-                    node.parent()
-                        .is_some_and(|parent| parent.id() == host.node_id)
-                })
+                && let Some(owner) = owner
             {
-                references.direct_calls.push(facts.calls.len());
+                if node
+                    .parent()
+                    .is_some_and(|parent| parent.id() == owner.node_id)
+                {
+                    references.direct_calls.push(facts.calls.len());
+                }
+                if let Some(host) = owner.recursive_host
+                    && target.eq_ignore_ascii_case(owner.name)
+                    && in_recursive_execution_scope(node, owner.node_id)
+                {
+                    references.recursive_calls.push((facts.calls.len(), host));
+                }
             }
             facts.calls.push(SourceCallFact {
                 relation,
@@ -528,6 +685,98 @@ mod tests {
                 crate::SourceCallBinding::Unresolved,
                 "{source}"
             );
+        }
+    }
+
+    #[test]
+    fn fortran_keeps_calls_through_named_generic_interfaces_unresolved() {
+        let source = "program driver\n  implicit none\n  interface visit\n    procedure visit, visit_real\n  end interface\n  call visit(1.5)\ncontains\n  subroutine visit(value)\n    integer, intent(in) :: value\n  end subroutine visit\n  subroutine visit_real(value)\n    real, intent(in) :: value\n  end subroutine visit_real\nend program driver\n";
+        let mut facts = crate::SourceSemanticFacts::default();
+        let graph = super::extract_graph(
+            "driver.f90",
+            Some("fortran"),
+            source,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+            Some(&mut facts),
+        )
+        .unwrap_or_else(|never| match never {});
+        assert_eq!(graph.parser, ParserKind::TreeSitter);
+        assert_eq!(facts.calls().len(), 1);
+        let call = &facts.calls()[0];
+        assert_eq!(call.binding, crate::SourceCallBinding::Unresolved);
+    }
+
+    #[test]
+    fn fortran_binds_direct_recursive_subroutine_calls_inside_ordinary_do() {
+        let source = "module walker\n  use constants, only: initial_depth\ncontains\n  recursive subroutine traverse(depth)\n    integer, intent(in) :: depth\n    integer :: index\n    do index = 1, depth\n      call traverse(depth - index)\n    end do\n  end subroutine traverse\nend module walker\n";
+        let mut facts = crate::SourceSemanticFacts::default();
+        let graph = super::extract_graph(
+            "walker.f90",
+            Some("fortran"),
+            source,
+            &mut || Ok::<(), std::convert::Infallible>(()),
+            Some(&mut facts),
+        )
+        .unwrap_or_else(|never| match never {});
+        assert_eq!(graph.parser, ParserKind::TreeSitter);
+        assert_eq!(facts.calls().len(), 1);
+        let call = &facts.calls()[0];
+        assert_eq!(call.owner, Some(1));
+        assert_eq!(call.binding, crate::SourceCallBinding::LocalDeclaration(1));
+    }
+
+    #[test]
+    fn fortran_recursive_call_binding_respects_import_and_execution_scopes() {
+        use crate::SourceCallBinding::{LocalDeclaration, Unresolved};
+
+        let ordinary = "    if (.true.) call traverse()\n";
+        let named_interface =
+            "  interface traverse\n    module procedure traverse, other\n  end interface\n";
+        for (specification, executable, expected) in [
+            (
+                "  use constants, only: previous => traverse\n",
+                ordinary,
+                LocalDeclaration(1),
+            ),
+            (
+                "  use constants, only: traverse => previous\n",
+                ordinary,
+                Unresolved,
+            ),
+            ("  use constants\n", ordinary, Unresolved),
+            (named_interface, ordinary, Unresolved),
+            (
+                "",
+                "    block\n      use constants, only: traverse => other\n      call traverse()\n    end block\n",
+                Unresolved,
+            ),
+            (
+                "",
+                "    do concurrent (i=1:10)\n      call traverse()\n    end do\n",
+                Unresolved,
+            ),
+            ("", "    call handle%traverse()\n", Unresolved),
+            (
+                "",
+                "    include 'unknown.inc'\n    call traverse()\n",
+                Unresolved,
+            ),
+        ] {
+            let source = format!(
+                "module walker\n{specification}contains\n  recursive subroutine traverse()\n{executable}  end subroutine traverse\n  subroutine other(value)\n    real, intent(in) :: value\n  end subroutine other\nend module walker\n"
+            );
+            let mut facts = crate::SourceSemanticFacts::default();
+            super::extract_graph(
+                "walker.f90",
+                Some("fortran"),
+                &source,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+                Some(&mut facts),
+            )
+            .unwrap_or_else(|never| match never {});
+            assert_eq!(facts.calls().len(), 1, "{source}");
+            let call = &facts.calls()[0];
+            assert_eq!(call.binding, expected, "{source}");
         }
     }
 

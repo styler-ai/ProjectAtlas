@@ -78,8 +78,10 @@ def main():
     require(manifest["schema_version"] == 1, "Unknown pinned navigation schema")
     projects = manifest["projects"]
     require(
-        sorted(project["name"] for project in projects) == ["abap", "cobol", "fortran", "ruby", "sql"],
-        "Expected an exact case for every required legacy language",
+        sorted(project["name"] for project in projects) == [
+            "abap", "abap-recursion", "cobol", "fortran", "fortran-recursion", "ruby", "sql",
+        ],
+        "Expected the required language projects and pinned recursive call witnesses",
     )
     args.destination.mkdir()
     for project in projects:
