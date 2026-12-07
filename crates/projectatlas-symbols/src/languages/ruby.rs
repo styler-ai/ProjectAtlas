@@ -10,18 +10,21 @@ use crate::{
 
 /// Built-in Ruby request whose base is the containing source file.
 const REQUIRE_RELATIVE: &str = "require_relative";
-/// Calls that can alter method lookup for the current receiver.
-const METHOD_MUTATORS: &[&str] = &[
-    "alias_method",
-    "define_method",
-    "define_singleton_method",
+/// Calls whose first selector can replace the load method.
+const METHOD_MUTATORS: &[&str] = &["alias_method", "define_method", "define_singleton_method"];
+/// Calls whose name list can replace, hide, or remove the load method.
+const VARIADIC_METHOD_MUTATORS: &[&str] = &[
+    "attr",
+    "attr_reader",
+    "attr_accessor",
+    "private",
+    "protected",
+    "private_class_method",
     "remove_method",
     "undef_method",
 ];
-/// Attribute macros that can replace the reader method itself.
-const ATTRIBUTE_READER_MACROS: &[&str] = &["attr", "attr_reader", "attr_accessor"];
-/// Calls that can replace the source-local Kernel constant.
-const CONSTANT_MUTATORS: &[&str] = &["const_set", "remove_const"];
+/// Calls that can replace or hide the source-local Kernel constant.
+const CONSTANT_MUTATORS: &[&str] = &["const_set", "remove_const", "private_constant"];
 /// Calls that evaluate Ruby in a runtime-selected scope.
 const SCOPE_EVALUATORS: &[&str] = &[
     "eval",
@@ -309,8 +312,8 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
     if SCOPE_EVALUATORS.contains(&method) {
         return true;
     }
-    let attribute_reader = ATTRIBUTE_READER_MACROS.contains(&method);
-    let expected = if METHOD_MUTATORS.contains(&method) || attribute_reader {
+    let variadic_method = VARIADIC_METHOD_MUTATORS.contains(&method);
+    let expected = if METHOD_MUTATORS.contains(&method) || variadic_method {
         Some(REQUIRE_RELATIVE)
     } else if CONSTANT_MUTATORS.contains(&method) {
         Some("Kernel")
@@ -320,7 +323,8 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
         return false;
     };
     let Some(arguments) = node.child_by_field_name("arguments") else {
-        return true;
+        // These calls without selectors only set the visibility of future declarations.
+        return !matches!(method, "private" | "protected");
     };
     let mut cursor = arguments.walk();
     let mut selectors = arguments
@@ -345,7 +349,7 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
                 .chain(selectors)
                 .any(|selector| argument_may_name_binding(selector, source, name))
         }
-        Some(name) if attribute_reader || matches!(method, "remove_method" | "undef_method") => {
+        Some(name) if variadic_method || method == "private_constant" => {
             selectors.any(|selector| argument_may_name_binding(selector, source, name))
         }
         Some(name) => selectors
@@ -354,7 +358,7 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
         None => selectors.next().is_none_or(|selector| {
             METHOD_MUTATORS
                 .iter()
-                .chain(ATTRIBUTE_READER_MACROS)
+                .chain(VARIADIC_METHOD_MUTATORS)
                 .chain(CONSTANT_MUTATORS)
                 .chain(SCOPE_EVALUATORS)
                 .chain(REFLECTIVE_CALLS)

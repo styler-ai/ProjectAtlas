@@ -3587,6 +3587,7 @@ class Client
   end
 end
 ";
+        let explicit_loads = static_loads.replace("require_relative", "::Kernel.require_relative");
         for (source, imports) in [
             (None, 3),
             (Some(format!("{revised}{static_loads}")), 0),
@@ -3601,6 +3602,12 @@ end
                     "Object.send(:attr_writer, :require_relative)\n{static_loads}{fixture}"
                 )),
                 3,
+            ),
+            (
+                Some(format!(
+                    "::Kernel.private_class_method(:puts, :require_relative)\n{explicit_loads}{fixture}"
+                )),
+                0,
             ),
         ] {
             if let Some(source) = source {

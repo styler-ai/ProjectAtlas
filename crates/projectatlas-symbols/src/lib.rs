@@ -7580,6 +7580,56 @@ require 'global'
     }
 
     #[test]
+    fn ruby_visibility_mutations_can_hide_explicit_kernel_loads() {
+        for (setup, resolves) in [
+            (
+                "::Kernel.private_class_method(:puts, :require_relative)",
+                false,
+            ),
+            ("class << ::Kernel; private :require_relative; end", false),
+            ("class << ::Kernel; protected :require_relative; end", false),
+            (
+                "Hidden = true; Object.private_constant(:Hidden, :Kernel)",
+                false,
+            ),
+            (
+                "::Kernel.send(:private_class_method, :require_relative)",
+                false,
+            ),
+            (
+                "module Example; def self.unrelated; end; private_class_method :unrelated; end",
+                true,
+            ),
+            ("class Object; private; def unrelated; end; end", true),
+            (
+                "module Example; Hidden = true; private_constant :Hidden; end",
+                true,
+            ),
+        ] {
+            let source = format!("{setup}\n::Kernel.require_relative 'present'\n");
+            let mut facts = super::SourceSemanticFacts::default();
+            let (_, graph) = super::extract_symbol_graph_with_semantics_checked(
+                "src/app.rb",
+                Some("ruby"),
+                &source,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+                Some(&mut facts),
+            )
+            .unwrap_or_else(|never| match never {});
+            assert_eq!(facts.imports().len(), usize::from(resolves), "{source}");
+            if !resolves {
+                assert!(
+                    facts.calls().iter().any(|call| {
+                        graph.relations[call.relation].target_name == "::Kernel.require_relative"
+                            && call.binding == super::SourceCallBinding::Unresolved
+                    }),
+                    "{source}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn php_constructor_promoted_properties_are_class_members() {
         let source = r"<?php
 class Account {
