@@ -171,10 +171,17 @@ pub(super) fn import_scopes(
             let Some(mut path) = ecmascript::relative_import_path(caller_path, &relative) else {
                 return Vec::new();
             };
-            match std::path::Path::new(&path).extension() {
-                Some(extension) if extension.eq_ignore_ascii_case("rb") => {}
-                Some(_) => return Vec::new(),
-                None => path.push_str(".rb"),
+            // Ruby compares the final feature suffix case-sensitively and
+            // recognizes a suffix even on a basename such as ".rb".
+            let suffix = path
+                .rsplit('/')
+                .next()
+                .and_then(|basename| basename.rsplit_once('.'))
+                .map(|(_, suffix)| suffix);
+            match suffix {
+                Some("so" | "o" | "dll" | "bundle" | "dylib") => return Vec::new(),
+                Some("rb") => {}
+                _ => path.push_str(".rb"),
             }
             vec![path]
         }

@@ -51,26 +51,39 @@ pub(crate) fn declaration_kind(kind: &str) -> Option<SymbolKind> {
     }
 }
 
-/// Exclude incomplete declarations and dynamic singleton receiver scopes.
+/// Exclude incomplete declarations and receiver scopes that cannot be represented.
 pub(crate) fn is_unprovable_scope(node: Node<'_>) -> bool {
-    let receiver = match node.kind() {
-        "singleton_method" => node.child_by_field_name("object"),
-        "singleton_class" => node.child_by_field_name("value"),
+    match node.kind() {
+        "singleton_method" => node.has_error() || !has_provable_receiver(node, "object"),
+        "singleton_class" => node.has_error() || !has_provable_receiver(node, "value"),
         "module" | "class" => {
-            return !node
-                .child_by_field_name("name")
-                .is_some_and(|name| !name.has_error() && is_constant_path(name));
+            node.has_error()
+                || !node
+                    .child_by_field_name("name")
+                    .is_some_and(|name| !name.has_error() && is_constant_path(name))
         }
         "method" => {
-            return node.has_error() || has_callable_container(node);
+            node.has_error() || method_container(node).is_some_and(is_runtime_method_container)
         }
-        _ => return false,
-    };
-    node.has_error()
-        || !receiver.is_some_and(|receiver| {
-            (receiver.kind() == "self" && !has_callable_container(node))
-                || is_constant_path(receiver)
-        })
+        _ => false,
+    }
+}
+
+/// Prove an explicit constant receiver or an ordinary lexical `self`.
+fn has_provable_receiver(node: Node<'_>, field: &str) -> bool {
+    let container = method_container(node);
+    if container.is_some_and(is_block_scope) {
+        return false;
+    }
+    node.child_by_field_name(field).is_some_and(|receiver| {
+        if receiver.kind() == "self" {
+            !container.is_some_and(|scope| {
+                scope.kind() == "singleton_class" || is_runtime_method_container(scope)
+            })
+        } else {
+            is_constant_path(receiver)
+        }
+    })
 }
 
 /// Ruby constant paths can have an explicit root or another constant as a scope.
@@ -133,20 +146,23 @@ pub(crate) fn is_singleton_method(node: Node<'_>) -> bool {
             && method_container(node).is_some_and(|scope| scope.kind() == "singleton_class"))
 }
 
-/// A callable changes `self` to a runtime receiver rather than its declaring type.
-fn has_callable_container(node: Node<'_>) -> bool {
-    method_container(node)
-        .is_some_and(|scope| matches!(scope.kind(), "method" | "singleton_method"))
+/// Block invocation can change the receiver without changing lexical nesting.
+fn is_block_scope(node: Node<'_>) -> bool {
+    matches!(node.kind(), "block" | "do_block" | "lambda")
 }
 
-/// A nearer declaration boundary determines a method's lexical scope.
+/// Methods and blocks may execute with a runtime-selected receiver.
+fn is_runtime_method_container(node: Node<'_>) -> bool {
+    matches!(node.kind(), "method" | "singleton_method") || is_block_scope(node)
+}
+
+/// Stop at the nearest class, module, or scope that can change `self`.
 fn method_container(node: Node<'_>) -> Option<Node<'_>> {
     let mut parent = node.parent();
     while let Some(scope) = parent {
-        if matches!(
-            scope.kind(),
-            "singleton_class" | "class" | "module" | "method" | "singleton_method"
-        ) {
+        if matches!(scope.kind(), "singleton_class" | "class" | "module")
+            || is_runtime_method_container(scope)
+        {
             return Some(scope);
         }
         parent = scope.parent();

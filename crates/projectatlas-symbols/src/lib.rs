@@ -7338,10 +7338,67 @@ end
     }
 
     #[test]
+    fn ruby_does_not_flatten_metaclass_or_block_method_receivers() {
+        let source = r"class Client
+  class << self
+    def self.second_level
+      second_level_work()
+    end
+    class << self
+      def further
+        further_work()
+      end
+    end
+    def on_client; end
+    def Other.explicit; end
+  end
+  Other.class_eval do
+    def foreign
+      foreign_work()
+    end
+    class Nested
+      def lexical; end
+    end
+  end
+  Class.new { def anonymous; end }
+  callback = -> { def block_local; end }
+end
+";
+        let graph = extract_symbol_graph("lib/client.rb", Some("ruby"), source);
+        assert_eq!(graph.parser, ParserKind::Fallback);
+        assert_eq!(
+            graph
+                .symbols
+                .iter()
+                .map(|symbol| (symbol.name.as_str(), symbol.parent.as_deref()))
+                .collect::<Vec<_>>(),
+            [
+                ("Client", None),
+                ("on_client", Some("Client")),
+                ("explicit", Some("Other")),
+                ("Nested", Some("Client")),
+                ("lexical", Some("Nested")),
+            ]
+        );
+        assert!(!graph.relations.iter().any(|relation| {
+            matches!(
+                relation.target_name.as_str(),
+                "second_level_work" | "further_work" | "foreign_work"
+            )
+        }));
+    }
+
+    #[test]
     fn ruby_require_relative_resolves_only_complete_static_source_arguments() {
         let source = r##"require_relative "lib/client"
 Kernel.require_relative('../utilities.rb')
 ::Kernel.require_relative('../../outside')
+require_relative 'feature.v1'
+require_relative 'feature.RB'
+require_relative '.rb'
+require_relative 'native.so'
+require_relative 'native.bundle'
+require_relative 'native.dll'
 require_relative "#{feature}"
 custom.require_relative('foreign')
 require 'global'
@@ -7376,6 +7433,12 @@ require 'global'
                 ("lib/client", vec!["src/lib/client.rb".into()]),
                 ("../utilities.rb", vec!["utilities.rb".into()]),
                 ("../../outside", Vec::new()),
+                ("feature.v1", vec!["src/feature.v1.rb".into()]),
+                ("feature.RB", vec!["src/feature.RB.rb".into()]),
+                (".rb", vec!["src/.rb".into()]),
+                ("native.so", Vec::new()),
+                ("native.bundle", Vec::new()),
+                ("native.dll", Vec::new()),
             ]
         );
         assert_eq!(facts.calls().len(), 3);
