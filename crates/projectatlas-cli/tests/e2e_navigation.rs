@@ -4118,6 +4118,7 @@ fn assert_ruby_method_containment(
 #[test]
 fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
 {
+    const CONSUMER_FILE: &str = "consumer.F90";
     const PROVIDER_FILE: &str = "repository.f90";
 
     let temp = tempfile::tempdir()?;
@@ -4128,7 +4129,21 @@ fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Resul
                   program ImplicitNature\n  use ISO_C_BINDING\nend program ImplicitNature\n\
                   program IntrinsicNature\n  use, INTRINSIC :: ISO_C_BINDING\nend program IntrinsicNature\n";
     let module = "module iso_c_binding\n  integer, parameter :: fixture_value = 1\nend module iso_c_binding\n";
-    fs::write(repo.join("consumer.F90"), source)?;
+    let consumer_expression = source.replace(
+        "end program Consumer",
+        "  print *, abs(-1)\nend program Consumer",
+    );
+    let preceding_expression =
+        format!("program earlier\n  print *, abs(-1)\nend program earlier\n{source}");
+    let provider_expression = module.replace(" = 1", " = abs(-1)");
+    let consumer_include = source.replace(
+        "end program Consumer",
+        "  include 'missing.inc'\nend program Consumer",
+    );
+    let provider_include = module.replace("end module", "  include 'missing.inc'\nend module");
+    let malformed_provider = format!("{module}program broken\n  print *, (\nend program broken\n");
+    let renamed_provider = module.replace("iso_c_binding", "renamed_module");
+    fs::write(repo.join(CONSUMER_FILE), source)?;
     let provider = repo.join(PROVIDER_FILE);
     fs::write(&provider, module)?;
     let executable = mcp_contract_executable();
@@ -4136,16 +4151,31 @@ fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Resul
 
     let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
     let result = (|| {
-        for expected in ["resolved", "ambiguous", "unresolved", "resolved"] {
-            let duplicate = repo.join("duplicate.f90");
-            match expected {
-                "ambiguous" => fs::write(duplicate, module.to_ascii_uppercase())?,
-                "unresolved" => {
-                    fs::remove_file(duplicate)?;
-                    fs::write(&provider, module.replace("iso_c_binding", "renamed_module"))?;
-                }
-                _ => fs::write(&provider, module)?,
+        let duplicate = repo.join("duplicate.f90");
+        for (consumer, definition, expected, coverage) in [
+            (source, module, "resolved", "complete"),
+            (&consumer_expression, module, "resolved", "partial"),
+            (&preceding_expression, module, "resolved", "partial"),
+            (source, &provider_expression, "resolved", "complete"),
+            (
+                &consumer_expression,
+                &provider_expression,
+                "ambiguous",
+                "partial",
+            ),
+            (source, &renamed_provider, "unresolved", "complete"),
+            (&consumer_include, module, "unresolved", "partial"),
+            (source, &provider_include, "unresolved", "complete"),
+            (source, &malformed_provider, "unresolved", "complete"),
+            (source, module, "resolved", "complete"),
+        ] {
+            if expected == "ambiguous" {
+                fs::write(&duplicate, module.to_ascii_uppercase())?;
+            } else if duplicate.is_file() {
+                fs::remove_file(&duplicate)?;
             }
+            fs::write(repo.join(CONSUMER_FILE), consumer)?;
+            fs::write(&provider, definition)?;
             run_watch_once(&repo, &database)?;
 
             for (symbol, status) in [
@@ -4161,7 +4191,7 @@ fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Resul
                         "symbols",
                         "relations",
                         "--file",
-                        "consumer.F90",
+                        CONSUMER_FILE,
                         "--symbol",
                         symbol,
                         "--relation",
@@ -4170,9 +4200,14 @@ fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Resul
                 )?;
                 let wire: Value = toon_format::decode_default(&mcp.call_tool(
                     "atlas_symbol_relations",
-                    &json!({"file": "consumer.F90", "symbol": symbol, "relation": "imports"}),
+                    &json!({"file": CONSUMER_FILE, "symbol": symbol, "relation": "imports"}),
                 )?)?;
                 for response in [&cli, &wire] {
+                    require_json_string(
+                        response,
+                        &["symbol_relations", "anchor", "coverage", "0", "state"],
+                        coverage,
+                    )?;
                     let rows = &response["symbol_relations"]["rows"];
                     require_json_array_len(rows, &[], 1)?;
                     require_json_string(rows, &["0", "relation", "resolution", "status"], status)?;
