@@ -23,6 +23,7 @@
       ],
       "query": {
         "file": "src/utils/zcl_abapgit_string_map.clas.abap",
+        "edit_comment": "* ProjectAtlas source refresh proof",
         "relation": "calls",
         "symbol": "to_abap",
         "symbol_signature": "METHOD to_abap.",
@@ -60,6 +61,7 @@
       ],
       "query": {
         "file": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL",
+        "edit_comment": "      * ProjectAtlas source refresh proof",
         "relation": "calls",
         "symbol": "DEPTPAY",
         "matches": [
@@ -108,6 +110,7 @@
       ],
       "query": {
         "file": "example/ansi/example_ansi_color.f90",
+        "edit_comment": "! ProjectAtlas source refresh proof",
         "relation": "imports",
         "symbol": "example_ansi_color",
         "matches": [
@@ -156,6 +159,7 @@
       ],
       "query": {
         "file": "lib/rubygems/commands/install_command.rb",
+        "edit_comment": "# ProjectAtlas source refresh proof",
         "relation": "imports",
         "matches": [
           {
@@ -196,6 +200,7 @@
       ],
       "query": {
         "file": "schema.mariadb",
+        "edit_comment": "-- ProjectAtlas source refresh proof",
         "relation": "depends-on",
         "symbol": "`child1`",
         "matches": [

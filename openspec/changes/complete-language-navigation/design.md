@@ -81,6 +81,8 @@ The Unix and Windows release jobs run the required-language navigation fixtures 
 
 Five focused repositories give the installed CLI and MCP exact expected answers for a direct dependency path and a cycle. The ABAP and COBOL cases use local procedure calls, Fortran uses circular module imports, Ruby uses relative requires, and SQLite uses foreign keys. A Git-tracked source edit exercises impact after refresh. In the Fortran and Ruby cases, the changed source has distance zero and its dependent has distance one. In ABAP, COBOL, and SQLite both nodes originate in the edited file, so the test verifies the exact changed-file set. Fortran's circular graph is an architecture finding about source dependencies. The fixture does not attempt to compile that cycle.
 
+The installed workflow for all five primary upstream samples checks that a relation read before initialization leaves the database absent. It verifies incremental work and exact source occurrences after an edit, rename, deletion, and restoration. A clean scan and a reopened MCP session must return the restored evidence. All edits happen in the disposable fixture checkout.
+
 One Linux run indexed 781 ABAP files totaling 6,355,140 source bytes from a pinned abapGit revision. A single interface method rename indexed and parsed one file and returned the new selector. The unchanged passes showed zero indexing candidates. These timings describe one host and one ABAP project. [Pinned abapGit source](https://github.com/abapGit/abapGit/tree/ce6deefd4627b532822501bfb81bbd959ef49df2/src)
 
 | Operation | Wall time | Peak RSS |
@@ -91,14 +93,6 @@ One Linux run indexed 781 ABAP files totaling 6,355,140 source bytes from a pinn
 | Unchanged refresh after editing | 0.08 s | 44,392 KiB |
 
 SQLite's catalog and the ProjectAtlas graph agreed on all 11 foreign keys in a pinned contiguous Chinook batch of 11 ordinary table declarations. Each graph occurrence preserved its original reference text. The architecture view reported the self-reference on `Employee` as a cycle candidate. [Pinned Chinook table declarations](https://github.com/lerocha/chinook-database/blob/7f67772503d71ba90f19283c38e93923addb43fa/ChinookDatabase/DataSources/Chinook_Sqlite.sql#L71-L210)
-
-### COBOL-to-Rust planning example
-
-Start with `DEPTPAY` from the pinned Open Mainframe COBOL course revision `780b1c9624e066b9d784a738896e493282c5fbf4`. The CLI and stdio MCP confirm a static path from `DEPTPAY` to `AVERAGE-SALARY`. Detailed navigation shows the exact `PERFORM` sites for `AVERAGE-SALARY` and `DISPLAY-DETAILS`. Inbound impact and dead-code analysis remain inconclusive where the graph lacks coverage. [Pinned program and call sites](https://github.com/openmainframeproject/cobol-programming-course/blob/780b1c9624e066b9d784a738896e493282c5fbf4/COBOL%20Programming%20Course%20%234%20-%20Testing/Labs/cbl/DEPTPAY.CBL#L1-L17)
-
-Read the data declarations and both paragraph bodies before deciding the Rust boundary. `AVERAGE-SALARY` populates working storage and divides the total salary by the employee count. `DISPLAY-DETAILS` reads that state and writes the report. Extract the division into a Rust function using integer cents and fixed-width range checks, and keep report formatting separate. Confirm the results for rounding, overflow and zero employees against the chosen COBOL compiler before setting Rust behavior for those cases. [Calculation and report source](https://github.com/openmainframeproject/cobol-programming-course/blob/780b1c9624e066b9d784a738896e493282c5fbf4/COBOL%20Programming%20Course%20%234%20-%20Testing/Labs/cbl/DEPTPAY.CBL#L19-L35)
-
-The unchanged Linux fixture run with GnuCOBOL 3.2 printed the salary field as `000584795` and headcount as `019`. It printed the manager's first name on both manager lines. Use the complete stdout bytes, including padding and line order, as the compatibility test for the first Rust version. Check the caller and report again if the record layout or display contract changes.
 
 ## Risks / Trade-offs
 

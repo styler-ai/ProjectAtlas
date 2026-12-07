@@ -3562,8 +3562,7 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
     }
 
     let executable = mcp_contract_executable();
-    let output_bytes = 131_072;
-    let output_bytes_cli = output_bytes.to_string();
+    let output_bytes_cli = PINNED_RELATION_OUTPUT_BYTES.to_string();
     for PinnedNavigationProject { name, query } in manifest.projects {
         let repo = fixture_root.join(&name);
         let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
@@ -3583,7 +3582,6 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
             &[query.file.as_str()][..]
         };
         commit_legacy_fixture_baseline(&repo, baseline)?;
-        run_packaged_cli_json(&executable, &repo, &database, &["init"])?;
         let mut arguments = vec![
             "symbols",
             "relations",
@@ -3600,29 +3598,27 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
         if let Some(signature) = query.symbol_signature.as_deref() {
             arguments.extend(["--symbol-signature", signature]);
         }
-        let cli = run_packaged_cli_json(
-            &executable,
-            &repo,
-            &database,
-            &[arguments.as_slice(), &["--include-occurrences"]].concat(),
-        )?;
-        let evidence = verify_pinned_relation_rows(&cli, &query, "CLI")?;
-        let request = json!({
-            "file": query.file,
-            "relation": query.relation,
-            "symbol": query.symbol,
-            "symbol_signature": query.symbol_signature,
-            "output_bytes": output_bytes,
-        });
+        let request = pinned_relation_request(&query, &query.file);
+        let mut detailed_request = request.clone();
+        detailed_request["include_occurrences"] = json!(true);
+        let detailed_arguments = [arguments.as_slice(), &["--include-occurrences"]].concat();
 
         let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
         let result = (|| {
-            let mut detailed_request = request.clone();
-            detailed_request["include_occurrences"] = json!(true);
+            let missing: Value = toon_format::decode_default(
+                &mcp.call_tool_error("atlas_symbol_relations", &detailed_request)?,
+            )?;
+            require_json_string(&missing, &["error", "kind"], "init_required")?;
+            if database.exists() {
+                return Err("uninitialized MCP relation query created an index".into());
+            }
+            run_packaged_cli_json(&executable, &repo, &database, &["init"])?;
+            let cli = run_packaged_cli_json(&executable, &repo, &database, &detailed_arguments)?;
+            let evidence = verify_pinned_relation_rows(&cli, &query, &query.file, 0, "CLI")?;
             let relations: Value = toon_format::decode_default(
                 &mcp.call_tool("atlas_symbol_relations", &detailed_request)?,
             )?;
-            if verify_pinned_relation_rows(&relations, &query, "MCP")? != evidence {
+            if verify_pinned_relation_rows(&relations, &query, &query.file, 0, "MCP")? != evidence {
                 return Err(format!(
                     "CLI and MCP selected different pinned entities for {}",
                     query.file
@@ -3678,9 +3674,151 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
                 verify_legacy_impact(output, &expected)
                     .map_err(|error| format!("{name}: {error}"))?;
             }
-            Ok(())
+            verify_pinned_source_refresh(
+                &executable,
+                &repo,
+                &database,
+                &mut mcp,
+                &query,
+                &detailed_arguments,
+                evidence.generation,
+            )
         })();
         complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
+
+        run_packaged_cli_json(&executable, &repo, &database, &["scan"])?;
+        let cli = run_packaged_cli_json(&executable, &repo, &database, &detailed_arguments)?;
+        let mut reopened = McpContractSession::spawn(&executable, &repo, &database)?;
+        let result = (|| {
+            let relations: Value = toon_format::decode_default(
+                &reopened.call_tool("atlas_symbol_relations", &detailed_request)?,
+            )?;
+            if verify_pinned_relation_rows(&cli, &query, &query.file, 0, "CLI after scan")?
+                != verify_pinned_relation_rows(&relations, &query, &query.file, 0, "reopened MCP")?
+            {
+                return Err(format!("CLI and reopened MCP diverged for {}", query.file).into());
+            }
+            Ok(())
+        })();
+        complete_mcp_test_after_shutdown(result, || reopened.shutdown())?;
+    }
+    Ok(())
+}
+
+/// Output limit shared by the CLI and MCP pinned reference queries.
+const PINNED_RELATION_OUTPUT_BYTES: u64 = 131_072;
+
+/// Build the same MCP selector for the pinned file and its renamed path.
+fn pinned_relation_request(query: &PinnedNavigationQuery, file: &str) -> Value {
+    json!({
+        "file": file,
+        "relation": query.relation,
+        "symbol": query.symbol,
+        "symbol_signature": query.symbol_signature,
+        "output_bytes": PINNED_RELATION_OUTPUT_BYTES,
+    })
+}
+
+/// Verify that both installed surfaces follow changes to the pinned source.
+fn verify_pinned_source_refresh(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    mcp: &mut McpContractSession,
+    query: &PinnedNavigationQuery,
+    arguments: &[&str],
+    baseline_generation: u64,
+) -> Result<(), Box<dyn Error>> {
+    let mut renamed = query.file.clone();
+    let basename_start = renamed.rfind('/').map_or(0, |index| index + 1);
+    renamed.insert_str(basename_start, "atlas-refresh-");
+    let original_path = repo.join(&query.file);
+    let renamed_path = repo.join(&renamed);
+    let original = fs::read(&original_path)?;
+    let comment = query
+        .edit_comment
+        .as_ref()
+        .ok_or("missing pinned edit comment")?;
+    let newline = if original
+        .split(|byte| *byte == b'\n')
+        .next()
+        .is_some_and(|line| line.ends_with(b"\r"))
+    {
+        b"\r\n".as_slice()
+    } else {
+        b"\n".as_slice()
+    };
+    let edited = [comment.as_bytes(), newline, original.as_slice()].concat();
+    let file_slot = arguments
+        .windows(2)
+        .position(|pair| pair[0] == "--file")
+        .map(|position| position + 1)
+        .ok_or("missing pinned CLI file argument")?;
+    let watch = |indexed: u64| -> Result<(), Box<dyn Error>> {
+        let watch = run_packaged_cli_json(executable, repo, database, &["watch", "--once"])?;
+        if watch["text_index"]["indexed"] != indexed || watch["last_symbols"]["parsed"] != indexed {
+            return Err(
+                format!("unexpected pinned refresh work for {}: {watch}", query.file).into(),
+            );
+        }
+        Ok(())
+    };
+    let mut observe = |file: &str, line_offset: Option<u64>| -> Result<u64, Box<dyn Error>> {
+        let mut arguments = arguments.to_vec();
+        arguments[file_slot] = file;
+        let cli = run_packaged_cli_json(executable, repo, database, &arguments);
+        let mut request = pinned_relation_request(query, file);
+        request["include_occurrences"] = json!(true);
+        if let Some(line_offset) = line_offset {
+            let cli = cli?;
+            let wire = mcp.call_tool("atlas_symbol_relations", &request)?;
+            let mcp_result = toon_format::decode_default(&wire)?;
+            let cli = verify_pinned_relation_rows(&cli, query, file, line_offset, "CLI")?;
+            let wire = verify_pinned_relation_rows(&mcp_result, query, file, line_offset, "MCP")?;
+            if cli != wire {
+                return Err(format!("CLI and MCP diverged after refreshing {file}").into());
+            }
+            Ok(cli.generation)
+        } else {
+            let Err(error) = cli else {
+                return Err(format!("CLI accepted removed source path {file}").into());
+            };
+            let expected = format!("invalid input: file \"{file}\" is not indexed");
+            if !error.to_string().contains(&expected) {
+                return Err(error);
+            }
+            let wire = mcp.call_tool_error("atlas_symbol_relations", &request)?;
+            let value = toon_format::decode_default(&wire)?;
+            require_json_string(&value, &["error", "message"], &expected)?;
+            Ok(0)
+        }
+    };
+
+    watch(0)?;
+    let unchanged = observe(&query.file, Some(0))?;
+    fs::write(&original_path, edited)?;
+    watch(1)?;
+    let edited_generation = observe(&query.file, Some(1))?;
+    fs::rename(&original_path, &renamed_path)?;
+    watch(1)?;
+    observe(&query.file, None)?;
+    let renamed_generation = observe(&renamed, Some(1))?;
+    fs::remove_file(renamed_path)?;
+    watch(0)?;
+    observe(&renamed, None)?;
+    fs::write(original_path, original)?;
+    watch(1)?;
+    let restored = observe(&query.file, Some(0))?;
+    if unchanged != baseline_generation
+        || !(unchanged < edited_generation
+            && edited_generation < renamed_generation
+            && renamed_generation < restored)
+    {
+        return Err(format!(
+            "pinned refresh generations did not follow source changes for {}",
+            query.file
+        )
+        .into());
     }
     Ok(())
 }
@@ -3714,6 +3852,8 @@ struct PinnedNavigationQuery {
     symbol: Option<String>,
     /// Optional signature disambiguating the anchor declaration.
     symbol_signature: Option<String>,
+    /// Comment inserted before the pinned source to verify shifted positions.
+    edit_comment: Option<String>,
     /// Witnesses that must match individual non-truncated result rows.
     matches: Vec<PinnedRelationWitness>,
     /// Expected self-cycle when the traversal excludes the recursive edge itself.
@@ -3857,6 +3997,8 @@ struct PinnedRelationWitness {
 fn verify_pinned_relation_rows<'a>(
     payload: &'a Value,
     query: &PinnedNavigationQuery,
+    file: &str,
+    line_offset: u64,
     surface: &str,
 ) -> Result<PinnedRelationEvidence<'a>, Box<dyn Error>> {
     let graph = &payload["symbol_relations"];
@@ -3871,10 +4013,10 @@ fn verify_pinned_relation_rows<'a>(
     let source_matches = match query.symbol.as_deref() {
         Some(name) => {
             source["kind"] == "symbol"
-                && source["symbol"]["file"] == query.file
+                && source["symbol"]["file"] == file
                 && source["symbol"]["name"] == name
         }
-        None => source["kind"] == "file" && source["path"] == query.file,
+        None => source["kind"] == "file" && source["path"] == file,
     };
     if !source_matches || query.matches.is_empty() {
         return Err(format!(
@@ -3905,10 +4047,9 @@ fn verify_pinned_relation_rows<'a>(
                             .target_symbol
                             .as_deref()
                             .is_none_or(|name| symbol["name"].as_str() == Some(name))
-                        && witness
-                            .target_path
-                            .as_deref()
-                            .is_none_or(|path| target_path == Some(path))
+                        && witness.target_path.as_deref().is_none_or(|path| {
+                            target_path == Some(if path == query.file { file } else { path })
+                        })
                 })
                 .collect();
         let [row] = candidates.as_slice() else {
@@ -3924,13 +4065,20 @@ fn verify_pinned_relation_rows<'a>(
         let mut lines = occurrences
             .iter()
             .map(|occurrence| {
+                if occurrence["file"] != file {
+                    return Err("pinned relation occurrence moved to an unexpected file");
+                }
                 occurrence["span"]["start_line"]
                     .as_u64()
                     .ok_or("missing occurrence line")
             })
             .collect::<Result<Vec<_>, _>>()?;
         lines.sort_unstable();
-        if lines != witness.lines {
+        if !lines
+            .iter()
+            .copied()
+            .eq(witness.lines.iter().map(|line| line + line_offset))
+        {
             return Err(format!(
                 "{surface} occurrence lines differ for {}: {lines:?}",
                 query.file
@@ -3944,6 +4092,9 @@ fn verify_pinned_relation_rows<'a>(
     Ok(PinnedRelationEvidence {
         source,
         targets,
+        generation: graph["generation"]
+            .as_u64()
+            .ok_or("missing pinned graph generation")?,
         has_unresolved_witness: query
             .matches
             .iter()
@@ -3958,6 +4109,8 @@ struct PinnedRelationEvidence<'a> {
     source: &'a Value,
     /// Local targets with verified direct edge and occurrence evidence.
     targets: Vec<&'a Value>,
+    /// Generation of the verified graph publication.
+    generation: u64,
     /// Whether a checked occurrence deliberately has no resolved destination.
     has_unresolved_witness: bool,
 }
