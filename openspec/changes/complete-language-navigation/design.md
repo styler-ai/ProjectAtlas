@@ -73,7 +73,7 @@ Use focused positive, negative, malformed, dynamic, dialect, and encoding fixtur
 
 An unresolved target has no inbound graph key. A failed parse can omit the relation altogether. Before returning a dead-code candidate, the analysis service checks the same published graph for incomplete coverage and unresolved or ambiguous usage. SQLite uses its existing coverage and resolution indexes for existence checks without hydrating relation rows. The CLI and MCP regressions exercise unresolved Ruby and Fortran calls, a separate Fortran source file with an unsupported include, and the return of a genuine unused candidate after incremental refresh removes the uncertainty.
 
-A legacy-to-Rust example traces a bounded component, entry points, shared data and external boundaries, identifies affected callers, and cites original source while the agent plans Rust code and behavior-preservation tests. External SAP/database/runtime facts remain visible unknowns unless separately supplied and verified.
+The [COBOL-to-Rust migration example](../../../docs/cobol-to-rust-migration.md) traces a bounded component, entry points, shared data and external boundaries, identifies affected callers, and cites original source while the agent plans Rust code and behavior-preservation tests. External SAP/database/runtime facts remain visible unknowns unless separately supplied and verified.
 
 ### Installed regression and a Linux indexing baseline
 

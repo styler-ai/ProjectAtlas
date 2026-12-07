@@ -569,6 +569,8 @@ a cooperative one-second query deadline and 1 MiB intermediate/decoded state;
 smaller applicable caller limits take precedence. Output bytes include the final
 CLI JSON/TOON payload or MCP selected-project/audit text wrapper.
 
+For a worked example using call occurrences and exact source to plan a behavior-preserving port, see [Plan a COBOL-to-Rust migration with ProjectAtlas](cobol-to-rust-migration.md).
+
 ## When To Call What
 
 | Situation | MCP route when needed | Equivalent CLI route (`atlas` preferred) |
