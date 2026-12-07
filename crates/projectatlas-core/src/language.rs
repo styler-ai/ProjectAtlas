@@ -2988,7 +2988,7 @@ mod tests {
     }
 
     #[test]
-    fn vendored_abap_inputs_match_recorded_upstream_bytes() {
+    fn vendored_abap_inputs_match_recorded_upstream_bytes() -> Result<(), Box<dyn Error>> {
         use std::fmt::Write as _;
 
         use sha2::{Digest, Sha256};
@@ -3019,14 +3019,15 @@ mod tests {
         for (file, bytes) in inputs {
             let mut row = format!("| `{file}` | `");
             for byte in Sha256::digest(bytes) {
-                write!(row, "{byte:02x}").expect("write hexadecimal byte");
+                write!(row, "{byte:02x}")?;
             }
             row.push_str("` |");
-            assert!(
+            require_test(
                 provenance.lines().any(|line| line == row),
-                "ABAP upstream input differs: {file}"
-            );
+                format!("ABAP upstream input differs: {file}"),
+            )?;
         }
+        Ok(())
     }
 
     #[test]

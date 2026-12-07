@@ -513,8 +513,9 @@ impl<'a> SqlSourcePositions<'a> {
 
 #[cfg(test)]
 mod tests {
-    use std::convert::Infallible;
+    use std::{convert::Infallible, error::Error};
 
+    use super::super::test_checks::{TestResult, check, check_eq};
     use super::*;
 
     fn parse(path: &str, source: &str) -> Option<SymbolGraph> {
@@ -529,31 +530,29 @@ mod tests {
     }
 
     #[test]
-    fn sql_objects_slice_exact_quoted_multibyte_names_and_crlf_lines() {
+    fn sql_objects_slice_exact_quoted_multibyte_names_and_crlf_lines() -> TestResult {
         let source = "-- déclaration\r\n/* λ */ CREATE TABLE sales.\"Données\"(id int);\r\nCREATE VIEW \"Résumé\" AS SELECT id FROM sales.\"Données\";";
-        let graph =
-            parse("schema.sql", source).unwrap_or_else(|| panic!("expected structural SQL"));
-        assert_eq!(graph.parser, ParserKind::Structural);
-        assert_eq!(graph.symbols.len(), 2);
+        let graph = parse("schema.sql", source).ok_or("expected structural SQL")?;
+        check_eq!(graph.parser, ParserKind::Structural)?;
+        check_eq!(graph.symbols.len(), 2)?;
         for (symbol, (expected, line, column, detail)) in graph.symbols.iter().zip([
             ("sales.\"Données\"", 2, 21, "sql-table"),
             ("\"Résumé\"", 3, 12, "sql-view"),
         ]) {
-            let selector = symbol
-                .source_selector
-                .unwrap_or_else(|| panic!("missing SQL selector"));
-            assert_eq!(symbol.name, expected);
-            assert_eq!(symbol.detail.as_deref(), Some(detail));
-            assert_eq!((symbol.line_start, symbol.line_end), (line, line));
-            assert_eq!(selector.column_start, column);
-            assert_eq!(selector.column_end, column + expected.chars().count());
-            assert_eq!(&source[selector.byte_start..selector.byte_end], expected);
+            let selector = symbol.source_selector.ok_or("missing SQL selector")?;
+            check_eq!(symbol.name, expected)?;
+            check_eq!(symbol.detail.as_deref(), Some(detail))?;
+            check_eq!((symbol.line_start, symbol.line_end), (line, line))?;
+            check_eq!(selector.column_start, column)?;
+            check_eq!(selector.column_end, column + expected.chars().count())?;
+            check_eq!(&source[selector.byte_start..selector.byte_end], expected)?;
         }
-        assert!(graph.relations.is_empty());
+        check!(graph.relations.is_empty())?;
+        Ok(())
     }
 
     #[test]
-    fn vendor_suffixes_admit_named_objects_and_ambiguous_suffixes_retain_fallback() {
+    fn vendor_suffixes_admit_named_objects_and_ambiguous_suffixes_retain_fallback() -> TestResult {
         for (path, source, expected) in [
             (
                 "schema.postgresql",
@@ -587,9 +586,9 @@ mod tests {
             ),
         ] {
             let graph =
-                parse(path, source).unwrap_or_else(|| panic!("expected structural SQL for {path}"));
-            assert_eq!(graph.symbols.len(), 1, "{path}");
-            assert_eq!(graph.symbols[0].name, expected, "{path}");
+                parse(path, source).ok_or_else(|| format!("expected structural SQL for {path}"))?;
+            check_eq!(graph.symbols.len(), 1, "{path}")?;
+            check_eq!(graph.symbols[0].name, expected, "{path}")?;
         }
         for path in [
             "schema.sparql",
@@ -597,25 +596,25 @@ mod tests {
             "schema.cql",
             "schema.sql.bak",
         ] {
-            assert!(
+            check!(
                 parse(path, "CREATE TABLE item (id INT);").is_none(),
                 "{path}"
-            );
+            )?;
         }
+        Ok(())
     }
 
     #[test]
-    fn sql_server_standalone_go_preserves_declarations_and_original_spans() {
+    fn sql_server_standalone_go_preserves_declarations_and_original_spans() -> TestResult {
         let source = "CREATE TABLE [dbo].[Album] (\r\n\
                       id INT NOT NULL, CONSTRAINT pk PRIMARY KEY CLUSTERED (id));\r\n\
                       GO -- end the batch\r\n\
                       CREATE TABLE [GO] (label NVARCHAR(80) DEFAULT 'first\r\nGO\r\nlast')\r\n\
                       gO\r\n\
                       CREATE VIEW [dbo].[record_view] AS SELECT id FROM [dbo].[Album];\r\n";
-        let graph =
-            parse("schema.mssql", source).unwrap_or_else(|| panic!("expected SQL Server graph"));
-        assert_eq!(graph.parser, ParserKind::Structural);
-        assert_eq!(graph.symbols.len(), 3);
+        let graph = parse("schema.mssql", source).ok_or("expected SQL Server graph")?;
+        check_eq!(graph.parser, ParserKind::Structural)?;
+        check_eq!(graph.symbols.len(), 3)?;
         for (symbol, expected) in
             graph
                 .symbols
@@ -624,10 +623,11 @@ mod tests {
         {
             let span = symbol
                 .source_selector
-                .unwrap_or_else(|| panic!("missing SQL Server selector"));
-            assert_eq!(symbol.name, expected);
-            assert_eq!(&source[span.byte_start..span.byte_end], expected);
+                .ok_or("missing SQL Server selector")?;
+            check_eq!(symbol.name, expected)?;
+            check_eq!(&source[span.byte_start..span.byte_end], expected)?;
         }
+        Ok(())
     }
 
     #[test]
@@ -653,33 +653,35 @@ mod tests {
     }
 
     #[test]
-    fn unconsumed_malformed_and_oversized_sql_cannot_publish_structural_declarations() {
+    fn unconsumed_malformed_and_oversized_sql_cannot_publish_structural_declarations() -> TestResult
+    {
         let unconsumed = "CREATE TABLE valid (id int) END CREATE TABLE ignored (id int);";
         let dialect = GenericDialect {};
         let mut parser = Parser::new(&dialect)
             .try_with_sql(unconsumed)
-            .unwrap_or_else(|error| panic!("expected a located SQL token stream: {error}"));
+            .map_err(|error| format!("expected a located SQL token stream: {error}"))?;
         let parsed_prefix = parser
             .parse_statements()
-            .unwrap_or_else(|error| panic!("this upstream parser accepts the prefix: {error}"));
-        assert_eq!(parsed_prefix.len(), 1);
-        assert_ne!(parser.peek_token().token, Token::EOF);
+            .map_err(|error| format!("this upstream parser accepts the prefix: {error}"))?;
+        check_eq!(parsed_prefix.len(), 1)?;
+        check!(parser.peek_token().token != Token::EOF)?;
         for source in [
             unconsumed,
             "CREATE TABLE valid (id int); SELECT 'unterminated",
         ] {
-            assert!(parse("schema.sql", source).is_none(), "{source}");
+            check!(parse("schema.sql", source).is_none(), "{source}")?;
         }
         let oversized = " ".repeat(MAX_SQL_PARSE_BYTES + 1);
-        assert!(parse("schema.sql", &oversized).is_none());
+        check!(parse("schema.sql", &oversized).is_none())?;
         let excessive_tokens = " ".repeat(MAX_SQL_TOKENS + 1);
-        assert!(parse("schema.sql", &excessive_tokens).is_none());
+        check!(parse("schema.sql", &excessive_tokens).is_none())?;
         let excessive_statements = "SELECT 1;".repeat(MAX_SQL_STATEMENTS + 1);
-        assert!(parse("schema.sql", &excessive_statements).is_none());
+        check!(parse("schema.sql", &excessive_statements).is_none())?;
+        Ok(())
     }
 
     #[test]
-    fn sql_partial_coverage_retains_only_the_validated_statement_prefix() {
+    fn sql_partial_coverage_retains_only_the_validated_statement_prefix() -> TestResult {
         let prefix = "CREATE TABLE retained (id int);";
         let unsupported = format!("{prefix} CREATE TABLE broken (; CREATE TABLE ignored (id int);");
         let too_many = format!(
@@ -687,29 +689,30 @@ mod tests {
             "SELECT 1;".repeat(MAX_SQL_STATEMENTS - 1),
         );
         for source in [&unsupported, &too_many] {
-            let graph = parse("schema.sql", source)
-                .unwrap_or_else(|| panic!("expected a trustworthy SQL statement prefix"));
-            assert_eq!(graph.parser, ParserKind::Fallback);
-            assert_eq!(graph.symbols.len(), 1);
-            assert_eq!(graph.symbols[0].name, "retained");
-            assert_eq!(graph.symbols[0].parser, ParserKind::Fallback);
+            let graph =
+                parse("schema.sql", source).ok_or("expected a trustworthy SQL statement prefix")?;
+            check_eq!(graph.parser, ParserKind::Fallback)?;
+            check_eq!(graph.symbols.len(), 1)?;
+            check_eq!(graph.symbols[0].name, "retained")?;
+            check_eq!(graph.symbols[0].parser, ParserKind::Fallback)?;
             let selector = graph.symbols[0]
                 .source_selector
-                .unwrap_or_else(|| panic!("missing validated SQL name selector"));
-            assert_eq!(&source[selector.byte_start..selector.byte_end], "retained");
+                .ok_or("missing validated SQL name selector")?;
+            check_eq!(&source[selector.byte_start..selector.byte_end], "retained")?;
         }
+        Ok(())
     }
 
     #[test]
-    fn sql_ambiguous_begin_does_not_promote_inner_declarations() {
+    fn sql_ambiguous_begin_does_not_promote_inner_declarations() -> TestResult {
         let dialect = MsSqlDialect {};
         let mut parser = Parser::new(&dialect)
             .try_with_sql("BEGIN; CREATE TABLE inner_table (id INT); END;")
-            .unwrap_or_else(|error| panic!("expected a located SQL token stream: {error}"));
+            .map_err(|error| format!("expected a located SQL token stream: {error}"))?;
         let parsed = parser
             .parse_statement()
-            .unwrap_or_else(|error| panic!("expected the upstream bare BEGIN result: {error}"));
-        assert!(matches!(
+            .map_err(|error| format!("expected the upstream bare BEGIN result: {error}"))?;
+        check!(matches!(
             parsed,
             Statement::StartTransaction {
                 begin: true,
@@ -717,15 +720,15 @@ mod tests {
                 has_end_keyword: false,
                 ..
             }
-        ));
+        ))?;
 
         let source = "CREATE TABLE kept (id INT); BEGIN; CREATE TABLE inner_table (id INT); END;";
         for path in ["schema.sql", "schema.mssql", "schema.oracle"] {
             let graph = parse(path, source)
-                .unwrap_or_else(|| panic!("expected retained prefix for {path}"));
-            assert_eq!(graph.parser, ParserKind::Fallback, "{path}");
-            assert_eq!(graph.symbols.len(), 1, "{path}");
-            assert_eq!(graph.symbols[0].name, "kept", "{path}");
+                .ok_or_else(|| format!("expected retained prefix for {path}"))?;
+            check_eq!(graph.parser, ParserKind::Fallback, "{path}")?;
+            check_eq!(graph.symbols.len(), 1, "{path}")?;
+            check_eq!(graph.symbols[0].name, "kept", "{path}")?;
         }
         for (path, source) in [
             (
@@ -747,15 +750,16 @@ mod tests {
             ),
         ] {
             let graph = parse(path, source)
-                .unwrap_or_else(|| panic!("expected declared transaction for {path}"));
-            assert_eq!(graph.parser, ParserKind::Structural, "{path}");
-            assert_eq!(graph.symbols.len(), 1, "{path}");
-            assert_eq!(graph.symbols[0].name, "kept", "{path}");
+                .ok_or_else(|| format!("expected declared transaction for {path}"))?;
+            check_eq!(graph.parser, ParserKind::Structural, "{path}")?;
+            check_eq!(graph.symbols.len(), 1, "{path}")?;
+            check_eq!(graph.symbols[0].name, "kept", "{path}")?;
         }
+        Ok(())
     }
 
     #[test]
-    fn sql_foreign_key_occurrences_keep_exact_spans_and_declaring_table_ordinals() {
+    fn sql_foreign_key_occurrences_keep_exact_spans_and_declaring_table_ordinals() -> TestResult {
         let source = "CREATE TABLE \"café\".\"p.arent\" (id INT);\r\n\
                       CREATE TABLE child (\r\n\
                         first INT REFERENCES \"café\".\"p.arent\"(id),\r\n\
@@ -772,64 +776,66 @@ mod tests {
             Some(&mut facts),
         )
         .unwrap_or_else(|never| match never {})
-        .unwrap_or_else(|| panic!("expected structural SQL"));
+        .ok_or("expected structural SQL")?;
         facts
             .bind_source_spans(source, &mut check)
             .unwrap_or_else(|never| match never {});
         facts.bind_source(&graph, source);
-        assert!(facts.matches_graph(&graph));
-        assert_eq!(facts.dependencies().len(), 3);
+        check!(facts.matches_graph(&graph))?;
+        check_eq!(facts.dependencies().len(), 3)?;
         for (index, fact) in facts.dependencies().iter().enumerate() {
-            assert_eq!(fact.relation, index);
-            assert_eq!(fact.owner, Some(1));
-            assert_eq!(
+            check_eq!(fact.relation, index)?;
+            check_eq!(fact.owner, Some(1))?;
+            check_eq!(
                 &source[fact.span.start..fact.span.end],
                 "\"café\".\"p.arent\""
-            );
-            assert_eq!(graph.relations[index].kind, RelationKind::DependsOn);
-            assert_eq!(graph.relations[index].line, index + 3);
-            assert_eq!(graph.relations[index].source_name, "child");
+            )?;
+            check_eq!(graph.relations[index].kind, RelationKind::DependsOn)?;
+            check_eq!(graph.relations[index].line, index + 3)?;
+            check_eq!(graph.relations[index].source_name, "child")?;
         }
         facts
             .retain_graph_facts(&mut graph, &[true, false], &[false, true, true])
-            .unwrap_or_else(|error| panic!("expected remapped dependency spans: {error}"));
-        assert!(facts.matches_graph(&graph));
-        assert_eq!(facts.dependencies().len(), 2);
-        assert!(
+            .map_err(|error| format!("expected remapped dependency spans: {error}"))?;
+        check!(facts.matches_graph(&graph))?;
+        check_eq!(facts.dependencies().len(), 2)?;
+        check!(
             facts
                 .dependencies()
                 .iter()
                 .all(|fact| fact.owner.is_none() && fact.source_span.is_some())
-        );
-        assert_eq!(facts.dependencies()[1].relation, 1);
+        )?;
+        check_eq!(facts.dependencies()[1].relation, 1)?;
+        Ok(())
     }
 
     #[test]
-    fn sql_alter_foreign_keys_keep_the_prior_table_and_distinct_source_spans() {
+    fn sql_alter_foreign_keys_keep_the_prior_table_and_distinct_source_spans() -> TestResult {
         let source = "CREATE TABLE \"café\".\"p.arent\" (id INT);\r\n\
                       CREATE TABLE child (id INT);\r\n\
                       CREATE TABLE unrelated (id INT);\r\n\
                       CREATE INDEX child_id ON child (id);\r\n\
                       ALTER TABLE child ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES \"café\".\"p.arent\"(id),\r\n\
                         ADD CONSTRAINT fk_two FOREIGN KEY (id) REFERENCES \"café\".\"p.arent\"(id);";
-        let (graph, facts) = parse_dependencies("schema.postgresql", source);
-        assert_eq!(graph.symbols.len(), 3);
-        assert_eq!(graph.relations.len(), 2);
-        assert_eq!(facts.dependencies().len(), 2);
+        let (graph, facts) = parse_dependencies("schema.postgresql", source)?;
+        check_eq!(graph.symbols.len(), 3)?;
+        check_eq!(graph.relations.len(), 2)?;
+        check_eq!(facts.dependencies().len(), 2)?;
         for (index, fact) in facts.dependencies().iter().enumerate() {
-            assert_eq!(fact.relation, index);
-            assert_eq!(fact.owner, Some(1));
-            assert_eq!(
+            check_eq!(fact.relation, index)?;
+            check_eq!(fact.owner, Some(1))?;
+            check_eq!(
                 &source[fact.span.start..fact.span.end],
                 "\"café\".\"p.arent\""
-            );
-            assert_eq!(graph.relations[index].source_name, "child");
-            assert_eq!(graph.relations[index].line, 5 + index);
+            )?;
+            check_eq!(graph.relations[index].source_name, "child")?;
+            check_eq!(graph.relations[index].line, 5 + index)?;
         }
+        Ok(())
     }
 
     #[test]
-    fn sql_alter_unproven_table_owners_stay_at_file_scope() {
+    fn sql_alter_unproven_table_owners_stay_at_file_scope() -> TestResult {
         for (file, prefix, table) in [
             ("schema.postgresql", "", "child"),
             (
@@ -866,62 +872,65 @@ mod tests {
             let source = format!(
                 "{prefix}\r\nALTER TABLE {table} ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES parent(id);"
             );
-            let (graph, facts) = parse_dependencies(file, &source);
-            assert_eq!(graph.relations.len(), 1, "{source}");
+            let (graph, facts) = parse_dependencies(file, &source)?;
+            check_eq!(graph.relations.len(), 1, "{source}")?;
             let [fact] = facts.dependencies() else {
-                panic!("expected one dependency for {source}");
+                return Err(format!("expected one dependency for {source}").into());
             };
-            assert_eq!(fact.owner, None, "{source}");
-            assert_eq!(&source[fact.span.start..fact.span.end], "parent");
+            check_eq!(fact.owner, None, "{source}")?;
+            check_eq!(&source[fact.span.start..fact.span.end], "parent")?;
         }
+        Ok(())
     }
 
     #[test]
-    fn sql_alter_migration_retains_a_dependency_before_invalid_syntax() {
+    fn sql_alter_migration_retains_a_dependency_before_invalid_syntax() -> TestResult {
         let source = "ALTER TABLE child ADD CONSTRAINT fk FOREIGN KEY (id) REFERENCES parent(id);\r\nBROKEN STATEMENT;";
-        let (graph, facts) = parse_dependencies("migration.postgresql", source);
-        assert_eq!(graph.parser, ParserKind::Fallback);
-        assert!(graph.symbols.is_empty());
-        assert_eq!(graph.relations.len(), 1);
-        assert_eq!(facts.dependencies().len(), 1);
-        assert_eq!(facts.dependencies()[0].owner, None);
-        assert!(facts.matches_graph(&graph));
-        assert!(parse("schema.sqlite", source).is_none_or(|graph| graph.relations.is_empty()));
+        let (graph, facts) = parse_dependencies("migration.postgresql", source)?;
+        check_eq!(graph.parser, ParserKind::Fallback)?;
+        check!(graph.symbols.is_empty())?;
+        check_eq!(graph.relations.len(), 1)?;
+        check_eq!(facts.dependencies().len(), 1)?;
+        check_eq!(facts.dependencies()[0].owner, None)?;
+        check!(facts.matches_graph(&graph))?;
+        check!(parse("schema.sqlite", source).is_none_or(|graph| graph.relations.is_empty()))?;
+        Ok(())
     }
 
     #[test]
-    fn sqlite_complete_main_schema_binds_forward_and_circular_dependencies() {
+    fn sqlite_complete_main_schema_binds_forward_and_circular_dependencies() -> TestResult {
         let source = r#"
             CREATE TABLE main.first(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES second(id));
             CREATE TABLE "SECOND"(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES "FiRsT"(id));
         "#;
-        let (mut graph, mut facts) = parse_dependencies("schema.sqlite", source);
-        assert_eq!(graph.symbols.len(), 2);
-        assert!(facts.matches_graph(&graph));
+        let (mut graph, mut facts) = parse_dependencies("schema.sqlite", source)?;
+        check_eq!(graph.symbols.len(), 2)?;
+        check!(facts.matches_graph(&graph))?;
         let [first, second] = facts.dependencies() else {
-            panic!("expected both foreign-key occurrences");
+            return Err("expected both foreign-key occurrences".into());
         };
-        assert_eq!((first.owner, first.target), (Some(0), Some(1)));
-        assert_eq!((second.owner, second.target), (Some(1), Some(0)));
-        assert_eq!(&source[first.span.start..first.span.end], "second");
-        assert_eq!(&source[second.span.start..second.span.end], r#""FiRsT""#);
+        check_eq!((first.owner, first.target), (Some(0), Some(1)))?;
+        check_eq!((second.owner, second.target), (Some(1), Some(0)))?;
+        check_eq!(&source[first.span.start..first.span.end], "second")?;
+        check_eq!(&source[second.span.start..second.span.end], r#""FiRsT""#)?;
 
         facts
             .retain_graph_facts(&mut graph, &[true, false], &[true, true])
-            .unwrap_or_else(|error| panic!("expected exact occurrence remapping: {error}"));
-        assert!(facts.matches_graph(&graph));
-        assert_eq!(facts.dependencies()[0].owner, Some(0));
-        assert_eq!(facts.dependencies()[1].owner, None);
-        assert!(
+            .map_err(|error| format!("expected exact occurrence remapping: {error}"))?;
+        check!(facts.matches_graph(&graph))?;
+        check_eq!(facts.dependencies()[0].owner, Some(0))?;
+        check_eq!(facts.dependencies()[1].owner, None)?;
+        check!(
             facts
                 .dependencies()
                 .iter()
                 .all(|fact| fact.target.is_none())
-        );
+        )?;
+        Ok(())
     }
 
     #[test]
-    fn sqlite_unproved_or_other_dialect_targets_retain_reference_spans() {
+    fn sqlite_unproved_or_other_dialect_targets_retain_reference_spans() -> TestResult {
         let child = "CREATE TABLE child(id INTEGER REFERENCES parent(id));";
         let parent = "CREATE TABLE parent(id INTEGER PRIMARY KEY);";
         for (path, setup, suffix) in [
@@ -960,23 +969,27 @@ mod tests {
             ("schema.sqlite", "", ""),
         ] {
             let source = format!("{setup}{child}{suffix}");
-            let (graph, facts) = parse_dependencies(path, &source);
+            let (graph, facts) = parse_dependencies(path, &source)?;
             let [fact] = facts.dependencies() else {
-                panic!("expected exact unresolved evidence for {source}");
+                return Err(format!("expected exact unresolved evidence for {source}").into());
             };
-            assert!(facts.matches_graph(&graph));
-            assert_eq!(fact.target, None, "{source}");
-            assert_eq!(&source[fact.span.start..fact.span.end], "parent");
+            check!(facts.matches_graph(&graph))?;
+            check_eq!(fact.target, None, "{source}")?;
+            check_eq!(&source[fact.span.start..fact.span.end], "parent")?;
         }
         let (_, facts) = parse_dependencies(
             "schema.sqlite",
             r#"CREATE TABLE "Å"(id INTEGER PRIMARY KEY);
                CREATE TABLE child(id INTEGER REFERENCES "å"(id));"#,
-        );
-        assert_eq!(facts.dependencies()[0].target, None);
+        )?;
+        check_eq!(facts.dependencies()[0].target, None)?;
+        Ok(())
     }
 
-    fn parse_dependencies(path: &str, source: &str) -> (SymbolGraph, SourceSemanticFacts) {
+    fn parse_dependencies(
+        path: &str,
+        source: &str,
+    ) -> Result<(SymbolGraph, SourceSemanticFacts), Box<dyn Error>> {
         let mut facts = SourceSemanticFacts::default();
         let graph = extract_graph(
             path,
@@ -986,32 +999,33 @@ mod tests {
             Some(&mut facts),
         )
         .unwrap_or_else(|never| match never {})
-        .unwrap_or_else(|| panic!("expected SQL graph for {source}"));
+        .ok_or_else(|| format!("expected SQL graph for {source}"))?;
         facts.bind_source(&graph, source);
-        (graph, facts)
+        Ok((graph, facts))
     }
 
     #[test]
-    fn sql_mysql_does_not_publish_ignored_inline_references() {
+    fn sql_mysql_does_not_publish_ignored_inline_references() -> TestResult {
         let source = "CREATE TABLE child (a INT REFERENCES inline_ignored(id), b INT, FOREIGN KEY (b) REFERENCES table_dependency(id));";
-        let graph =
-            parse("schema.mysql", source).unwrap_or_else(|| panic!("expected MySQL source"));
-        assert_eq!(graph.relations.len(), 1);
-        assert_eq!(graph.relations[0].target_name, "table_dependency");
+        let graph = parse("schema.mysql", source).ok_or("expected MySQL source")?;
+        check_eq!(graph.relations.len(), 1)?;
+        check_eq!(graph.relations[0].target_name, "table_dependency")?;
+        Ok(())
     }
 
     #[test]
-    fn sql_mariadb_preserves_explicit_foreign_keys_and_defers_versioned_forms() {
+    fn sql_mariadb_preserves_explicit_foreign_keys_and_defers_versioned_forms() -> TestResult {
         let source = "CREATE TABLE child (a INT REFERENCES version_dependent(id), b INT);\r\n\
                       ALTER TABLE child ADD CONSTRAINT fk FOREIGN KEY (b) REFERENCES table_dependency(id);";
-        let (graph, facts) = parse_dependencies("schema.mariadb", source);
-        assert_eq!(graph.parser, ParserKind::Structural);
-        assert_eq!(facts.dependencies().len(), 1);
-        assert_eq!(facts.dependencies()[0].owner, Some(0));
-        assert_eq!(graph.relations[0].target_name, "table_dependency");
+        let (graph, facts) = parse_dependencies("schema.mariadb", source)?;
+        check_eq!(graph.parser, ParserKind::Structural)?;
+        check_eq!(facts.dependencies().len(), 1)?;
+        check_eq!(facts.dependencies()[0].owner, Some(0))?;
+        check_eq!(graph.relations[0].target_name, "table_dependency")?;
         for marker in ["/*!", "/*M!"] {
             let source = format!("{marker}100100 USE other */;\r\n{source}");
-            assert!(parse("schema.mariadb", &source).is_none());
+            check!(parse("schema.mariadb", &source).is_none())?;
         }
+        Ok(())
     }
 }

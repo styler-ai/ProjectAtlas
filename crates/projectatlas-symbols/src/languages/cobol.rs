@@ -756,6 +756,7 @@ pub(crate) fn extract_graph<E>(
 mod tests {
     use std::convert::Infallible;
 
+    use super::super::test_checks::{TestResult, check, check_eq};
     use super::*;
 
     fn outline(path: &str, source: &str) -> SymbolGraph {
@@ -766,7 +767,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_program_ignores_comments_reference_area_and_statements() {
+    fn fixed_program_ignores_comments_reference_area_and_statements() -> TestResult {
         let reference_area = format!("{:<72}{}", "001500     EXIT.", "DECOY.");
         let source = [
             "000100 IDENTIFICATION DIVISION.",
@@ -792,8 +793,8 @@ mod tests {
             .iter()
             .map(|symbol| (symbol.name.as_str(), symbol.parent.as_deref()))
             .collect();
-        assert_eq!(graph.parser, ParserKind::Structural);
-        assert_eq!(
+        check_eq!(graph.parser, ParserKind::Structural)?;
+        check_eq!(
             symbols,
             [
                 ("FIXED-EXAMPLE", None),
@@ -802,16 +803,18 @@ mod tests {
                 ("FORMATTING", Some("FIXED-EXAMPLE")),
                 ("FORMAT-CUSTOMER", Some("FORMATTING")),
             ]
-        );
+        )?;
         for symbol in graph.symbols {
-            let span = symbol.source_selector.expect("precise declaration range");
-            assert_eq!(&source[span.byte_start..span.byte_end], symbol.name);
-            assert_eq!(span.column_end - span.column_start, symbol.name.len());
+            let span = symbol.source_selector.ok_or("precise declaration range")?;
+            check_eq!(&source[span.byte_start..span.byte_end], symbol.name)?;
+            check_eq!(span.column_end - span.column_start, symbol.name.len())?;
         }
+        Ok(())
     }
 
     #[test]
-    fn ibm_program_identification_accepts_omitted_periods_only_in_identification_division() {
+    fn ibm_program_identification_accepts_omitted_periods_only_in_identification_division()
+    -> TestResult {
         for identification in [
             "PROGRAM-ID. PAYROLL",
             "PROGRAM-ID PAYROLL.",
@@ -826,23 +829,24 @@ mod tests {
                 .iter()
                 .map(|symbol| symbol.name.as_str())
                 .collect();
-            assert_eq!(names, ["PAYROLL", "WORKING-STORAGE", "EMPLOYEE-NAME"]);
-            let identifier = graph.symbols[0].source_selector.expect("program identity");
-            assert_eq!(
+            check_eq!(names, ["PAYROLL", "WORKING-STORAGE", "EMPLOYEE-NAME"])?;
+            let identifier = graph.symbols[0].source_selector.ok_or("program identity")?;
+            check_eq!(
                 &source[identifier.byte_start..identifier.byte_end],
                 "PAYROLL"
-            );
+            )?;
         }
         for source in [
             "       PROGRAM-ID PAYROLL\n       PROCEDURE DIVISION.\n",
             "       ID DIVISION.\n       PROGRAM-ID. PAYROLL UNKNOWN\n       PROCEDURE DIVISION.\n",
             "       ID DIVISION.\n           PROGRAM-ID. PAYROLL\n       PROCEDURE DIVISION.\n",
         ] {
-            assert!(
+            check!(
                 outline("invalid.cbl", source).symbols.is_empty(),
                 "{source}"
-            );
+            )?;
         }
+        Ok(())
     }
 
     #[test]
@@ -933,7 +937,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_call_and_copy_operands_keep_exact_unresolved_evidence() {
+    fn literal_call_and_copy_operands_keep_exact_unresolved_evidence() -> TestResult {
         let source = concat!(
             "       IDENTIFICATION DIVISION.\r\n",
             "       PROGRAM-ID. FIND-REFERENCES.\r\n",
@@ -957,38 +961,39 @@ mod tests {
             &mut || Ok::<(), Infallible>(()),
             Some(&mut facts),
         )
-        .expect("extract COBOL reference facts");
-        assert_eq!(graph.relations.len(), 2);
-        assert_eq!(facts.dependencies().len(), 1);
-        assert_eq!(facts.calls().len(), 1);
+        .unwrap_or_else(|never| match never {});
+        check_eq!(graph.relations.len(), 2)?;
+        check_eq!(facts.dependencies().len(), 1)?;
+        check_eq!(facts.calls().len(), 1)?;
 
         let dependency = &facts.dependencies()[0];
         let relation = &graph.relations[dependency.relation];
-        assert_eq!(relation.kind, RelationKind::DependsOn);
-        assert_eq!(relation.target_name, "customer.cpy");
-        assert_eq!(
+        check_eq!(relation.kind, RelationKind::DependsOn)?;
+        check_eq!(relation.target_name, "customer.cpy")?;
+        check_eq!(
             &source[dependency.span.start..dependency.span.end],
             "\"customer.cpy\""
-        );
-        assert_eq!(
-            graph.symbols[dependency.owner.expect("section owner")].name,
+        )?;
+        check_eq!(
+            graph.symbols[dependency.owner.ok_or("section owner")?].name,
             "WORKING-STORAGE"
-        );
+        )?;
 
         let call = &facts.calls()[0];
         let relation = &graph.relations[call.relation];
-        assert_eq!(relation.kind, RelationKind::Calls);
-        assert_eq!(relation.target_name, "CUSTOMER");
-        assert_eq!(&source[call.span.start..call.span.end], "'CUSTOMER'");
-        assert_eq!(
-            graph.symbols[call.owner.expect("paragraph owner")].name,
+        check_eq!(relation.kind, RelationKind::Calls)?;
+        check_eq!(relation.target_name, "CUSTOMER")?;
+        check_eq!(&source[call.span.start..call.span.end], "'CUSTOMER'")?;
+        check_eq!(
+            graph.symbols[call.owner.ok_or("paragraph owner")?].name,
             "MAIN-PARAGRAPH"
-        );
-        assert_eq!(call.binding, SourceCallBinding::Unresolved);
+        )?;
+        check_eq!(call.binding, SourceCallBinding::Unresolved)?;
+        Ok(())
     }
 
     #[test]
-    fn plain_perform_uses_unique_source_local_procedure_names() {
+    fn plain_perform_uses_unique_source_local_procedure_names() -> TestResult {
         let source = concat!(
             "       IDENTIFICATION DIVISION.\n",
             "       PROGRAM-ID. FIND-PROCEDURE.\n",
@@ -1011,27 +1016,28 @@ mod tests {
             &mut || Ok::<(), Infallible>(()),
             Some(&mut facts),
         )
-        .expect("extract COBOL PERFORM facts");
-        assert_eq!(facts.calls().len(), 2);
+        .unwrap_or_else(|never| match never {});
+        check_eq!(facts.calls().len(), 2)?;
         for (call, (operand, name)) in facts
             .calls()
             .iter()
             .zip([("format_customer", "FORMAT_CUSTOMER"), ("17", "17")])
         {
             let SourceCallBinding::LocalDeclaration(ordinal) = call.binding else {
-                panic!("expected a proved local PERFORM target");
+                return Err("expected a proved local PERFORM target".into());
             };
-            assert_eq!(graph.symbols[ordinal].name, name);
-            assert_eq!(
+            check_eq!(graph.symbols[ordinal].name, name)?;
+            check_eq!(
                 graph.symbols[ordinal].parent.as_deref(),
                 Some("FORMAT-SECTION")
-            );
-            assert_eq!(&source[call.span.start..call.span.end], operand);
-            assert_eq!(
-                graph.symbols[call.owner.expect("caller owner")].name,
+            )?;
+            check_eq!(&source[call.span.start..call.span.end], operand)?;
+            check_eq!(
+                graph.symbols[call.owner.ok_or("caller owner")?].name,
                 "MAIN-PARAGRAPH"
-            );
+            )?;
         }
+        Ok(())
     }
 
     #[test]

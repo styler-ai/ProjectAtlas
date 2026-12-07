@@ -525,10 +525,11 @@ fn record_declaration(
 mod tests {
     use std::convert::Infallible;
 
+    use super::super::test_checks::{TestResult, check, check_eq};
     use super::*;
 
     #[test]
-    fn abap_outline_retains_exact_chained_methods_and_qualified_implementation() {
+    fn abap_outline_retains_exact_chained_methods_and_qualified_implementation() -> TestResult {
         let source = "* CLASS ignored DEFINITION.\r\n\
                       INTERFACE zif_worker PUBLIC.\r\n\
                         METHODS: run, finish IMPORTING count TYPE i.\r\n\
@@ -551,31 +552,32 @@ mod tests {
             None,
         )
         .unwrap_or_else(|never| match never {});
-        assert_eq!(graph.parser, ParserKind::TreeSitter);
-        assert_eq!(graph.symbols.len(), 6);
-        assert_eq!(graph.symbols[0].name, "zif_worker");
+        check_eq!(graph.parser, ParserKind::TreeSitter)?;
+        check_eq!(graph.symbols.len(), 6)?;
+        check_eq!(graph.symbols[0].name, "zif_worker")?;
         for (index, name) in [(1, "run"), (2, "finish")] {
-            assert_eq!(graph.symbols[index].name, name);
-            assert_eq!(graph.symbols[index].parent.as_deref(), Some("zif_worker"));
+            check_eq!(graph.symbols[index].name, name)?;
+            check_eq!(graph.symbols[index].parent.as_deref(), Some("zif_worker"))?;
         }
-        assert_eq!(graph.symbols[3].kind, SymbolKind::Class);
-        assert_eq!(
+        check_eq!(graph.symbols[3].kind, SymbolKind::Class)?;
+        check_eq!(
             graph.symbols[4].detail.as_deref(),
             Some("abap-class-method-declaration")
-        );
+        )?;
         let implementation = &graph.symbols[5];
-        assert_eq!(implementation.name, "zif_worker~run");
-        assert_eq!(implementation.parent.as_deref(), Some("zcl_worker"));
+        check_eq!(implementation.name, "zif_worker~run")?;
+        check_eq!(implementation.parent.as_deref(), Some("zcl_worker"))?;
         let selector = implementation
             .source_selector
-            .unwrap_or_else(|| panic!("expected ABAP byte selector"));
-        assert!(
+            .ok_or("expected ABAP byte selector")?;
+        check!(
             source[selector.byte_start..selector.byte_end].starts_with("METHOD zif_worker~run.")
-        );
-        assert!(source[selector.byte_start..selector.byte_end].ends_with("ENDMETHOD."));
-        assert_eq!(graph.relations.len(), 1);
-        assert_eq!(graph.relations[0].kind, RelationKind::DependsOn);
-        assert_eq!(graph.relations[0].target_name, "zif_worker");
+        )?;
+        check!(source[selector.byte_start..selector.byte_end].ends_with("ENDMETHOD."))?;
+        check_eq!(graph.relations.len(), 1)?;
+        check_eq!(graph.relations[0].kind, RelationKind::DependsOn)?;
+        check_eq!(graph.relations[0].target_name, "zif_worker")?;
+        Ok(())
     }
 
     #[test]
@@ -595,7 +597,7 @@ mod tests {
     }
 
     #[test]
-    fn abap_standalone_calls_and_interfaces_leave_unproved_targets_unresolved() {
+    fn abap_standalone_calls_and_interfaces_leave_unproved_targets_unresolved() -> TestResult {
         let source = concat!(
             "INTERFACE zif_worker. ENDINTERFACE.\r\n",
             "CLASS zcl_worker DEFINITION.\r\n",
@@ -627,35 +629,36 @@ mod tests {
             &mut || Ok::<(), Infallible>(()),
             Some(&mut facts),
         )
-        .expect("extract ABAP reference facts");
-        assert_eq!(facts.dependencies().len(), 1);
+        .unwrap_or_else(|never| match never {});
+        check_eq!(facts.dependencies().len(), 1)?;
         let dependency = &facts.dependencies()[0];
         let relation = &graph.relations[dependency.relation];
-        assert_eq!(relation.kind, RelationKind::DependsOn);
-        assert_eq!(relation.target_name, "zif_worker");
-        assert_eq!(
+        check_eq!(relation.kind, RelationKind::DependsOn)?;
+        check_eq!(relation.target_name, "zif_worker")?;
+        check_eq!(
             &source[dependency.span.start..dependency.span.end],
             "zif_worker"
-        );
-        assert_eq!(
-            graph.symbols[dependency.owner.expect("class owner")].name,
+        )?;
+        check_eq!(
+            graph.symbols[dependency.owner.ok_or("class owner")?].name,
             "zcl_worker"
-        );
+        )?;
 
-        assert_eq!(facts.calls().len(), 2);
+        check_eq!(facts.calls().len(), 2)?;
         for (call, (operand, target)) in facts.calls().iter().zip([
             ("zcl_worker => make", "zcl_worker=>make"),
             ("zcl_other=>legacy", "zcl_other=>legacy"),
         ]) {
-            assert_eq!(graph.relations[call.relation].target_name, target);
-            assert_eq!(&source[call.span.start..call.span.end], operand);
-            assert_eq!(graph.symbols[call.owner.expect("method owner")].name, "run");
-            assert_eq!(call.binding, SourceCallBinding::Unresolved);
+            check_eq!(graph.relations[call.relation].target_name, target)?;
+            check_eq!(&source[call.span.start..call.span.end], operand)?;
+            check_eq!(graph.symbols[call.owner.ok_or("method owner")?].name, "run")?;
+            check_eq!(call.binding, SourceCallBinding::Unresolved)?;
         }
+        Ok(())
     }
 
     #[test]
-    fn static_method_binds_only_to_one_proved_body_in_the_enclosing_class() {
+    fn static_method_binds_only_to_one_proved_body_in_the_enclosing_class() -> TestResult {
         let source = concat!(
             "CLASS zcl_worker DEFINITION.\n",
             "  PUBLIC SECTION.\n",
@@ -685,21 +688,21 @@ mod tests {
                 &mut || Ok::<(), Infallible>(()),
                 Some(&mut facts),
             )
-            .expect("extract ABAP same-class bindings");
+            .unwrap_or_else(|never| match never {});
             (graph, facts)
         };
         let (graph, facts) = parse(source);
-        assert_eq!(facts.calls().len(), 2);
+        check_eq!(facts.calls().len(), 2)?;
         let SourceCallBinding::LocalDeclaration(target) = facts.calls()[0].binding else {
-            panic!("expected the unique implementation ordinal");
+            return Err("expected the unique implementation ordinal".into());
         };
-        assert_eq!(graph.symbols[target].parent.as_deref(), Some("zcl_worker"));
-        assert_eq!(graph.symbols[target].name, "make");
-        assert_eq!(
+        check_eq!(graph.symbols[target].parent.as_deref(), Some("zcl_worker"))?;
+        check_eq!(graph.symbols[target].name, "make")?;
+        check_eq!(
             graph.symbols[target].detail.as_deref(),
             Some("abap-method-implementation")
-        );
-        assert_eq!(facts.calls()[1].binding, SourceCallBinding::Unresolved);
+        )?;
+        check_eq!(facts.calls()[1].binding, SourceCallBinding::Unresolved)?;
 
         for ambiguous in [
             source.replace("run, make.", "run, make, MAKE."),
@@ -710,7 +713,8 @@ mod tests {
             ),
         ] {
             let (_, facts) = parse(&ambiguous);
-            assert_eq!(facts.calls()[0].binding, SourceCallBinding::Unresolved);
+            check_eq!(facts.calls()[0].binding, SourceCallBinding::Unresolved)?;
         }
+        Ok(())
     }
 }
