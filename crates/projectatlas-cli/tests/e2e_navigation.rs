@@ -3575,7 +3575,6 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
             query.file.as_str(),
             "--relation",
             query.relation.as_str(),
-            "--include-occurrences",
             "--output-bytes",
             output_bytes_cli.as_str(),
         ];
@@ -3585,24 +3584,44 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
         if let Some(signature) = query.symbol_signature.as_deref() {
             arguments.extend(["--symbol-signature", signature]);
         }
-        let cli = run_packaged_cli_json(&executable, &repo, &database, &arguments)?;
-        verify_pinned_relation_rows(&cli, &query, "CLI")?;
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &[arguments.as_slice(), &["--include-occurrences"]].concat(),
+        )?;
+        let evidence = verify_pinned_relation_rows(&cli, &query, "CLI")?;
+        let request = json!({
+            "file": query.file,
+            "relation": query.relation,
+            "symbol": query.symbol,
+            "symbol_signature": query.symbol_signature,
+            "output_bytes": output_bytes,
+        });
 
         let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
         let result = (|| {
-            let relations: Value = toon_format::decode_default(&mcp.call_tool(
-                "atlas_symbol_relations",
-                &json!({
-                    "file": query.file,
-                    "relation": query.relation,
-                    "symbol": query.symbol,
-                    "symbol_signature": query.symbol_signature,
-                    "include_occurrences": true,
-                    "output_bytes": output_bytes,
-                }),
-            )?)?;
-            verify_pinned_relation_rows(&relations, &query, "MCP")?;
-            Ok(())
+            let mut detailed_request = request.clone();
+            detailed_request["include_occurrences"] = json!(true);
+            let relations: Value = toon_format::decode_default(
+                &mcp.call_tool("atlas_symbol_relations", &detailed_request)?,
+            )?;
+            if verify_pinned_relation_rows(&relations, &query, "MCP")? != evidence {
+                return Err(format!(
+                    "CLI and MCP selected different pinned entities for {}",
+                    query.file
+                )
+                .into());
+            }
+            verify_pinned_graph_analyses(
+                &executable,
+                &repo,
+                &database,
+                &mut mcp,
+                &arguments,
+                &request,
+                &evidence,
+            )
         })();
         complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
     }
@@ -3658,11 +3677,11 @@ struct PinnedRelationWitness {
 }
 
 /// Check the same structured navigation rows for CLI and decoded MCP responses.
-fn verify_pinned_relation_rows(
-    payload: &Value,
+fn verify_pinned_relation_rows<'a>(
+    payload: &'a Value,
     query: &PinnedNavigationQuery,
     surface: &str,
-) -> Result<(), Box<dyn Error>> {
+) -> Result<PinnedRelationEvidence<'a>, Box<dyn Error>> {
     let graph = &payload["symbol_relations"];
     if graph["truncated"].as_bool() != Some(false) {
         return Err(format!(
@@ -3671,9 +3690,26 @@ fn verify_pinned_relation_rows(
         )
         .into());
     }
+    let source = &graph["anchor"]["entity"]["selector"];
+    let source_matches = match query.symbol.as_deref() {
+        Some(name) => {
+            source["kind"] == "symbol"
+                && source["symbol"]["file"] == query.file
+                && source["symbol"]["name"] == name
+        }
+        None => source["kind"] == "file" && source["path"] == query.file,
+    };
+    if !source_matches || query.matches.is_empty() {
+        return Err(format!(
+            "{surface} omitted the pinned source or witnesses for {}",
+            query.file
+        )
+        .into());
+    }
     let rows = graph["rows"]
         .as_array()
         .ok_or("missing detailed relation rows")?;
+    let mut targets = Vec::new();
     for witness in &query.matches {
         let candidates: Vec<_> =
             rows.iter()
@@ -3724,8 +3760,162 @@ fn verify_pinned_relation_rows(
             )
             .into());
         }
+        if witness.status == "resolved" {
+            targets.push(&row["target"]["entity"]["selector"]);
+        }
+    }
+    Ok(PinnedRelationEvidence {
+        source,
+        targets,
+        has_unresolved_witness: query
+            .matches
+            .iter()
+            .any(|witness| witness.status == "unresolved"),
+    })
+}
+
+/// Exact local anchors returned by a complete detailed response on pinned source.
+#[derive(PartialEq)]
+struct PinnedRelationEvidence<'a> {
+    /// Original source anchor selected by the installed command.
+    source: &'a Value,
+    /// Local targets with verified direct edge and occurrence evidence.
+    targets: Vec<&'a Value>,
+    /// Whether a checked occurrence deliberately has no resolved destination.
+    has_unresolved_witness: bool,
+}
+
+/// Check known static paths and keep uncertain analysis visible on both installed surfaces.
+fn verify_pinned_graph_analyses(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    mcp: &mut McpContractSession,
+    selector: &[&str],
+    request: &Value,
+    evidence: &PinnedRelationEvidence<'_>,
+) -> Result<(), Box<dyn Error>> {
+    let analysis = [selector, &["--view", "analysis", "--depth", "2"]].concat();
+    let mut base_request = request.clone();
+    base_request["view"] = json!("analysis");
+    base_request["depth"] = json!(2);
+    for (mode, cli_flag, request_flag, findings) in [
+        (
+            "architecture",
+            "--include-cycles",
+            "include_cycles",
+            &["dependency_cycle"][..],
+        ),
+        (
+            "impact",
+            "--include-dead-code",
+            "include_dead_code",
+            &["impact", "dead_code"][..],
+        ),
+    ] {
+        let cli = run_packaged_cli_json(
+            executable,
+            repo,
+            database,
+            &[analysis.as_slice(), &["--analysis-mode", mode, cli_flag]].concat(),
+        )?;
+        let mut request = base_request.clone();
+        request["analysis_mode"] = json!(mode);
+        request[request_flag] = json!(true);
+        let wire: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &request)?)?;
+        for response in [&cli, &wire] {
+            for kind in findings {
+                require_pinned_analysis_finding(response, kind, "inconclusive")?;
+                let outcomes = response["symbol_relations"]["findings"]
+                    .as_array()
+                    .ok_or("pinned analysis omitted its findings")?;
+                if outcomes
+                    .iter()
+                    .any(|f| f["kind"] == *kind && f["status"] != "inconclusive")
+                {
+                    return Err(format!(
+                        "pinned analysis reported {kind} beyond its fixture evidence"
+                    )
+                    .into());
+                }
+            }
+            if evidence.has_unresolved_witness {
+                require_pinned_analysis_finding(response, "resolution_gap", "inconclusive")?;
+            }
+        }
+    }
+
+    for target in &evidence.targets {
+        let mut request = base_request.clone();
+        request["analysis_mode"] = json!("trace");
+        let anchor = match target["kind"].as_str() {
+            Some("file") => {
+                request["trace_target_file"] = target["path"].clone();
+                json!({"kind":"file", "file":target["path"]})
+            }
+            Some("symbol") => {
+                let symbol = &target["symbol"];
+                request["trace_target_file"] = symbol["file"].clone();
+                request["trace_target"] = symbol["name"].clone();
+                request["trace_target_kind"] = symbol["kind"].clone();
+                request["trace_target_parent"] = symbol["parent"].clone();
+                request["trace_target_signature"] = symbol["signature"].clone();
+                json!({
+                    "kind":"symbol", "file":symbol["file"], "name":symbol["name"],
+                    "symbol_kind":symbol["kind"], "parent":symbol["parent"], "signature":symbol["signature"],
+                })
+            }
+            _ => return Err("expected a pinned source file or declaration target".into()),
+        }.to_string();
+        let cli = run_packaged_cli_json(
+            executable,
+            repo,
+            database,
+            &[
+                analysis.as_slice(),
+                &[
+                    "--analysis-mode",
+                    "trace",
+                    "--trace-target",
+                    anchor.as_str(),
+                ],
+            ]
+            .concat(),
+        )?;
+        let wire: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &request)?)?;
+        for response in [&cli, &wire] {
+            let trace = require_pinned_analysis_finding(response, "static_trace", "confirmed")?;
+            let nodes = trace["nodes"]
+                .as_array()
+                .ok_or("pinned trace omitted its nodes")?;
+            let path: Vec<_> = nodes
+                .iter()
+                .map(|node| &node["node"]["entity"]["selector"])
+                .collect();
+            if path != [evidence.source, *target] {
+                return Err(format!("pinned trace returned an unexpected path: {path:?}").into());
+            }
+        }
     }
     Ok(())
+}
+
+/// Require an exact analysis outcome without treating partial traversal as absence.
+fn require_pinned_analysis_finding<'a>(
+    response: &'a Value,
+    kind: &str,
+    status: &str,
+) -> Result<&'a Value, Box<dyn Error>> {
+    response["symbol_relations"]["findings"]
+        .as_array()
+        .and_then(|findings| {
+            findings
+                .iter()
+                .find(|f| f["kind"] == kind && f["status"] == status)
+        })
+        .ok_or_else(|| format!("pinned analysis expected {kind} with status {status}").into())
 }
 
 #[test]
