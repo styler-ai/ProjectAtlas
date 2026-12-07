@@ -4118,6 +4118,8 @@ fn assert_ruby_method_containment(
 #[test]
 fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
 {
+    const PROVIDER_FILE: &str = "repository.f90";
+
     let temp = tempfile::tempdir()?;
     let repo = temp.path().join(TEST_REPO_DIR);
     fs::create_dir(&repo)?;
@@ -4127,7 +4129,8 @@ fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Resul
                   program IntrinsicNature\n  use, INTRINSIC :: ISO_C_BINDING\nend program IntrinsicNature\n";
     let module = "module iso_c_binding\n  integer, parameter :: fixture_value = 1\nend module iso_c_binding\n";
     fs::write(repo.join("consumer.F90"), source)?;
-    fs::write(repo.join("repository.f90"), module)?;
+    let provider = repo.join(PROVIDER_FILE);
+    fs::write(&provider, module)?;
     let executable = mcp_contract_executable();
     run_scan(&repo, &database)?;
 
@@ -4135,7 +4138,6 @@ fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Resul
     let result = (|| {
         for expected in ["resolved", "ambiguous", "unresolved", "resolved"] {
             let duplicate = repo.join("duplicate.f90");
-            let provider = repo.join("repository.f90");
             match expected {
                 "ambiguous" => fs::write(duplicate, module.to_ascii_uppercase())?,
                 "unresolved" => {
@@ -4178,7 +4180,7 @@ fn fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch() -> Resul
                         require_json_string(
                             rows,
                             &["0", "target", "entity", "selector", "symbol", "file"],
-                            "repository.f90",
+                            PROVIDER_FILE,
                         )?;
                     } else if status == "ambiguous" {
                         require_json_usize(
