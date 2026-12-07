@@ -368,7 +368,7 @@ jobs:
               binary=e2e_delivery ;;
             parenthesized_python_imports_resolve_and_converge_after_refresh|rust_root_aliases_follow_manifest_and_module_changes|rust_namespace_aliases_keep_values_types_and_toolchain_identity|rust_absolute_and_bare_use_paths_follow_the_owning_edition|rust_added_automatic_roots_and_broken_cycles_repair_unchanged_consumers|same_line_call_occurrences_keep_exact_ranges_after_refresh_and_rebuild|lexical_capacity_preserves_navigation_and_repairs_after_source_reduction|go_clause_bindings_agree_across_cli_mcp_and_refresh|python_directive_calls_agree_across_cli_mcp_and_refresh|bare_var_redeclarations_preserve_cli_mcp_calls_and_export_refresh|ecmascript_source_contexts_preserve_cli_mcp_targets_and_host_roles|reopened_container_calls_agree_across_cli_mcp_and_refresh|mcp_tools_list_*|csharp_symbol_*|deep_qualified_*|partial_markdown_*|classified_document_*|docx_symbols_*|map_response_*|full_repository_*|installed_candidate_without_git_*|compiler_config_*|pdf_rendering_resource_stop_preserves_source_and_repairs|pdf_parser_limits_preserve_cli_and_mcp_publication|bounded_pdf_and_docx_reach_cli_and_mcp_navigation)
               binary=e2e_navigation ;;
-            abap_*|cobol_*|fortran_*|ruby_*|sql_*|pinned_legacy_language_navigation)
+            abap_*|cobol_*|fortran_*|ruby_*|sql_*|pinned_legacy_language_navigation|legacy_graphs_report_exact_cycles_paths_and_impact|incomplete_usage_keeps_exact_dead_code_candidates_inconclusive)
               binary=e2e_navigation ;;
             lint_formats_*|token_tui_*|token_cli_*|conditional_purpose_*|persistent_mcp_purpose_*)
               binary=e2e_maintenance ;;
@@ -569,6 +569,8 @@ jobs:
               "ruby_*" { return "e2e_navigation.exe" }
               "sql_*" { return "e2e_navigation.exe" }
               "pinned_legacy_language_navigation" { return "e2e_navigation.exe" }
+              "legacy_graphs_report_exact_cycles_paths_and_impact" { return "e2e_navigation.exe" }
+              "incomplete_usage_keeps_exact_dead_code_candidates_inconclusive" { return "e2e_navigation.exe" }
               "lint_formats_*" { return "e2e_maintenance.exe" }
               "token_tui_*" { return "e2e_maintenance.exe" }
               "conditional_purpose_*" { return "e2e_maintenance.exe" }
@@ -1116,6 +1118,8 @@ jobs:
             fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch \
             ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch \
             pinned_legacy_language_navigation \
+            legacy_graphs_report_exact_cycles_paths_and_impact \
+            incomplete_usage_keeps_exact_dead_code_candidates_inconclusive \
             sql_declared_dependencies_keep_distinct_source_occurrences \
             sql_sqlite_closed_schema_dependencies_feed_installed_analyses \
             sql_mariadb_reference_follows_the_live_cli_and_mcp_source \
@@ -1599,6 +1603,8 @@ jobs:
             "fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch",
             "ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch",
             "pinned_legacy_language_navigation",
+            "legacy_graphs_report_exact_cycles_paths_and_impact",
+            "incomplete_usage_keeps_exact_dead_code_candidates_inconclusive",
             "sql_declared_dependencies_keep_distinct_source_occurrences",
             "sql_sqlite_closed_schema_dependencies_feed_installed_analyses",
             "sql_mariadb_reference_follows_the_live_cli_and_mcp_source",

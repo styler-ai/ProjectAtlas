@@ -51,6 +51,11 @@ For every required language, ProjectAtlas SHALL verify impact sets, dependency p
 - **WHEN** possible incoming calls or dependencies cannot be resolved from the available source
 - **THEN** analysis exposes that uncertainty and does not turn an incomplete impact/path/cycle result or dead-code candidate into a claim of proven absence
 
+#### Scenario: An exact inbound query omits a potential caller
+- **WHEN** the selected symbol has no resolved inbound usage and the same publication has unresolved or ambiguous usage, or incomplete coverage that may hide usage
+- **THEN** dead-code analysis reports an inconclusive finding even when the selected symbol's own coverage is complete
+- **AND** a later complete publication can report an unused declaration as a candidate if the exact scoped evidence supports it
+
 ### Requirement: Incremental and failure behavior preserves accepted state
 ProjectAtlas SHALL update affected language facts after source/configuration changes and renames/deletions, preserve authored state, and keep the last complete generation readable after cancellation or failure.
 

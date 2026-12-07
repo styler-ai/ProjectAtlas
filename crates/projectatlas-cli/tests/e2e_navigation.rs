@@ -3567,6 +3567,18 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
     for PinnedNavigationProject { name, query } in manifest.projects {
         let repo = fixture_root.join(&name);
         let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+        let changed_path = query
+            .matches
+            .iter()
+            .filter(|witness| witness.status == "resolved")
+            .find_map(|witness| witness.target_path.as_deref())
+            .unwrap_or(&query.file);
+        let baseline = if changed_path == query.file {
+            &[][..]
+        } else {
+            &[query.file.as_str()][..]
+        };
+        commit_legacy_fixture_baseline(&repo, baseline)?;
         run_packaged_cli_json(&executable, &repo, &database, &["init"])?;
         let mut arguments = vec![
             "symbols",
@@ -3621,7 +3633,48 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
                 &arguments,
                 &request,
                 &evidence,
-            )
+            )?;
+
+            git_success(&repo, &["add", "--", changed_path])?;
+            let changed = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &[
+                    arguments.as_slice(),
+                    &[
+                        "--view",
+                        "analysis",
+                        "--analysis-mode",
+                        "impact",
+                        "--depth",
+                        "2",
+                        "--vcs",
+                        "index",
+                    ],
+                ]
+                .concat(),
+            )?;
+            let mut wire_request = request.clone();
+            wire_request["view"] = json!("analysis");
+            wire_request["analysis_mode"] = json!("impact");
+            wire_request["depth"] = json!(2);
+            wire_request["vcs"] = json!("index");
+            let changed_wire: Value = toon_format::decode_default(
+                &mcp.call_tool("atlas_symbol_relations", &wire_request)?,
+            )?;
+            let mut expected = vec![(evidence.source, u64::from(changed_path != query.file))];
+            expected.extend(evidence.targets.iter().filter_map(|&selector| {
+                let path = selector["path"]
+                    .as_str()
+                    .or_else(|| selector["symbol"]["file"].as_str());
+                (path == Some(changed_path)).then_some((selector, 0))
+            }));
+            for output in [&changed, &changed_wire] {
+                verify_legacy_impact(output, &expected)
+                    .map_err(|error| format!("{name}: {error}"))?;
+            }
+            Ok(())
         })();
         complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
     }
@@ -3813,15 +3866,20 @@ fn verify_pinned_graph_analyses(
             &["impact", "dead_code"][..],
         ),
     ] {
+        let mut flags = vec!["--analysis-mode", mode, cli_flag];
+        let mut request = base_request.clone();
+        request["analysis_mode"] = json!(mode);
+        request[request_flag] = json!(true);
+        if mode == "impact" {
+            flags.extend(["--vcs", "index"]);
+            request["vcs"] = json!("index");
+        }
         let cli = run_packaged_cli_json(
             executable,
             repo,
             database,
-            &[analysis.as_slice(), &["--analysis-mode", mode, cli_flag]].concat(),
+            &[analysis.as_slice(), flags.as_slice()].concat(),
         )?;
-        let mut request = base_request.clone();
-        request["analysis_mode"] = json!(mode);
-        request[request_flag] = json!(true);
         let wire: Value =
             toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &request)?)?;
         for response in [&cli, &wire] {
@@ -3916,6 +3974,453 @@ fn require_pinned_analysis_finding<'a>(
                 .find(|f| f["kind"] == kind && f["status"] == status)
         })
         .ok_or_else(|| format!("pinned analysis expected {kind} with status {status}").into())
+}
+
+#[test]
+fn legacy_graphs_report_exact_cycles_paths_and_impact() -> Result<(), Box<dyn Error>> {
+    let executable = mcp_contract_executable();
+    for (anchor, target, relation, source, target_source, edit, occurrence_span) in [
+        (
+            json!({"kind":"symbol","file":"worker.abap","name":"first","symbol_kind":"method","parent":"lcl_worker","signature":"METHOD first."}),
+            json!({"kind":"symbol","file":"worker.abap","name":"second","symbol_kind":"method","parent":"lcl_worker","signature":"METHOD second."}),
+            "calls",
+            "CLASS lcl_worker DEFINITION.\n  PRIVATE SECTION.\n    CLASS-METHODS first.\n    CLASS-METHODS second.\nENDCLASS.\nCLASS lcl_worker IMPLEMENTATION.\n  METHOD first.\n    lcl_worker=>second( ).\n  ENDMETHOD.\n  METHOD second.\n    lcl_worker=>first( ).\n  ENDMETHOD.\nENDCLASS.\n",
+            "",
+            "\" impact fixture\n",
+            (8, 4, 22),
+        ),
+        (
+            json!({"kind":"symbol","file":"worker.cbl","name":"first-paragraph","symbol_kind":"function","parent":"worker","signature":"first-paragraph."}),
+            json!({"kind":"symbol","file":"worker.cbl","name":"second-paragraph","symbol_kind":"function","parent":"worker","signature":"second-paragraph."}),
+            "calls",
+            "       identification division.\n       program-id. worker.\n       procedure division.\n           goback.\n       first-paragraph.\n           perform second-paragraph.\n       second-paragraph.\n           perform first-paragraph.\n",
+            "",
+            "      * impact fixture\n",
+            (6, 19, 35),
+        ),
+        (
+            json!({"kind":"symbol","file":"left.f90","name":"left","symbol_kind":"module","parent":null,"signature":"module left"}),
+            json!({"kind":"symbol","file":"right.f90","name":"right","symbol_kind":"module","parent":null,"signature":"module right"}),
+            "imports",
+            "module left\n  use right\nend module left\n",
+            "module right\n  use left\nend module right\n",
+            "! impact fixture\n",
+            (2, 2, 11),
+        ),
+        (
+            json!({"kind":"file","file":"left.rb"}),
+            json!({"kind":"file","file":"right.rb"}),
+            "imports",
+            "require_relative 'right'\n",
+            "require_relative 'left'\n",
+            "# impact fixture\n",
+            (1, 0, 24),
+        ),
+        (
+            json!({"kind":"symbol","file":"worker.sqlite","name":"first","symbol_kind":"struct","parent":null,"signature":"first"}),
+            json!({"kind":"symbol","file":"worker.sqlite","name":"second","symbol_kind":"struct","parent":null,"signature":"second"}),
+            "depends-on",
+            "CREATE TABLE first(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES second(id));\nCREATE TABLE second(id INTEGER PRIMARY KEY, peer INTEGER REFERENCES first(id));\n",
+            "",
+            "-- impact fixture\n",
+            (1, 67, 73),
+        ),
+    ] {
+        let fixture = tempfile::tempdir()?;
+        let repo = fixture.path();
+        let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+        let file = anchor["file"]
+            .as_str()
+            .ok_or("missing legacy source path")?;
+        let target_file = target["file"]
+            .as_str()
+            .ok_or("missing legacy target path")?;
+        fs::write(repo.join(file), source)?;
+        let changed_source = if target_file == file {
+            source
+        } else {
+            fs::write(repo.join(target_file), target_source)?;
+            target_source
+        };
+        commit_legacy_fixture_baseline(repo, &[file, target_file])?;
+        run_scan(repo, &database)?;
+        fs::write(repo.join(target_file), format!("{changed_source}{edit}"))?;
+        run_watch_once(repo, &database)?;
+
+        let expected = [
+            legacy_analysis_fixture_selector(&anchor),
+            legacy_analysis_fixture_selector(&target),
+        ];
+        let mut cli = vec![
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--relation",
+            relation,
+        ];
+        for (field, flag) in [
+            ("name", "--symbol"),
+            ("symbol_kind", "--symbol-kind"),
+            ("parent", "--symbol-parent"),
+            ("signature", "--symbol-signature"),
+        ] {
+            if let Some(value) = anchor[field].as_str() {
+                cli.extend([flag, value]);
+            }
+        }
+        let request = json!({
+            "file": file, "symbol": anchor["name"], "symbol_kind": anchor["symbol_kind"],
+            "symbol_parent": anchor["parent"], "symbol_signature": anchor["signature"], "relation": relation,
+        });
+        let mut mcp = McpContractSession::spawn(&executable, repo, &database)?;
+        let result = (|| {
+            let mut detailed = request.clone();
+            detailed["include_occurrences"] = json!(true);
+            let direct = run_packaged_cli_json(
+                &executable,
+                repo,
+                &database,
+                &[cli.as_slice(), &["--include-occurrences"]].concat(),
+            )?;
+            let wire: Value =
+                toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &detailed)?)?;
+            for output in [&direct, &wire] {
+                let rows = &output["symbol_relations"]["rows"];
+                require_json_array_len(rows, &[], 1)?;
+                require_json_string(rows, &["0", "relation", "resolution", "status"], "resolved")?;
+                let occurrences = &rows[0]["occurrences"];
+                require_json_array_len(occurrences, &[], 1)?;
+                let occurrence = &occurrences[0];
+                require_json_string(occurrence, &["file"], file)?;
+                let (line, start, end) = occurrence_span;
+                for (field, expected) in [
+                    ("start_line", line),
+                    ("end_line", line),
+                    ("start_column", start),
+                    ("end_column", end),
+                ] {
+                    require_json_usize(occurrence, &["span", field], expected)?;
+                }
+                if rows[0]["target"]["entity"]["selector"] != expected[1] {
+                    return Err(format!("{file}: direct edge returned an unexpected target").into());
+                }
+            }
+
+            let trace_target = target.to_string();
+            for (mode, flags, extra) in [
+                (
+                    "architecture",
+                    &["--include-cycles"][..],
+                    json!({"include_cycles":true}),
+                ),
+                (
+                    "trace",
+                    &["--trace-target", trace_target.as_str()][..],
+                    json!({
+                        "trace_target_file": target_file, "trace_target": target["name"],
+                        "trace_target_kind": target["symbol_kind"], "trace_target_parent": target["parent"],
+                        "trace_target_signature": target["signature"],
+                    }),
+                ),
+                (
+                    "impact",
+                    &["--vcs", "working-tree"][..],
+                    json!({"vcs":"working_tree"}),
+                ),
+            ] {
+                let direct = run_packaged_cli_json(
+                    &executable,
+                    repo,
+                    &database,
+                    &[
+                        cli.as_slice(),
+                        &[
+                            "--view",
+                            "analysis",
+                            "--analysis-mode",
+                            mode,
+                            "--depth",
+                            "3",
+                        ],
+                        flags,
+                    ]
+                    .concat(),
+                )?;
+                let mut wire_request = request.clone();
+                wire_request["view"] = json!("analysis");
+                wire_request["analysis_mode"] = json!(mode);
+                wire_request["depth"] = json!(3);
+                for (key, value) in extra.as_object().ok_or("missing analysis options")? {
+                    wire_request[key] = value.clone();
+                }
+                let wire: Value = toon_format::decode_default(
+                    &mcp.call_tool("atlas_symbol_relations", &wire_request)?,
+                )?;
+                for output in [&direct, &wire] {
+                    verify_legacy_graph_finding(
+                        output,
+                        mode,
+                        &expected,
+                        u64::from(file != target_file),
+                    )
+                    .map_err(|error| format!("{file} {mode}: {error}"))?;
+                }
+            }
+            Ok(())
+        })();
+        complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
+    }
+    Ok(())
+}
+
+/// Project the fixture's exact trace target into the graph's selector representation.
+fn legacy_analysis_fixture_selector(anchor: &Value) -> Value {
+    if anchor["kind"] == "file" {
+        json!({"kind":"file","path":anchor["file"]})
+    } else {
+        json!({
+            "kind":"symbol","symbol":{
+                "file":anchor["file"],"name":anchor["name"],"kind":anchor["symbol_kind"],
+                "parent":anchor["parent"],"signature":anchor["signature"],
+            },
+        })
+    }
+}
+
+/// Check the exact nodes and changed-path distances in each supported analysis view.
+fn verify_legacy_graph_finding(
+    payload: &Value,
+    mode: &str,
+    expected: &[Value; 2],
+    impact_hops: u64,
+) -> Result<(), Box<dyn Error>> {
+    if mode == "impact" {
+        return verify_legacy_impact(payload, &[(&expected[0], impact_hops), (&expected[1], 0)]);
+    }
+    let (kind, status) = if mode == "trace" {
+        ("static_trace", "confirmed")
+    } else {
+        ("dependency_cycle", "candidate")
+    };
+    let finding = require_pinned_analysis_finding(payload, kind, status)?;
+    let nodes = &finding["nodes"];
+    require_json_array_len(nodes, &[], 2)?;
+    let found = [
+        &nodes[0]["node"]["entity"]["selector"],
+        &nodes[1]["node"]["entity"]["selector"],
+    ];
+    if found != [&expected[0], &expected[1]]
+        && (mode == "trace" || found != [&expected[1], &expected[0]])
+    {
+        return Err(format!("unexpected {kind} nodes: {found:?}").into());
+    }
+    Ok(())
+}
+
+/// Verify that each expected selector and distance appears once with no other impact findings.
+fn verify_legacy_impact(payload: &Value, expected: &[(&Value, u64)]) -> Result<(), Box<dyn Error>> {
+    let findings = payload["symbol_relations"]["findings"]
+        .as_array()
+        .ok_or("missing impact findings")?;
+    let mut actual = Vec::new();
+    for impact in findings
+        .iter()
+        .filter(|finding| finding["kind"] == "impact")
+    {
+        require_json_string(impact, &["status"], "candidate")?;
+        let nodes = &impact["nodes"];
+        require_json_array_len(nodes, &[], 1)?;
+        actual.push((
+            &nodes[0]["node"]["entity"]["selector"],
+            impact["metric"].as_u64().ok_or("missing impact distance")?,
+        ));
+    }
+    if actual.len() != expected.len()
+        || expected
+            .iter()
+            .any(|entry| actual.iter().filter(|observed| *observed == entry).count() != 1)
+    {
+        return Err(format!("expected exact impacts {expected:?}; observed {actual:?}").into());
+    }
+    Ok(())
+}
+
+/// Record only the chosen baseline files in a fresh fixture-owned Git repository.
+fn commit_legacy_fixture_baseline(repo: &Path, baseline: &[&str]) -> Result<(), Box<dyn Error>> {
+    if repo.join(".git").exists() || repo.join(".gitignore").exists() {
+        return Err("legacy navigation proof requires freshly prepared fixture directories".into());
+    }
+    fs::write(repo.join(".gitignore"), ".projectatlas/\n")?;
+    git_success(repo, &["init", "--quiet"])?;
+    git_success(repo, &[&["add", "--", ".gitignore"], baseline].concat())?;
+    git_success(
+        repo,
+        &[
+            "-c",
+            "user.name=ProjectAtlas Fixture",
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "core.hooksPath=",
+            "commit",
+            "--quiet",
+            "-m",
+            "Record the fixture baseline",
+        ],
+    )
+}
+
+#[test]
+fn incomplete_usage_keeps_exact_dead_code_candidates_inconclusive() -> Result<(), Box<dyn Error>> {
+    let executable = mcp_contract_executable();
+    for (file, source, caller_file, caller_source, kind, parent, signatures, invocation) in [
+        (
+            "worker.rb",
+            "class Worker\n  private\n  def referenced\n  end\n  def spare\n  end\nend\n",
+            "reader.rb",
+            "class Worker\n  def caller\n    referenced()\n  end\nend\n",
+            "method",
+            Some("Worker"),
+            ["def referenced end", "def spare end"],
+            "    referenced()\n",
+        ),
+        (
+            "worker.f90",
+            "program worker\n  implicit none\ncontains\n  subroutine referenced()\n  end subroutine referenced\n  subroutine caller()\n    call referenced()\n  end subroutine caller\n  subroutine spare()\n  end subroutine spare\nend program worker\n",
+            "worker.f90",
+            "",
+            "function",
+            Some("worker"),
+            ["subroutine referenced()", "subroutine spare()"],
+            "    call referenced()\n",
+        ),
+        (
+            "worker.f90",
+            "subroutine referenced()\nend subroutine referenced\nsubroutine spare()\nend subroutine spare\n",
+            "launcher.f90",
+            "program launcher\n  include 'hidden.inc'\nend program launcher\n",
+            "function",
+            None,
+            ["subroutine referenced()", "subroutine spare()"],
+            "  include 'hidden.inc'\n",
+        ),
+    ] {
+        let fixture = tempfile::tempdir()?;
+        let repo = fixture.path();
+        let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+        fs::write(repo.join(file), source)?;
+        let caller_source = if caller_file == file {
+            source
+        } else {
+            fs::write(repo.join(caller_file), caller_source)?;
+            caller_source
+        };
+        let omitted_call = parent.is_none();
+        if omitted_call {
+            fs::write(repo.join("hidden.inc"), "  call referenced()\n")?;
+        }
+        run_scan(repo, &database)?;
+        let [referenced, spare] = signatures;
+        let mut mcp = McpContractSession::spawn(&executable, repo, &database)?;
+        let result = (|| {
+            let call = run_packaged_cli_json(
+                &executable,
+                repo,
+                &database,
+                &[
+                    "symbols",
+                    "relations",
+                    "--file",
+                    caller_file,
+                    "--symbol",
+                    if omitted_call { "launcher" } else { "caller" },
+                    "--relation",
+                    "calls",
+                    "--include-occurrences",
+                ],
+            )?;
+            let rows = &call["symbol_relations"]["rows"];
+            if omitted_call {
+                require_json_array_len(rows, &[], 0)?;
+                require_json_string(
+                    &call,
+                    &["symbol_relations", "anchor", "coverage", "0", "state"],
+                    "failed",
+                )?;
+            } else {
+                require_json_array_len(rows, &[], 1)?;
+                require_json_string(
+                    rows,
+                    &["0", "relation", "resolution", "status"],
+                    "unresolved",
+                )?;
+                require_json_string(
+                    rows,
+                    &["0", "relation", "resolution", "reference"],
+                    "referenced",
+                )?;
+            }
+            for (name, signature, expected, remove_call) in [
+                ("referenced", referenced, "inconclusive", false),
+                ("spare", spare, "inconclusive", false),
+                ("spare", spare, "candidate", true),
+            ] {
+                if remove_call {
+                    fs::write(
+                        repo.join(caller_file),
+                        caller_source.replace(invocation, ""),
+                    )?;
+                    run_watch_once(repo, &database)?;
+                }
+                let mut args = vec![
+                    "symbols",
+                    "relations",
+                    "--file",
+                    file,
+                    "--symbol",
+                    name,
+                    "--symbol-kind",
+                    kind,
+                    "--symbol-signature",
+                    signature,
+                    "--view",
+                    "analysis",
+                    "--analysis-mode",
+                    "impact",
+                    "--direction",
+                    "inbound",
+                    "--minimum-confidence",
+                    "low",
+                    "--resolution",
+                    "resolved",
+                    "--include-dead-code",
+                ];
+                if let Some(parent) = parent {
+                    args.extend(["--symbol-parent", parent]);
+                }
+                let cli = run_packaged_cli_json(&executable, repo, &database, &args)?;
+                let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                    "atlas_symbol_relations",
+                    &json!({
+                        "file": file, "symbol": name, "symbol_kind": kind,
+                        "symbol_parent": parent, "symbol_signature": signature,
+                        "view": "analysis", "analysis_mode": "impact", "direction": "inbound",
+                        "minimum_confidence": "low", "resolution": "resolved", "include_dead_code": true,
+                    }),
+                )?)?;
+                for response in [&cli, &wire] {
+                    require_pinned_analysis_finding(response, "dead_code", expected)
+                        .map_err(|error| format!("{file} {name}: {error}"))?;
+                }
+            }
+            Ok(())
+        })();
+        complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
+    }
+    Ok(())
 }
 
 #[test]

@@ -1931,6 +1931,65 @@ impl AtlasStore {
         })
     }
 
+    /// Find incomplete general coverage or uncertainty in the selected relation families.
+    ///
+    /// Reuse indexed existence probes for the closed family set without loading rows or
+    /// reference text. Explicitly ignored paths are outside the admitted publication.
+    ///
+    /// # Errors
+    /// Returns an error for a stale project or generation, cancellation, or SQLite failure.
+    pub fn repository_graph_has_relation_gaps(
+        &self,
+        project: ProjectInstanceId,
+        generation: IndexGeneration,
+        select_family: impl Fn(GraphRelationKind) -> bool,
+        control: Option<&IndexWorkControl>,
+    ) -> DbResult<bool> {
+        self.require_repository_graph_snapshot(project, generation)?;
+        let found = with_sqlite_read_progress(
+            &self.connection,
+            control,
+            IndexWorkStage::RepositoryTraversal,
+            || {
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM graph_relations INDEXED BY idx_graph_relations_kind_resolution
+                        WHERE relation_scope = ?1 AND relation_kind = ?2
+                          AND resolution_status IN ('unresolved', 'ambiguous')
+                          AND project_instance_id = ?3
+                    ) OR EXISTS(
+                        SELECT 1 FROM graph_coverage INDEXED BY idx_graph_coverage_relation_state
+                        WHERE relation_scope IS ?1 AND relation_kind IS ?2
+                          AND state IN ('partial', 'failed', 'oversized', 'quarantined', 'stale')
+                          AND project_instance_id = ?3
+                    )",
+                )?;
+                let families = GraphRelationKind::ALL
+                    .into_iter()
+                    .filter(|kind| select_family(*kind));
+                let scopes = std::iter::once((None, None)).chain(families.map(|kind| {
+                    let (scope, kind) = relation_parts(kind);
+                    (Some(scope), Some(kind))
+                }));
+                for (scope, kind) in scopes {
+                    if let Some(control) = control {
+                        control.check(IndexWorkStage::RepositoryTraversal)?;
+                    }
+                    let exists = statement
+                        .query_row(params![scope, kind, &project.as_bytes()[..]], |row| {
+                            row.get::<_, bool>(0)
+                        })?;
+                    if exists {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            },
+        )?;
+        self.require_repository_graph_snapshot(project, generation)?;
+        Ok(found)
+    }
+
     /// Load the highest-degree resolved endpoints for one relation family.
     ///
     /// Ranking considers every exact local resolution from the current

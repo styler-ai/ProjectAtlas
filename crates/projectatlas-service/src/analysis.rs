@@ -1013,7 +1013,8 @@ fn load_relation_analysis_with_closure_deadline(
         relation_evidence_complete(&relations, &nodes, &edges, query, &closure, false);
     let community_evidence_complete =
         relation_evidence_complete(&relations, &nodes, &edges, query, &closure, true);
-    let dead_code_scope_complete = dead_code_scope_complete(&relations, query);
+    let dead_code_generation =
+        dead_code_scope_complete(&relations, query).then_some(relations.generation);
     check_control(control)?;
     let vcs_load = if query.mode == RelationAnalysisMode::Impact {
         let selection = query.vcs.clone().unwrap_or(GitImpactSelection::WorkingTree);
@@ -1116,7 +1117,7 @@ fn load_relation_analysis_with_closure_deadline(
                 &nodes,
                 &edges,
                 evidence_complete,
-                dead_code_scope_complete,
+                dead_code_generation,
                 &vcs,
                 &vcs_load.changed_paths,
                 query,
@@ -5392,14 +5393,16 @@ fn usage_indegrees(
         check_control(control)?;
         values.insert(key.clone(), 0);
     }
-    for edge in edges
-        .iter()
-        .filter(|edge| edge.kind != GraphRelationKind::Legacy(RelationKind::Contains))
-    {
+    for edge in edges.iter().filter(|edge| is_usage_relation(edge.kind)) {
         check_control(control)?;
         *values.entry(edge.target.clone()).or_default() += 1;
     }
     Ok(values)
+}
+
+/// Containment is ownership rather than usage.
+fn is_usage_relation(kind: GraphRelationKind) -> bool {
+    kind != GraphRelationKind::Legacy(RelationKind::Contains)
 }
 
 /// Project selected canonical identities into reusable analysis nodes.

@@ -330,7 +330,7 @@ fn impact_walks_dependency_dependents_but_not_contains_or_references() -> Result
         &nodes,
         &edges,
         true,
-        true,
+        Some(relations.generation),
         &VcsImpact::Available {
             selection: GitImpactSelection::WorkingTree,
             changed_path_count: 1,
@@ -394,7 +394,7 @@ fn impact_dead_code_control_releases_each_bounded_phase() -> Result<(), Box<dyn 
                 &nodes,
                 &edges,
                 true,
-                true,
+                Some(relations.generation),
                 &VcsImpact::NotRequested,
                 &[],
                 &query,
@@ -525,13 +525,14 @@ fn impact_dead_code_control_releases_each_bounded_phase() -> Result<(), Box<dyn 
     require(
         report.findings.iter().any(|finding| {
             finding.kind == AnalysisFindingKind::DeadCode
-                && finding.status == AnalysisStatus::Candidate
+                && finding.status == AnalysisStatus::Inconclusive
+                && finding.summary.contains("unresolved usage")
         }) && report.work.analyzed_nodes <= query.relations.budget.nodes()
             && report.work.analyzed_edges <= query.relations.budget.edges()
             && report.work.peak_intermediate_bytes <= query.relations.budget.intermediate_bytes()
             && report.work.rendered_output_bytes
                 <= u64::from(query.relations.budget.output_bytes()),
-        "successful dead-code control changed findings or crossed aggregate limits",
+        "successful dead-code control lost ambiguous-usage uncertainty or crossed aggregate limits",
     )?;
     require(
         store.index_publication()?.as_ref() == Some(&publication_before),
@@ -6314,7 +6315,8 @@ fn dead_code_requires_complete_exact_usage_scope() -> Result<(), Box<dyn Error>>
     require(
         unused.findings.iter().any(|finding| {
             finding.kind == AnalysisFindingKind::DeadCode
-                && finding.status == AnalysisStatus::Candidate
+                && finding.status == AnalysisStatus::Inconclusive
+                && finding.summary.contains("unresolved usage")
                 && finding.nodes.iter().any(|node| {
                     matches!(
                         node.node.entity.selector(),
@@ -6322,7 +6324,7 @@ fn dead_code_requires_complete_exact_usage_scope() -> Result<(), Box<dyn Error>>
                     )
                 })
         }),
-        "non-exported declaration with containment but no usage inbound was not a dead-code candidate",
+        "only counting resolved inbound edges hid ambiguous usage elsewhere in the graph",
     )?;
 
     let used = fitted_report(
