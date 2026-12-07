@@ -18,6 +18,8 @@ const METHOD_MUTATORS: &[&str] = &[
     "remove_method",
     "undef_method",
 ];
+/// Attribute macros that can replace the reader method itself.
+const ATTRIBUTE_READER_MACROS: &[&str] = &["attr", "attr_reader", "attr_accessor"];
 /// Calls that can replace the source-local Kernel constant.
 const CONSTANT_MUTATORS: &[&str] = &["const_set", "remove_const"];
 /// Calls that evaluate Ruby in a runtime-selected scope.
@@ -307,7 +309,8 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
     if SCOPE_EVALUATORS.contains(&method) {
         return true;
     }
-    let expected = if METHOD_MUTATORS.contains(&method) {
+    let attribute_reader = ATTRIBUTE_READER_MACROS.contains(&method);
+    let expected = if METHOD_MUTATORS.contains(&method) || attribute_reader {
         Some(REQUIRE_RELATIVE)
     } else if CONSTANT_MUTATORS.contains(&method) {
         Some("Kernel")
@@ -322,9 +325,27 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
     let mut cursor = arguments.walk();
     let mut selectors = arguments
         .named_children(&mut cursor)
-        .filter(|argument| argument.kind() != "comment");
+        .filter(|argument| argument.kind() != "comment")
+        .peekable();
     match expected {
-        Some(name) if matches!(method, "remove_method" | "undef_method") => {
+        Some(name) if method == "attr" => {
+            let first = selectors.next();
+            // Ruby's legacy second argument toggles a writer alongside the reader.
+            if selectors
+                .peek()
+                .is_some_and(|argument| matches!(argument.kind(), "true" | "false"))
+            {
+                selectors.next();
+                if selectors.peek().is_some() {
+                    return true;
+                }
+            }
+            first
+                .into_iter()
+                .chain(selectors)
+                .any(|selector| argument_may_name_binding(selector, source, name))
+        }
+        Some(name) if attribute_reader || matches!(method, "remove_method" | "undef_method") => {
             selectors.any(|selector| argument_may_name_binding(selector, source, name))
         }
         Some(name) => selectors
@@ -333,6 +354,7 @@ fn call_may_change_binding(node: Node<'_>, source: &str) -> bool {
         None => selectors.next().is_none_or(|selector| {
             METHOD_MUTATORS
                 .iter()
+                .chain(ATTRIBUTE_READER_MACROS)
                 .chain(CONSTANT_MUTATORS)
                 .chain(SCOPE_EVALUATORS)
                 .chain(REFLECTIVE_CALLS)

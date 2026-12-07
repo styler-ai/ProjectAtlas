@@ -7536,6 +7536,50 @@ require 'global'
     }
 
     #[test]
+    fn ruby_attribute_readers_can_shadow_relative_loads() {
+        for (setup, resolves) in [
+            ("class Object; attr_reader :require_relative; end", false),
+            (
+                r#"class Object; attr_reader :other, "require_relative"; end"#,
+                false,
+            ),
+            (
+                "class Object; attr_accessor :other, :require_relative; end",
+                false,
+            ),
+            ("class Object; attr :require_relative, true; end", false),
+            ("class Object; attr :other, :require_relative; end", false),
+            ("class Object; attr_reader *[:require_relative]; end", false),
+            ("Object.send(:attr_reader, :require_relative)", false),
+            ("class Object; attr :unrelated, true; end", true),
+            ("class Object; attr :unrelated, false; end", true),
+            ("class Object; attr_reader :other, :unrelated; end", true),
+            ("class Object; attr_writer :require_relative; end", true),
+        ] {
+            let source = format!("{setup}\nrequire_relative 'present'\n");
+            let mut facts = super::SourceSemanticFacts::default();
+            let (_, graph) = super::extract_symbol_graph_with_semantics_checked(
+                "src/app.rb",
+                Some("ruby"),
+                &source,
+                &mut || Ok::<(), std::convert::Infallible>(()),
+                Some(&mut facts),
+            )
+            .unwrap_or_else(|never| match never {});
+            assert_eq!(facts.imports().len(), usize::from(resolves), "{source}");
+            if !resolves {
+                assert!(
+                    facts.calls().iter().any(|call| {
+                        graph.relations[call.relation].target_name == "require_relative"
+                            && call.binding == super::SourceCallBinding::Unresolved
+                    }),
+                    "{source}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn php_constructor_promoted_properties_are_class_members() {
         let source = r"<?php
 class Account {
