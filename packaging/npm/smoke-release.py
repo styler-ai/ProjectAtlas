@@ -91,6 +91,8 @@ try:
         status = 'unavailable'
         if handle:
             waited = api.WaitForSingleObject(handle, 0)
+            if waited == 258 and name.lower() == 'projectatlas.exe':
+                waited = api.WaitForSingleObject(handle, 2000)
             if waited == 258:
                 status = 'running'
             elif waited == 0:
@@ -213,11 +215,11 @@ def verify_mcp(command, cwd, env, version, source, interrupt=False):
                 output = diagnostics()
                 receipt = f"Ctrl+C observed in console {process.pid}, child "
                 assert any(
-                    line.startswith(receipt) and line.endswith(f", status {status}")
+                    line.removeprefix("^C").startswith(receipt) and line.endswith(f", status {status}")
                     for line in output.splitlines()
                 ), (command, status, output, members)
                 print(output.strip())
-                return status
+                return status, json.loads(members)
             process.stdin.close()
             assert process.wait(timeout=10) == 0, diagnostics()
             return 0
@@ -278,6 +280,34 @@ def verify_windows_cache_drive_alias(atlas, root, repository, env):
         assert not (alias_target / "cache").exists(), alias_target
     finally:
         run([subst], drive, "/d", cwd=repository, env=env)
+
+
+def verify_windows_mcp_interrupts(native, projectatlas, cmd_shim, root, cwd, env, version, source):
+    native_status, _ = verify_mcp([native], cwd, env, version, source, interrupt=True)
+    assert native_status != 0, native_status
+    native_hex = f"0x{native_status:08x}"
+
+    node_entry = cmd_shim[0].parent.parent / "projectatlas" / "bin.mjs"
+    for launcher in (["node", node_entry], cmd_shim):
+        status, _ = verify_mcp(launcher, cwd, env, version, source, interrupt=True)
+        assert status == native_status, (launcher, status, native_status)
+
+    # PowerShell's initial -File reads redirected input itself when the script
+    # contains $input. Call both commands from a script with ordinary shell
+    # invocation semantics so the native process owns the open MCP pipe.
+    caller = root / "powershell caller.ps1"
+    caller.write_text('& $env:PROJECTATLAS_SMOKE_ENTRY @args\nexit $LASTEXITCODE\n', encoding="ascii")
+    launch = ["pwsh", "-NoProfile", "-File", caller]
+    host_status = None
+    for entry in (native, projectatlas[-1]):
+        child_env = {**env, "PROJECTATLAS_SMOKE_ENTRY": str(entry)}
+        status, members = verify_mcp(launch, cwd, child_env, version, source, interrupt=True)
+        exits = [item["status"] for item in members if item["image"].lower() == native.name.lower()]
+        assert exits == [native_hex], (entry, native_hex, members)
+        if host_status is None:
+            host_status = status
+        else:
+            assert status == host_status, (entry, status, host_status)
 
 
 def verify_consumer(tarball, archive, version, root, npm_cli=None):
@@ -356,27 +386,7 @@ def verify_consumer(tarball, archive, version, root, npm_cli=None):
         cmd_shim = [shims / "projectatlas.cmd"]
         verify_mcp(native_command, repository, env, version, source)
         verify_mcp(cmd_shim, repository, env, version, source)
-        native_status = verify_mcp(native_command, repository, env, version, source, interrupt=True)
-        assert native_status != 0, native_status
-        failures = []
-        for launcher in (projectatlas, cmd_shim):
-            try:
-                shim_status = verify_mcp(launcher, repository, env, version, source, interrupt=True)
-                assert shim_status == native_status, (launcher, shim_status, native_status)
-            except (AssertionError, subprocess.TimeoutExpired) as error:
-                failures.append(str(error))
-        if failures:
-            direct_node = ["node", consumer / "node_modules" / "projectatlas" / "bin.mjs"]
-            control = root / "native-control.ps1"
-            control.write_text('& $env:PROJECTATLAS_SMOKE_NATIVE @args\nexit $LASTEXITCODE\n', encoding="ascii")
-            control_env = {**env, "PROJECTATLAS_SMOKE_NATIVE": str(native)}
-            for launcher in (direct_node, ["pwsh", "-NoProfile", "-File", control]):
-                try:
-                    status = verify_mcp(launcher, repository, control_env, version, source, interrupt=True)
-                    print(f"Windows interrupt control {launcher!r}: status {status}")
-                except (AssertionError, subprocess.TimeoutExpired) as error:
-                    print(f"Windows interrupt control {launcher!r}: {error}")
-            raise AssertionError("\n".join(failures))
+        verify_windows_mcp_interrupts(native, projectatlas, cmd_shim, root, repository, env, version, source)
 
     run(npm, "uninstall", "projectatlas", "--ignore-scripts", cwd=consumer, env=env)
     assert native.is_file() and not list(shims.glob("atlas*")), native
