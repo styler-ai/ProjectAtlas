@@ -61,7 +61,7 @@ pub(crate) fn extract_graph<E>(
         mark_graph_fallback(&mut graph);
     } else {
         references.bind_direct_calls(&graph, check)?;
-        if references.expressions_unresolved {
+        if references.may_hide_calls {
             graph.parser = ParserKind::Fallback;
         }
     }
@@ -122,8 +122,8 @@ struct FortranReferenceFacts<'a> {
     direct_calls: Vec<usize>,
     /// Same-name calls within a recursive subroutine, paired with its lexical host.
     recursive_calls: Vec<(usize, usize)>,
-    /// Expression syntax whose procedure references cannot be distinguished.
-    expressions_unresolved: bool,
+    /// Syntax that can hide procedure references from the explicit call graph.
+    may_hide_calls: bool,
 }
 
 impl FortranReferenceFacts<'_> {
@@ -405,7 +405,13 @@ fn record_reference(
             // Parenthesized references can name a function, array, or constructor.
             // Defined operators can also invoke procedures. Neither invalidates
             // the declarations or explicit CALL bindings we can still prove.
-            references.expressions_unresolved = true;
+            references.may_hide_calls = true;
+            return true;
+        }
+        "assignment" | "operator" | "defined_io_procedure" | "final_statement" => {
+            // These declarations admit implicit calls that can look like an
+            // intrinsic operation or scope exit in a different file.
+            references.may_hide_calls = true;
             return true;
         }
         "use_statement" => (
@@ -794,6 +800,38 @@ mod tests {
             assert_eq!(graph.parser, ParserKind::Fallback, "{path}");
             assert!(graph.symbols.iter().any(|symbol| {
                 symbol.name.eq_ignore_ascii_case("value") && symbol.parser == ParserKind::TreeSitter
+            }));
+            assert!(graph.relations.is_empty());
+        }
+    }
+
+    #[test]
+    fn fortran_implicit_dispatch_declarations_keep_coverage_partial() {
+        for (binding, implementation) in [
+            (
+                "procedure :: apply\n      generic :: assignment(=) => apply",
+                "subroutine apply(lhs, rhs)\n    class(item), intent(out) :: lhs\n    integer, intent(in) :: rhs\n  end subroutine apply",
+            ),
+            (
+                "procedure :: apply\n      generic :: operator(+) => apply",
+                "integer function apply(lhs, rhs)\n    class(item), intent(in) :: lhs\n    integer, intent(in) :: rhs\n    apply = rhs\n  end function apply",
+            ),
+            (
+                "procedure :: apply\n      generic :: write(formatted) => apply",
+                "subroutine apply(dtv, unit, iotype, v_list, iostat, iomsg)\n    class(item), intent(in) :: dtv\n    integer, intent(in) :: unit, v_list(:)\n    character(*), intent(in) :: iotype\n    integer, intent(out) :: iostat\n    character(*), intent(inout) :: iomsg\n  end subroutine apply",
+            ),
+            (
+                "final :: apply",
+                "subroutine apply(value)\n    type(item), intent(inout) :: value\n  end subroutine apply",
+            ),
+        ] {
+            let source = format!(
+                "module values\n  type :: item\n    integer :: number\n    contains\n      {binding}\n  end type item\ncontains\n  {implementation}\nend module values\n"
+            );
+            let graph = extract_symbol_graph("values.f90", Some("fortran"), &source);
+            assert_eq!(graph.parser, ParserKind::Fallback, "{binding}");
+            assert!(graph.symbols.iter().any(|symbol| {
+                symbol.name == "apply" && symbol.parser == ParserKind::TreeSitter
             }));
             assert!(graph.relations.is_empty());
         }

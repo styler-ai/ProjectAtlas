@@ -1116,6 +1116,7 @@ jobs:
             cobol_outline_is_default_and_keeps_exact_partial_coverage \
             fortran_direct_calls_keep_scope_and_fixed_form_positions \
             fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch \
+            fortran_defined_assignment_keeps_cross_file_dead_code_inconclusive \
             ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch \
             pinned_legacy_language_navigation \
             legacy_graphs_report_exact_cycles_paths_and_impact \
@@ -1601,6 +1602,7 @@ jobs:
             "cobol_outline_is_default_and_keeps_exact_partial_coverage",
             "fortran_direct_calls_keep_scope_and_fixed_form_positions",
             "fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch",
+            "fortran_defined_assignment_keeps_cross_file_dead_code_inconclusive",
             "ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch",
             "pinned_legacy_language_navigation",
             "legacy_graphs_report_exact_cycles_paths_and_impact",

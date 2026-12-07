@@ -4548,6 +4548,110 @@ fn incomplete_usage_keeps_exact_dead_code_candidates_inconclusive() -> Result<()
 }
 
 #[test]
+fn fortran_defined_assignment_keeps_cross_file_dead_code_inconclusive() -> Result<(), Box<dyn Error>>
+{
+    const FILE: &str = "conversions.f90";
+    const TARGET: &str = "assign_from_int";
+    const SIGNATURE: &str = "subroutine assign_from_int(lhs, rhs)";
+    let fixture = tempfile::tempdir()?;
+    let repo = fixture.path();
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let module = r"module conversions
+  implicit none
+  private
+  public :: receiver, assignment(=)
+  type :: receiver
+    integer :: value
+  end type receiver
+  interface assignment(=)
+    module procedure assign_from_int
+  end interface
+contains
+  subroutine assign_from_int(lhs, rhs)
+    type(receiver), intent(out) :: lhs
+    integer, intent(in) :: rhs
+    lhs%value = rhs + 1
+  end subroutine assign_from_int
+end module conversions
+";
+    let program = r"program demo
+  use conversions
+  implicit none
+  type(receiver) :: lhs
+  lhs = 7
+  if (lhs%value /= 8) stop 2
+end program demo
+";
+    fs::write(repo.join(FILE), module)?;
+    fs::write(repo.join("main.f90"), program)?;
+    run_scan(repo, &database)?;
+    let executable = mcp_contract_executable();
+    let mut mcp = McpContractSession::spawn(&executable, repo, &database)?;
+    let result = (|| {
+        for expected in ["inconclusive", "candidate"] {
+            if expected == "candidate" {
+                fs::write(
+                    repo.join(FILE),
+                    module.replace(", assignment(=)", "").replace(
+                        "  interface assignment(=)\n    module procedure assign_from_int\n  end interface\n",
+                        "",
+                    ),
+                )?;
+                fs::write(
+                    repo.join("main.f90"),
+                    program.replace("lhs = 7", "lhs%value = 8"),
+                )?;
+                run_watch_once(repo, &database)?;
+            }
+            let cli = run_packaged_cli_json(
+                &executable,
+                repo,
+                &database,
+                &[
+                    "symbols",
+                    "relations",
+                    "--file",
+                    FILE,
+                    "--symbol",
+                    TARGET,
+                    "--symbol-kind",
+                    "function",
+                    "--symbol-parent",
+                    "conversions",
+                    "--symbol-signature",
+                    SIGNATURE,
+                    "--view",
+                    "analysis",
+                    "--analysis-mode",
+                    "impact",
+                    "--direction",
+                    "inbound",
+                    "--minimum-confidence",
+                    "low",
+                    "--resolution",
+                    "resolved",
+                    "--include-dead-code",
+                ],
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_symbol_relations",
+                &json!({
+                    "file": FILE, "symbol": TARGET, "symbol_kind": "function",
+                    "symbol_parent": "conversions", "symbol_signature": SIGNATURE,
+                    "view": "analysis", "analysis_mode": "impact", "direction": "inbound",
+                    "minimum_confidence": "low", "resolution": "resolved", "include_dead_code": true,
+                }),
+            )?)?;
+            for response in [&cli, &wire] {
+                require_pinned_analysis_finding(response, "dead_code", expected)?;
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
 fn ruby_static_imports_and_method_dispatch_survive_cli_mcp_and_watch() -> Result<(), Box<dyn Error>>
 {
     let temp = tempfile::tempdir()?;

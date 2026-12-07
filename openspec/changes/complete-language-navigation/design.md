@@ -116,6 +116,8 @@ Fortran uses a pinned native grammar for named program units, modules, procedure
 
 A same-name generic interface leaves an otherwise matching `CALL` unresolved because the actual argument types can select a different specific procedure. An explicitly `RECURSIVE` contained subroutine can bind an unqualified self-call when the parsed scopes establish a unique declaration and exclude other visible bindings. This includes ordinary `IF` and `DO` bodies. Broad imports, competing local import names, scope-changing constructs, and `DO CONCURRENT` leave the recursive call unresolved. The existing relation retains the original statement span and supports a one-node cycle finding. The semantic resolution contract forces an unchanged-source re-projection on upgrade while authored purposes stay in place.
 
+Defined assignments, operators, I/O procedures, and finalizers can be invoked from syntax that carries no explicit call or target name. Mark these Fortran bindings as partial call evidence where they are declared, including when a reference lives in a separate file. Repository-level analysis then carries that gap into dead-code findings. Intrinsic assignment alone keeps its ordinary coverage, and declarations and provable explicit references keep their original evidence.
+
 ## Dependencies / Cross-Issue Impact
 
 N/A: no open implementation prerequisite is established. Issue #493 accepts the combined 0.6.0 product after #563 closes. Surface work #310 and incremental-refresh work #708 can proceed independently until a concrete shared-boundary change requires coordination. The completed PHP work supplies a structural example, not a dependency on compiler-complete semantics.

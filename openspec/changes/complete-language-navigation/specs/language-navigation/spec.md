@@ -29,6 +29,11 @@ ProjectAtlas SHALL expose proven static calls, imports, references, and dependen
 - **WHEN** a required-language call depends on runtime information absent from the source
 - **THEN** the result identifies that limitation and dead-code or impact analysis does not treat the missing target as proof of absence
 
+#### Scenario: An implicit Fortran binding can hide incoming calls
+- **WHEN** indexed Fortran declares a defined assignment, defined operator, defined I/O procedure, or finalizer
+- **THEN** call coverage remains partial and dead-code analysis stays inconclusive when that binding could hide an incoming call, including calls from other files
+- **AND** proven explicit calls and imports remain available
+
 ### Requirement: Root and source state remain isolated
 Language navigation SHALL use the exact selected project and its compatible published index, preserve current saved-source evidence, and refuse wrong-root, missing-index, and stale-selector requests without implicit setup or mutation.
 
