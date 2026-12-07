@@ -7821,10 +7821,10 @@ fn source_graph_retained_bytes(graph: &SymbolGraph) -> u64 {
     bytes
 }
 
-/// Schema and copybook dependency ordinals belong to the exact source capture.
+/// Declared SQL, ABAP, and COBOL dependencies require the exact source capture.
 fn is_declared_source_dependency(graph: &SymbolGraph, relation: &SymbolRelation) -> bool {
     relation.kind == RelationKind::DependsOn
-        && matches!(graph.language.as_deref(), Some("sql" | "cobol"))
+        && matches!(graph.language.as_deref(), Some("sql" | "abap" | "cobol"))
 }
 
 /// Recover source only when the current projection consumes binding evidence.

@@ -24,7 +24,11 @@ ABAP, COBOL, Fortran, Ruby, and SQL are the minimum 0.6.0 commitment. Start with
 
 Audit Rust, Python, JavaScript/TypeScript, Java, C/C++, C#, Go, Kotlin, PHP, and PowerShell against the same feature matrix. Repair material gaps and add other major or legacy languages when evidence, licensing, and maintainability support them. Do not substitute a large grammar count for completing the required set.
 
-ABAP uses the pinned MIT Tree-sitter outline grammar for class and interface declarations, chained method declarations, and qualified method implementations with exact source selectors. The native archives retain both upstream MIT notices. The grammar accepts generic statement tokens, so the graph reports incomplete relation coverage even when all outline nodes parse. Includes, macros, and malformed structure can leave only an earlier verified outline. Call and dependency bindings require separate evidence. [ABAP outline grammar](https://github.com/zooloo303/tree-sitter-abap/tree/14db66a2f6c45b1992d5e252148a7d5a05724d86) · [SAP ABAP Objects](https://help.sap.com/docs/abap-cloud/abap-keyword/abap-objects-keywords)
+ABAP uses the pinned MIT Tree-sitter outline grammar for class and interface declarations, chained method declarations, and qualified method implementations with exact source selectors. The native archives retain both upstream MIT notices. The grammar accepts generic statement tokens, so the graph reports incomplete relation coverage even when all outline nodes parse. Includes, macros, and malformed structure can leave only an earlier verified outline. [ABAP outline grammar](https://github.com/zooloo303/tree-sitter-abap/tree/14db66a2f6c45b1992d5e252148a7d5a05724d86) · [SAP ABAP Objects](https://help.sap.com/docs/abap-cloud/abap-keyword/abap-objects-keywords)
+
+The ABAP source graph records whole standalone `class=>method( … ).` and bare legacy `CALL METHOD class=>method.` occurrences inside plain method bodies. A complete `INTERFACES name.` declaration records a dependency on its enclosing class. These occurrences preserve the source selector of the declaring method or class. External targets, embedded SQL bodies, functional assignments, chained receivers, and dynamic selectors require separate evidence. [SAP class component selector](https://help.sap.com/docs/abap-cloud/abap-keyword/class-component-selector) · [SAP static CALL METHOD](https://help.sap.com/docs/abap-cloud/abap-keywords-standard-abap/call-method-static-method-call-obsolete)
+
+An explicit call to the enclosing class can resolve to its exact same-file method body when one full class definition, one implementation block, and one matching `CLASS-METHODS` declaration establish that body. Class and method identity is case-insensitive. Missing bodies, duplicate names, and opaque source expansion leave the occurrence unresolved.
 
 The COBOL detector recognizes `.cobol`, `.cob`, `.cbl`, and `.cpy`, including uppercase extensions. The native outline uses the same language identity for full and incremental scans with or without an optional pack. It reads standard fixed source records and a leading `>>SOURCE FORMAT IS FREE` selection, preserving declaration names and their physical byte selectors. Its first profile covers named programs, sections, paragraphs, and simple group and picture declarations in program data and copybooks. In a declared IDENTIFICATION or ID division, a single-record alphabetic PROGRAM-ID accepts the optional separator periods documented by [IBM](https://www.ibm.com/docs/en/cobol-zos/6.3.0?topic=appendixes-extensions-cobol-standards). Data entries behind an opaque level or unexpanded COPY stay unpublished until the source establishes their owner. The outline leaves relation coverage partial. Tab-expanded records, continuations, unsupported directives, replacement preprocessing, and embedded execution blocks can limit it to the verified prefix. COPY resolution and installed all-platform navigation require separate proof. The new pack retains the other 148 grammars. The published v0.5.1 pack stays paired with its existing runtime. [GnuCOBOL programmer’s guide](https://gnucobol.sourceforge.io/HTML/gnucobpg.html) · [GnuCOBOL copybook search order](https://gnucobol.sourceforge.io/faq/)
 
@@ -42,15 +46,40 @@ In `.mssql` files, a standalone unquoted `GO` can delimit batches with an option
 
 The MariaDB route handles explicit table-level foreign keys in the shared syntax. Column-level shorthand is version-dependent and remains outside this route. Possible executable comment openers use fallback, since filename evidence cannot establish the server version or which comment statements run. [MariaDB CREATE TABLE](https://mariadb.com/docs/server/reference/sql-statements/data-definition/create/create-table) · [MariaDB executable comments](https://mariadb.com/docs/server/reference/sql-statements/comment-syntax)
 
+The Linux CLI and stdio MCP verified two tables, one view and an exact foreign-key occurrence in each of these explicit profiles. The occurrence is owned by the referencing table and the target remains unresolved.
+
+| Profile | File suffix | Exercised syntax |
+| --- | --- | --- |
+| PostgreSQL | `.postgresql` | Schema-qualified names, generated identity and inline foreign key |
+| SQLite | `.sqlite` | Integer primary keys, table-level foreign key and CRLF source |
+| MySQL | `.mysql` | Backtick-quoted schema and object names, InnoDB and table-level foreign key |
+| MariaDB | `.mariadb` | Shared InnoDB syntax with backtick-quoted names and a named table constraint |
+| SQL Server | `.mssql` | Bracket-quoted names, `IDENTITY(1,1)` and CRLF source |
+| Oracle | `.oracle` | Schema-qualified names, `NUMBER(10)` and a named table constraint |
+
+The SQLite fixture also executed in an in-memory SQLite database and exposed the expected foreign-key metadata and view. SQL Server declarations were navigable on both sides of `GO -- next batch`. A `GO 2` batch and an Oracle anonymous PL/SQL block each kept the declaration before the boundary. The installed platform matrix and wider database behavior are tracked in task 4.2.
+
 ### Preserve source and publication authority
 
 Use current saved bytes and exact root/database bindings. Wrong-root, missing-index, stale-selector, malformed-source, and unsupported-encoding states remain typed and bounded. Language indexing cannot mutate source or transfer authored purposes on rename. Failed or cancelled work leaves the last complete generation readable.
+
+### Major-language baseline proof
+
+The integrated Linux run checked a declaration pair in Rust, Python, JavaScript, TypeScript, Java, C, C++, C#, Go, Kotlin, PHP and PowerShell through the CLI and stdio MCP. Each Tree-sitter fixture also returned one resolved local call with its source occurrence. The PowerShell fixture returned both structural declarations and no call relation, with incomplete graph coverage. These fixtures establish the baseline for direct local navigation. Task 4.1 also covers the wider feature matrix.
 
 ### Test navigation and migration work
 
 Use focused positive, negative, malformed, dynamic, dialect, and encoding fixtures plus pinned real projects. Check expected declarations, source spans, calls, imports, analysis uncertainty, and current-source readback. Exercise init, scan, incremental change, rename/delete, CLI/MCP parity, cancellation, retry, and reopen. Measure cold and changed/unchanged refresh cost, output and memory bounds, worker usage, and publication hold time at representative scale. Prove installed Windows, Linux, macOS Intel, and Apple Silicon behavior.
 
 A legacy-to-Rust example traces a bounded component, entry points, shared data and external boundaries, identifies affected callers, and cites original source while the agent plans Rust code and behavior-preservation tests. External SAP/database/runtime facts remain visible unknowns unless separately supplied and verified.
+
+### COBOL-to-Rust planning example
+
+Start with `DEPTPAY` from the pinned Open Mainframe COBOL course revision `780b1c9624e066b9d784a738896e493282c5fbf4`. The CLI and stdio MCP confirm a static path from `DEPTPAY` to `AVERAGE-SALARY`. Detailed navigation shows the exact `PERFORM` sites for `AVERAGE-SALARY` and `DISPLAY-DETAILS`. Inbound impact and dead-code analysis remain inconclusive where the graph lacks coverage. [Pinned program and call sites](https://github.com/openmainframeproject/cobol-programming-course/blob/780b1c9624e066b9d784a738896e493282c5fbf4/COBOL%20Programming%20Course%20%234%20-%20Testing/Labs/cbl/DEPTPAY.CBL#L1-L17)
+
+Read the data declarations and both paragraph bodies before deciding the Rust boundary. `AVERAGE-SALARY` populates working storage and divides the total salary by the employee count. `DISPLAY-DETAILS` reads that state and writes the report. Extract the division into a Rust function using integer cents and fixed-width range checks, and keep report formatting separate. Confirm the results for rounding, overflow and zero employees against the chosen COBOL compiler before setting Rust behavior for those cases. [Calculation and report source](https://github.com/openmainframeproject/cobol-programming-course/blob/780b1c9624e066b9d784a738896e493282c5fbf4/COBOL%20Programming%20Course%20%234%20-%20Testing/Labs/cbl/DEPTPAY.CBL#L19-L35)
+
+The unchanged Linux fixture run with GnuCOBOL 3.2 printed the salary field as `000584795` and headcount as `019`. It printed the manager's first name on both manager lines. Use the complete stdout bytes, including padding and line order, as the compatibility test for the first Rust version. Check the caller and report again if the record layout or display contract changes.
 
 ## Risks / Trade-offs
 

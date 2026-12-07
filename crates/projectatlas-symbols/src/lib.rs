@@ -269,7 +269,7 @@ fn extract_symbol_graph_with_semantics_checked<E>(
             return Ok((graph.parser, graph));
         }
         SymbolParserOwner::TreeSitter(TreeSitterGrammar::Abap) => {
-            let graph = languages::abap::extract_graph(path, language, content, check)?;
+            let graph = languages::abap::extract_graph(path, language, content, check, semantics)?;
             return Ok((graph.parser, graph));
         }
         SymbolParserOwner::TreeSitter(_) | SymbolParserOwner::Fallback => {}

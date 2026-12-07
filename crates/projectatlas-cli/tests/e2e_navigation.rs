@@ -3630,14 +3630,14 @@ end
                         .iter()
                         .map(|row| row["target"]["entity"]["selector"]["path"].as_str())
                         .collect::<BTreeSet<_>>();
-                    assert_eq!(
-                        resolved_paths,
-                        BTreeSet::from([
-                            Some("present.rb"),
-                            Some("feature.v1.rb"),
-                            Some("feature.RB.rb")
-                        ])
-                    );
+                    let expected = BTreeSet::from([
+                        Some("present.rb"),
+                        Some("feature.v1.rb"),
+                        Some("feature.RB.rb"),
+                    ]);
+                    if resolved_paths != expected {
+                        return Err(format!("Ruby import paths differ: {resolved_paths:?}").into());
+                    }
                 }
             }
             let method_signatures = [
@@ -3696,20 +3696,24 @@ fn assert_ruby_method_containment(
         let rows = relations["symbol_relations"]["rows"]
             .as_array()
             .ok_or("missing Ruby containment rows")?;
-        assert_eq!(rows.len(), 2, "{relations}");
+        require_json_array_len(relations, &["symbol_relations", "rows"], 2)?;
         let mut signatures = BTreeSet::new();
         for row in rows {
-            assert_eq!(row["relation"]["resolution"]["status"], "resolved", "{row}");
+            require_json_string(row, &["relation", "resolution", "status"], "resolved")?;
             let source = &row["source"]["entity"]["selector"]["symbol"];
             let target = &row["target"]["entity"]["selector"]["symbol"];
-            assert_eq!(source["name"], "Client", "{row}");
-            assert_eq!(target["name"], "run", "{row}");
+            require_json_string(source, &["name"], "Client")?;
+            require_json_string(target, &["name"], "run")?;
             let signature = target["signature"]
                 .as_str()
                 .ok_or("missing Ruby target signature")?;
             signatures.insert(signature);
         }
-        assert_eq!(signatures, BTreeSet::from(method_signatures));
+        if signatures != BTreeSet::from(method_signatures) {
+            return Err(
+                format!("Ruby containment target signatures differ: {signatures:?}").into(),
+            );
+        }
     }
     Ok(())
 }
@@ -4153,7 +4157,22 @@ fn abap_outline_keeps_exact_declarations_and_partial_relation_coverage()
     fs::create_dir(&repo)?;
     let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
     let file = "zcl_worker.ABAP";
-    let source = "CLASS zcl_worker DEFINITION.\r\n  PUBLIC SECTION.\r\n    METHODS run.\r\nENDCLASS.\r\nCLASS zcl_worker IMPLEMENTATION.\r\n  METHOD run.\r\n    CALL METHOD (unknown).\r\n  ENDMETHOD.\r\nENDCLASS.\r\n";
+    let source = concat!(
+        "CLASS zcl_worker DEFINITION.\r\n",
+        "  PUBLIC SECTION.\r\n",
+        "    INTERFACES zif_remote.\r\n",
+        "    METHODS run.\r\n",
+        "    CLASS-METHODS check.\r\n",
+        "ENDCLASS.\r\n",
+        "CLASS zcl_worker IMPLEMENTATION.\r\n",
+        "  METHOD run.\r\n",
+        "    CALL METHOD (unknown).\r\n",
+        "    zcl_remote=>check( ).\r\n",
+        "    ZCL_WORKER=>CHECK( ).\r\n",
+        "  ENDMETHOD.\r\n",
+        "  METHOD check. ENDMETHOD.\r\n",
+        "ENDCLASS.\r\n",
+    );
     fs::write(repo.join(file), source)?;
     run_scan(&repo, &database)?;
     let executable = mcp_contract_executable();
@@ -4173,9 +4192,12 @@ fn abap_outline_keeps_exact_declarations_and_partial_relation_coverage()
             "--file",
             file,
             "--symbol",
-            "zcl_worker",
+            "run",
+            "--symbol-signature",
+            "METHOD run.",
             "--relation",
             "calls",
+            "--include-occurrences",
         ],
     )?;
     let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
@@ -4184,29 +4206,89 @@ fn abap_outline_keeps_exact_declarations_and_partial_relation_coverage()
             "atlas_symbols",
             &json!({"file": file, "content_selection": "source"}),
         )?)?;
-        let wire_graph: Value = toon_format::decode_default(&mcp.call_tool(
+        let arguments = json!({
+            "file": file, "symbol": "run", "symbol_signature": "METHOD run.",
+            "relation": "calls", "include_occurrences": true,
+        });
+        let wire_graph: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        let interfaces: Value = toon_format::decode_default(&mcp.call_tool(
             "atlas_symbol_relations",
-            &json!({"file": file, "symbol": "zcl_worker", "relation": "calls"}),
+            &json!({"file": file, "symbol": "zcl_worker", "relation": "depends-on", "include_occurrences": true}),
         )?)?;
         for symbols in [&cli, &wire["symbols"]] {
-            require_json_array_len(symbols, &[], 3)?;
+            require_json_array_len(symbols, &[], 5)?;
             require_json_string(symbols, &["0", "name"], "zcl_worker")?;
             require_json_string(symbols, &["0", "parser"], "tree-sitter")?;
-            require_json_string(symbols, &["2", "name"], "run")?;
-            require_json_string(symbols, &["2", "parent"], "zcl_worker")?;
+            require_json_string(symbols, &["3", "name"], "run")?;
+            require_json_string(symbols, &["3", "parent"], "zcl_worker")?;
             let start = source
                 .find("METHOD run.")
                 .ok_or_else(|| io::Error::other("missing ABAP body"))?;
-            require_json_usize(symbols, &["2", "start"], 6)?;
-            require_json_usize(symbols, &["2", "source_selector", "byte_start"], start)?;
+            require_json_usize(symbols, &["3", "start"], 8)?;
+            require_json_usize(symbols, &["3", "source_selector", "byte_start"], start)?;
         }
         for graph in [&cli_graph, &wire_graph] {
-            require_json_usize(graph, &["symbol_relations", "returned"], 0)?;
+            require_json_usize(graph, &["symbol_relations", "returned"], 2)?;
             require_json_string(
                 graph,
                 &["symbol_relations", "anchor", "coverage", "0", "state"],
                 "partial",
             )?;
+            let rows = graph["symbol_relations"]["rows"]
+                .as_array()
+                .ok_or_else(|| io::Error::other("expected ABAP relation rows"))?;
+            let unresolved = rows
+                .iter()
+                .find(|row| row["relation"]["resolution"]["status"] == "unresolved")
+                .ok_or_else(|| io::Error::other("expected unresolved remote method"))?;
+            require_json_string(
+                unresolved,
+                &["relation", "resolution", "reference"],
+                "zcl_remote=>check",
+            )?;
+            require_json_usize(unresolved, &["occurrences", "0", "span", "start_line"], 10)?;
+            let resolved = rows
+                .iter()
+                .find(|row| row["relation"]["resolution"]["status"] == "resolved")
+                .ok_or_else(|| io::Error::other("expected the local method body"))?;
+            require_json_string(
+                resolved,
+                &["target", "entity", "selector", "symbol", "name"],
+                "check",
+            )?;
+            require_json_usize(resolved, &["occurrences", "0", "span", "start_line"], 11)?;
+        }
+        let rows = &interfaces["symbol_relations"]["rows"];
+        require_json_array_len(rows, &[], 1)?;
+        require_json_string(
+            rows,
+            &["0", "source", "entity", "selector", "symbol", "name"],
+            "zcl_worker",
+        )?;
+        require_json_string(
+            rows,
+            &["0", "relation", "resolution", "reference"],
+            "zif_remote",
+        )?;
+        require_json_usize(rows, &["0", "occurrences", "0", "span", "start_line"], 3)?;
+        fs::write(
+            repo.join(file),
+            source.replace("METHOD check. ENDMETHOD.", "METHOD missing. ENDMETHOD."),
+        )?;
+        run_packaged_cli_json(&executable, &repo, &database, &["watch", "--once"])?;
+        let current: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        let rows = current["symbol_relations"]["rows"]
+            .as_array()
+            .ok_or_else(|| io::Error::other("expected refreshed ABAP relation rows"))?;
+        if !rows.iter().any(|row| {
+            row["relation"]["resolution"]["status"] == "unresolved"
+                && row["relation"]["resolution"]["reference"] == "ZCL_WORKER=>CHECK"
+        }) {
+            return Err(
+                io::Error::other("removed ABAP method body retained a resolved call").into(),
+            );
         }
         Ok(())
     })();
