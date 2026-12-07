@@ -36,11 +36,16 @@ export async function admitWindowsCache(root, key, env) {
         windowsHide: true,
         timeout,
         maxBuffer: 8 * 1024,
-      }, (error, output) => {
+      }, (error, output, diagnostic) => {
         finished = true;
         lines.close();
-        if (error) reject(canonicalizationError ?? error);
-        else resolve(output);
+        if (error) {
+          // Keep the bounded callback streams available to the native admission
+          // test. The public cache boundary still reports the generic refusal.
+          reject(Object.assign(canonicalizationError ?? error, { stdout: output, stderr: diagnostic }));
+        } else {
+          resolve(output);
+        }
       });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     child.once('exit', () => { finished = true; });
