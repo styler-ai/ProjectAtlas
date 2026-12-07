@@ -4062,6 +4062,74 @@ fn sql_declared_dependencies_keep_distinct_source_occurrences() -> Result<(), Bo
 }
 
 #[test]
+fn abap_outline_keeps_exact_declarations_and_partial_relation_coverage()
+-> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "zcl_worker.ABAP";
+    let source = "CLASS zcl_worker DEFINITION.\r\n  PUBLIC SECTION.\r\n    METHODS run.\r\nENDCLASS.\r\nCLASS zcl_worker IMPLEMENTATION.\r\n  METHOD run.\r\n    CALL METHOD (unknown).\r\n  ENDMETHOD.\r\nENDCLASS.\r\n";
+    fs::write(repo.join(file), source)?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let cli = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &["symbols", "list", "--file", file],
+    )?;
+    let cli_graph = run_packaged_cli_json(
+        &executable,
+        &repo,
+        &database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--symbol",
+            "zcl_worker",
+            "--relation",
+            "calls",
+        ],
+    )?;
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let result = (|| {
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbols",
+            &json!({"file": file, "content_selection": "source"}),
+        )?)?;
+        let wire_graph: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbol_relations",
+            &json!({"file": file, "symbol": "zcl_worker", "relation": "calls"}),
+        )?)?;
+        for symbols in [&cli, &wire["symbols"]] {
+            require_json_array_len(symbols, &[], 3)?;
+            require_json_string(symbols, &["0", "name"], "zcl_worker")?;
+            require_json_string(symbols, &["0", "parser"], "tree-sitter")?;
+            require_json_string(symbols, &["2", "name"], "run")?;
+            require_json_string(symbols, &["2", "parent"], "zcl_worker")?;
+            let start = source
+                .find("METHOD run.")
+                .ok_or_else(|| io::Error::other("missing ABAP body"))?;
+            require_json_usize(symbols, &["2", "start"], 6)?;
+            require_json_usize(symbols, &["2", "source_selector", "byte_start"], start)?;
+        }
+        for graph in [&cli_graph, &wire_graph] {
+            require_json_usize(graph, &["symbol_relations", "returned"], 0)?;
+            require_json_string(
+                graph,
+                &["symbol_relations", "anchor", "coverage", "0", "state"],
+                "partial",
+            )?;
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
 fn parenthesized_python_imports_resolve_and_converge_after_refresh() -> Result<(), Box<dyn Error>> {
     let require = |condition: bool, message: &str| -> Result<(), io::Error> {
         if condition {

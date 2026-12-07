@@ -1,5 +1,6 @@
 //! Language-specific symbol graph augmenters.
 
+pub(super) mod abap;
 mod c_family;
 pub(super) mod fortran;
 mod fortran_source;

@@ -2,11 +2,11 @@
 
 This document is generated from the versioned Rust language capability registry. Do not edit the capability table or totals by hand. Canonical rows count once; aliases and extensions never increase a capability total.
 
-Registry version: `5`. Accepted capability-set version: `27`. Detection policy version: `1`. Registry digest: `459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81`. Accepted-set digest: `459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81`. Semantic-provider digest: `b389256907ebada1c8cf64b314825b98bcf75efae5d01cbfa9ab04951e414e69`.
+Registry version: `5`. Accepted capability-set version: `28`. Detection policy version: `1`. Registry digest: `7ec7240cb1e5f1a2d9c7fa314270d01e0688946a341baa6a20c509c179e4ccd2`. Accepted-set digest: `7ec7240cb1e5f1a2d9c7fa314270d01e0688946a341baa6a20c509c179e4ccd2`. Semantic-provider digest: `b389256907ebada1c8cf64b314825b98bcf75efae5d01cbfa9ab04951e414e69`.
 
 Optional catalog input: `tree-sitter-language-pack@1.13.2` revision `6258abac30304283763a0d2dc8a48cb87fbcf438` under `MIT` metadata license. This catalog identity is not a grammar-license or runtime-support claim.
 
-The registry contains **273** canonical rows: **66** default-core rows and **207** optional-pack candidates. Detection is supported for 273 rows. Parsing is supported for 36, fallback for 237, and unavailable for 0. Symbols are supported for 27, fallback for 237, and unavailable for 9. Semantic resolution and benchmark coverage are reported independently.
+The registry contains **274** canonical rows: **67** default-core rows and **207** optional-pack candidates. Detection is supported for 274 rows. Parsing is supported for 37, fallback for 237, and unavailable for 0. Symbols are supported for 28, fallback for 237, and unavailable for 9. Semantic resolution and benchmark coverage are reported independently.
 
 Rows marked `broad-parser` are detected and, when explicitly admitted to the scan policy, remain usable through the conservative default-core fallback while the optional pack is absent. Catalog recognition alone does not add these extensions to the default scan surface. The pinned catalog is provenance for detection metadata only. A row becomes grammar-backed parsed support only after its exact grammar binary, subtree license, ABI/export, fixtures, and every accepted optional-pack target pass the separate acceptance gates. The v0.4 optional-pack targets are Linux x86-64 and Windows x86-64; macOS keeps the full built-in surface and reports `unsupported_containment` for optional-pack activation. Built-in owners always retain precedence.
 
@@ -66,6 +66,7 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 | `ruby` | `source` | `rb` | `.rb`, shebang `ruby` | tree-sitter-ruby@0.23.1 | supported | supported | supported (ruby) | — | unavailable | — | `tree-sitter-ruby@0.23.1` | `MIT` |
 | `php` | `source` | — | `.php` | tree-sitter-php@0.24.2 | supported | supported | unavailable | — | unavailable | — | `tree-sitter-php@0.24.2` | `MIT` |
 | `fortran` | `source` | — | `.f`, `.for`, `.ftn`, `.f90`, `.f95`, `.f03`, `.f08` | tree-sitter-fortran@0.6.0 | supported | supported | supported (fortran) | — | unavailable | — | `tree-sitter-fortran@0.6.0` | `MIT` |
+| `abap` | `source` | — | `.abap` | tree-sitter-abap@0.1.0 | supported | supported | unavailable | — | unavailable | — | `tree-sitter-abap@0.1.0` | `MIT` |
 | `swift` | `source` | — | `.swift` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `scala` | `source` | — | `.scala` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `shell` | `source` | `sh` | `.sh`, `.bash`, `.zsh`, shebang `sh`, shebang `bash`, shebang `dash`, shebang `ash`, shebang `zsh`, shebang `ksh`, shebang `mksh`, shebang `fish` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
@@ -290,7 +291,7 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 
 ## Language & Ecosystem Support
 
-Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `b141dd29cda3e230f44a67cab108987481f53ff67f8d8dc6f93d6ffcaf83aa37`.
+Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `25edaf7826b2cbe4b64d58cb26a17716aae583e905dbfea0926f4ef6bdf1b15b`.
 
 `Complete` means conformance to the fixed ProjectAtlas navigation contract, not compiler, build-system, runtime, or whole-language completeness. Final v0.4 MCP navigation revalidation retained every runtime candidate at its achieved detected/parsed/symbol/semantic/benchmarked tier: none has the complete schema-bound capability and agent-navigation evidence required for promotion.
 

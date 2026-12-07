@@ -7086,6 +7086,9 @@ fn coverage_for_graph(
     let identity_omitted =
         identity_admission.rejected_facts_for_graph(&graph.path, derived_identity_admission)?;
     let parser_omitted = identity_admission.parser_rejection_for_graph(&graph.path);
+    // The ABAP grammar produces a source outline. Generic statement nodes do not
+    // establish call or dependency coverage even when every outline node parsed.
+    let outline_only = graph.language.as_deref() == Some("abap");
     let document_gaps = graph
         .symbols
         .iter()
@@ -7094,6 +7097,7 @@ fn coverage_for_graph(
     let omitted = identity_omitted
         .checked_add(parser_omitted)
         .and_then(|omitted| omitted.checked_add(u64::from(document_gaps.is_some())))
+        .and_then(|omitted| omitted.checked_add(u64::from(outline_only)))
         .ok_or_else(|| CliError::InvalidInput("identity rejection count overflowed".to_string()))?;
     let identity_details_dropped = identity_admission.rejection_details_dropped_for(&graph.path)
         || derived_identity_admission.rejection_details_dropped_for(&graph.path);
@@ -7116,7 +7120,7 @@ fn coverage_for_graph(
     } else {
         None
     };
-    let covered = if identity_omitted > 0 || document_gaps.is_some() {
+    let covered = if identity_omitted > 0 || document_gaps.is_some() || outline_only {
         u64::try_from(
             graph
                 .symbols

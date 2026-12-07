@@ -20,7 +20,7 @@ const SQLPARSER_VERSION: &str = "0.64.0";
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 27;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 28;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -190,6 +190,10 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST: &str =
     "459e063fed9df8c5f69a3039e8b54c053d6887a667dfef4ebb0998cce190bb81";
 
+/// Acceptance seal for built-in ABAP class, interface, and method declarations.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V28_DIGEST: &str =
+    "7ec7240cb1e5f1a2d9c7fa314270d01e0688946a341baa6a20c509c179e4ccd2";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -220,6 +224,7 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V25_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V26_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V28_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.
@@ -399,6 +404,8 @@ pub enum TreeSitterGrammar {
     Ruby,
     /// Fortran grammar.
     Fortran,
+    /// ABAP grammar.
+    Abap,
 }
 
 impl TreeSitterGrammar {
@@ -420,6 +427,7 @@ impl TreeSitterGrammar {
         Self::Php,
         Self::Ruby,
         Self::Fortran,
+        Self::Abap,
     ];
 
     /// Return the exact Cargo package that provides this built-in grammar.
@@ -441,6 +449,7 @@ impl TreeSitterGrammar {
             Self::Php => "tree-sitter-php",
             Self::Ruby => "tree-sitter-ruby",
             Self::Fortran => "tree-sitter-fortran",
+            Self::Abap => "tree-sitter-abap",
         }
     }
 
@@ -451,6 +460,7 @@ impl TreeSitterGrammar {
             Self::Rust | Self::C | Self::Php => "0.24.2",
             Self::Ruby => "0.23.1",
             Self::Fortran => "0.6.0",
+            Self::Abap => "0.1.0",
             Self::Python | Self::JavaScript | Self::Go => "0.25.0",
             Self::TypeScript | Self::Tsx => "0.23.2",
             Self::Java | Self::CSharp => "0.23.5",
@@ -1256,6 +1266,7 @@ define_language_registry! {
         "ruby" => { aliases: ["rb"], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Ruby), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Ruby, positive: "fixture.rb", negative: "fixture.rb.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Ruby) },
         "php" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Php), structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.php", negative: "fixture.php.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Php) },
         "fortran" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Fortran), structural_summary: None, support: SUPPORTED_SEMANTIC, semantic_provider: SemanticProviderOwner::Fortran, positive: "fixture.f90", negative: "fixture.f90.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Fortran) },
+        "abap" => { aliases: [], parser_support: Native, symbol_parser: SymbolParserOwner::TreeSitter(TreeSitterGrammar::Abap), structural_summary: None, support: SUPPORTED_NATIVE, positive: "fixture.abap", negative: "fixture.abap.bak", provenance: CapabilityProvenance::TreeSitter(TreeSitterGrammar::Abap) },
         "swift" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.swift", negative: "fixture.swift.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "scala" => { aliases: [], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.scala", negative: "fixture.scala.bak", provenance: CapabilityProvenance::ProjectAtlas },
         "shell" => { aliases: ["sh"], parser_support: Fallback, symbol_parser: SymbolParserOwner::Fallback, structural_summary: None, support: SUPPORTED_FALLBACK, positive: "fixture.sh", negative: "fixture.sh.bak", provenance: CapabilityProvenance::ProjectAtlas },
@@ -1493,7 +1504,8 @@ define_language_registry! {
     }
     native_extensions {
         ".pdf" => "pdf", ".docx" => "docx", ".mariadb" => "sql",
-        ".f" => "fortran", ".for" => "fortran", ".ftn" => "fortran", ".f90" => "fortran", ".f95" => "fortran", ".f03" => "fortran", ".f08" => "fortran"
+        ".f" => "fortran", ".for" => "fortran", ".ftn" => "fortran", ".f90" => "fortran", ".f95" => "fortran", ".f03" => "fortran", ".f08" => "fortran",
+        ".abap" => "abap"
     }
     additional_extensions {
         ".env" => "config", ".gitignore" => "config", ".dockerignore" => "config", ".editorconfig" => "config"
@@ -2948,12 +2960,61 @@ mod tests {
         for grammar in TreeSitterGrammar::ALL {
             let package = grammar.package();
             if checked.insert(package) {
-                let pin = format!("{package} = \"={}\"", grammar.version());
+                let pin = if *grammar == TreeSitterGrammar::Abap {
+                    format!(
+                        "{package} = {{ version = \"={}\", path = \"vendor/{package}\" }}",
+                        grammar.version()
+                    )
+                } else {
+                    format!("{package} = \"={}\"", grammar.version())
+                };
                 assert!(
                     workspace.lines().any(|line| line.trim() == pin),
                     "workspace dependency pin drifted from registry provenance: {pin}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn vendored_abap_inputs_match_recorded_upstream_bytes() {
+        use std::fmt::Write as _;
+
+        use sha2::{Digest, Sha256};
+
+        let provenance = include_str!("../../../vendor/tree-sitter-abap/PROJECTATLAS.md");
+        let inputs: [(&str, &[u8]); 5] = [
+            (
+                "LICENSE",
+                include_bytes!("../../../vendor/tree-sitter-abap/LICENSE"),
+            ),
+            (
+                "LICENSE-TREE-SITTER",
+                include_bytes!("../../../vendor/tree-sitter-abap/LICENSE-TREE-SITTER"),
+            ),
+            (
+                "src/parser.c",
+                include_bytes!("../../../vendor/tree-sitter-abap/src/parser.c"),
+            ),
+            (
+                "src/scanner.c",
+                include_bytes!("../../../vendor/tree-sitter-abap/src/scanner.c"),
+            ),
+            (
+                "src/tree_sitter/parser.h",
+                include_bytes!("../../../vendor/tree-sitter-abap/src/tree_sitter/parser.h"),
+            ),
+        ];
+        for (file, bytes) in inputs {
+            let mut row = format!("| `{file}` | `");
+            for byte in Sha256::digest(bytes) {
+                write!(row, "{byte:02x}").expect("write hexadecimal byte");
+            }
+            row.push_str("` |");
+            assert!(
+                provenance.lines().any(|line| line == row),
+                "ABAP upstream input differs: {file}"
+            );
         }
     }
 

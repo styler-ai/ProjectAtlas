@@ -403,6 +403,8 @@ jobs:
           cp LICENSE "dist/projectatlas/"
           cp vendor/ignore/LICENSE-MIT "dist/projectatlas/IGNORE-LICENSE-MIT"
           cp vendor/ignore/PROJECTATLAS.md "dist/projectatlas/IGNORE-POLICY-INPUTS.md"
+          cp vendor/tree-sitter-abap/LICENSE "dist/projectatlas/ABAP-GRAMMAR-LICENSE"
+          cp vendor/tree-sitter-abap/LICENSE-TREE-SITTER "dist/projectatlas/ABAP-TREE-SITTER-LICENSE"
           cp packaging/pdf-parser/vendor/pdf-extract/PROJECTATLAS.md "dist/projectatlas/PDF-PARSER.md"
           tar -czf "$archive" -C dist projectatlas
           mkdir -p release-assets
@@ -616,6 +618,8 @@ jobs:
           Copy-Item "LICENSE" "dist/projectatlas/"
           Copy-Item "vendor/ignore/LICENSE-MIT" "dist/projectatlas/IGNORE-LICENSE-MIT"
           Copy-Item "vendor/ignore/PROJECTATLAS.md" "dist/projectatlas/IGNORE-POLICY-INPUTS.md"
+          Copy-Item "vendor/tree-sitter-abap/LICENSE" "dist/projectatlas/ABAP-GRAMMAR-LICENSE"
+          Copy-Item "vendor/tree-sitter-abap/LICENSE-TREE-SITTER" "dist/projectatlas/ABAP-TREE-SITTER-LICENSE"
           Copy-Item "packaging/pdf-parser/vendor/pdf-extract/PROJECTATLAS.md" "dist/projectatlas/PDF-PARSER.md"
           Compress-Archive -Path "dist/projectatlas/*" -DestinationPath $archive -Force
           New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null

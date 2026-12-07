@@ -264,6 +264,10 @@ fn extract_symbol_graph_with_semantics_checked<E>(
                 languages::fortran::extract_graph(path, language, content, check, semantics)?;
             return Ok((graph.parser, graph));
         }
+        SymbolParserOwner::TreeSitter(TreeSitterGrammar::Abap) => {
+            let graph = languages::abap::extract_graph(path, language, content, check)?;
+            return Ok((graph.parser, graph));
+        }
         SymbolParserOwner::TreeSitter(_) | SymbolParserOwner::Fallback => {}
     }
     if let Some(mut parsed) = extract_tree_sitter_graph(
@@ -1555,6 +1559,7 @@ fn tree_sitter_language(language: &str) -> Option<Language> {
         TreeSitterGrammar::Php => tree_sitter_php::LANGUAGE_PHP_ONLY.into(),
         TreeSitterGrammar::Ruby => tree_sitter_ruby::LANGUAGE.into(),
         TreeSitterGrammar::Fortran => tree_sitter_fortran::LANGUAGE.into(),
+        TreeSitterGrammar::Abap => tree_sitter_abap::LANGUAGE.into(),
     })
 }
 

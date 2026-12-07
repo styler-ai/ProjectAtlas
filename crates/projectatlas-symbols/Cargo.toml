@@ -23,6 +23,7 @@ toml.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 tree-sitter.workspace = true
+tree-sitter-abap.workspace = true
 tree-sitter-c.workspace = true
 tree-sitter-c-sharp.workspace = true
 tree-sitter-cpp.workspace = true

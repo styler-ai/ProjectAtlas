@@ -511,7 +511,10 @@ pub(super) fn bind_calls<E>(
         TreeSitterGrammar::Zig => "zig",
         TreeSitterGrammar::C => "c",
         TreeSitterGrammar::Cpp => "cpp",
-        TreeSitterGrammar::Php | TreeSitterGrammar::Ruby | TreeSitterGrammar::Fortran => {
+        TreeSitterGrammar::Php
+        | TreeSitterGrammar::Ruby
+        | TreeSitterGrammar::Fortran
+        | TreeSitterGrammar::Abap => {
             return Ok(());
         }
     };
