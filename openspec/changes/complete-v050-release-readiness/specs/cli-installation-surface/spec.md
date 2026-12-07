@@ -1,25 +1,32 @@
 ## ADDED Requirements
 
-The npm adapter below is scheduled as #388 for v0.6.0 under the [accepted release scope](../../proposal.md#accepted-release-scope); RC acceptance covers the delivered native binary, plugin, and host routes without claiming npm delivery.
-
 ### Requirement: npm is a verified adapter for the existing native runtime
-The npm package SHALL declare one package identity, supported npm/Node floor, supported OS/architecture tuples, exact package-to-release-asset/version/SHA-256 mapping, and installer/cache ownership. It SHALL stage, verify, and atomically activate the existing native runtime and SHALL preserve arguments, stdout, stderr, exit status, signals, formats, selected root/config/database, and MCP behavior. For deferred #388 delivery in v0.6.0, package install, update, repair, and uninstall SHALL manage only owned npm cache and registration state under the shared installer lifecycle contract.
+The v0.6.0 npm package SHALL bind its exact version and source revision to the native archive and executable for each supported target. Both shims and the explicit materialization script SHALL use the same verified cache. The launch path SHALL preserve arguments, streams, exit status, signals, formats, root, database, and MCP behavior. The package SHALL manage only its own artifacts.
 
 #### Scenario: Supported tuple
-- **WHEN** a supported tuple installs or explicitly materializes the package
-- **THEN** the matching asset is fetched or reused, version and digest are verified, activation is atomic, and CLI plus MCP smoke succeeds through the native runtime
+- **WHEN** a supported Linux x64 glibc, Windows x64, macOS x64, or macOS ARM64 host materializes the package
+- **THEN** the matching native archive and executable pass SHA-256, byte count, and version verification before publication to its cache
 
 #### Scenario: Lifecycle scripts are disabled
-- **WHEN** the package manager does not run lifecycle scripts
-- **THEN** the package exposes the documented explicit materialization route or a typed actionable refusal and never launches or registers an unverified runtime
+- **WHEN** the package manager installs with scripts disabled
+- **THEN** first invocation and the documented explicit script both use the same verified materialization path
 
 #### Scenario: Unsupported or invalid artifact
 - **WHEN** the tuple, asset, version, digest, proxy/offline state, or cache cannot satisfy the contract
 - **THEN** installation/materialization fails deterministically without changing host registration or project state
 
 #### Scenario: Concurrent or interrupted materialization
-- **WHEN** two processes materialize the same version or one is interrupted
-- **THEN** process-safe locking and staged activation leave either the prior verified cache or one complete verified new cache, never a partial executable
+- **WHEN** two processes materialize or repair the same generation, including after a lease expires
+- **THEN** a cache reader sees only a complete verified executable, and publication preserves earlier or foreign entries
+
+#### Scenario: Cache ownership and write authority
+- **WHEN** a supported host uses its normal per-user cache or a private relocated cache
+- **THEN** the adapter admits the directory chain before staging and admits each reused generation and its verified files before launch
+- **AND** a weaker principal's ability to replace a cache directory causes a typed refusal, while an unsafe existing generation is excluded from reuse and preserved for no-clobber repair
+
+#### Scenario: Release package and registry readback
+- **WHEN** the release owner publishes the npm distribution
+- **THEN** the registry version, integrity and provenance match the tarball consumed by all four installed smoke jobs, and its archive and executable digests match the verified GitHub release assets
 
 ### Requirement: Generated host configuration is consumed by real readers
 The installer SHALL verify Claude Code and OpenCode configuration through each available actual host reader in an isolated home/config root and SHALL establish a real MCP session with exact source-evidence readback.

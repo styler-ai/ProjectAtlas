@@ -145,19 +145,26 @@ flowchart LR
 
 ## npm runtime selection and integrity
 
-This view is retained for #388, scheduled for v0.6.0. npm delivery and its package/cache lifecycle are outside v0.5.0 and RC1 acceptance.
+The v0.6.0 distribution plan for #388 uses the official native archives from the same release build. The package carries their exact source revision and digests. Both npm shims and the explicit npm script share materialization. A cache hit is reverified under the same per-key lock used for staging. The lock is released before returning the verified path or launching the runtime.
 
 ```mermaid
 flowchart TB
-  npm[npm package] --> tuple[Resolve supported OS/arch tuple]
-  tuple --> manifest[Exact release asset + version + SHA-256]
-  manifest --> cache[Private cache staging]
-  cache --> verify{Digest + archive + executable valid?}
-  verify -->|no| reject[Typed failure; no install mutation]
-  verify -->|yes| runtime[Verified private runtime]
-  runtime --> wrapper[Thin npm wrapper]
-  wrapper --> cli[Installed ProjectAtlas CLI]
-  wrapper --> mcp[Installed ProjectAtlas MCP server]
+  build[Four native archives and digest proofs] --> manifest[Versioned manifest in the npm tarball]
+  aliases[atlas and projectatlas shims] --> select[Select the exact supported host tuple]
+  explicit[Explicit materialize script] --> select
+  manifest --> select
+  select --> authority{Cache path has trusted write authority?}
+  authority -->|no| reject[Report typed failure]
+  authority -->|yes| lease[Acquire per-key cache lock]
+  lease --> cache{Trusted and verified cache slot available?}
+  cache -->|yes| ready[Release lock and return verified path]
+  cache -->|no| stage[Stage exact local or HTTPS archive]
+  stage --> verify{Archive digest, executable digest and version valid?}
+  verify -->|no| reject
+  verify -->|yes| publish[Reserve a slot and link executable without overwrite]
+  publish --> ready
+  ready -->|npm shims| cli[Launch native CLI or stdio MCP]
+  ready -->|Materialize script| path[Print verified executable path]
 ```
 
 ## Real host configuration consumption

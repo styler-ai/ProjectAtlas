@@ -49,10 +49,10 @@
 
 ## 8. npm native distribution (#388)
 
-- [ ] 8.1 Define the npm package name/scope, supported npm and Node floor, registry-package and native-asset provenance, supported target tuple matrix, release-version and SHA-256 digest contract, install-time versus first-run materialization, package-manager-script-disabled behavior, proxy/offline behavior, process-safe cache locking and atomic activation, cache/update policy, and ownership across npm package, release assets, installers, and runtime. Add only repository artifacts justified by that boundary.
-- [ ] 8.2 Package the smallest npm adapter that selects, stages, verifies, and atomically activates the matching existing native runtime, exposes an explicit materialization path when lifecycle scripts are disabled, and preserves CLI/MCP arguments, stdout, stderr, exit codes, signals, selected root/config/database, and machine formats.
-- [ ] 8.3 Cover supported and unsupported tuples, missing or mismatched version/digest, disabled lifecycle scripts, proxy/offline/cache states, concurrent and interrupted materialization, stale cache repair, update, uninstall, and CLI/MCP smoke behavior on Windows, Linux, and macOS without launching or registering an unverified runtime.
-- [ ] 8.4 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
+- [x] 8.1 Define the npm package name/scope, supported npm and Node floor, registry-package and native-asset provenance, supported target tuple matrix, release-version and SHA-256 digest contract, install-time versus first-run materialization, package-manager-script-disabled behavior, proxy/offline behavior, process-safe cache locking and atomic activation, cache/update policy, and ownership across npm package, release assets, installers, and runtime. Add only repository artifacts justified by that boundary.
+- [x] 8.2 Package the smallest npm adapter that selects, stages, verifies, and atomically activates the matching existing native runtime, exposes an explicit materialization path when lifecycle scripts are disabled, and preserves CLI/MCP arguments, stdout, stderr, exit codes, signals, selected root/config/database, and machine formats.
+- [x] 8.3 Cover supported and unsupported tuples, missing or mismatched version/digest, disabled lifecycle scripts, proxy/offline/cache states, concurrent and interrupted materialization, stale cache repair, update, uninstall, and CLI/MCP smoke behavior on Windows, Linux, and macOS without launching or registering an unverified runtime.
+- [x] 8.4 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
 
 ## 9. Real host configuration consumption (#390)
 

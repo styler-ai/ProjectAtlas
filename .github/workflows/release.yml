@@ -437,6 +437,13 @@ jobs:
           path: contract-artifacts/*
           if-no-files-found: error
 
+      - name: Upload npm asset digest proof
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-asset-proof-${{ matrix.suffix }}
+          path: contract-artifacts/*.sha256
+          if-no-files-found: error
+
   package-windows:
     name: package windows-x64
     needs: verify
@@ -637,6 +644,13 @@ jobs:
         with:
           name: packaged-contract-runner-x86_64-pc-windows-msvc
           path: contract-artifacts/*
+          if-no-files-found: error
+
+      - name: Upload npm asset digest proof
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-asset-proof-x86_64-pc-windows-msvc
+          path: contract-artifacts/*.sha256
           if-no-files-found: error
 
   prepublish-installer-smoke-unix:
@@ -1721,6 +1735,100 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+  npm-package:
+    name: stage verified npm package
+    needs: [verify, package-unix, package-windows]
+    runs-on: ubuntu-latest
+    env:
+      PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.21.0'
+          package-manager-cache: false
+      - name: Download native packages from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: projectatlas-{x86_64-unknown-linux-gnu,x86_64-pc-windows-msvc,x86_64-apple-darwin,aarch64-apple-darwin}
+          path: native-archives
+          merge-multiple: true
+      - name: Download native digest proofs from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: npm-asset-proof-*
+          path: native-proofs
+          merge-multiple: true
+      - name: Build and verify npm tarball
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          npm ci --prefix packaging/npm --ignore-scripts --no-fund --no-audit
+          npm test --prefix packaging/npm
+          npm audit --prefix packaging/npm --omit=dev --audit-level=low
+          npm run --prefix packaging/npm stage-release -- "$PACKAGE_VERSION" "$GITHUB_SHA" \
+            "$GITHUB_WORKSPACE/native-archives" "$GITHUB_WORKSPACE/native-proofs" "$RUNNER_TEMP/npm-stage"
+          mkdir "$RUNNER_TEMP/npm-candidate"
+          npm pack "$RUNNER_TEMP/npm-stage" --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-candidate"
+      - name: Upload tested npm publication input
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: npm-native-distribution
+          path: ${{ runner.temp }}/npm-candidate/projectatlas-*.tgz
+          if-no-files-found: error
+
+  npm-package-smoke:
+    name: verify installed npm package ${{ matrix.suffix }}
+    needs: [verify, npm-package]
+    runs-on: ${{ matrix.os }}
+    env:
+      PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
+      NATIVE_ASSET_SUFFIX: ${{ matrix.suffix }}
+      NATIVE_ARCHIVE_EXTENSION: ${{ matrix.extension }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            suffix: x86_64-unknown-linux-gnu
+            extension: tar.gz
+          - os: windows-latest
+            suffix: x86_64-pc-windows-msvc
+            extension: zip
+          - os: macos-15-intel
+            suffix: x86_64-apple-darwin
+            extension: tar.gz
+          - os: macos-15
+            suffix: aarch64-apple-darwin
+            extension: tar.gz
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.21.0'
+          package-manager-cache: false
+      - name: Download staged npm tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-native-distribution
+          path: npm-candidate
+      - name: Download exact native archive for this host
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: projectatlas-${{ matrix.suffix }}
+          path: native-archives
+      - name: Exercise installed npm shims and materialized runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm install --prefix "$RUNNER_TEMP/npm-consumer-floor" --ignore-scripts --no-fund --no-audit npm@9.0.0
+          python packaging/npm/smoke-release.py \
+            --tarball "npm-candidate/projectatlas-$PACKAGE_VERSION.tgz" \
+            --archive "native-archives/projectatlas-$RELEASE_VERSION-$NATIVE_ASSET_SUFFIX.$NATIVE_ARCHIVE_EXTENSION" \
+            --version "$PACKAGE_VERSION" \
+            --npm-cli "$RUNNER_TEMP/npm-consumer-floor/node_modules/npm/bin/npm-cli.js"
+
   publish:
     name: publish
     if: ${{ !inputs.prepublish_only }}
@@ -1729,6 +1837,7 @@ jobs:
       - prepublish-installer-smoke-unix
       - prepublish-installer-smoke-windows
       - parser-pack-assets
+      - npm-package-smoke
     runs-on: ubuntu-latest
     permissions:
       contents: write
