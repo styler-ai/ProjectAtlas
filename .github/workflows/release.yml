@@ -1114,6 +1114,7 @@ jobs:
             abap_outline_keeps_exact_declarations_and_partial_relation_coverage \
             cobol_copy_reference_retains_its_exact_owner_after_watch \
             cobol_outline_is_default_and_keeps_exact_partial_coverage \
+            cobol_qualified_data_scopes_survive_navigation_and_watch \
             fortran_direct_calls_keep_scope_and_fixed_form_positions \
             fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch \
             fortran_defined_assignment_keeps_cross_file_dead_code_inconclusive \
@@ -1600,6 +1601,7 @@ jobs:
             "abap_outline_keeps_exact_declarations_and_partial_relation_coverage",
             "cobol_copy_reference_retains_its_exact_owner_after_watch",
             "cobol_outline_is_default_and_keeps_exact_partial_coverage",
+            "cobol_qualified_data_scopes_survive_navigation_and_watch",
             "fortran_direct_calls_keep_scope_and_fixed_form_positions",
             "fortran_module_nature_and_target_changes_survive_cli_mcp_and_watch",
             "fortran_defined_assignment_keeps_cross_file_dead_code_inconclusive",

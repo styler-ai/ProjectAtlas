@@ -92,7 +92,7 @@
         "dead_code": {
           "name": "DEPT-AVG-SALARY",
           "kind": "value",
-          "parent": "DEPT-RECORD",
+          "parent": "DEPTPAY::WORKING-STORAGE::DEPT-RECORD",
           "signature": "05 DEPT-AVG-SALARY PIC 9(7)V99.",
           "line": 13,
           "coverage": "partial",

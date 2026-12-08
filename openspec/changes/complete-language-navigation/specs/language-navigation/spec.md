@@ -18,6 +18,11 @@ ProjectAtlas SHALL recognize declared ordinary source forms, distinguish ambiguo
 - **WHEN** representative COBOL or Fortran fixed/free source is indexed
 - **THEN** supported forms yield correct declarations and source spans and unsupported forms return explicit coverage limitations
 
+#### Scenario: COBOL records repeat a nested data name
+- **WHEN** supported COBOL programs or copybooks declare fields with the same spelling and signature under distinct proven data hierarchies
+- **THEN** CLI and MCP graph navigation preserve and distinguish their fully qualified identities and exact declaration selectors
+- **AND** source slices preserve raw source spelling and spans, and refresh removes obsolete graph identities after an enclosing group changes
+
 #### Scenario: COBOL text contains invalid UTF-8 bytes
 - **WHEN** a recognized COBOL file contains invalid UTF-8 bytes
 - **THEN** current-source summaries return `verification_incomplete`

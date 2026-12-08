@@ -177,6 +177,15 @@ fn tokens(offset: usize, code: &str) -> Option<Vec<Token<'_>>> {
     Some(result)
 }
 
+/// A recognized container and its row in the COBOL outline.
+#[derive(Clone, Copy)]
+struct DeclarationScope<'source> {
+    /// Exact spelling and location of the container's name.
+    name: Token<'source>,
+    /// Parser ordinal of the container's declaration.
+    ordinal: usize,
+}
+
 /// Track source-local declaration scopes while reading records in order.
 struct Outline<'source> {
     /// Current physical record rules.
@@ -190,9 +199,9 @@ struct Outline<'source> {
     /// Current declaration that can supply reference ownership.
     reference_owner: Option<usize>,
     /// Last admitted section in the selected division.
-    section: Option<Token<'source>>,
-    /// Increasing level numbers with a name only where the declaration is proven.
-    data_parents: Vec<(u8, Option<Token<'source>>)>,
+    section: Option<DeclarationScope<'source>>,
+    /// Increasing level numbers with an owning declaration only where proven.
+    data_parents: Vec<(u8, Option<DeclarationScope<'source>>)>,
     /// True once program text has appeared and leading directives are closed.
     started: bool,
     /// True at a record boundary following a terminating period.
@@ -313,13 +322,16 @@ impl<'source> Outline<'source> {
                 && first.is_procedure_name()
                 && is_section_header(rest) =>
             {
-                self.section = Some(*first);
+                self.section = Some(DeclarationScope {
+                    name: *first,
+                    ordinal: symbol_ordinal,
+                });
                 self.reference_owner = Some(symbol_ordinal);
                 self.data_parents.clear();
                 Some((*first, SymbolKind::Module, "cobol-section", self.program))
             }
             _ if matches!(self.division, Division::Data | Division::Copybook) => {
-                self.data_declaration(*first, rest)
+                self.data_declaration(*first, rest, symbol_ordinal)
             }
             [period]
                 if at_header
@@ -333,7 +345,7 @@ impl<'source> Outline<'source> {
                     *first,
                     SymbolKind::Function,
                     "cobol-paragraph",
-                    self.section.or(self.program),
+                    self.section.map(|scope| scope.name).or(self.program),
                 ))
             }
             _ => None,
@@ -379,6 +391,7 @@ impl<'source> Outline<'source> {
         &mut self,
         level: Token<'source>,
         tokens: &[Token<'source>],
+        symbol_ordinal: usize,
     ) -> Option<(
         Token<'source>,
         SymbolKind,
@@ -401,11 +414,17 @@ impl<'source> Outline<'source> {
         };
         let parent = match self.data_parents.last() {
             Some((_, None)) => return None,
-            Some((_, Some(parent))) => Some(*parent),
-            None => self.section.or(self.program),
+            Some((_, Some(parent))) => Some(parent.name),
+            None => self.section.map(|scope| scope.name).or(self.program),
         };
         if group {
-            self.data_parents.push((number, Some(name)));
+            self.data_parents.push((
+                number,
+                Some(DeclarationScope {
+                    name,
+                    ordinal: symbol_ordinal,
+                }),
+            ));
         } else if number == 77 {
             self.data_parents.push((0, None));
         }
@@ -415,6 +434,27 @@ impl<'source> Outline<'source> {
             (SymbolKind::Value, "cobol-data-item")
         };
         Some((name, kind, detail, parent))
+    }
+
+    /// Extend known containers through an admitted physical record in their scope.
+    fn extend_declaration_scopes(&self, graph: &mut SymbolGraph, line: usize) {
+        let section = self.section.map(|scope| scope.ordinal);
+        let paragraph = self
+            .reference_owner
+            .filter(|&owner| Some(owner) != self.program_owner && Some(owner) != section);
+        let scopes = self
+            .program_owner
+            .into_iter()
+            .chain(section)
+            .chain(paragraph)
+            .chain(
+                self.data_parents
+                    .iter()
+                    .filter_map(|(_, scope)| scope.map(|scope| scope.ordinal)),
+            );
+        for ordinal in scopes {
+            graph.symbols[ordinal].line_end = line;
+        }
     }
 }
 
@@ -668,6 +708,7 @@ pub(crate) fn extract_graph<E>(
         if outline.skip_declaratives(&tokens) {
             if let Some(program) = outline.program_owner {
                 bindings.opaque_programs.insert(program);
+                graph.symbols[program].line_end = record.line;
             }
             continue;
         }
@@ -697,14 +738,24 @@ pub(crate) fn extract_graph<E>(
         }
         outline.started |= !tokens.is_empty();
         let previous_program = outline.program_owner;
-        let Some((name, kind, detail, parent)) = outline.declaration(&tokens, graph.symbols.len())
-        else {
+        let declaration = outline.declaration(&tokens, graph.symbols.len());
+        if matches!(&tokens[..], [end, program, ..] if end.is("END") && program.is("PROGRAM")) {
+            if let (Some(program), None) = (previous_program, outline.program_owner) {
+                graph.symbols[program].line_end = record.line;
+            } else {
+                mark_graph_fallback(&mut graph);
+                break;
+            }
             continue;
-        };
+        }
         if previous_program.is_some() && outline.program_owner != previous_program {
             mark_graph_fallback(&mut graph);
             break;
         }
+        let Some((name, kind, detail, parent)) = declaration else {
+            outline.extend_declaration_scopes(&mut graph, record.line);
+            continue;
+        };
         if semantics.is_some()
             && outline.division == Division::Procedure
             && matches!(kind, SymbolKind::Module | SymbolKind::Function)
@@ -740,6 +791,7 @@ pub(crate) fn extract_graph<E>(
                 column_end: record.original[..name.end].chars().count(),
             });
         }
+        outline.extend_declaration_scopes(&mut graph, record.line);
     }
     if outline.in_declaratives {
         mark_graph_fallback(&mut graph);
@@ -885,6 +937,101 @@ mod tests {
     }
 
     #[test]
+    fn copybook_fields_keep_full_ancestry_and_exact_name_selectors() -> TestResult {
+        let source = concat!(
+            "       01 CUSTOMER.\r\n",
+            "          05 ADDRESS.\r\n",
+            "             10 CITY PIC X(24).\r\n",
+            "       01 VENDOR.\r\n",
+            "          05 ADDRESS.\r\n",
+            "             10 CITY PIC X(24).\r\n",
+        );
+        let graph = outline("records.cpy", source);
+        let parents = crate::declaration_identity::qualified_symbol_parents(&graph)?;
+        let fields = graph
+            .symbols
+            .iter()
+            .zip(&parents)
+            .filter(|(symbol, _)| symbol.name == "CITY")
+            .collect::<Vec<_>>();
+        check_eq!(fields.len(), 2)?;
+        for ((field, parent), (scope, line)) in fields
+            .into_iter()
+            .zip([("CUSTOMER::ADDRESS", 3), ("VENDOR::ADDRESS", 6)])
+        {
+            check_eq!(field.parent.as_deref(), Some("ADDRESS"))?;
+            check_eq!(parent.as_ref().map(|value| value.as_str()), Some(scope))?;
+            check_eq!((field.line_start, field.line_end), (line, line))?;
+            let selector = field.source_selector.ok_or("exact COBOL field name")?;
+            check_eq!(&source[selector.byte_start..selector.byte_end], "CITY")?;
+            check_eq!(selector.column_end - selector.column_start, 4)?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn data_and_procedure_scopes_stop_at_the_owning_program_boundary() -> TestResult {
+        let source = concat!(
+            "       >>SOURCE FORMAT IS FREE\n",
+            "IDENTIFICATION DIVISION.\n",
+            "PROGRAM-ID. FIRST-PROGRAM.\n",
+            "DATA DIVISION.\n",
+            "WORKING-STORAGE SECTION.\n",
+            "01 CONTACT.\n",
+            "   05 CITY PIC X.\n",
+            "PROCEDURE DIVISION.\n",
+            "PRINTING SECTION.\n",
+            "PRINT-CITY.\n",
+            "   GOBACK.\n",
+            "END PROGRAM FIRST-PROGRAM.\n",
+            "IDENTIFICATION DIVISION.\n",
+            "PROGRAM-ID. SECOND-PROGRAM.\n",
+            "DATA DIVISION.\n",
+            "WORKING-STORAGE SECTION.\n",
+            "01 CONTACT.\n",
+            "   05 CITY PIC X.\n",
+            "PROCEDURE DIVISION.\n",
+            "PRINTING SECTION.\n",
+            "PRINT-CITY.\n",
+            "   GOBACK.\n",
+            "END PROGRAM SECOND-PROGRAM.\n",
+        );
+        let graph = outline("programs.cbl", source);
+        check_eq!(graph.parser, ParserKind::Structural)?;
+        let parents = crate::declaration_identity::qualified_symbol_parents(&graph)?;
+        let identities = graph
+            .symbols
+            .iter()
+            .zip(&parents)
+            .map(|(symbol, parent)| {
+                (
+                    symbol.name.as_str(),
+                    parent.as_ref().map(|value| value.as_str()),
+                    symbol.line_end,
+                )
+            })
+            .collect::<Vec<_>>();
+        check_eq!(
+            identities,
+            [
+                ("FIRST-PROGRAM", None, 12),
+                ("WORKING-STORAGE", Some("FIRST-PROGRAM"), 7),
+                ("CONTACT", Some("FIRST-PROGRAM::WORKING-STORAGE"), 7),
+                ("CITY", Some("FIRST-PROGRAM::WORKING-STORAGE::CONTACT"), 7),
+                ("PRINTING", Some("FIRST-PROGRAM"), 11),
+                ("PRINT-CITY", Some("FIRST-PROGRAM::PRINTING"), 11),
+                ("SECOND-PROGRAM", None, 23),
+                ("WORKING-STORAGE", Some("SECOND-PROGRAM"), 18),
+                ("CONTACT", Some("SECOND-PROGRAM::WORKING-STORAGE"), 18),
+                ("CITY", Some("SECOND-PROGRAM::WORKING-STORAGE::CONTACT"), 18),
+                ("PRINTING", Some("SECOND-PROGRAM"), 22),
+                ("PRINT-CITY", Some("SECOND-PROGRAM::PRINTING"), 22),
+            ]
+        )?;
+        Ok(())
+    }
+
+    #[test]
     fn unsupported_source_never_recovers_declarations_from_an_unknown_region() {
         let valid = "       IDENTIFICATION DIVISION.\n       PROGRAM-ID. VALID-PREFIX.\n       PROCEDURE DIVISION.\n";
         for boundary in [
@@ -894,12 +1041,15 @@ mod tests {
             "       COPY NAME REPLACING\n",
             "      -CONTINUED\n",
             "           DISPLAY 'incomplete\n",
+            "       END PROGRAM WRONG-PROGRAM.\n",
+            "       PROGRAM-ID. UNADMITTED-NESTED-PROGRAM.\n",
         ] {
             let source = format!("{valid}{boundary}       FORGED-PARAGRAPH.\n");
             let graph = outline("demo.cbl", &source);
             assert_eq!(graph.parser, ParserKind::Fallback, "{boundary}");
             assert_eq!(graph.symbols.len(), 1, "{boundary}");
             assert_eq!(graph.symbols[0].name, "VALID-PREFIX");
+            assert_eq!(graph.symbols[0].line_end, 3, "{boundary}");
         }
     }
 
@@ -934,6 +1084,8 @@ mod tests {
                 ("SAFE-LEAF", Some("SAFE-GROUP")),
             ]
         );
+        assert_eq!(graph.symbols[2].line_end, 8);
+        assert_eq!(graph.symbols[4].line_end, 12);
     }
 
     #[test]

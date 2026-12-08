@@ -6,7 +6,7 @@
       "crates/projectatlas-cli/tests/e2e_delivery.rs": "8422f0dbf435629cd5829bc3172cd1f4b621f28d541b910911a25618051460fa",
       "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "01ca4fee123a8de782a34574cc7d402fb38f8518b2ef8169770ba03fe858839d",
       "crates/projectatlas-cli/tests/e2e_maintenance.rs": "eef39e20e6e40bcafaef4cbf61c5fd394aa2f530a266f3a734f3b612ccb99339",
-      "crates/projectatlas-cli/tests/e2e_navigation.rs": "55770c88ce0a7ea822f825e5ed9bf2ebf5bcbb31ca516b81446ceeef34691bbe",
+      "crates/projectatlas-cli/tests/e2e_navigation.rs": "f64efcb94b3f9f92c042fdd4a9d08c687849cf33b801d433822e23a104cbae56",
       "crates/projectatlas-cli/tests/e2e_worktrees.rs": "773bb8eaaadc9cc6fb390c0fa13c1c70f7fb09567806f0fc8c6c3d0da304f2ae"
     }
   },
@@ -14,7 +14,7 @@
   "source": "crates/projectatlas-cli/tests/e2e.rs",
   "source_sha256_baseline": "e26c7b9d450b105e09c2259b243f95a1fddb26cd8b64e176379149ca8050b43c",
   "source_sha256_before_deletion": "942b802ab4c215f1742d2c41f35eb29654946da8e8372218e0d1a787cc3c4757",
-  "test_count": 244,
+  "test_count": 245,
   "symbol_count": 440,
   "binaries": {
     "e2e_lifecycle": "lifecycle and database contracts",
@@ -29,6 +29,13 @@
     "cli_e2e_inventory_contract_rejects_frozen_metadata_and_support_drift"
   ],
   "tests": [
+    {
+      "name": "cobol_qualified_data_scopes_survive_navigation_and_watch",
+      "owner": "e2e_navigation",
+      "attributes": [
+        "#[test]"
+      ]
+    },
     {
       "name": "cobol_copy_reference_retains_its_exact_owner_after_watch",
       "owner": "e2e_navigation",

@@ -6382,6 +6382,26 @@ fn cobol_outline_is_default_and_keeps_exact_partial_coverage() -> Result<(), Box
             "atlas_symbols",
             &json!({"file": file, "content_selection": "source"}),
         )?)?;
+        for (symbol, start, end, instruction) in [
+            ("ORDERS", 2, 9, "000800     EXIT."),
+            ("MAIN-PARAGRAPH", 5, 7, "000600     GOBACK."),
+            ("WORK-ITEM", 8, 9, "000800     EXIT."),
+        ] {
+            let cli = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &["symbols", "slice", file, symbol],
+            )?;
+            let wire: Value = toon_format::decode_default(
+                &mcp.call_tool("atlas_slice", &json!({"file": file, "symbol": symbol}))?,
+            )?;
+            for slice in [&cli, &wire["slice"]] {
+                require_json_usize(slice, &["start_line"], start)?;
+                require_json_usize(slice, &["end_line"], end)?;
+                require_json_contains(slice, &["content"], instruction)?;
+            }
+        }
         let position = source
             .find("MAIN-PARAGRAPH")
             .ok_or_else(|| io::Error::other("missing COBOL paragraph"))?;
@@ -6497,6 +6517,153 @@ fn cobol_outline_is_default_and_keeps_exact_partial_coverage() -> Result<(), Box
                 "status",
             ],
             "resolved",
+        )?;
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+#[test]
+fn cobol_qualified_data_scopes_survive_navigation_and_watch() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join(TEST_REPO_DIR);
+    fs::create_dir(&repo)?;
+    let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let file = "contacts.cpy";
+    let source = concat!(
+        "       01 CUSTOMER.\r\n",
+        "          05 ADDRESS.\r\n",
+        "             10 CITY PIC X(24).\r\n",
+        "             10 ADDRESS.\r\n",
+        "                15 ZIP-CODE PIC 9(5).\r\n",
+        "       01 VENDOR.\r\n",
+        "          05 ADDRESS.\r\n",
+        "             10 CITY PIC X(24).\r\n",
+    );
+    fs::write(repo.join(file), source)?;
+    run_scan(&repo, &database)?;
+    let executable = mcp_contract_executable();
+    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
+    let require = |condition, message| {
+        if condition {
+            Ok(())
+        } else {
+            Err(io::Error::other(message))
+        }
+    };
+    let result = (|| {
+        let check_anchors = |mcp: &mut McpContractSession, customer: &str| {
+            let mut keys = Vec::new();
+            for (record, line) in [(customer, 3), ("VENDOR", 8)] {
+                let parent = format!("{record}::ADDRESS");
+                let cli = run_packaged_cli_json(
+                    &executable,
+                    &repo,
+                    &database,
+                    &[
+                        "symbols",
+                        "relations",
+                        "--file",
+                        file,
+                        "--symbol",
+                        "CITY",
+                        "--symbol-parent",
+                        &parent,
+                    ],
+                )?;
+                let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                    "atlas_symbol_relations",
+                    &json!({"file": file, "symbol": "CITY", "symbol_parent": parent}),
+                )?)?;
+                let entity = &cli["symbol_relations"]["anchor"]["entity"];
+                require(
+                    entity == &wire["symbol_relations"]["anchor"]["entity"],
+                    "COBOL graph identity differs across interfaces",
+                )?;
+                require_json_string(entity, &["selector", "symbol", "parent"], &parent)?;
+                keys.push(
+                    entity["key"]["stable"]["digest"]
+                        .as_str()
+                        .ok_or("missing graph key")?
+                        .to_owned(),
+                );
+
+                let slice = run_packaged_cli_json(
+                    &executable,
+                    &repo,
+                    &database,
+                    &["symbols", "slice", file, "CITY", "--symbol-parent", &parent],
+                )?;
+                let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                    "atlas_slice",
+                    &json!({"file": file, "symbol": "CITY", "symbol_parent": parent}),
+                )?)?;
+                for response in [&slice, &wire["slice"]] {
+                    require_json_usize(response, &["start_line"], line)?;
+                    require_json_usize(response, &["end_line"], line)?;
+                    require_json_string(response, &["content"], "             10 CITY PIC X(24).")?;
+                }
+            }
+            require(
+                keys[0] != keys[1],
+                "the two COBOL fields share a graph identity",
+            )?;
+            Ok::<_, Box<dyn Error>>(keys)
+        };
+        let before = check_anchors(&mut mcp, "CUSTOMER")?;
+
+        for (start, line) in [(4, 4), (2, 3)] {
+            let query = line.to_string();
+            let slice = run_packaged_cli_json(
+                &executable,
+                &repo,
+                &database,
+                &["symbols", "slice", file, "ADDRESS", "--symbol-line", &query],
+            )?;
+            let wire: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_slice",
+                &json!({"file": file, "symbol": "ADDRESS", "symbol_line": line}),
+            )?)?;
+            for response in [&slice, &wire["slice"]] {
+                require_json_usize(response, &["start_line"], start)?;
+                require_json_usize(response, &["end_line"], 5)?;
+            }
+        }
+
+        fs::write(repo.join(file), source.replacen("CUSTOMER", "CLIENT", 1))?;
+        run_packaged_cli_json(&executable, &repo, &database, &["watch", "--once"])?;
+        let after = check_anchors(&mut mcp, "CLIENT")?;
+        require(
+            before[0] != after[0],
+            "renamed COBOL record retained its old graph key",
+        )?;
+        require(
+            before[1] == after[1],
+            "unmodified COBOL record lost its stable graph key",
+        )?;
+        let retired = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &[
+                "symbols",
+                "relations",
+                "--file",
+                file,
+                "--symbol",
+                "CITY",
+                "--symbol-parent",
+                "CUSTOMER::ADDRESS",
+            ],
+        );
+        let Err(error) = retired else {
+            return Err("retired COBOL parent remains selectable".into());
+        };
+        require(
+            error
+                .to_string()
+                .contains("graph symbol anchor is not available"),
+            "retired COBOL anchor returned an unrelated error",
         )?;
         Ok(())
     })();

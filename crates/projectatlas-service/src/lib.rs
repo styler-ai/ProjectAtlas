@@ -3435,7 +3435,7 @@ fn select_slice_declarations(
                     })
                     .map(|(_, row)| row)
                     .collect::<Vec<_>>();
-                prefer_exact_slice_signature(&mut matching, selector.signature);
+                prefer_exact_slice_matches(&mut matching, selector);
                 return Ok(matching);
             }
             Ok(None) => ServiceError::InvalidInput(format!(
@@ -3462,16 +3462,21 @@ fn select_slice_declarations(
                 .parent
                 .is_none_or(|parent| row.parent.as_deref() == Some(parent))
     });
-    prefer_exact_slice_signature(&mut rows, selector.signature);
+    prefer_exact_slice_matches(&mut rows, selector);
     Ok(rows)
 }
 
-/// Preserve an explicit raw signature before using its normalized spelling.
-fn prefer_exact_slice_signature(rows: &mut Vec<CodeSymbol>, signature: Option<&str>) {
-    if let Some(signature) = signature
+/// Prefer exact source spellings and declaration starts among admitted matches.
+fn prefer_exact_slice_matches(rows: &mut Vec<CodeSymbol>, selector: &SymbolSliceSelector<'_>) {
+    if let Some(signature) = selector.signature
         && rows.iter().any(|row| row.signature == signature)
     {
         rows.retain(|row| row.signature == signature);
+    }
+    if let Some(line) = selector.line
+        && rows.iter().any(|row| row.line_start == line)
+    {
+        rows.retain(|row| row.line_start == line);
     }
 }
 
