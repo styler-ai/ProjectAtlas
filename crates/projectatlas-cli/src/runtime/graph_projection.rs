@@ -20666,10 +20666,26 @@ function helper() {}
         store.replace_symbol_graph(&original)?;
         store.replace_symbol_graph(&extract_symbol_graph(worker, Some("rust"), worker_content))?;
         let loaded = store.load_symbol_graphs_for_paths(&[path.to_string()])?;
-        require(
-            original.symbols != loaded[0].symbols,
-            "fixture did not reorder SQLite symbols",
+        require_eq(
+            &loaded[0].symbols,
+            &original.symbols,
+            "SQLite preserves same-line parser ordinals",
         )?;
+        let mut reordered = original.clone();
+        reordered.symbols.sort_by(|left, right| {
+            (left.line_start, left.line_end, &left.name).cmp(&(
+                right.line_start,
+                right.line_end,
+                &right.name,
+            ))
+        });
+        require(
+            original.symbols != reordered.symbols,
+            "fixture must exercise previous persisted declaration order",
+        )?;
+        // Simulate derived rows produced by the previous fallback ordering so
+        // source recovery still has to re-establish their true parser ordinals.
+        store.replace_symbol_graph(&reordered)?;
         let control = IndexWorkControl::new(IndexCancellation::new(), None);
         let policy = RootScanPolicy::discover(root, &ScanOptions::default(), &control)?;
         let mut reused = empty_symbol_build_stage();
