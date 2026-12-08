@@ -12,7 +12,7 @@
 ## 3. Required language implementations
 
 - [x] 3.1 Deliver ABAP source recognition, useful declarations/spans, provable static calls and dependencies, resolver integration, navigation and analysis, and incremental behavior; verify representative positive, negative, malformed, dynamic, and exported-source fixtures through CLI and MCP.
-- [ ] 3.2 Deliver COBOL source and COPY recognition, supported fixed/free forms, declarations/data structures/spans, static CALL/PERFORM/COPY facts, navigation and analysis, and incremental behavior; verify dialect, encoding, incomplete, and real-source fixtures through CLI and MCP.
+- [x] 3.2 Deliver COBOL source and COPY recognition, supported fixed/free forms, declarations/data structures/spans, static CALL/PERFORM/COPY facts, navigation and analysis, and incremental behavior; verify dialect, encoding, incomplete, and real-source fixtures through CLI and MCP.
 - [x] 3.3 Deliver Fortran source recognition, supported fixed/free forms, modules/procedures/types/spans, static USE/CALL facts, navigation and analysis, and incremental behavior; verify dialect, malformed, dynamic, and real-source fixtures through CLI and MCP.
 - [x] 3.4 Deliver Ruby source recognition, declarations/spans, provable require and call facts, resolver integration, navigation and analysis, and incremental behavior; verify representative project, malformed, dynamic-dispatch, and source-selector fixtures through CLI and MCP.
 - [x] 3.5 Deliver SQL core navigation and an explicit PostgreSQL, SQLite, MySQL/MariaDB, SQL Server, and Oracle feature matrix, including proven objects/spans/dependencies and incremental behavior; verify claimed dialect features and explicit limitations through CLI and MCP.
