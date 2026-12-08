@@ -24,7 +24,7 @@ None.
 
 ## Impact
 
-Future implementation spans the existing core language registry, parser and symbol owners, semantic resolution, persisted derived graph, native CLI/MCP adapters, documentation, and installed tests. This planning change maps issue #563 into the 0.6.0 release graph. Only contract planning is complete; language implementation remains pending.
+This change spans the existing core language registry, parser and symbol owners, semantic resolution, persisted derived graph, native CLI/MCP adapters, documentation, and installed tests. Issue #563 owns this work in the 0.6.0 release graph. The [implementation checklist](tasks.md) tracks completed work and remaining installed acceptance.
 
 ## Non-goals
 
