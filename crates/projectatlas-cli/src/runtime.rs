@@ -272,7 +272,7 @@ const NORMAL_READ_REFRESH_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum current source bytes one navigation read may allocate and inspect.
 const MAX_INDEXED_NAVIGATION_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 /// Explicit version of the built-in derived-index projection contract.
-const INDEX_DERIVATION_CONTRACT_VERSION: &str = "27";
+const INDEX_DERIVATION_CONTRACT_VERSION: &str = "28";
 
 /// Closed state returned when an index-backed read cannot proceed safely.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -14504,6 +14504,14 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
         let mut store = open_atlas_store_for_project(&db_path, &plan.root)?;
         run_scan_pipeline(&mut store, &plan, &symbol_options)?;
         let current_fingerprint = plan.publication_contract_fingerprint();
+        let prior_declaration_order_fingerprint = index_derivation_fingerprint_for_contract(
+            &plan.scan_options,
+            text_index_options(plan.config.as_ref(), None),
+            #[cfg(feature = "optional-parser-supervisor")]
+            &plan.optional_parser_selection,
+            "27",
+            &semantic_resolution_contract_digest(),
+        );
         let prior_projection_fingerprint = index_derivation_fingerprint_for_contract(
             &plan.scan_options,
             text_index_options(plan.config.as_ref(), None),
@@ -14688,7 +14696,8 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
             "3",
             STABLE_050_SEMANTIC_DIGEST,
         );
-        if prior_projection_fingerprint == current_fingerprint
+        if prior_declaration_order_fingerprint == current_fingerprint
+            || prior_projection_fingerprint == current_fingerprint
             || cargo_projection_fingerprint == current_fingerprint
             || go_clause_projection_fingerprint == current_fingerprint
             || comprehension_projection_fingerprint == current_fingerprint
@@ -14729,7 +14738,7 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
         )?;
         // Seed a preceding contract through the full native owner so raw and
         // canonical graph generations remain consistent with its publication.
-        prior_batch.contract_fingerprint = prior_projection_fingerprint;
+        prior_batch.contract_fingerprint = prior_declaration_order_fingerprint;
         publish_index_batch(&mut store, prior_batch, &plan.scan_options, &prior_control)?;
         if publication_contract_matches(&store, &plan)? {
             return Err(io::Error::other(

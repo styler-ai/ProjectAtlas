@@ -1420,6 +1420,60 @@ impl AtlasStore {
             .page)
     }
 
+    /// Check whether an exact-name, exact-parent slice may select a published symbol.
+    ///
+    /// An exhausted indexed name range is reported as possible. Optional kind
+    /// and signature narrow the test without turning missing proof into absence.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the current publication or the indexed query fails.
+    pub fn repository_graph_symbol_may_match(
+        &self,
+        file: &RepositoryFilePath,
+        name: &str,
+        kind: Option<SymbolKind>,
+        parent: &str,
+        signature: Option<&str>,
+    ) -> DbResult<bool> {
+        let Some(generation) = self.repository_graph_generation()? else {
+            return Ok(false);
+        };
+        let Some(project) = self.project_instance_id()? else {
+            return Ok(false);
+        };
+        self.require_repository_graph_snapshot(project, generation)?;
+        let ceiling = i64::from(crate::MAX_SYMBOL_BATCH_ROWS);
+        self.connection
+            .prepare_cached(
+                "SELECT COUNT(*) > ?4 OR COALESCE(MAX(
+                            symbol_parent = ?5
+                            AND (?6 IS NULL OR symbol_kind = ?6)
+                            AND (?7 IS NULL OR symbol_signature = ?7)
+                        ), 0)
+                   FROM (
+                       SELECT symbol_parent, symbol_kind, symbol_signature
+                         FROM graph_entities
+                        WHERE repository_path = ?1 AND symbol_name = ?2
+                          AND project_instance_id = ?3 AND entity_kind = 'symbol'
+                        LIMIT ?4 + 1
+                   )",
+            )?
+            .query_row(
+                params![
+                    file.as_str(),
+                    name,
+                    &project.as_bytes()[..],
+                    ceiling,
+                    parent,
+                    kind.map(symbol_kind_name),
+                    signature,
+                ],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
+    }
+
     /// Load one exact-path entity page under a stable graph read envelope.
     ///
     /// # Errors

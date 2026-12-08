@@ -12,6 +12,8 @@ from urllib.request import urlopen
 
 ROOT = Path(__file__).resolve().parents[2]
 MANIFEST = ROOT / "fixtures/languages/v060-pinned-navigation.json"
+MAX_FIXTURE_BYTES = 128 * 1024
+MAX_UPSTREAM_SLICE_SOURCE_BYTES = 1024 * 1024
 
 
 def require(condition, message):
@@ -33,7 +35,8 @@ def load_source(project, source, source_dir):
     name = source["path"]
     path = relative_path(name)
     size = source["bytes"]
-    require(0 < size <= 128 * 1024, f"Fixture out of size bounds: {name}")
+    limit = MAX_UPSTREAM_SLICE_SOURCE_BYTES if "selected_bytes" in source else MAX_FIXTURE_BYTES
+    require(0 < size <= limit, f"Fixture out of size bounds: {name}")
     if source_dir is not None:
         with (source_dir / project["name"] / path).open("rb") as stream:
             data = stream.read(size + 1)
@@ -57,7 +60,10 @@ def prepare_project(root, project, source_dir):
         data = load_source(project, source, source_dir)
         if "selected_bytes" in source:
             start, end = source["selected_bytes"]
-            require(0 <= start < end <= len(data), "Source fixture range is out of bounds")
+            require(
+                0 <= start < end <= len(data) and end - start <= MAX_FIXTURE_BYTES,
+                "Source fixture range is out of bounds",
+            )
             data = data[start:end]
             require(
                 hashlib.sha256(data).hexdigest() == source["fixture_sha256"],
@@ -79,7 +85,9 @@ def main():
     projects = manifest["projects"]
     require(
         sorted(project["name"] for project in projects) == [
-            "abap", "abap-recursion", "cobol", "fortran", "fortran-recursion", "ruby", "sql",
+            "abap", "abap-recursion", "cobol", "cobol-recursion", "fortran",
+            "fortran-recursion", "fortran-unused", "ruby", "ruby-nested-usage",
+            "ruby-recursion", "ruby-unused", "sql", "sqlite-recursion",
         ],
         "Expected the required language projects and pinned recursive call witnesses",
     )

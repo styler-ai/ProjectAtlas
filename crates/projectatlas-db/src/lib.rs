@@ -3351,7 +3351,9 @@ impl AtlasStore {
     /// The request uses indexed `symbols.path` predicates, chunks bindings
     /// below the `SQLite` variable ceiling, and preserves the store's active
     /// read snapshot. The service remains responsible for matching exact
-    /// declaration identities within these admitted owning paths.
+    /// declaration identities within these admitted owning paths. Preserve
+    /// the parser ordinal within each file so nested owners can be
+    /// reconstructed from the complete rows.
     ///
     /// # Errors
     ///
@@ -3432,7 +3434,7 @@ impl AtlasStore {
                 FROM symbols
                 WHERE path IN ({placeholders})
                   AND NOT (language IN ('docx', 'pdf') AND kind = 'unknown' AND name = 'document-text-coverage')
-                ORDER BY path, line_start, name
+                ORDER BY path, id
                 LIMIT ?{limit_parameter}
                 "
             );
@@ -3479,14 +3481,6 @@ impl AtlasStore {
                 break 'chunks;
             }
         }
-        symbols.sort_by(|left, right| {
-            (&left.path, left.line_start, &left.name, &left.signature).cmp(&(
-                &right.path,
-                right.line_start,
-                &right.name,
-                &right.signature,
-            ))
-        });
         let symbols = symbols.into_boxed_slice().into_vec();
         Ok(SymbolBatchRead {
             work: SymbolBatchReadWork {
@@ -4440,7 +4434,7 @@ impl AtlasStore {
                         source_column_start, source_column_end
                    FROM symbols
                   WHERE path IN ({placeholders})
-                  ORDER BY path, line_start, line_end, name, kind"
+                  ORDER BY path, id"
             );
             for symbol in self.query_symbols(&symbol_sql, params_from_iter(chunk.iter()))? {
                 let path = symbol.path.clone();
@@ -4498,25 +4492,24 @@ impl AtlasStore {
     /// Returns an error if reading fails or stored counts are invalid.
     pub fn load_source_parse_metadata(&self, path: &str) -> DbResult<Option<SourceParseMetadata>> {
         self.connection
-            .query_row(
+            .prepare_cached(
                 "
                 SELECT path, language, source_parser, symbol_count, relation_count
                 FROM source_parse_metadata
                 WHERE path = ?1
                 ",
-                [path],
-                |row| {
-                    let symbol_count = row.get::<_, i64>(3)?;
-                    let relation_count = row.get::<_, i64>(4)?;
-                    Ok(SourceParseMetadata {
-                        path: row.get(0)?,
-                        language: row.get(1)?,
-                        parser: ParserKind::from_db(&row.get::<_, String>(2)?),
-                        symbol_count: i64_to_usize(symbol_count),
-                        relation_count: i64_to_usize(relation_count),
-                    })
-                },
-            )
+            )?
+            .query_row([path], |row| {
+                let symbol_count = row.get::<_, i64>(3)?;
+                let relation_count = row.get::<_, i64>(4)?;
+                Ok(SourceParseMetadata {
+                    path: row.get(0)?,
+                    language: row.get(1)?,
+                    parser: ParserKind::from_db(&row.get::<_, String>(2)?),
+                    symbol_count: i64_to_usize(symbol_count),
+                    relation_count: i64_to_usize(relation_count),
+                })
+            })
             .optional()
             .map_err(Into::into)
     }
@@ -15190,8 +15183,8 @@ mod tests {
             language: Some("rust".to_string()),
             parser: ParserKind::TreeSitter,
             symbols: vec![
-                batch_test_symbol("src/a.rs", "alpha", 1, 32),
-                batch_test_symbol("src/a.rs", "beta", 2, 32),
+                batch_test_symbol("src/a.rs", "parent", 1, 32),
+                batch_test_symbol("src/a.rs", "child", 1, 32),
             ],
             relations: Vec::new(),
         })?;
@@ -15218,8 +15211,14 @@ mod tests {
                 .iter()
                 .map(|symbol| symbol.name.as_str())
                 .collect::<Vec<_>>(),
-            &vec!["alpha", "beta", "gamma"],
-            "deterministic exact-path symbol order",
+            &vec!["parent", "child", "gamma"],
+            "same-line parser order within each exact path",
+        )?;
+        let rehydrated = store.load_symbol_graphs_for_paths(&["src/a.rs".to_owned()])?;
+        require_eq(
+            &rehydrated[0].symbols,
+            &complete.rows[..2].to_vec(),
+            "refresh rehydrates the same declaration ordinals as analysis",
         )?;
         require_eq(&complete.truncated, &false, "complete symbol batch")?;
         require_eq(&complete.reached_limit, &None, "complete batch limit")?;
@@ -15407,7 +15406,7 @@ mod tests {
                      + COALESCE(length(CAST(documentation AS BLOB)), 0)
              FROM symbols
              WHERE path IN (?1, ?2)
-             ORDER BY path, line_start, name
+             ORDER BY path, id
              LIMIT ?3",
         )?;
         let plan = plan_statement
@@ -15417,7 +15416,7 @@ mod tests {
             .collect::<Result<Vec<_>, _>>()?
             .join("\n");
         require(
-            plan.contains("idx_symbols_path"),
+            plan.contains("idx_symbols_path") && !plan.contains("TEMP B-TREE"),
             &format!("bounded symbol batch missed idx_symbols_path: {plan}"),
         )?;
         Ok(())

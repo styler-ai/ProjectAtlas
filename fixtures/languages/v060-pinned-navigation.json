@@ -36,7 +36,16 @@
               239
             ]
           }
-        ]
+        ],
+        "dead_code": {
+          "name": "is_empty",
+          "kind": "method",
+          "parent": "ZCL_ABAPGIT_STRING_MAP",
+          "signature": "METHOD is_empty.",
+          "line": 154,
+          "coverage": "partial",
+          "outcome": "inconclusive"
+        }
       }
     },
     {
@@ -79,7 +88,16 @@
               16
             ]
           }
-        ]
+        ],
+        "dead_code": {
+          "name": "DEPT-AVG-SALARY",
+          "kind": "value",
+          "parent": "DEPT-RECORD",
+          "signature": "05 DEPT-AVG-SALARY PIC 9(7)V99.",
+          "line": 13,
+          "coverage": "partial",
+          "outcome": "inconclusive"
+        }
       }
     },
     {
@@ -213,7 +231,16 @@
               11
             ]
           }
-        ]
+        ],
+        "dead_code": {
+          "name": "`child3`",
+          "kind": "struct",
+          "parent": null,
+          "signature": "`child3`",
+          "line": 6,
+          "coverage": "partial",
+          "outcome": "inconclusive"
+        }
       }
     },
     {
@@ -242,11 +269,17 @@
         "symbol": "recursive_struct_to_class",
         "symbol_signature": "METHOD recursive_struct_to_class.",
         "matches": [],
-        "self_cycle": {
-          "line": 1167,
-          "start_column": 10,
-          "end_column": 53
-        }
+        "cycle": [
+          {
+            "symbol": {
+              "name": "recursive_struct_to_class",
+              "signature": "METHOD recursive_struct_to_class."
+            },
+            "line": 1167,
+            "start_column": 10,
+            "end_column": 53
+          }
+        ]
       }
     },
     {
@@ -275,10 +308,263 @@
         "symbol": "add_include_digest",
         "symbol_signature": "recursive subroutine add_include_digest(filename, include_dirs, digest, visited)",
         "matches": [],
-        "self_cycle": {
-          "line": 161,
-          "start_column": 8,
-          "end_column": 68
+        "cycle": [
+          {
+            "symbol": {
+              "name": "add_include_digest",
+              "signature": "recursive subroutine add_include_digest(filename, include_dirs, digest, visited)"
+            },
+            "line": 161,
+            "start_column": 8,
+            "end_column": 68
+          }
+        ]
+      }
+    },
+    {
+      "name": "cobol-recursion",
+      "repository": "OCamlPro/gnucobol",
+      "revision": "42b370a3cdcfe1e2fd0c6e11a8eeae76b0166517",
+      "licenses": [
+        {
+          "path": "COPYING",
+          "bytes": 35149,
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "git_blob": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7"
+        }
+      ],
+      "sources": [
+        {
+          "path": "tests/testsuite.src/run_misc.at",
+          "bytes": 555971,
+          "sha256": "b8f40790fb3208ebff7c2d0e57b8d776d60d3ef5dabd54ec656c838384fa406f",
+          "git_blob": "71acbddf919017831ee576312fdcfd7b1e60b816",
+          "selected_bytes": [
+            509920,
+            510388
+          ],
+          "fixture_sha256": "83dd44f9fbb868336a7638afe4d15489a1ac3c4666f3062de8f41d01a1d0a36e",
+          "fixture_path": "profile.cob"
+        }
+      ],
+      "query": {
+        "file": "profile.cob",
+        "relation": "calls",
+        "symbol": "INSIDE",
+        "symbol_signature": "INSIDE SECTION.",
+        "matches": [],
+        "cycle": [
+          {
+            "symbol": {
+              "name": "INSIDE",
+              "signature": "INSIDE SECTION."
+            },
+            "line": 9,
+            "start_column": 19,
+            "end_column": 23
+          },
+          {
+            "symbol": {
+              "name": "ITER",
+              "signature": "ITER."
+            },
+            "line": 16,
+            "start_column": 19,
+            "end_column": 25
+          }
+        ]
+      }
+    },
+    {
+      "name": "ruby-recursion",
+      "repository": "ruby/spec",
+      "revision": "0260823021feefce01cc18619f3e71825dd55219",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 1082,
+          "sha256": "3212f621e565866d91392e605a2509976c17990c8eaf8db34684d246bd9bdd4b",
+          "git_blob": "d581dd1c9fdd9cc050eaea1ec28bb3823448817b"
+        }
+      ],
+      "sources": [
+        {
+          "path": "fixtures/code/recursive_require_fixture.rb",
+          "bytes": 68,
+          "sha256": "6811ea2226856fce5de6d06ad6bcea0d6722b4f677c4f837009301e2abe88552",
+          "git_blob": "ebeba34fce43bf50da1b6b736d9de25506ec659b"
+        }
+      ],
+      "query": {
+        "file": "fixtures/code/recursive_require_fixture.rb",
+        "relation": "imports",
+        "matches": [],
+        "cycle": [
+          {
+            "symbol": null,
+            "line": 1,
+            "start_column": 0,
+            "end_column": 44
+          }
+        ]
+      }
+    },
+    {
+      "name": "sqlite-recursion",
+      "repository": "lerocha/chinook-database",
+      "revision": "7f67772503d71ba90f19283c38e93923addb43fa",
+      "licenses": [
+        {
+          "path": "LICENSE.md",
+          "bytes": 1117,
+          "sha256": "5064d720db431474b0a0b0cef9d2b5e362b6c6f80602b35c6443b07cbc979f77",
+          "git_blob": "7487a9edc2d42e50d7a38ab1fbdba33ac63230f7"
+        }
+      ],
+      "sources": [
+        {
+          "path": "ChinookDatabase/DataSources/Chinook_Sqlite.sql",
+          "bytes": 595545,
+          "sha256": "caf31d698a4a79c628215b552dfe6575e71be052ae02b8f18e763498f55f5d44",
+          "git_blob": "299610dc69f04a2b16b3a2e45bd2af82ed2872a2",
+          "selected_bytes": [
+            2676,
+            3304
+          ],
+          "fixture_sha256": "137a4a5ec7c4fe5bb01b8ac38591afc7fa79255b3ca184931a795faeb45c7378",
+          "fixture_path": "chinook.sqlite"
+        }
+      ],
+      "query": {
+        "file": "chinook.sqlite",
+        "relation": "depends_on",
+        "symbol": "[Employee]",
+        "symbol_signature": "[Employee]",
+        "matches": [],
+        "cycle": [
+          {
+            "symbol": {
+              "name": "[Employee]",
+              "signature": "[Employee]"
+            },
+            "line": 19,
+            "start_column": 41,
+            "end_column": 51
+          }
+        ]
+      }
+    },
+    {
+      "name": "fortran-unused",
+      "repository": "lfortran/lfortran",
+      "revision": "10f57a3a0214398626003b1f14030f8d2a14690c",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 20794,
+          "sha256": "b692eb7625eb749213c5e2abb64e8ac6b02949848fc453200735f81bbdbeed1b",
+          "git_blob": "ecb11cc37b94f596f3c2b94c19b8114d83904c19"
+        }
+      ],
+      "sources": [
+        {
+          "path": "integration_tests/implicit_deallocate_01.f90",
+          "bytes": 224,
+          "sha256": "9e8580a4e9957674c4ae3f3b04ca9ff86294a4155ed2c9d26e7cbb9a98090882",
+          "git_blob": "3dca7ef134a5fb0cdf963046f49c76470749d649"
+        }
+      ],
+      "query": {
+        "file": "integration_tests/implicit_deallocate_01.f90",
+        "matches": [],
+        "dead_code": {
+          "name": "compare_solutions",
+          "kind": "function",
+          "parent": null,
+          "signature": "subroutine compare_solutions(x)",
+          "line": 7,
+          "coverage": "complete",
+          "outcome": "candidate"
+        }
+      }
+    },
+    {
+      "name": "ruby-nested-usage",
+      "repository": "ruby/ruby",
+      "revision": "7a5688e2a27668e48f8d6ff4af5b2208b98a2f5e",
+      "licenses": [
+        {
+          "path": "COPYING",
+          "bytes": 2427,
+          "sha256": "967586d538a28955ec2541910cf63c5ac345fcdea94bfb1f1705a1f6eb36bcbb",
+          "git_blob": "48e5a96de7c82c379035996706a1de98f279110f"
+        },
+        {
+          "path": "BSDL",
+          "bytes": 1291,
+          "sha256": "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0",
+          "git_blob": "66d93598aa32e9574c3615e0a6ec2f5ac1d29a0a"
+        }
+      ],
+      "sources": [
+        {
+          "path": "spec/ruby/optional/capi/fixtures/kernel.rb",
+          "bytes": 319,
+          "sha256": "50a017d0463c8faceabc0c4800748710d4d4481266f681345219ab29a53ef07b",
+          "git_blob": "d3fc7c57e8479c9c4e1a85839051b32a05dda26f"
+        }
+      ],
+      "query": {
+        "file": "spec/ruby/optional/capi/fixtures/kernel.rb",
+        "matches": [],
+        "dead_code": {
+          "name": "private_method",
+          "kind": "method",
+          "parent": "CApiKernelSpecs::ClassWithPrivateMethod",
+          "signature": "def private_method ( * , ** )",
+          "line": 9,
+          "declaration_span": 3,
+          "coverage": "complete",
+          "outcome": "inconclusive"
+        }
+      }
+    },
+    {
+      "name": "ruby-unused",
+      "repository": "ruby/ruby",
+      "revision": "7a5688e2a27668e48f8d6ff4af5b2208b98a2f5e",
+      "licenses": [
+        {
+          "path": "COPYING",
+          "bytes": 2427,
+          "sha256": "967586d538a28955ec2541910cf63c5ac345fcdea94bfb1f1705a1f6eb36bcbb",
+          "git_blob": "48e5a96de7c82c379035996706a1de98f279110f"
+        },
+        {
+          "path": "BSDL",
+          "bytes": 1291,
+          "sha256": "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0",
+          "git_blob": "66d93598aa32e9574c3615e0a6ec2f5ac1d29a0a"
+        }
+      ],
+      "sources": [
+        {
+          "path": "spec/ruby/fixtures/code/load_wrap_method_fixture.rb",
+          "bytes": 143,
+          "sha256": "b15d13eb5228d9c2219326d856773dee60968a620bbe6ea353fb8ae43cfae701",
+          "git_blob": "b617473b4d07a306ad5bcce6fa8f8c19df73c9b7"
+        }
+      ],
+      "query": {
+        "file": "spec/ruby/fixtures/code/load_wrap_method_fixture.rb",
+        "matches": [],
+        "dead_code": {
+          "name": "top_level_method",
+          "kind": "method",
+          "signature": "def top_level_method",
+          "line": 1,
+          "coverage": "complete",
+          "outcome": "candidate"
         }
       }
     }

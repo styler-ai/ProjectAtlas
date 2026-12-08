@@ -101,6 +101,7 @@ mod analysis_test_observer {
     }
 }
 
+use super::declaration_identity::DeclarationParents;
 #[cfg(test)]
 use super::relations::classification_path;
 use super::relations::{
@@ -134,6 +135,7 @@ use projectatlas_db::{
     RepositoryGraphDirection, RepositoryGraphReadBudget, RepositoryGraphReadWork,
     SymbolBatchReadBudget, SymbolBatchReadLimit,
 };
+use projectatlas_symbols::declaration_identity::qualified_symbol_identity;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, Write};
@@ -1117,10 +1119,11 @@ fn load_relation_analysis_with_closure_deadline(
                 &nodes,
                 &edges,
                 evidence_complete,
-                dead_code_generation,
+                query
+                    .include_dead_code
+                    .then_some((dead_code_generation, relations.anchor.entity.key())),
                 &vcs,
                 &vcs_load.changed_paths,
-                query,
                 symbol_byte_budget,
                 &mut supplemental_work,
                 control,
@@ -2942,12 +2945,10 @@ fn protect_reachable_symbol_enclosures(
     let mut pending = reachable
         .values()
         .filter_map(|node| match node.entity.selector() {
-            EntitySelector::Symbol { symbol } => symbol.parent.as_ref().map(|parent| {
-                (
-                    symbol.file.as_str().to_string(),
-                    parent.as_str().to_string(),
-                )
-            }),
+            EntitySelector::Symbol { symbol } => symbol
+                .parent
+                .as_ref()
+                .map(|parent| (symbol.file.as_str().to_string(), parent.clone())),
             _ => None,
         })
         .collect::<VecDeque<_>>();
@@ -2956,20 +2957,24 @@ fn protect_reachable_symbol_enclosures(
             let EntitySelector::Symbol { symbol } = entity.selector() else {
                 continue;
             };
-            let qualified_name_matches = symbol.name.as_str() == parent
+            if symbol.file.as_str() != file {
+                continue;
+            }
+            let qualified_name_matches = symbol.name == parent
                 || symbol.parent.as_ref().is_some_and(|candidate_parent| {
-                    format!("{candidate_parent}::{name}", name = symbol.name.as_str()) == parent
+                    qualified_symbol_identity(candidate_parent, &symbol.name)
+                        .is_ok_and(|candidate| candidate == parent)
                         || format!("{candidate_parent}.{name}", name = symbol.name.as_str())
-                            == parent
+                            == parent.as_str()
                 });
-            if symbol.file.as_str() != file || !qualified_name_matches {
+            if !qualified_name_matches {
                 continue;
             }
             let key = entity.key().canonical_identity().to_string();
             if protected_keys.insert(key)
                 && let Some(next_parent) = symbol.parent.as_ref()
             {
-                pending.push_back((file.clone(), next_parent.as_str().to_string()));
+                pending.push_back((file.clone(), next_parent.clone()));
             }
         }
     }
@@ -4128,30 +4133,37 @@ fn structural_findings(
         .reached_limits
         .extend(symbols_by_file.reached_limits.iter().copied());
     let mut candidates = Vec::new();
+    let mut symbols_complete = symbols_by_file.complete;
     for (key, node) in nodes {
         check_control(control)?;
-        let Some((path, name, kind, parent, signature)) = symbol_identity(&node.entity) else {
+        if !matches!(node.entity.selector(), EntitySelector::Symbol { .. }) {
+            continue;
+        }
+        let Some(symbol) = symbols_by_file.declaration_for_entity(&node.entity, control)? else {
+            symbols_complete = false;
             continue;
         };
-        if let Some(symbol) = symbols_by_file.rows_for_path(path).and_then(|symbols| {
-            symbols.iter().find(|candidate| {
-                candidate.name == name
-                    && candidate.kind == kind
-                    && candidate.parent.as_deref() == parent
-                    && candidate.signature == signature
-            })
-        }) {
-            let span = symbol
-                .line_end
-                .saturating_sub(symbol.line_start)
-                .saturating_add(1) as u64;
-            let degree = degrees.get(key).copied().unwrap_or_default() as u64;
-            candidates.push((span, degree, key.clone()));
-        }
+        let span = symbol
+            .line_end
+            .saturating_sub(symbol.line_start)
+            .saturating_add(1) as u64;
+        let degree = degrees.get(key).copied().unwrap_or_default() as u64;
+        candidates.push((span, degree, key.clone()));
     }
-    let symbols_complete = symbols_by_file.complete;
     drop(symbols_by_file);
     let mut findings = Vec::new();
+    if candidates.is_empty() && !symbols_complete {
+        findings.push(AnalysisFinding {
+            kind: AnalysisFindingKind::StructuralComplexity,
+            status: AnalysisStatus::Inconclusive,
+            summary: "no unique declaration was hydrated for the admitted symbol topology"
+                .to_string(),
+            nodes: Vec::new(),
+            metric: None,
+            evidence: None,
+            community: None,
+        });
+    }
     if let Some((span, _degree, key)) = candidates.iter().max_by(std::cmp::Ord::cmp) {
         findings.push(AnalysisFinding {
             kind: AnalysisFindingKind::StructuralComplexity,
@@ -4163,7 +4175,7 @@ fn structural_findings(
             summary: if symbols_complete && topology_complete {
                 "largest language-valid declaration span in the admitted scope; not cyclomatic complexity"
             } else {
-                "structural candidate observed, but bounded symbol hydration omitted admitted declarations"
+                "structural candidate observed with incomplete topology or declaration correspondence"
             }
             .to_string(),
             nodes: analysis_nodes_for(nodes, std::slice::from_ref(key)),
@@ -4220,22 +4232,64 @@ struct SymbolPathRange {
     start: usize,
     /// Exclusive symbol-vector offset.
     end: usize,
+    /// Canonical parents are present only when the complete file is admitted.
+    #[serde(skip)]
+    parents: Option<DeclarationParents>,
 }
 
 impl AdmittedSymbols {
-    /// Return the retained persisted symbols for one exact path.
-    fn rows_for_path(&self, path: &str) -> Option<&[CodeSymbol]> {
-        let index = self
+    /// Resolve a unique canonical declaration within the admitted owning file.
+    fn declaration_for_entity(
+        &self,
+        entity: &GraphEntity,
+        control: Option<&IndexWorkControl>,
+    ) -> ServiceResult<Option<&CodeSymbol>> {
+        let EntitySelector::Symbol { symbol } = entity.selector() else {
+            return Ok(None);
+        };
+        let Ok(index) = self
             .ranges
-            .binary_search_by(|range| range.path.as_str().cmp(path))
-            .ok()?;
+            .binary_search_by(|range| range.path.as_str().cmp(symbol.file.as_str()))
+        else {
+            return Ok(None);
+        };
         let range = &self.ranges[index];
-        self.rows.get(range.start..range.end)
+        let Some(parents) = range.parents.as_ref() else {
+            return Ok(None);
+        };
+        let mut matched = None;
+        for (ordinal, row) in self.rows[range.start..range.end].iter().enumerate() {
+            check_control(control)?;
+            if parents.matches(ordinal, row, symbol) && matched.replace(row).is_some() {
+                return Ok(None);
+            }
+        }
+        Ok(matched)
     }
 }
 
-/// Load one bounded indexed symbol batch and build its compact path ranges.
+/// Hydrate declarations in the same complete generation as their graph nodes.
 fn load_admitted_symbols(
+    store: &AtlasStore,
+    nodes: &BTreeMap<String, DetailedRelationNode>,
+    byte_budget: u64,
+    control: Option<&IndexWorkControl>,
+) -> ServiceResult<AdmittedSymbols> {
+    super::with_index_read_snapshot(store, || {
+        check_control(control)?;
+        if let Some(node) = nodes.values().next()
+            && store.repository_graph_generation()? != Some(node.entity.generation())
+        {
+            return Err(ServiceError::RelationCursorStale {
+                field: "graph generation",
+            });
+        }
+        read_admitted_symbols(store, nodes, byte_budget, control)
+    })
+}
+
+/// Load one bounded indexed symbol batch and build its compact path ranges.
+fn read_admitted_symbols(
     store: &AtlasStore,
     nodes: &BTreeMap<String, DetailedRelationNode>,
     byte_budget: u64,
@@ -4314,16 +4368,50 @@ fn load_admitted_symbols(
         }
         None => {}
     }
-    let ranges = symbol_path_ranges(&read.rows, control)?;
-    let retained_bytes = read
+    let mut ranges = symbol_path_ranges(&read.rows, control)?;
+    let mut retained_bytes = read
         .work
         .decoded_bytes
         .saturating_add(symbol_range_index_bytes(&ranges, control)?);
-    let peak_bytes = retained_bytes.saturating_add(symbol_path_request_bytes(&paths, control)?);
+    let request_bytes = symbol_path_request_bytes(&paths, control)?;
+    let mut peak_bytes = retained_bytes.saturating_add(request_bytes);
+    let mut complete = !path_truncated && !read.truncated;
+    for range in &mut ranges {
+        check_control(control)?;
+        let remaining_bytes =
+            byte_limit.saturating_sub(retained_bytes.saturating_add(request_bytes));
+        match DeclarationParents::load(
+            store,
+            &range.path,
+            &read.rows[range.start..range.end],
+            !read.truncated,
+            remaining_bytes,
+            control,
+        ) {
+            Ok(Some(parents)) => {
+                peak_bytes = peak_bytes.max(
+                    retained_bytes
+                        .saturating_add(request_bytes)
+                        .saturating_add(parents.peak_bytes),
+                );
+                retained_bytes = retained_bytes.saturating_add(parents.retained_bytes());
+                range.parents = Some(parents);
+            }
+            Ok(None) => complete = false,
+            Err(ServiceError::ResourceLimit {
+                limit: GraphLimitKind::IntermediateBytes,
+            }) => {
+                push_limit(&mut reached_limits, GraphLimitKind::IntermediateBytes);
+                complete = false;
+                break;
+            }
+            Err(error) => return Err(error),
+        }
+    }
     Ok(AdmittedSymbols {
         rows: read.rows,
         ranges,
-        complete: !path_truncated && !read.truncated,
+        complete,
         rows_retained: read.work.returned_rows,
         retained_bytes,
         peak_bytes,
@@ -4349,6 +4437,7 @@ fn symbol_path_ranges(
             path: rows[start].path.clone(),
             start,
             end,
+            parents: None,
         });
         start = end;
     }
@@ -4367,10 +4456,11 @@ fn symbol_hydration_reserve_bytes(
             path: path.clone(),
             start: 0,
             end: 0,
+            parents: None,
         });
     }
     Ok(symbol_path_request_bytes(paths, control)?
-        .saturating_add(serialized_bytes_controlled(&ranges, control)?))
+        .saturating_add(symbol_range_index_bytes(&ranges, control)?))
 }
 
 /// Count serialized-equivalent request-path bytes.
@@ -4381,12 +4471,14 @@ fn symbol_path_request_bytes(
     serialized_bytes_controlled(paths, control)
 }
 
-/// Count serialized-equivalent retained path-range bytes.
+/// Count retained path-range descriptors, including their parent-vector owners.
 fn symbol_range_index_bytes(
     ranges: &[SymbolPathRange],
     control: Option<&IndexWorkControl>,
 ) -> ServiceResult<u64> {
-    serialized_bytes_controlled(ranges, control)
+    let descriptor_bytes =
+        (ranges.len() * std::mem::size_of::<Option<DeclarationParents>>()) as u64;
+    Ok(serialized_bytes_controlled(ranges, control)?.saturating_add(descriptor_bytes))
 }
 
 /// Allocation-free serialized-equivalent byte counter.
@@ -5466,7 +5558,9 @@ fn entity_matches_anchor(entity: &GraphEntity, target: &RelationAnchor) -> bool 
             symbol.file == *file
                 && symbol.name.as_str() == name
                 && symbol_kind.is_none_or(|kind| symbol.kind == kind)
-                && symbol.parent.as_ref().map(GraphIdentityText::as_str) == parent.as_deref()
+                && parent.as_deref().is_none_or(|parent| {
+                    symbol.parent.as_ref().map(GraphIdentityText::as_str) == Some(parent)
+                })
                 && signature
                     .as_deref()
                     .is_none_or(|signature| symbol.signature.as_str() == signature)
@@ -5484,28 +5578,6 @@ fn entity_path(entity: &GraphEntity) -> Option<&str> {
         EntitySelector::Symbol { symbol } => Some(symbol.file.as_str()),
         EntitySelector::Project | EntitySelector::External { .. } => None,
     }
-}
-
-/// Borrow the exact declaration identity from one symbol entity.
-fn symbol_identity(
-    entity: &GraphEntity,
-) -> Option<(
-    &str,
-    &str,
-    projectatlas_core::symbols::SymbolKind,
-    Option<&str>,
-    &str,
-)> {
-    let EntitySelector::Symbol { symbol } = entity.selector() else {
-        return None;
-    };
-    Some((
-        symbol.file.as_str(),
-        symbol.name.as_str(),
-        symbol.kind,
-        symbol.parent.as_ref().map(GraphIdentityText::as_str),
-        symbol.signature.as_str(),
-    ))
 }
 
 /// Clone one fitted finding prefix and update its returned work.

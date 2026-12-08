@@ -2,6 +2,7 @@
 
 mod agent_efficiency;
 mod analysis;
+mod declaration_identity;
 mod federation;
 pub mod memory;
 mod relations;
@@ -30,10 +31,11 @@ pub use relations::{
 };
 
 use agent_efficiency::load_agent_efficiency_comparison as load_agent_efficiency_for_binding;
+use declaration_identity::DeclarationParents;
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use projectatlas_core::graph::{
     CoverageScope, CoverageState, ExtendedRelationKind, GraphIdentityRejection, GraphLimitKind,
-    GraphLimits, GraphRelationKind,
+    GraphLimits, GraphRelationKind, RepositoryFilePath,
 };
 use projectatlas_core::language::{ContentClassification, ContentSelection};
 use projectatlas_core::outline::estimate_tokens;
@@ -55,6 +57,9 @@ use projectatlas_db::{
     IndexedFileText, MAX_FILE_CONTENT_CLASSIFICATION_PATHS, MAX_FILE_TEXT_FTS_CANDIDATES,
     RepositoryCoverageQuery, RepositoryCoverageRow, RepositoryNavigationConnections,
     RepositoryNavigationNode,
+};
+use projectatlas_symbols::declaration_identity::{
+    QUALIFIED_SYMBOL_SEPARATOR, graph_symbol_signature,
 };
 #[cfg(test)]
 use projectatlas_symbols::module_aliases_for_path;
@@ -3365,20 +3370,9 @@ fn read_symbol_slice_from_source_for_file(
     output_budget: CodeSliceBudget,
     classification: ContentClassification,
 ) -> ServiceResult<CodeSliceDraft> {
-    let requested_kind = selector.kind.map(parse_symbol_kind).transpose()?;
-    let mut symbols = store.load_symbols_by_exact_file_and_name(file_key, selector.name)?;
-    if let Some(parent) = selector.parent {
-        symbols.retain(|symbol| symbol.parent.as_deref() == Some(parent));
-    }
-    if let Some(kind) = requested_kind {
-        symbols.retain(|symbol| symbol.kind == kind);
-    }
-    if let Some(signature) = selector.signature {
-        symbols.retain(|symbol| symbol.signature == signature);
-    }
-    if let Some(line) = selector.line {
-        symbols.retain(|symbol| symbol.line_start <= line && line <= symbol.line_end);
-    }
+    let symbols = with_index_read_snapshot(store, || {
+        select_slice_declarations(store, file_key, selector)
+    })?;
     let symbol = match symbols.as_slice() {
         [symbol] => symbol,
         [] => {
@@ -3404,6 +3398,81 @@ fn read_symbol_slice_from_source_for_file(
     )?;
     draft.slice.classification = Some(classification);
     Ok(draft)
+}
+
+/// Match both parser-facing and graph-facing exact selector spellings.
+fn select_slice_declarations(
+    store: &AtlasStore,
+    file: &str,
+    selector: &SymbolSliceSelector<'_>,
+) -> ServiceResult<Vec<CodeSymbol>> {
+    let kind = selector.kind.map(parse_symbol_kind).transpose()?;
+    let matches_detail = |row: &CodeSymbol| {
+        row.name == selector.name
+            && kind.is_none_or(|kind| row.kind == kind)
+            && selector.signature.is_none_or(|signature| {
+                row.signature == signature || graph_symbol_signature(row) == signature
+            })
+            && selector
+                .line
+                .is_none_or(|line| row.line_start <= line && line <= row.line_end)
+    };
+    // Parent qualification only adds scope components separated by "::".
+    // A plain parent or an omitted selector can use the exact indexed name query.
+    if let Some(parent) = selector
+        .parent
+        .filter(|parent| parent.contains(QUALIFIED_SYMBOL_SEPARATOR))
+    {
+        let incomplete = match DeclarationParents::read_file(store, file) {
+            Ok(Some((rows, parents))) => {
+                let mut matching = rows
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(ordinal, row)| {
+                        matches_detail(row)
+                            && (row.parent.as_deref() == Some(parent)
+                                || parents.parent(*ordinal) == Some(parent))
+                    })
+                    .map(|(_, row)| row)
+                    .collect::<Vec<_>>();
+                prefer_exact_slice_signature(&mut matching, selector.signature);
+                return Ok(matching);
+            }
+            Ok(None) => ServiceError::InvalidInput(format!(
+                "complete declaration metadata is unavailable for {file}::{parent}::{}",
+                selector.name
+            )),
+            Err(error @ ServiceError::ResourceLimit { .. }) => error,
+            Err(error) => return Err(error),
+        };
+        if store.repository_graph_symbol_may_match(
+            &RepositoryFilePath::new(Path::new(file))?,
+            selector.name,
+            kind,
+            parent,
+            selector.signature,
+        )? {
+            return Err(incomplete);
+        }
+    }
+    let mut rows = store.load_symbols_by_exact_file_and_name(file, selector.name)?;
+    rows.retain(|row| {
+        matches_detail(row)
+            && selector
+                .parent
+                .is_none_or(|parent| row.parent.as_deref() == Some(parent))
+    });
+    prefer_exact_slice_signature(&mut rows, selector.signature);
+    Ok(rows)
+}
+
+/// Preserve an explicit raw signature before using its normalized spelling.
+fn prefer_exact_slice_signature(rows: &mut Vec<CodeSymbol>, signature: Option<&str>) {
+    if let Some(signature) = signature
+        && rows.iter().any(|row| row.signature == signature)
+    {
+        rows.retain(|row| row.signature == signature);
+    }
 }
 
 /// Normalize and validate a user-supplied path as a repository-relative file key.
@@ -3885,13 +3954,16 @@ fn summarized_symbol_set(
 /// Build a stable identity key for a summarized symbol row.
 fn symbol_summary_key(symbol: &CodeSymbol) -> String {
     format!(
-        "{}\0{}\0{}\0{}\0{}\0{}",
+        "{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}\0{}",
         symbol.path,
         symbol.name,
         symbol.kind,
         symbol.parent.as_deref().unwrap_or(""),
         symbol.signature,
-        symbol.line_start
+        symbol.line_start,
+        symbol.line_end,
+        symbol.source_selector.map_or(0, |span| span.byte_start),
+        symbol.source_selector.map_or(0, |span| span.byte_end)
     )
 }
 
@@ -7022,6 +7094,155 @@ mod tests {
     }
 
     #[test]
+    fn symbol_slice_prefers_an_exact_raw_signature() -> Result<(), Box<dyn Error>> {
+        let path = "source.rb";
+        let mut store = AtlasStore::in_memory()?;
+        store.replace_scan(&[test_node(path, "fixture")])?;
+        let row = |name, signature: &str, line| {
+            let mut symbol = test_symbol(path, SymbolKind::Method, name);
+            symbol.parent = Some("Widget".to_owned());
+            symbol.signature = signature.to_owned();
+            symbol.line_start = line;
+            symbol.line_end = line;
+            symbol
+        };
+        store.replace_symbol_graph(&SymbolGraph {
+            path: path.to_owned(),
+            language: Some("ruby".to_owned()),
+            parser: ParserKind::TreeSitter,
+            symbols: vec![
+                row("run", "def run", 1),
+                row("run", " def run ", 2),
+                row("once", " def once ", 3),
+            ],
+            relations: Vec::new(),
+        })?;
+        for (name, signature, line) in [
+            ("run", "def run", 1),
+            ("run", " def run ", 2),
+            ("once", "def once", 3),
+        ] {
+            let slice = read_symbol_slice_from_source(
+                &store,
+                Path::new(path),
+                &SymbolSliceSelector {
+                    name,
+                    parent: Some("Widget"),
+                    signature: Some(signature),
+                    ..SymbolSliceSelector::default()
+                },
+                "def run; end\n def run; end\ndef once; end\n",
+            )?;
+            require_eq(
+                &slice.start_line,
+                &line,
+                "exact raw or unique normalized slice",
+            )?;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_qualified_symbol_slice_preserves_proven_raw_access() -> Result<(), Box<dyn Error>>
+    {
+        use projectatlas_core::graph::{
+            EntitySelector, GraphEntity, GraphIdentityText, SymbolSelector,
+        };
+        use projectatlas_db::MAX_SYMBOL_BATCH_ROWS;
+
+        let path = "source.rb";
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let mut store = AtlasStore::open_for_project(&root.join("atlas.db"), root)?;
+        let project = store
+            .project_instance_id()?
+            .ok_or("missing project identity")?;
+        let generation = IndexGeneration::new(1);
+        let mut module = test_symbol(path, SymbolKind::Module, "A");
+        module.line_end = 3;
+        let mut class = test_symbol(path, SymbolKind::Class, "B");
+        class.parent = Some("A".to_owned());
+        class.line_end = 3;
+        let mut raw = test_symbol(path, SymbolKind::Method, "run");
+        raw.parent = Some("A::B".to_owned());
+        raw.signature = " def run ".to_owned();
+        raw.line_start = 2;
+        raw.line_end = 2;
+        let mut qualified = test_symbol(path, SymbolKind::Method, "run");
+        qualified.parent = Some("B".to_owned());
+        qualified.signature = "def run(arg)".to_owned();
+        qualified.line_start = 3;
+        qualified.line_end = 3;
+        let mut rows = vec![module, class, raw, qualified];
+        for index in 0..MAX_SYMBOL_BATCH_ROWS {
+            rows.push(test_symbol(
+                path,
+                SymbolKind::Value,
+                &format!("value_{index}"),
+            ));
+        }
+        let entity = |signature| {
+            GraphEntity::new(
+                project,
+                EntitySelector::Symbol {
+                    symbol: SymbolSelector {
+                        file: RepositoryFilePath::new(Path::new(path))?,
+                        name: GraphIdentityText::new("run")?,
+                        kind: SymbolKind::Method,
+                        parent: Some(GraphIdentityText::new("A::B")?),
+                        signature: GraphIdentityText::new(signature)?,
+                    },
+                },
+                generation,
+            )
+        };
+        let mut publication = store.begin_index_publication("slice admission bounds")?;
+        publication.begin_scan_replacement()?;
+        publication.upsert_scan_node_batch(&[test_node(path, "fixture")])?;
+        publication.finish_scan_replacement()?;
+        publication.replace_symbol_graph(&SymbolGraph {
+            path: path.to_owned(),
+            language: Some("ruby".to_owned()),
+            parser: ParserKind::TreeSitter,
+            symbols: rows,
+            relations: Vec::new(),
+        })?;
+        publication.replace_repository_graph(
+            project,
+            &[entity("def run")?, entity("def run(arg)")?],
+            &[],
+            &[],
+            &[],
+        )?;
+        publication.complete()?;
+
+        let mut selector = SymbolSliceSelector {
+            name: "run",
+            parent: Some("A::B"),
+            ..SymbolSliceSelector::default()
+        };
+        let source = "module A; class B\n def run; end\n def run(arg); end\n";
+        let incomplete = read_symbol_slice_from_source(&store, Path::new(path), &selector, source);
+        require(
+            matches!(
+                incomplete,
+                Err(ServiceError::ResourceLimit {
+                    limit: GraphLimitKind::Rows
+                })
+            ),
+            "oversized mixed-owner declaration scope silently selected the raw row",
+        )?;
+        selector.signature = Some(" def run ");
+        let legacy = read_symbol_slice_from_source(&store, Path::new(path), &selector, source)?;
+        require_eq(
+            &legacy.start_line,
+            &2,
+            "oversized file preserves an exact raw-only selector",
+        )?;
+        Ok(())
+    }
+
+    #[test]
     fn symbol_slice_reports_ambiguity_and_accepts_parent_selector() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
@@ -7348,24 +7569,56 @@ mod tests {
         publication.begin_scan_replacement()?;
         publication.upsert_scan_node_batch(&[test_node(path, "fixture")])?;
         publication.finish_scan_replacement()?;
+        let declarations = |scope: &str, first_line: usize| {
+            let mut module = test_symbol(path, SymbolKind::Module, scope);
+            module.line_start = first_line;
+            module.line_end = first_line + 2;
+            let mut class = test_symbol(path, SymbolKind::Class, "Widget");
+            class.parent = Some(scope.to_string());
+            class.line_start = first_line;
+            class.line_end = first_line + 2;
+            let mut method = test_symbol(path, SymbolKind::Method, "run");
+            method.parent = Some("Widget".to_string());
+            method.line_start = first_line + 1;
+            method.line_end = first_line + 1;
+            [module, class, method]
+        };
+        let left_rows = declarations("left", 1);
+        let right_rows = declarations("right", 6);
+        publication.replace_symbol_graph(&SymbolGraph {
+            path: path.to_owned(),
+            language: Some("rust".to_owned()),
+            parser: ParserKind::TreeSitter,
+            symbols: left_rows.iter().chain(&right_rows).cloned().collect(),
+            relations: Vec::new(),
+        })?;
         publication.replace_repository_graph(project, &entities, &relations, &[], &[])?;
         publication.complete()?;
-        let mut display = test_symbol(path, SymbolKind::Method, "run");
-        display.parent = Some("Widget".to_string());
-        let (ambiguous, omitted) =
-            summary_callers::load_summary_callers(&store, path, std::slice::from_ref(&display))?;
+        let outside_scope = test_symbol(path, SymbolKind::Method, "run");
+        let (unknown, omitted) =
+            summary_callers::load_summary_callers(&store, path, &[outside_scope])?;
         require(
-            ambiguous.is_empty() && omitted,
-            "ambiguous nearest parent fabricated callers",
+            unknown.is_empty() && omitted,
+            "a row without exact declaration evidence fabricated callers",
         )?;
         require(
             !store.has_active_read_snapshot(),
             "summary retained its owned read snapshot",
         )?;
-        display.parent = Some("left::Widget".to_string());
+        let display = left_rows[2].clone();
+        let same_named = right_rows[2].clone();
         store.begin_index_read_snapshot()?;
-        let (exact, omitted) =
-            summary_callers::load_summary_callers(&store, path, std::slice::from_ref(&display))?;
+        let (exact, omitted) = summary_callers::load_summary_callers(
+            &store,
+            path,
+            &[display.clone(), same_named.clone()],
+        )?;
+        require(
+            exact
+                .get(&symbol_summary_key(&same_named))
+                .is_some_and(Vec::is_empty),
+            "same named enclosing class inherited another module's callers",
+        )?;
         require(
             store.has_active_read_snapshot(),
             "summary finished the caller-owned read snapshot",

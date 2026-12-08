@@ -3,8 +3,11 @@
 use projectatlas_core::graph::{
     GraphContractError, GraphIdentityText, MAX_GRAPH_IDENTITY_BYTES, QUALIFIED_SYMBOL_SCOPE_PREFIX,
 };
-use projectatlas_core::symbols::{SymbolGraph, SymbolKind};
+use projectatlas_core::symbols::{CodeSymbol, SymbolGraph, SymbolKind};
 use std::collections::BTreeMap;
+
+/// Separator added by qualification between a parent scope and its declaration.
+pub const QUALIFIED_SYMBOL_SEPARATOR: &str = "::";
 
 /// Qualify graph-only parent identity from the parser's existing containment rows.
 ///
@@ -30,11 +33,31 @@ pub fn qualified_symbol_parents_checked<E: From<GraphContractError>>(
     graph: &SymbolGraph,
     reserve: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<Vec<Option<GraphIdentityText>>, E> {
-    reserve((graph.symbols.len() as u64).saturating_mul(
+    qualified_declaration_parents_checked(graph.language.as_deref(), &graph.symbols, reserve)
+}
+
+/// Qualify parents from the complete declarations of one file in parser ordinal order.
+///
+/// The returned parents retain the input positions. Callers must supply every
+/// declaration that participated in publication, including same-line ancestors.
+///
+/// # Errors
+/// Returns an invalid identity or the caller's resource or cancellation error.
+pub fn qualified_declaration_parents_checked<E: From<GraphContractError>>(
+    language: Option<&str>,
+    declarations: &[CodeSymbol],
+    reserve: &mut impl FnMut(u64) -> Result<(), E>,
+) -> Result<Vec<Option<GraphIdentityText>>, E> {
+    reserve((declarations.len() as u64).saturating_mul(
         (2 * std::mem::size_of::<Option<GraphIdentityText>>() + std::mem::size_of::<usize>())
             as u64,
     ))?;
-    qualified_symbol_parents_selected_checked(graph, (0..graph.symbols.len()).collect(), reserve)
+    qualified_symbol_parents_selected_checked(
+        language,
+        declarations,
+        (0..declarations.len()).collect(),
+        reserve,
+    )
 }
 
 /// Derive only admitted raw ordinals, without retaining rejected scope ancestors.
@@ -42,25 +65,28 @@ pub(crate) fn qualified_symbol_parents_selected(
     graph: &SymbolGraph,
     order: Vec<usize>,
 ) -> Result<Vec<Option<GraphIdentityText>>, GraphContractError> {
-    qualified_symbol_parents_selected_checked(graph, order, &mut |_| Ok(()))
+    qualified_symbol_parents_selected_checked(
+        graph.language.as_deref(),
+        &graph.symbols,
+        order,
+        &mut |_| Ok(()),
+    )
 }
 
 /// Build one bounded scope candidate before admitting its retained owners.
 fn qualified_symbol_parents_selected_checked<E: From<GraphContractError>>(
-    graph: &SymbolGraph,
+    language: Option<&str>,
+    declarations: &[CodeSymbol],
     mut order: Vec<usize>,
     reserve: &mut impl FnMut(u64) -> Result<(), E>,
 ) -> Result<Vec<Option<GraphIdentityText>>, E> {
-    let is_php = graph
-        .language
-        .as_deref()
-        .is_some_and(|language| language.eq_ignore_ascii_case("php"));
-    order.sort_by_key(|&index| (graph.symbols[index].line_start, index));
+    let is_php = language.is_some_and(|language| language.eq_ignore_ascii_case("php"));
+    order.sort_by_key(|&index| (declarations[index].line_start, index));
     let mut active_by_name = BTreeMap::<&str, Vec<usize>>::new();
-    let mut qualified_names = vec![None::<GraphIdentityText>; graph.symbols.len()];
-    let mut parents = vec![None; graph.symbols.len()];
+    let mut qualified_names = vec![None::<GraphIdentityText>; declarations.len()];
+    let mut parents = vec![None; declarations.len()];
     for index in order {
-        let symbol = &graph.symbols[index];
+        let symbol = &declarations[index];
         let name = source_symbol_identity(symbol.name.clone())?;
         let mut parent = symbol
             .parent
@@ -71,7 +97,7 @@ fn qualified_symbol_parents_selected_checked<E: From<GraphContractError>>(
             && let Some(candidates) = active_by_name.get_mut(immediate_parent.as_str())
         {
             while candidates.last().is_some_and(|&candidate_index| {
-                let candidate = &graph.symbols[candidate_index];
+                let candidate = &declarations[candidate_index];
                 // Namespace headers may precede their body; concrete PHP scopes
                 // have exact ends even when the next declaration shares a line.
                 if is_php
@@ -118,6 +144,17 @@ fn qualified_symbol_parents_selected_checked<E: From<GraphContractError>>(
     Ok(parents)
 }
 
+/// Borrow the declaration signature used by the published graph identity.
+#[must_use]
+pub fn graph_symbol_signature(symbol: &CodeSymbol) -> &str {
+    let signature = symbol.signature.trim();
+    if signature.is_empty() {
+        &symbol.name
+    } else {
+        signature
+    }
+}
+
 /// Validate borrowed parser identity text using the publication admission policy.
 ///
 /// # Errors
@@ -155,19 +192,21 @@ pub fn qualified_symbol_identity(
     parent: &GraphIdentityText,
     name: &GraphIdentityText,
 ) -> Result<GraphIdentityText, GraphContractError> {
-    const SEPARATOR: &str = "::";
     const DIGEST_DOMAIN: &str = "projectatlas.graph.qualified-symbol-scope.v1";
-    let qualified_len = parent.as_str().len() + SEPARATOR.len() + name.as_str().len();
+    let qualified_len =
+        parent.as_str().len() + QUALIFIED_SYMBOL_SEPARATOR.len() + name.as_str().len();
     if qualified_len <= MAX_GRAPH_IDENTITY_BYTES {
         let mut qualified = String::with_capacity(qualified_len);
         qualified.push_str(parent.as_str());
-        qualified.push_str(SEPARATOR);
+        qualified.push_str(QUALIFIED_SYMBOL_SEPARATOR);
         qualified.push_str(name.as_str());
         return GraphIdentityText::new(qualified);
     }
 
-    let compact_len =
-        QUALIFIED_SYMBOL_SCOPE_PREFIX.len() + 64 + SEPARATOR.len() + name.as_str().len();
+    let compact_len = QUALIFIED_SYMBOL_SCOPE_PREFIX.len()
+        + 64
+        + QUALIFIED_SYMBOL_SEPARATOR.len()
+        + name.as_str().len();
     if compact_len > MAX_GRAPH_IDENTITY_BYTES {
         return Err(GraphContractError::InvalidIdentityText {
             reason: "derived scope cannot retain its nearest admitted symbol name",
@@ -175,13 +214,13 @@ pub fn qualified_symbol_identity(
     }
     let mut hasher = blake3::Hasher::new_derive_key(DIGEST_DOMAIN);
     hasher.update(parent.as_str().as_bytes());
-    hasher.update(SEPARATOR.as_bytes());
+    hasher.update(QUALIFIED_SYMBOL_SEPARATOR.as_bytes());
     hasher.update(name.as_str().as_bytes());
     let digest = hasher.finalize().to_hex();
     let mut compact = String::with_capacity(compact_len);
     compact.push_str(QUALIFIED_SYMBOL_SCOPE_PREFIX);
     compact.push_str(digest.as_str());
-    compact.push_str(SEPARATOR);
+    compact.push_str(QUALIFIED_SYMBOL_SEPARATOR);
     compact.push_str(name.as_str());
     GraphIdentityText::new(compact)
 }

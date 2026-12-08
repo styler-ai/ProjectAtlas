@@ -3557,7 +3557,7 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/languages/v060-pinned-navigation.json"
     )))?;
-    if manifest.schema_version != 1 || manifest.projects.len() != 7 {
+    if manifest.schema_version != 1 {
         return Err("unsupported pinned-language fixture manifest".into());
     }
 
@@ -3566,8 +3566,17 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
     for PinnedNavigationProject { name, query } in manifest.projects {
         let repo = fixture_root.join(&name);
         let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
-        if let Some(witness) = &query.self_cycle {
-            verify_pinned_self_cycle(&executable, &repo, &database, &query, witness)?;
+        if let Some(cycle) = &query.cycle {
+            verify_pinned_cycle(&executable, &repo, &database, &query, cycle)?;
+            continue;
+        }
+        if query.matches.is_empty() {
+            let witness = query
+                .dead_code
+                .as_ref()
+                .ok_or("pinned project has no graph witness")?;
+            run_packaged_cli_json(&executable, &repo, &database, &["init"])?;
+            verify_pinned_dead_code(&executable, &repo, &database, &query.file, witness)?;
             continue;
         }
         let changed_path = query
@@ -3588,7 +3597,10 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
             "--file",
             query.file.as_str(),
             "--relation",
-            query.relation.as_str(),
+            query
+                .relation
+                .as_deref()
+                .ok_or("missing pinned relation family")?,
             "--output-bytes",
             output_bytes_cli.as_str(),
         ];
@@ -3701,6 +3713,9 @@ fn pinned_legacy_language_navigation() -> Result<(), Box<dyn Error>> {
             Ok(())
         })();
         complete_mcp_test_after_shutdown(result, || reopened.shutdown())?;
+        if let Some(witness) = &query.dead_code {
+            verify_pinned_dead_code(&executable, &repo, &database, &query.file, witness)?;
+        }
     }
     Ok(())
 }
@@ -3847,7 +3862,7 @@ struct PinnedNavigationQuery {
     /// Repository-relative source anchor.
     file: String,
     /// Exact edge family selected by the request.
-    relation: String,
+    relation: Option<String>,
     /// Optional declaration name for the anchor.
     symbol: Option<String>,
     /// Optional signature disambiguating the anchor declaration.
@@ -3856,13 +3871,17 @@ struct PinnedNavigationQuery {
     edit_comment: Option<String>,
     /// Witnesses that must match individual non-truncated result rows.
     matches: Vec<PinnedRelationWitness>,
-    /// Expected self-cycle when the traversal excludes the recursive edge itself.
-    self_cycle: Option<PinnedSelfCycle>,
+    /// Ordered members of an expected static cycle.
+    cycle: Option<Vec<PinnedCycleMember>>,
+    /// Full inbound analysis of a declaration in the authenticated scope.
+    dead_code: Option<PinnedDeadCode>,
 }
 
-/// Original physical span of one admitted recursive statement.
+/// A member of a cycle and the source occurrence that links to its successor.
 #[derive(serde::Deserialize)]
-struct PinnedSelfCycle {
+struct PinnedCycleMember {
+    /// Symbol identity, or the file itself for a file-level import.
+    symbol: Option<PinnedCycleSymbol>,
     /// The one-based physical source line.
     line: i64,
     /// The zero-based start column.
@@ -3871,111 +3890,398 @@ struct PinnedSelfCycle {
     end_column: i64,
 }
 
-/// Check a pinned self-cycle on both interfaces and the resolved occurrence in their publication.
-fn verify_pinned_self_cycle(
+/// Source-owned identity of a symbol in a pinned cycle.
+#[derive(serde::Deserialize)]
+struct PinnedCycleSymbol {
+    /// Declaration name.
+    name: String,
+    /// Signature that distinguishes declarations with the same name.
+    signature: String,
+}
+
+/// A declaration with a checked usage outcome in a pinned project.
+#[derive(serde::Deserialize)]
+struct PinnedDeadCode {
+    /// Exact declaration name.
+    name: String,
+    /// Graph symbol kind.
+    kind: String,
+    /// Lexical owner when present.
+    parent: Option<String>,
+    /// Stable source declaration signature.
+    signature: String,
+    /// Original one-based declaration line.
+    line: u64,
+    /// Expected structural span and exact slice length when this route is exercised.
+    declaration_span: Option<usize>,
+    /// Expected graph-coverage state for the anchored source path.
+    coverage: String,
+    /// Expected outcome with every usage relation family admitted.
+    outcome: PinnedDeadCodeOutcome,
+}
+
+/// The two expected outcomes for pinned unused-declaration witnesses.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PinnedDeadCodeOutcome {
+    /// A declaration with complete eligible coverage and no incoming use.
+    Candidate,
+    /// Published coverage leaves potential incoming usage unknown.
+    Inconclusive,
+}
+
+/// Check a pinned declaration at the all-family inbound dead-code boundary.
+fn verify_pinned_dead_code(
     executable: &Path,
     repo: &Path,
     database: &Path,
-    query: &PinnedNavigationQuery,
-    witness: &PinnedSelfCycle,
+    file: &str,
+    witness: &PinnedDeadCode,
 ) -> Result<(), Box<dyn Error>> {
-    let symbol = query
-        .symbol
-        .as_deref()
-        .ok_or("pinned cycle is missing its declaration name")?;
-    let signature = query
-        .symbol_signature
-        .as_deref()
-        .ok_or("pinned cycle is missing its declaration signature")?;
-    run_packaged_cli_json(executable, repo, database, &["init"])?;
-    let cli = run_packaged_cli_json(
+    let symbols = run_packaged_cli_json(
         executable,
         repo,
         database,
-        &[
-            "symbols",
-            "relations",
-            "--file",
-            &query.file,
-            "--symbol",
-            symbol,
-            "--symbol-signature",
-            signature,
-            "--relation",
-            &query.relation,
-            "--view",
-            "analysis",
-            "--analysis-mode",
-            "architecture",
-            "--include-cycles",
-        ],
+        &["symbols", "list", "--file", file],
     )?;
+    let declarations = symbols.as_array().ok_or("missing pinned declarations")?;
+    if declarations
+        .iter()
+        .filter(|symbol| {
+            symbol["name"] == witness.name
+                && symbol["kind"] == witness.kind
+                && symbol["signature"] == witness.signature
+                && symbol["start"] == witness.line
+                && symbol["exported"] == false
+        })
+        .count()
+        != 1
+    {
+        return Err(format!(
+            "missing exact non-exported declaration {} in {file}",
+            witness.name
+        )
+        .into());
+    }
+    let mut args = vec![
+        "symbols",
+        "relations",
+        "--file",
+        file,
+        "--symbol",
+        &witness.name,
+        "--symbol-kind",
+        &witness.kind,
+        "--symbol-signature",
+        &witness.signature,
+        "--view",
+        "analysis",
+        "--analysis-mode",
+        "impact",
+        "--direction",
+        "inbound",
+        "--minimum-confidence",
+        "low",
+        "--resolution",
+        "resolved",
+        "--include-dead-code",
+    ];
+    if let Some(parent) = witness.parent.as_deref() {
+        args.extend(["--symbol-parent", parent]);
+    }
+    let request = json!({
+        "file": file, "symbol": witness.name, "symbol_kind": witness.kind,
+        "symbol_parent": witness.parent, "symbol_signature": witness.signature,
+        "view": "analysis", "analysis_mode": "impact", "direction": "inbound",
+        "minimum_confidence": "low", "resolution": "resolved", "include_dead_code": true,
+    });
+    let cli = run_packaged_cli_json(executable, repo, database, &args)?;
     let mut mcp = McpContractSession::spawn(executable, repo, database)?;
     let result = (|| {
-        let wire: Value = toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &json!({
-            "file": query.file, "symbol": symbol, "symbol_signature": signature,
-            "relation": query.relation, "view": "analysis", "analysis_mode": "architecture", "include_cycles": true,
-        }))?)?;
-        let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let mut statement = connection.prepare(
-            "SELECT e.entity_key, p.active_generation, o.file_path, o.start_line, o.start_column, o.end_line, o.end_column
-             FROM project_identity p
-             JOIN graph_entities e ON e.project_instance_id = p.project_instance_id
-             JOIN graph_relations r ON r.project_instance_id = e.project_instance_id
-                  AND r.source_entity_key = e.entity_key AND r.target_entity_key = e.entity_key
-             JOIN graph_relation_occurrences o ON o.relation_key = r.relation_key
-             WHERE e.repository_path = ?1 AND e.symbol_name = ?2 AND e.symbol_signature = ?3
-                   AND r.relation_kind = ?4 AND r.resolution_status = 'resolved' LIMIT 2",
-        )?;
-        let hits = statement
-            .query_map(
-                rusqlite::params![query.file, symbol, signature, query.relation],
-                |row| {
-                    Ok((
-                        row.get::<_, Vec<u8>>(0)?,
-                        row.get::<_, i64>(1)?,
-                        row.get::<_, String>(2)?,
-                        row.get::<_, i64>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, i64>(5)?,
-                        row.get::<_, i64>(6)?,
-                    ))
-                },
-            )?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let [(key, generation, path, start_line, start_column, end_line, end_column)] =
-            hits.as_slice()
-        else {
-            return Err("expected one persisted recursive call occurrence".into());
+        let wire: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &request)?)?;
+        let status = match witness.outcome {
+            PinnedDeadCodeOutcome::Candidate => "candidate",
+            PinnedDeadCodeOutcome::Inconclusive => "inconclusive",
         };
-        if (path, *start_line, *start_column, *end_line, *end_column)
-            != (
-                &query.file,
-                witness.line,
-                witness.start_column,
-                witness.line,
-                witness.end_column,
-            )
-        {
-            return Err("pinned recursive occurrence differs from its original source span".into());
-        }
-        let mut key_digest = String::new();
-        for byte in key {
-            write!(key_digest, "{byte:02x}")?;
-        }
+        let mut generation = None;
         for response in [&cli, &wire] {
-            let cycle = require_pinned_analysis_finding(response, "dependency_cycle", "candidate")?;
-            require_json_usize(cycle, &["metric"], 1)?;
-            require_json_array_len(cycle, &["nodes"], 1)?;
-            let entity = &cycle["nodes"][0]["node"]["entity"];
-            require_json_string(entity, &["key", "stable", "digest"], &key_digest)?;
-            if entity["generation"].as_i64() != Some(*generation) {
-                return Err("pinned cycle was returned from a different graph publication".into());
+            let graph = &response["symbol_relations"];
+            let active = graph["generation"]
+                .as_u64()
+                .ok_or("missing pinned graph generation")?;
+            if generation
+                .replace(active)
+                .is_some_and(|earlier| earlier != active)
+            {
+                return Err("pinned dead-code results used different publications".into());
+            }
+            let selector = &graph["anchor"]["entity"]["selector"]["symbol"];
+            require_json_string(selector, &["file"], file)?;
+            require_json_string(selector, &["name"], &witness.name)?;
+            require_json_string(selector, &["signature"], &witness.signature)?;
+            require_json_string(
+                graph,
+                &["anchor", "coverage", "0", "state"],
+                &witness.coverage,
+            )?;
+            let finding = require_pinned_analysis_finding(response, "dead_code", status)?;
+            let outcomes = graph["findings"]
+                .as_array()
+                .ok_or("missing pinned analysis findings")?;
+            if outcomes
+                .iter()
+                .filter(|outcome| outcome["kind"] == "dead_code")
+                .count()
+                != 1
+            {
+                return Err("pinned dead-code analysis returned inconsistent findings".into());
+            }
+            if matches!(witness.outcome, PinnedDeadCodeOutcome::Candidate) {
+                require_json_usize(finding, &["metric"], 0)?;
+                require_json_array_len(finding, &["nodes"], 1)?;
+                if finding["nodes"][0]["node"]["entity"]["selector"]["symbol"] != *selector {
+                    return Err(
+                        "pinned dead-code candidate did not retain the declaration selector".into(),
+                    );
+                }
+            }
+        }
+        if let Some(span) = witness.declaration_span {
+            let mode = args
+                .iter()
+                .position(|arg| *arg == "impact")
+                .ok_or("missing pinned analysis mode")?;
+            args[mode] = "architecture";
+            args.retain(|arg| *arg != "--include-dead-code");
+            args.extend(["--relation", "calls"]);
+            let architecture = run_packaged_cli_json(executable, repo, database, &args)?;
+            let mut architecture_request = request.clone();
+            architecture_request["analysis_mode"] = json!("architecture");
+            architecture_request["include_dead_code"] = json!(false);
+            architecture_request["relation"] = json!("calls");
+            let architecture_wire: Value = toon_format::decode_default(
+                &mcp.call_tool("atlas_symbol_relations", &architecture_request)?,
+            )?;
+            let selector = &cli["symbol_relations"]["anchor"]["entity"]["selector"]["symbol"];
+            for response in [&architecture, &architecture_wire] {
+                let finding = require_pinned_analysis_finding(
+                    response,
+                    "structural_complexity",
+                    "inconclusive",
+                )?;
+                require_json_usize(finding, &["metric"], span)?;
+                if response["symbol_relations"]["work"]["symbol_hydration_truncated"] != false {
+                    return Err(
+                        "structural analysis did not hydrate the admitted declaration".into(),
+                    );
+                }
+                if finding["nodes"][0]["node"]["entity"]["selector"]["symbol"] != *selector {
+                    return Err("structural analysis selected the wrong declaration".into());
+                }
+            }
+
+            let parent = witness
+                .parent
+                .as_deref()
+                .ok_or("missing pinned canonical parent")?;
+            let slice = run_packaged_cli_json(
+                executable,
+                repo,
+                database,
+                &[
+                    "symbols",
+                    "slice",
+                    file,
+                    &witness.name,
+                    "--symbol-parent",
+                    parent,
+                    "--symbol-kind",
+                    &witness.kind,
+                    "--symbol-signature",
+                    &witness.signature,
+                ],
+            )?;
+            let slice_wire: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_slice",
+                &json!({
+                    "file": file,
+                    "symbol": witness.name,
+                    "symbol_parent": parent,
+                    "symbol_kind": witness.kind,
+                    "symbol_signature": witness.signature,
+                }),
+            )?)?;
+            let source = fs::read_to_string(repo.join(file))?;
+            let start = usize::try_from(witness.line)?;
+            let expected = source
+                .lines()
+                .skip(start - 1)
+                .take(span)
+                .collect::<Vec<_>>()
+                .join("\n");
+            for response in [&slice, &slice_wire["slice"]] {
+                require_json_usize(response, &["start_line"], start)?;
+                require_json_usize(response, &["end_line"], start + span - 1)?;
+                require_json_string(response, &["content"], &expected)?;
             }
         }
         Ok(())
     })();
     complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+/// Check the reported cycle and its persisted source occurrences on one publication.
+fn verify_pinned_cycle(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    query: &PinnedNavigationQuery,
+    cycle: &[PinnedCycleMember],
+) -> Result<(), Box<dyn Error>> {
+    if cycle.is_empty() {
+        return Err("pinned cycle has no members".into());
+    }
+    let relation_family = query
+        .relation
+        .as_deref()
+        .ok_or("missing pinned cycle relation family")?;
+    run_packaged_cli_json(executable, repo, database, &["init"])?;
+    let output_bytes = PINNED_RELATION_OUTPUT_BYTES.to_string();
+    let mut args = vec![
+        "symbols",
+        "relations",
+        "--file",
+        &query.file,
+        "--relation",
+        relation_family,
+        "--view",
+        "analysis",
+        "--analysis-mode",
+        "architecture",
+        "--include-cycles",
+        "--depth",
+        "4",
+        "--output-bytes",
+        &output_bytes,
+    ];
+    if let Some(symbol) = query.symbol.as_deref() {
+        args.extend(["--symbol", symbol]);
+    }
+    if let Some(signature) = query.symbol_signature.as_deref() {
+        args.extend(["--symbol-signature", signature]);
+    }
+    let cli = run_packaged_cli_json(executable, repo, database, &args)?;
+    let mut mcp = McpContractSession::spawn(executable, repo, database)?;
+    let result = (|| {
+        let mut request = pinned_relation_request(query, &query.file);
+        request["view"] = json!("analysis");
+        request["analysis_mode"] = json!("architecture");
+        request["include_cycles"] = json!(true);
+        request["depth"] = json!(4);
+        let wire: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &request)?)?;
+        let connection = Connection::open_with_flags(database, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let generation: i64 = connection.query_row(
+            "SELECT active_generation FROM project_identity",
+            [],
+            |row| row.get(0),
+        )?;
+        let mut statement = connection.prepare(
+            "SELECT o.file_path, o.start_line, o.start_column, o.end_line, o.end_column
+             FROM project_identity p
+             JOIN graph_relations r ON r.project_instance_id = p.project_instance_id
+             JOIN graph_relation_occurrences o ON o.relation_key = r.relation_key
+             WHERE r.source_entity_key = ?1 AND r.target_entity_key = ?2
+                   AND r.relation_kind = ?3 AND r.resolution_status = 'resolved' LIMIT 2",
+        )?;
+        let cli_keys = pinned_cycle_keys(&cli, query, cycle, generation)?;
+        let wire_keys = pinned_cycle_keys(&wire, query, cycle, generation)?;
+        if cli_keys != wire_keys {
+            return Err("CLI and MCP returned different pinned cycle members".into());
+        }
+        let relation = relation_family.replace('_', "-");
+        for (index, member) in cycle.iter().enumerate() {
+            let source = &cli_keys[index];
+            let target = &cli_keys[(index + 1) % cli_keys.len()];
+            let hits = statement
+                .query_map(rusqlite::params![source, target, relation], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, i64>(4)?,
+                    ))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            if hits
+                != [(
+                    query.file.clone(),
+                    member.line,
+                    member.start_column,
+                    member.line,
+                    member.end_column,
+                )]
+            {
+                return Err(format!(
+                    "pinned cycle edge {index} differs from its original source span: {hits:?}"
+                )
+                .into());
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+/// Match each expected source selector to the entity key in one reported publication.
+fn pinned_cycle_keys(
+    response: &Value,
+    query: &PinnedNavigationQuery,
+    cycle: &[PinnedCycleMember],
+    generation: i64,
+) -> Result<Vec<Vec<u8>>, Box<dyn Error>> {
+    let finding = require_pinned_analysis_finding(response, "dependency_cycle", "candidate")?;
+    require_json_usize(finding, &["metric"], cycle.len())?;
+    require_json_array_len(finding, &["nodes"], cycle.len())?;
+    let nodes = finding["nodes"]
+        .as_array()
+        .ok_or("missing pinned cycle nodes")?;
+    cycle
+        .iter()
+        .map(|member| {
+            let entity = nodes
+                .iter()
+                .map(|row| &row["node"]["entity"])
+                .find(|entity| {
+                    let selector = &entity["selector"];
+                    match &member.symbol {
+                        Some(symbol) => {
+                            selector["kind"] == "symbol"
+                                && selector["symbol"]["file"] == query.file
+                                && selector["symbol"]["name"] == symbol.name
+                                && selector["symbol"]["signature"] == symbol.signature
+                        }
+                        None => selector["kind"] == "file" && selector["path"] == query.file,
+                    }
+                })
+                .ok_or("expected pinned cycle member was not returned")?;
+            if entity["generation"].as_i64() != Some(generation) {
+                return Err("pinned cycle was returned from a different graph publication".into());
+            }
+            let digest = entity["key"]["stable"]["digest"]
+                .as_str()
+                .ok_or("missing pinned cycle entity digest")?;
+            if digest.len() != 64 || !digest.is_ascii() {
+                return Err("invalid pinned cycle entity digest".into());
+            }
+            (0..digest.len())
+                .step_by(2)
+                .map(|start| u8::from_str_radix(&digest[start..start + 2], 16).map_err(Into::into))
+                .collect()
+        })
+        .collect()
 }
 
 /// The required resolution and source occurrences for one graph row.

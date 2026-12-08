@@ -3374,11 +3374,10 @@ fn source_symbol_entity(
                     .map_err(invalid_graph_contract)?,
                 kind: symbol.kind,
                 parent,
-                signature: GraphIdentityText::new(if symbol.signature.trim().is_empty() {
-                    symbol.name.clone()
-                } else {
-                    symbol.signature.trim().to_string()
-                })
+                signature: GraphIdentityText::new(
+                    projectatlas_symbols::declaration_identity::graph_symbol_signature(symbol)
+                        .to_owned(),
+                )
                 .map_err(invalid_graph_contract)?,
             },
         },
