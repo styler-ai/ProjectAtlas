@@ -806,6 +806,7 @@ pub(crate) fn extract_graph<E>(
 
 #[cfg(test)]
 mod tests {
+    use projectatlas_core::graph::GraphIdentityText;
     use std::convert::Infallible;
 
     use super::super::test_checks::{TestResult, check, check_eq};
@@ -960,7 +961,7 @@ mod tests {
             .zip([("CUSTOMER::ADDRESS", 3), ("VENDOR::ADDRESS", 6)])
         {
             check_eq!(field.parent.as_deref(), Some("ADDRESS"))?;
-            check_eq!(parent.as_ref().map(|value| value.as_str()), Some(scope))?;
+            check_eq!(parent.as_ref().map(GraphIdentityText::as_str), Some(scope))?;
             check_eq!((field.line_start, field.line_end), (line, line))?;
             let selector = field.source_selector.ok_or("exact COBOL field name")?;
             check_eq!(&source[selector.byte_start..selector.byte_end], "CITY")?;
@@ -1006,7 +1007,7 @@ mod tests {
             .map(|(symbol, parent)| {
                 (
                     symbol.name.as_str(),
-                    parent.as_ref().map(|value| value.as_str()),
+                    parent.as_ref().map(GraphIdentityText::as_str),
                     symbol.line_end,
                 )
             })
