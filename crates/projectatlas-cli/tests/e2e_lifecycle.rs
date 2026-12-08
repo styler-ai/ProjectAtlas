@@ -89,6 +89,8 @@ use yaml_rust2::{Yaml, YamlLoader};
 
 const TEST_REPO_DIR: &str = "repo";
 
+const MCP_CONTRACT_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+
 const SRC_DIR_NAME: &str = "src";
 
 const HIDDEN_RS_FILE_NAME: &str = "hidden.rs";
@@ -3089,7 +3091,18 @@ fn optional_parser_pack_real_archive_normal_runtime_lifecycle() -> Result<(), Bo
             ("XDG_DATA_HOME", Some(&xdg_data_text)),
         ],
     )?;
+    // This dedicated session runs a synchronous parser-backed refresh. Its
+    // automatic indexing budget includes at least 30 seconds for publication.
+    // Keep the client alive long enough to observe the real response.
+    mcp.response_timeout = Duration::from_secs(60);
+    let watch_started = Instant::now();
     let watch = mcp.call_tool("atlas_watch_once", &json!({"path": repo}));
+    drop(writeln!(
+        io::stderr().lock(),
+        "Packaged parser MCP refresh finished waiting after {:?} (success: {})",
+        watch_started.elapsed(),
+        watch.is_ok()
+    ));
     let watch = complete_mcp_test_after_shutdown(watch, || mcp.shutdown())?;
     if !watch.contains("watch:") {
         return Err(
@@ -9088,6 +9101,7 @@ fn mcp_test_shutdown_runs_after_primary_failure_without_hiding_it() -> Result<()
             stdout_reader: Some(reader),
             stderr_reader: None,
             next_request_id: 1,
+            response_timeout: MCP_CONTRACT_RESPONSE_TIMEOUT,
         });
         finished.send(())
     });
@@ -9216,6 +9230,7 @@ fn mcp_test_shutdown_runs_after_primary_failure_without_hiding_it() -> Result<()
                 support::McpStderrCapture::read(stderr)
             })),
             next_request_id: 1,
+            response_timeout: MCP_CONTRACT_RESPONSE_TIMEOUT,
         };
         let error = complete_mcp_test_after_shutdown(
             Err::<(), Box<dyn Error>>(
@@ -9367,6 +9382,7 @@ struct McpContractSession {
     stdout_reader: Option<thread::JoinHandle<()>>,
     stderr_reader: Option<thread::JoinHandle<io::Result<support::McpStderrCapture>>>,
     next_request_id: u64,
+    response_timeout: Duration,
 }
 
 #[allow(dead_code)]
@@ -9459,6 +9475,7 @@ impl McpContractSession {
             stdout_reader: Some(stdout_reader),
             stderr_reader: Some(stderr_reader),
             next_request_id: 1,
+            response_timeout: MCP_CONTRACT_RESPONSE_TIMEOUT,
         };
         let operation_result = (|| -> Result<Value, Box<dyn Error>> {
             let initialized = session.request(
@@ -9649,7 +9666,7 @@ impl McpContractSession {
         method: &str,
     ) -> Result<Value, Box<dyn Error>> {
         let deadline = Instant::now()
-            .checked_add(Duration::from_secs(10))
+            .checked_add(self.response_timeout)
             .ok_or_else(|| io::Error::other("MCP contract response deadline overflowed"))?;
         loop {
             let remaining = deadline.saturating_duration_since(Instant::now());
