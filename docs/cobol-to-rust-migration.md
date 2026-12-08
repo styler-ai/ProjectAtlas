@@ -6,12 +6,12 @@ Use the call graph to identify a small behavior to preserve, then read the curre
 
 ProjectAtlas reads COBOL source as UTF-8. Convert legacy code pages to UTF-8 before indexing and preserve the fixed or free record layout. If a current-source summary returns `verification_incomplete` for invalid UTF-8, correct the source encoding and run `atlas watch --once` before relying on navigation.
 
-Use ProjectAtlas 0.6.0-rc1 or later with a fresh directory containing just the pinned file. From a Git clone of the course, extract that file and initialize the example.
+Use ProjectAtlas 0.6.0-rc1 or later with a fresh directory containing just the pinned file. From a Git clone of the course, extract the file into a fresh sibling directory. Keep the clone’s parent on a supported local filesystem so ProjectAtlas can create the SQLite database.
 
 ```bash
 revision=780b1c9624e066b9d784a738896e493282c5fbf4
 source='COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL'
-fixture=$(mktemp -d)
+fixture=$(mktemp -d "$PWD/../projectatlas-cobol.XXXXXXXX")
 git archive "$revision" "$source" | tar -xf - -C "$fixture"
 cd "$fixture"
 atlas init
