@@ -7585,11 +7585,39 @@ mod tests {
         };
         let left_rows = declarations("left", 1);
         let right_rows = declarations("right", 6);
+        let same_line = |scope| {
+            let mut rows = declarations(scope, 12);
+            rows[2].name = "same_line".to_owned();
+            rows[2].signature = "same_line".to_owned();
+            rows[2].line_start = 12;
+            rows[2].line_end = 12;
+            rows
+        };
+        let left_same_line = same_line("left");
+        let right_same_line = same_line("right");
+        let same_line_left_entity = entity("same_line", SymbolKind::Method, Some("left::Widget"))?;
+        let same_line_right_entity =
+            entity("same_line", SymbolKind::Method, Some("right::Widget"))?;
+        relations.push(LogicalRelation::new(
+            &entities[2],
+            GraphRelationKind::Legacy(RelationKind::Calls),
+            RelationResolution::resolved(&same_line_left_entity)?,
+            ConfidenceClass::High,
+            Completeness::Complete,
+            generation,
+        )?);
+        entities.extend([same_line_left_entity, same_line_right_entity]);
         publication.replace_symbol_graph(&SymbolGraph {
             path: path.to_owned(),
             language: Some("rust".to_owned()),
             parser: ParserKind::TreeSitter,
-            symbols: left_rows.iter().chain(&right_rows).cloned().collect(),
+            symbols: left_rows
+                .iter()
+                .chain(&right_rows)
+                .chain(&left_same_line)
+                .chain(&right_same_line)
+                .cloned()
+                .collect(),
             relations: Vec::new(),
         })?;
         publication.replace_repository_graph(project, &entities, &relations, &[], &[])?;
@@ -7604,6 +7632,12 @@ mod tests {
         require(
             !store.has_active_read_snapshot(),
             "summary retained its owned read snapshot",
+        )?;
+        let (ambiguous, omitted) =
+            summary_callers::load_summary_callers(&store, path, &left_same_line[2..])?;
+        require(
+            ambiguous.is_empty() && omitted,
+            "a display row shared by different canonical entities leaked a caller",
         )?;
         let display = left_rows[2].clone();
         let same_named = right_rows[2].clone();

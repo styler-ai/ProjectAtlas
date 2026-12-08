@@ -48,28 +48,40 @@ fn load_summary_callers_in_snapshot(
         Ok(None) | Err(ServiceError::ResourceLimit { .. }) => return Ok((callers, true)),
         Err(error) => return Err(error),
     };
-    let mut wanted = HashSet::new();
-    let mut repeated = HashSet::new();
-    for key in symbols.iter().map(symbol_summary_key) {
-        if !wanted.insert(key.clone()) {
-            repeated.insert(key);
-        }
-    }
-    wanted.retain(|key| !repeated.contains(key));
-    let mut candidates = HashMap::<_, Option<&CodeSymbol>>::new();
+    let wanted = symbols
+        .iter()
+        .map(symbol_summary_key)
+        .collect::<HashSet<_>>();
+    let mut display_identities = HashMap::<_, Option<_>>::new();
     for (ordinal, row) in rows.iter().enumerate() {
+        let key = symbol_summary_key(row);
+        if !wanted.contains(&key) {
+            continue;
+        }
         let identity = (
             row.name.as_str(),
             row.kind,
             parents.parent(ordinal),
             graph_symbol_signature(row),
         );
-        candidates
-            .entry(identity)
-            .and_modify(|candidate| *candidate = None)
-            .or_insert(Some(row));
+        display_identities
+            .entry(key)
+            .and_modify(|previous| {
+                if *previous != Some(identity) {
+                    *previous = None;
+                }
+            })
+            .or_insert(Some(identity));
     }
-    let mut truncated = !repeated.is_empty();
+    let mut truncated = display_identities.len() != wanted.len();
+    let mut keys_by_identity = HashMap::<_, Vec<_>>::new();
+    for (key, identity) in display_identities {
+        if let Some(identity) = identity {
+            keys_by_identity.entry(identity).or_default().push(key);
+        } else {
+            truncated = true;
+        }
+    }
     for entity in &page.rows {
         let EntitySelector::Symbol { symbol } = entity.selector() else {
             continue;
@@ -80,13 +92,11 @@ fn load_summary_callers_in_snapshot(
             symbol.parent.as_ref().map(GraphIdentityText::as_str),
             symbol.signature.as_str(),
         );
-        let Some(Some(row)) = candidates.get(&identity) else {
+        let Some(keys) = keys_by_identity.remove(&identity) else {
             continue;
         };
-        let key = symbol_summary_key(row);
-        if !wanted.remove(&key) {
-            continue;
-        }
+        // A declaration and definition can share one published graph
+        // entity. Report its incoming edges for each corresponding row.
         let adjacency = store.repository_graph_resolved_adjacency_page(
             std::slice::from_ref(entity.key()),
             RepositoryGraphDirection::Inbound,
@@ -115,8 +125,10 @@ fn load_summary_callers_in_snapshot(
             .collect::<Vec<_>>();
         references.sort();
         references.dedup();
-        callers.insert(key, references);
+        for key in keys {
+            callers.insert(key, references.clone());
+        }
     }
-    truncated |= !wanted.is_empty();
+    truncated |= !keys_by_identity.is_empty();
     Ok((callers, truncated))
 }

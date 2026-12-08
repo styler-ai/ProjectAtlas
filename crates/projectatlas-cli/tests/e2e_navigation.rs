@@ -20901,12 +20901,36 @@ fn reopened_container_calls_agree_across_cli_mcp_and_refresh() -> Result<(), Box
                                 "container summary target missing: {file}: {summary}"
                             ))
                         })?;
-                    rust_binding_equal(
-                        &callers
+                    let reference = format!("{file}::{caller}");
+                    if callers.iter().any(|value| value == &reference) != expected {
+                        return Err(io::Error::other(format!(
+                            "file summary caller {reference} for {target_file}::{target} \
+                             (refresh: {present}, full rebuild: {rebuild}): \
+                             expected presence {expected}, observed callers {callers:?}",
+                        ))
+                        .into());
+                    }
+                    if file == "partial_method.cs" {
+                        let methods = summary["file_summary"]["methods"]
+                            .as_array()
+                            .ok_or("partial method summaries missing")?;
+                        let declarations = methods
                             .iter()
-                            .any(|value| value == &format!("{file}::{caller}")),
-                        &expected,
-                    )?;
+                            .filter(|method| method["name"] == target && method["parent"] == "Api")
+                            .collect::<Vec<_>>();
+                        if declarations.len() != 2
+                            || declarations.iter().any(|method| {
+                                !method["called_by"].as_array().is_some_and(|callers| {
+                                    callers.iter().any(|caller| caller == &reference)
+                                })
+                            })
+                        {
+                            return Err(io::Error::other(format!(
+                                "the partial declaration and implementation should share the resolved caller: {declarations:?}",
+                            ))
+                            .into());
+                        }
+                    }
                 }
                 for (file, package) in [("module-info.java", "atlas.core"), ("partial.cs", "@N")] {
                     let cli =
