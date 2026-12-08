@@ -4,6 +4,8 @@ Use the call graph to identify a small behavior to preserve, then read the curre
 
 ## Trace the program
 
+ProjectAtlas reads COBOL source as UTF-8. Convert legacy code pages to UTF-8 before indexing and preserve the fixed or free record layout. If a current-source summary returns `verification_incomplete` for invalid UTF-8, correct the source encoding and run `atlas watch --once` before relying on navigation.
+
 Use ProjectAtlas 0.6.0-rc1 or later with a fresh directory containing just the pinned file. From a Git clone of the course, extract that file and initialize the example.
 
 ```bash

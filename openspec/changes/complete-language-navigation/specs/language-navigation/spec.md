@@ -18,6 +18,12 @@ ProjectAtlas SHALL recognize declared ordinary source forms, distinguish ambiguo
 - **WHEN** representative COBOL or Fortran fixed/free source is indexed
 - **THEN** supported forms yield correct declarations and source spans and unsupported forms return explicit coverage limitations
 
+#### Scenario: COBOL text contains invalid UTF-8 bytes
+- **WHEN** a recognized COBOL file contains invalid UTF-8 bytes
+- **THEN** current-source summaries return `verification_incomplete`
+- **AND** after a successful refresh publishes that source state, the outline omits declarations for that file
+- **AND** refreshing with valid UTF-8 restores eligible declarations and relations
+
 #### Scenario: SQL dialect syntax
 - **WHEN** source uses a claimed SQL dialect
 - **THEN** the published feature matrix and fixtures establish its parser, object-dependency, and navigation behavior

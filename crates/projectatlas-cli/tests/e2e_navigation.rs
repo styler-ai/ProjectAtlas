@@ -5244,9 +5244,83 @@ end
                 method_signatures,
             )?;
         }
-        Ok(())
+        fs::write(
+            repo.join(filename),
+            "class Client\n  def keep\n    1\n  end\n  def broken(\n    other()\nend\n",
+        )?;
+        run_watch_once(&repo, &database)?;
+        assert_malformed_language_outline(
+            &executable,
+            &repo,
+            &database,
+            &mut mcp,
+            filename,
+            "keep",
+            "failed",
+        )
     })();
     complete_mcp_test_after_shutdown(result, || mcp.shutdown())
+}
+
+/// Verify that both installed surfaces label recovered declarations and keep call coverage incomplete.
+fn assert_malformed_language_outline(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    mcp: &mut McpContractSession,
+    file: &str,
+    recovered_name: &str,
+    coverage_state: &str,
+) -> Result<(), Box<dyn Error>> {
+    let cli = run_packaged_cli_json(
+        executable,
+        repo,
+        database,
+        &["symbols", "list", "--file", file],
+    )?;
+    let wire: Value = toon_format::decode_default(&mcp.call_tool(
+        "atlas_symbols",
+        &json!({"file": file, "content_selection": "source"}),
+    )?)?;
+    for symbols in [&cli, &wire["symbols"]] {
+        let declaration = symbols
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|row| row["name"] == recovered_name)
+            .ok_or_else(|| {
+                io::Error::other(format!(
+                    "missing recovered declaration {recovered_name} in {file}"
+                ))
+            })?;
+        require_json_string(declaration, &["parser"], "fallback")?;
+    }
+    let cli = run_packaged_cli_json(
+        executable,
+        repo,
+        database,
+        &[
+            "symbols",
+            "relations",
+            "--file",
+            file,
+            "--relation",
+            "calls",
+        ],
+    )?;
+    let wire: Value = toon_format::decode_default(&mcp.call_tool(
+        "atlas_symbol_relations",
+        &json!({"file": file, "relation": "calls", "content_selection": "source"}),
+    )?)?;
+    for graph in [&cli, &wire] {
+        require_json_usize(graph, &["symbol_relations", "returned"], 0)?;
+        require_json_string(
+            graph,
+            &["symbol_relations", "anchor", "coverage", "0", "state"],
+            coverage_state,
+        )?;
+    }
+    Ok(())
 }
 
 /// Require both same-line declarations to have their own resolved target.
@@ -6230,7 +6304,27 @@ fn abap_outline_keeps_exact_declarations_and_partial_relation_coverage()
                 io::Error::other("removed ABAP method body retained a resolved call").into(),
             );
         }
-        Ok(())
+        let malformed = concat!(
+            "CLASS zcl_worker DEFINITION.\n",
+            "  PUBLIC SECTION.\n",
+            "  METHODS keep. METHODS broken.\n",
+            "ENDCLASS.\n",
+            "CLASS zcl_worker IMPLEMENTATION.\n",
+            "  METHOD keep. ENDMETHOD.\n",
+            "  METHOD broken.\n",
+            "    CALL METHOD\n",
+        );
+        fs::write(repo.join(file), malformed)?;
+        run_watch_once(&repo, &database)?;
+        assert_malformed_language_outline(
+            &executable,
+            &repo,
+            &database,
+            &mut mcp,
+            file,
+            "keep",
+            "partial",
+        )
     })();
     complete_mcp_test_after_shutdown(result, || mcp.shutdown())
 }
@@ -6245,6 +6339,7 @@ fn cobol_outline_is_default_and_keeps_exact_partial_coverage() -> Result<(), Box
     let source = concat!(
         "000100 IDENTIFICATION DIVISION.\r\n",
         "000200 PROGRAM-ID. ORDERS.\r\n",
+        "000250* café\r\n",
         "000300 PROCEDURE DIVISION.\r\n",
         "000400 MAIN-PARAGRAPH.\r\n",
         "000500     PERFORM work-item.\r\n",
@@ -6341,6 +6436,67 @@ fn cobol_outline_is_default_and_keeps_exact_partial_coverage() -> Result<(), Box
                 "status",
             ],
             "unresolved",
+        )?;
+        let (prefix, suffix) = source.split_once('é').ok_or("missing UTF-8 comment")?;
+        let invalid = [prefix.as_bytes(), &[0xe9], suffix.as_bytes()].concat();
+        fs::write(repo.join(file), invalid)?;
+        run_watch_once(&repo, &database)?;
+        let output = StdCommand::new(&executable)
+            .current_dir(&repo)
+            .env("PROJECTATLAS_NO_TELEMETRY", "1")
+            .args([
+                "--require-version",
+                env!("CARGO_PKG_VERSION"),
+                "--format",
+                "json",
+                "--db",
+            ])
+            .arg(&database)
+            .args(["summary", file])
+            .output()?;
+        if output.status.success() {
+            return Err(io::Error::other("COBOL summary admitted invalid UTF-8 source").into());
+        }
+        let cli_error: Value = serde_json::from_slice(&output.stderr)?;
+        let mcp_error: Value = toon_format::decode_default(&mcp.call_tool_error(
+            "atlas_file_summary",
+            &json!({"file": file, "content_selection": "source"}),
+        )?)?;
+        for error in [&cli_error, &mcp_error] {
+            require_json_string(error, &["error", "kind"], "verification_incomplete")?;
+            require_json_string(
+                error,
+                &["error", "verification_incomplete", "reason"],
+                "source_inspection_failed",
+            )?;
+        }
+        let cli = run_packaged_cli_json(
+            &executable,
+            &repo,
+            &database,
+            &["symbols", "list", "--file", file],
+        )?;
+        let wire: Value = toon_format::decode_default(&mcp.call_tool(
+            "atlas_symbols",
+            &json!({"file": file, "content_selection": "source"}),
+        )?)?;
+        require_json_array_len(&cli, &[], 0)?;
+        require_json_array_len(&wire, &["symbols"], 0)?;
+        fs::write(repo.join(file), source)?;
+        run_watch_once(&repo, &database)?;
+        let restored: Value =
+            toon_format::decode_default(&mcp.call_tool("atlas_symbol_relations", &arguments)?)?;
+        require_json_string(
+            &restored,
+            &[
+                "symbol_relations",
+                "rows",
+                "0",
+                "relation",
+                "resolution",
+                "status",
+            ],
+            "resolved",
         )?;
         Ok(())
     })();

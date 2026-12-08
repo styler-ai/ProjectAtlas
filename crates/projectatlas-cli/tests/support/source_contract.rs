@@ -15,7 +15,7 @@ pub(super) const CLI_E2E_SOURCE_SHA256: &[(&str, &str)] = &[
     ),
     (
         "crates/projectatlas-cli/tests/e2e_navigation.rs",
-        "821b97ac802d7f6c694d733a2fde905c2adb2f87cfdea74bcc7ebe2b9f7d5ba8",
+        "55770c88ce0a7ea822f825e5ed9bf2ebf5bcbb31ca516b81446ceeef34691bbe",
     ),
     (
         "crates/projectatlas-cli/tests/e2e_worktrees.rs",
