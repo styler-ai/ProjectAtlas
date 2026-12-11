@@ -1,0 +1,15 @@
+[package]
+name = "tree-sitter-abap"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/zooloo303/tree-sitter-abap"
+publish = false
+
+[dependencies]
+tree-sitter-language = "=0.1.7"
+
+[build-dependencies]
+cc = "=1.2.65"
+
+[workspace]

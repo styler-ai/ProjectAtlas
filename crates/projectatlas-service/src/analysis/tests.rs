@@ -321,22 +321,18 @@ fn impact_walks_dependency_dependents_but_not_contains_or_references() -> Result
         None,
     )?;
     require(closure.complete, "impact fixture closure was truncated")?;
-    let mut impact_query = query.clone();
-    impact_query.mode = RelationAnalysisMode::Impact;
-    impact_query.vcs = Some(GitImpactSelection::WorkingTree);
     let mut supplemental_work = SupplementalWork::default();
     let findings = impact_findings(
         &store,
         &nodes,
         &edges,
         true,
-        true,
+        None,
         &VcsImpact::Available {
             selection: GitImpactSelection::WorkingTree,
             changed_path_count: 1,
         },
         &["src/b.rs".to_string()],
-        &impact_query,
         64 * 1024,
         &mut supplemental_work,
         None,
@@ -394,10 +390,9 @@ fn impact_dead_code_control_releases_each_bounded_phase() -> Result<(), Box<dyn 
                 &nodes,
                 &edges,
                 true,
-                true,
+                Some((Some(relations.generation), relations.anchor.entity.key())),
                 &VcsImpact::NotRequested,
                 &[],
-                &query,
                 64 * 1024,
                 &mut discovery_work,
                 Some(&discovery_control),
@@ -525,13 +520,14 @@ fn impact_dead_code_control_releases_each_bounded_phase() -> Result<(), Box<dyn 
     require(
         report.findings.iter().any(|finding| {
             finding.kind == AnalysisFindingKind::DeadCode
-                && finding.status == AnalysisStatus::Candidate
+                && finding.status == AnalysisStatus::Inconclusive
+                && finding.summary.contains("unresolved usage")
         }) && report.work.analyzed_nodes <= query.relations.budget.nodes()
             && report.work.analyzed_edges <= query.relations.budget.edges()
             && report.work.peak_intermediate_bytes <= query.relations.budget.intermediate_bytes()
             && report.work.rendered_output_bytes
                 <= u64::from(query.relations.budget.output_bytes()),
-        "successful dead-code control changed findings or crossed aggregate limits",
+        "successful dead-code control lost ambiguous-usage uncertainty or crossed aggregate limits",
     )?;
     require(
         store.index_publication()?.as_ref() == Some(&publication_before),
@@ -1888,6 +1884,39 @@ fn entrypoint_profile_binds_omitted_parent_to_resolved_symbol_identity()
 }
 
 #[test]
+fn trace_accepts_a_unique_nested_declaration_with_an_omitted_parent() -> Result<(), Box<dyn Error>>
+{
+    let (_temp, store) = nested_symbol_entrypoint_store_with_unrelated_candidate()?;
+    let mut query = analysis_query(RelationAnalysisMode::Trace)?;
+    query.include_communities = false;
+    query.include_cycles = false;
+    query.relations.anchor = RelationAnchor::Symbol {
+        file: RepositoryFilePath::new(Path::new("src/nested.rs"))?,
+        name: "inner".to_owned(),
+        symbol_kind: Some(SymbolKind::Function),
+        parent: Some("Outer".to_owned()),
+        signature: Some("fn inner()".to_owned()),
+    };
+    query.trace_target = Some(RelationAnchor::Symbol {
+        file: RepositoryFilePath::new(Path::new("src/nested.rs"))?,
+        name: "inner".to_owned(),
+        symbol_kind: Some(SymbolKind::Function),
+        parent: None,
+        signature: Some("fn inner()".to_owned()),
+    });
+    let report = fitted_report(&store, &query)?;
+    require(
+        report.findings.iter().any(|finding| {
+            finding.kind == AnalysisFindingKind::StaticTrace
+                && finding.status == AnalysisStatus::Confirmed
+                && finding.metric == Some(0)
+        }),
+        "trace target with an omitted parent failed to match the unique nested declaration",
+    )?;
+    Ok(())
+}
+
+#[test]
 fn entrypoint_profile_protects_enclosing_symbols_of_reachable_nested_symbol()
 -> Result<(), Box<dyn Error>> {
     let (_temp, store) = nested_symbol_entrypoint_store_with_unrelated_candidate()?;
@@ -1983,6 +2012,64 @@ fn entrypoint_profile_protects_qualified_enclosing_symbols() -> Result<(), Box<d
                 && profile.unreachable_candidates == 1
         }) && candidate_names == ["unrelated"],
         "qualified reachable nested symbols left an enclosing symbol eligible as an unreachable candidate",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn entrypoint_protects_compact_qualified_enclosures() -> Result<(), Box<dyn Error>> {
+    use projectatlas_core::graph::{MAX_GRAPH_IDENTITY_BYTES, QUALIFIED_SYMBOL_SCOPE_PREFIX};
+
+    let (_temp, store) = analysis_store()?;
+    let project = store.project_instance_id()?.ok_or("missing project")?;
+    let generation = store
+        .repository_graph_generation()?
+        .ok_or("missing generation")?;
+    let ancestor = GraphIdentityText::new("x".repeat(MAX_GRAPH_IDENTITY_BYTES - 2))?;
+    let outer = GraphIdentityText::new("Outer")?;
+    let outer_identity = qualified_symbol_identity(&ancestor, &outer)?;
+    require(
+        outer_identity
+            .as_str()
+            .starts_with(QUALIFIED_SYMBOL_SCOPE_PREFIX),
+        "fixture did not exercise the compact identity boundary",
+    )?;
+    let entity = |name, parent| {
+        GraphEntity::new(
+            project,
+            EntitySelector::Symbol {
+                symbol: SymbolSelector {
+                    file: RepositoryFilePath::new(Path::new("src/deep.rs"))?,
+                    name,
+                    kind: SymbolKind::Module,
+                    parent,
+                    signature: GraphIdentityText::new("declaration")?,
+                },
+            },
+            generation,
+        )
+    };
+    let ancestor_entity = entity(ancestor.clone(), None)?;
+    let outer_entity = entity(outer.clone(), Some(ancestor))?;
+    let other_entity = entity(outer, Some(GraphIdentityText::new("unrelated")?))?;
+    let inner_entity = entity(GraphIdentityText::new("Inner")?, Some(outer_identity))?;
+    let reachable = BTreeMap::from([(
+        inner_entity.key().canonical_identity().to_string(),
+        entrypoint_unavailable_node(&inner_entity, ContentSelection::UnspecifiedLegacy),
+    )]);
+    let mut protected = BTreeSet::new();
+    protect_reachable_symbol_enclosures(
+        &reachable,
+        &[ancestor_entity.clone(), outer_entity.clone(), other_entity],
+        &mut protected,
+    );
+    require(
+        protected
+            == BTreeSet::from([
+                ancestor_entity.key().canonical_identity().to_string(),
+                outer_entity.key().canonical_identity().to_string(),
+            ]),
+        "compact enclosing identities remain protected without widening to a sibling",
     )?;
     Ok(())
 }
@@ -6314,7 +6401,8 @@ fn dead_code_requires_complete_exact_usage_scope() -> Result<(), Box<dyn Error>>
     require(
         unused.findings.iter().any(|finding| {
             finding.kind == AnalysisFindingKind::DeadCode
-                && finding.status == AnalysisStatus::Candidate
+                && finding.status == AnalysisStatus::Inconclusive
+                && finding.summary.contains("unresolved usage")
                 && finding.nodes.iter().any(|node| {
                     matches!(
                         node.node.entity.selector(),
@@ -6322,7 +6410,7 @@ fn dead_code_requires_complete_exact_usage_scope() -> Result<(), Box<dyn Error>>
                     )
                 })
         }),
-        "non-exported declaration with containment but no usage inbound was not a dead-code candidate",
+        "only counting resolved inbound edges hid ambiguous usage elsewhere in the graph",
     )?;
 
     let used = fitted_report(
@@ -6649,6 +6737,25 @@ fn symbol_hydration_respects_shared_bytes_file_count_and_deadline() -> Result<()
             },
         );
     }
+    let entry = nodes
+        .first_key_value()
+        .ok_or("missing symbol work fixture")?;
+    let mut stale = entry.1.clone();
+    stale.entity = GraphEntity::new(
+        project,
+        stale.entity.selector().clone(),
+        IndexGeneration::new(generation.get().saturating_add(1)),
+    )?;
+    let newer_graph_nodes = BTreeMap::from([(entry.0.clone(), stale)]);
+    require(
+        matches!(
+            load_admitted_symbols(&store, &newer_graph_nodes, 64 * 1024, None),
+            Err(ServiceError::RelationCursorStale {
+                field: "graph generation"
+            })
+        ),
+        "symbol hydration admitted graph nodes from a different generation",
+    )?;
     let no_bytes = load_admitted_symbols(&store, &nodes, 0, None)?;
     require(
         !no_bytes.complete

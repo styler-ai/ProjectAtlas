@@ -40,6 +40,7 @@ multiple-versions-include-dev = true
 wildcards = "deny"
 highlight = "all"
 skip = [
+  { crate = "object@0.39.1", reason = "sqlparser's recursive stack protection uses psm, whose archive writer uses object 0.39 at build time. The native parser-pack verifier uses object 0.40 directly. Remove when the archive writer can share that version." },
   { crate = "windows-sys@0.52.0", reason = "Canonical cap-std/cap-fs-ext 4.0.3 require winx 0.36.4 for Windows handle-relative filesystem operations; winx retains windows-sys 0.52 while existing runtime APIs use 0.61. Remove when upstream winx converges." },
   { crate = "windows-targets@0.52.6", reason = "Required by the windows-sys 0.52 binding line of cap-std's winx 0.36.4 Windows backend; notify's 0.60 binding line retains windows-targets 0.53. Remove when the upstream binding ranges converge." },
   { crate = "windows_x86_64_gnu@0.52.6", reason = "Required x64 GNU import library for the retained windows-sys 0.52/winx binding line; notify's 0.60 binding line requires 0.53. Remove when the upstream binding ranges converge." },

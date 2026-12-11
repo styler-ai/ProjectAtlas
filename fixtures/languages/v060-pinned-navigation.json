@@ -1,0 +1,655 @@
+{
+  "schema_version": 1,
+  "projects": [
+    {
+      "name": "abap",
+      "repository": "abapGit/abapGit",
+      "revision": "ce6deefd4627b532822501bfb81bbd959ef49df2",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 1087,
+          "sha256": "00006635c99be9c8b21ac770bd1aedf3e171eb6fa9b6199097d092e71babab07",
+          "git_blob": "6b8c5ff0d5e699be7887b14b851fea48402ae89e"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/utils/zcl_abapgit_string_map.clas.abap",
+          "bytes": 5444,
+          "sha256": "f8d5be2de45da49d86e0883ead914d279ffd2b5b940efcb0e6958985aa89e969",
+          "git_blob": "18721b97e2ec1280b5766c1daf0c3be155bd87ac"
+        }
+      ],
+      "query": {
+        "file": "src/utils/zcl_abapgit_string_map.clas.abap",
+        "edit_comment": "* ProjectAtlas source refresh proof",
+        "relation": "calls",
+        "symbol": "to_abap",
+        "symbol_signature": "METHOD to_abap.",
+        "matches": [
+          {
+            "status": "unresolved",
+            "reference": "zcx_abapgit_exception=>raise",
+            "lines": [
+              227,
+              239
+            ]
+          }
+        ],
+        "dead_code": {
+          "name": "is_empty",
+          "kind": "method",
+          "parent": "ZCL_ABAPGIT_STRING_MAP",
+          "signature": "METHOD is_empty.",
+          "line": 154,
+          "coverage": "partial",
+          "outcome": "inconclusive"
+        }
+      }
+    },
+    {
+      "name": "cobol",
+      "repository": "openmainframeproject/cobol-programming-course",
+      "revision": "780b1c9624e066b9d784a738896e493282c5fbf4",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 16674,
+          "sha256": "8d3fceb4cb62663775f02c1c551cfbf332d1c736667c17817c16c635caba21e0",
+          "git_blob": "c43ce7174cfa92ec6c6e3b28cb96b99a655ac02e"
+        }
+      ],
+      "sources": [
+        {
+          "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL",
+          "bytes": 1418,
+          "sha256": "cdac72e76397e77140f9e0788bc756e8402c752b8b8e41bef423e1b7aa77fc18",
+          "git_blob": "28ab07f58667ac00e7df5aec2c4be05111db2fca"
+        }
+      ],
+      "query": {
+        "file": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL",
+        "edit_comment": "      * ProjectAtlas source refresh proof",
+        "relation": "calls",
+        "symbol": "DEPTPAY",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_symbol": "AVERAGE-SALARY",
+            "lines": [
+              15
+            ]
+          },
+          {
+            "status": "resolved",
+            "target_symbol": "DISPLAY-DETAILS",
+            "lines": [
+              16
+            ]
+          }
+        ],
+        "dead_code": {
+          "name": "DEPT-AVG-SALARY",
+          "kind": "value",
+          "parent": "DEPTPAY::WORKING-STORAGE::DEPT-RECORD",
+          "signature": "05 DEPT-AVG-SALARY PIC 9(7)V99.",
+          "line": 13,
+          "coverage": "partial",
+          "outcome": "inconclusive"
+        }
+      }
+    },
+    {
+      "name": "fortran",
+      "repository": "fortran-lang/stdlib",
+      "revision": "4f03b3f4136daa013039c52132150cc72289b9cd",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 1081,
+          "sha256": "d04c7ac7af8eb6b9d57f57765560dddc779a7e0f01c96fae178e7a35988b0a68",
+          "git_blob": "06ca7c6aee39c2a4731c9ee8f238031ed7a00c73"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/ansi/stdlib_ansi.f90",
+          "bytes": 6991,
+          "sha256": "573a71e17b3b6a099da8d281dcbb0cd91a01e869f87061243ee549cd6c928370",
+          "git_blob": "8c995770d617a79a838d00ae318248250f125124"
+        },
+        {
+          "path": "example/ansi/example_ansi_color.f90",
+          "bytes": 406,
+          "sha256": "a25d24add9679b93f8f69dec096cf1700459ab201156807d4d1e18c7ba04f786",
+          "git_blob": "731dd10a7a9b7727a992874fc8675138fcf3d571"
+        }
+      ],
+      "query": {
+        "file": "example/ansi/example_ansi_color.f90",
+        "edit_comment": "! ProjectAtlas source refresh proof",
+        "relation": "imports",
+        "symbol": "example_ansi_color",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_symbol": "stdlib_ansi",
+            "target_path": "src/ansi/stdlib_ansi.f90",
+            "lines": [
+              2
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ruby",
+      "repository": "ruby/rubygems",
+      "revision": "1df238a47214b14abc8ce9f894ee756850b05e72",
+      "licenses": [
+        {
+          "path": "LICENSE.txt",
+          "bytes": 2265,
+          "sha256": "a47865226d6998fc4da794f7fbfd11c3c21aa64e258b131a867eec8a2908438c",
+          "git_blob": "8a0a51dec1c81025c3ec6fd4916daca6c094f312"
+        },
+        {
+          "path": "MIT.txt",
+          "bytes": 1173,
+          "sha256": "ac84efffd19f98b16cdbc0e66397144e696a2bb150c2f59664170509d55d2c2f",
+          "git_blob": "68a50f6f9957d3ec7e59453c4e24a84e6e86a190"
+        }
+      ],
+      "sources": [
+        {
+          "path": "lib/rubygems/commands/install_command.rb",
+          "bytes": 7724,
+          "sha256": "cdb5681de38a70301827223929a4591b14d648fb3fbbed2c67d528f07a8ed9c1",
+          "git_blob": "288da7c31feee702c49ebd1df581240d69e1580d"
+        },
+        {
+          "path": "lib/rubygems/command.rb",
+          "bytes": 15925,
+          "sha256": "2c620b99518f588ca1518ab5790a196c13c030e0b7ad51cbc426f73581ff9098",
+          "git_blob": "deb82f9109d040516542060f27ee6ecc39f8043d"
+        }
+      ],
+      "query": {
+        "file": "lib/rubygems/commands/install_command.rb",
+        "edit_comment": "# ProjectAtlas source refresh proof",
+        "relation": "imports",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_path": "lib/rubygems/command.rb",
+            "lines": [
+              3
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "sql",
+      "repository": "MariaDB/server",
+      "revision": "aa6a2e6bf05d43c3bb44db50566937a5f97a6580",
+      "licenses": [
+        {
+          "path": "COPYING",
+          "git_blob": "6e475df55260ed81f3bc8502fea2363c31d13bf7",
+          "sha256": "240a15a1d0f34d3abca462cdb7e5fb89470967563f16b0e71169e51c1e74cf2b",
+          "bytes": 17987
+        }
+      ],
+      "sources": [
+        {
+          "path": "mysql-test/suite/innodb/t/add_foreign_key.test",
+          "git_blob": "d0febfd62f03b2a42b9253bfadffbc9fdc66f37a",
+          "sha256": "1c8884c0392748141e831a4723d50861a68a9fa75fa825af9dc67aabdbac8065",
+          "bytes": 1381,
+          "selected_bytes": [
+            143,
+            724
+          ],
+          "fixture_path": "schema.mariadb",
+          "fixture_sha256": "5de0785ca1c47252fbd92fe08f565d0a9e2bccc8fc4b669bb8e8d50a350d0520"
+        }
+      ],
+      "query": {
+        "file": "schema.mariadb",
+        "edit_comment": "-- ProjectAtlas source refresh proof",
+        "relation": "depends-on",
+        "symbol": "`child1`",
+        "matches": [
+          {
+            "status": "unresolved",
+            "reference": "`parent`",
+            "lines": [
+              7,
+              10,
+              11
+            ]
+          }
+        ],
+        "dead_code": {
+          "name": "`child3`",
+          "kind": "struct",
+          "parent": null,
+          "signature": "`child3`",
+          "line": 6,
+          "coverage": "partial",
+          "outcome": "inconclusive"
+        }
+      }
+    },
+    {
+      "name": "abap-path",
+      "repository": "SAP-samples/abap-cheat-sheets",
+      "revision": "5e3abfa2cbe586bdadcabc42d36d2fb7bc8cc50f",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 11357,
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "git_blob": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/zcl_demo_abap_objects.clas.abap",
+          "bytes": 48107,
+          "sha256": "690592cbc271a39fc59b74873004f061d95c440ec9a4174341b09d601480557a",
+          "git_blob": "a1380a4cd1b6e5ca49b068d5273363e952d4cd4c"
+        }
+      ],
+      "query": {
+        "file": "src/zcl_demo_abap_objects.clas.abap",
+        "edit_comment": "* ProjectAtlas source refresh proof",
+        "relation": "calls",
+        "symbol": "m08_call_methods",
+        "symbol_signature": "METHOD m08_call_methods.",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_symbol": "hallo_static_method",
+            "lines": [348]
+          },
+          {
+            "status": "unresolved",
+            "reference": "lcl_demo=>hallo_static_ext",
+            "lines": [341]
+          },
+          {
+            "status": "unresolved",
+            "reference": "zcl_demo_abap_aux=>set_example_divider",
+            "lines": [318]
+          }
+        ]
+      }
+    },
+    {
+      "name": "abap-recursion",
+      "repository": "abap2xlsx/abap2xlsx",
+      "revision": "3bdf779f490717bfe0553c95f686e6371ffc326e",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 11353,
+          "sha256": "a872b4a4f3ea1235cd427b038c58c1e02cf9e69034f97ba3cb677c5cb6b04ba3",
+          "git_blob": "083d277cd570af224c5f13d5735b65147ca6cd3a"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/zcl_excel_common.clas.abap",
+          "bytes": 67663,
+          "sha256": "40b4af89e09f1d3ff5c8f8bc88c827e70068ba3aa9ffca1ae0b10a104fa140d3",
+          "git_blob": "0c5c593348a0eda65e7eec589fa430ff56a02228"
+        }
+      ],
+      "query": {
+        "file": "src/zcl_excel_common.clas.abap",
+        "relation": "calls",
+        "symbol": "recursive_struct_to_class",
+        "symbol_signature": "METHOD recursive_struct_to_class.",
+        "matches": [],
+        "cycle": [
+          {
+            "symbol": {
+              "name": "recursive_struct_to_class",
+              "signature": "METHOD recursive_struct_to_class."
+            },
+            "line": 1167,
+            "start_column": 10,
+            "end_column": 53
+          }
+        ]
+      }
+    },
+    {
+      "name": "fortran-recursion",
+      "repository": "fortran-lang/fpm",
+      "revision": "058aa35c6a958cc7af2dfe4f44f35846b8f53c1c",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 1073,
+          "sha256": "b7e33601c0130d1a674fcc772ed9b7804460d1896469a5b219ba4062efcd9fb9",
+          "git_blob": "e3f75628d649f2620e9a251a707d9e0973661a25"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/fpm_source_parsing.f90",
+          "bytes": 51207,
+          "sha256": "63da3ab74c7504fc146b689e36a5e26d53ed3fc4cbdb36c1b24dab48d2f16314",
+          "git_blob": "81db3f71d4717351c1b14d85bc234b112ebb2fa1"
+        }
+      ],
+      "query": {
+        "file": "src/fpm_source_parsing.f90",
+        "relation": "calls",
+        "symbol": "add_include_digest",
+        "symbol_signature": "recursive subroutine add_include_digest(filename, include_dirs, digest, visited)",
+        "matches": [],
+        "cycle": [
+          {
+            "symbol": {
+              "name": "add_include_digest",
+              "signature": "recursive subroutine add_include_digest(filename, include_dirs, digest, visited)"
+            },
+            "line": 161,
+            "start_column": 8,
+            "end_column": 68
+          }
+        ]
+      }
+    },
+    {
+      "name": "cobol-recursion",
+      "repository": "OCamlPro/gnucobol",
+      "revision": "42b370a3cdcfe1e2fd0c6e11a8eeae76b0166517",
+      "licenses": [
+        {
+          "path": "COPYING",
+          "bytes": 35149,
+          "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+          "git_blob": "f288702d2fa16d3cdf0035b15a9fcbc552cd88e7"
+        }
+      ],
+      "sources": [
+        {
+          "path": "tests/testsuite.src/run_misc.at",
+          "bytes": 555971,
+          "sha256": "b8f40790fb3208ebff7c2d0e57b8d776d60d3ef5dabd54ec656c838384fa406f",
+          "git_blob": "71acbddf919017831ee576312fdcfd7b1e60b816",
+          "selected_bytes": [
+            509920,
+            510388
+          ],
+          "fixture_sha256": "83dd44f9fbb868336a7638afe4d15489a1ac3c4666f3062de8f41d01a1d0a36e",
+          "fixture_path": "profile.cob"
+        }
+      ],
+      "query": {
+        "file": "profile.cob",
+        "relation": "calls",
+        "symbol": "INSIDE",
+        "symbol_signature": "INSIDE SECTION.",
+        "matches": [],
+        "cycle": [
+          {
+            "symbol": {
+              "name": "INSIDE",
+              "signature": "INSIDE SECTION."
+            },
+            "line": 9,
+            "start_column": 19,
+            "end_column": 23
+          },
+          {
+            "symbol": {
+              "name": "ITER",
+              "signature": "ITER."
+            },
+            "line": 16,
+            "start_column": 19,
+            "end_column": 25
+          }
+        ]
+      }
+    },
+    {
+      "name": "ruby-recursion",
+      "repository": "ruby/spec",
+      "revision": "0260823021feefce01cc18619f3e71825dd55219",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 1082,
+          "sha256": "3212f621e565866d91392e605a2509976c17990c8eaf8db34684d246bd9bdd4b",
+          "git_blob": "d581dd1c9fdd9cc050eaea1ec28bb3823448817b"
+        }
+      ],
+      "sources": [
+        {
+          "path": "fixtures/code/recursive_require_fixture.rb",
+          "bytes": 68,
+          "sha256": "6811ea2226856fce5de6d06ad6bcea0d6722b4f677c4f837009301e2abe88552",
+          "git_blob": "ebeba34fce43bf50da1b6b736d9de25506ec659b"
+        }
+      ],
+      "query": {
+        "file": "fixtures/code/recursive_require_fixture.rb",
+        "relation": "imports",
+        "matches": [],
+        "cycle": [
+          {
+            "symbol": null,
+            "line": 1,
+            "start_column": 0,
+            "end_column": 44
+          }
+        ]
+      }
+    },
+    {
+      "name": "sqlite-path",
+      "repository": "lerocha/chinook-database",
+      "revision": "7f67772503d71ba90f19283c38e93923addb43fa",
+      "licenses": [
+        {
+          "path": "LICENSE.md",
+          "bytes": 1117,
+          "sha256": "5064d720db431474b0a0b0cef9d2b5e362b6c6f80602b35c6443b07cbc979f77",
+          "git_blob": "7487a9edc2d42e50d7a38ab1fbdba33ac63230f7"
+        }
+      ],
+      "sources": [
+        {
+          "path": "ChinookDatabase/DataSources/Chinook_Sqlite.sql",
+          "bytes": 595545,
+          "sha256": "caf31d698a4a79c628215b552dfe6575e71be052ae02b8f18e763498f55f5d44",
+          "git_blob": "299610dc69f04a2b16b3a2e45bd2af82ed2872a2",
+          "selected_bytes": [1651, 2080],
+          "fixture_sha256": "b40b8b3cae27b4ee40e706ea08b3344ecb7fa85315879f6a2ca96e8957a3af93",
+          "fixture_path": "chinook.sqlite"
+        }
+      ],
+      "query": {
+        "file": "chinook.sqlite",
+        "edit_comment": "-- ProjectAtlas source refresh proof",
+        "relation": "depends_on",
+        "symbol": "[Album]",
+        "symbol_signature": "[Album]",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_symbol": "[Artist]",
+            "lines": [7]
+          }
+        ]
+      }
+    },
+    {
+      "name": "sqlite-recursion",
+      "repository": "lerocha/chinook-database",
+      "revision": "7f67772503d71ba90f19283c38e93923addb43fa",
+      "licenses": [
+        {
+          "path": "LICENSE.md",
+          "bytes": 1117,
+          "sha256": "5064d720db431474b0a0b0cef9d2b5e362b6c6f80602b35c6443b07cbc979f77",
+          "git_blob": "7487a9edc2d42e50d7a38ab1fbdba33ac63230f7"
+        }
+      ],
+      "sources": [
+        {
+          "path": "ChinookDatabase/DataSources/Chinook_Sqlite.sql",
+          "bytes": 595545,
+          "sha256": "caf31d698a4a79c628215b552dfe6575e71be052ae02b8f18e763498f55f5d44",
+          "git_blob": "299610dc69f04a2b16b3a2e45bd2af82ed2872a2",
+          "selected_bytes": [
+            2676,
+            3304
+          ],
+          "fixture_sha256": "137a4a5ec7c4fe5bb01b8ac38591afc7fa79255b3ca184931a795faeb45c7378",
+          "fixture_path": "chinook.sqlite"
+        }
+      ],
+      "query": {
+        "file": "chinook.sqlite",
+        "relation": "depends_on",
+        "symbol": "[Employee]",
+        "symbol_signature": "[Employee]",
+        "matches": [],
+        "cycle": [
+          {
+            "symbol": {
+              "name": "[Employee]",
+              "signature": "[Employee]"
+            },
+            "line": 19,
+            "start_column": 41,
+            "end_column": 51
+          }
+        ]
+      }
+    },
+    {
+      "name": "fortran-unused",
+      "repository": "lfortran/lfortran",
+      "revision": "10f57a3a0214398626003b1f14030f8d2a14690c",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 20794,
+          "sha256": "b692eb7625eb749213c5e2abb64e8ac6b02949848fc453200735f81bbdbeed1b",
+          "git_blob": "ecb11cc37b94f596f3c2b94c19b8114d83904c19"
+        }
+      ],
+      "sources": [
+        {
+          "path": "integration_tests/implicit_deallocate_01.f90",
+          "bytes": 224,
+          "sha256": "9e8580a4e9957674c4ae3f3b04ca9ff86294a4155ed2c9d26e7cbb9a98090882",
+          "git_blob": "3dca7ef134a5fb0cdf963046f49c76470749d649"
+        }
+      ],
+      "query": {
+        "file": "integration_tests/implicit_deallocate_01.f90",
+        "matches": [],
+        "dead_code": {
+          "name": "compare_solutions",
+          "kind": "function",
+          "parent": null,
+          "signature": "subroutine compare_solutions(x)",
+          "line": 7,
+          "coverage": "complete",
+          "outcome": "candidate"
+        }
+      }
+    },
+    {
+      "name": "ruby-nested-usage",
+      "repository": "ruby/ruby",
+      "revision": "7a5688e2a27668e48f8d6ff4af5b2208b98a2f5e",
+      "licenses": [
+        {
+          "path": "COPYING",
+          "bytes": 2427,
+          "sha256": "967586d538a28955ec2541910cf63c5ac345fcdea94bfb1f1705a1f6eb36bcbb",
+          "git_blob": "48e5a96de7c82c379035996706a1de98f279110f"
+        },
+        {
+          "path": "BSDL",
+          "bytes": 1291,
+          "sha256": "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0",
+          "git_blob": "66d93598aa32e9574c3615e0a6ec2f5ac1d29a0a"
+        }
+      ],
+      "sources": [
+        {
+          "path": "spec/ruby/optional/capi/fixtures/kernel.rb",
+          "bytes": 319,
+          "sha256": "50a017d0463c8faceabc0c4800748710d4d4481266f681345219ab29a53ef07b",
+          "git_blob": "d3fc7c57e8479c9c4e1a85839051b32a05dda26f"
+        }
+      ],
+      "query": {
+        "file": "spec/ruby/optional/capi/fixtures/kernel.rb",
+        "matches": [],
+        "dead_code": {
+          "name": "private_method",
+          "kind": "method",
+          "parent": "CApiKernelSpecs::ClassWithPrivateMethod",
+          "signature": "def private_method ( * , ** )",
+          "line": 9,
+          "declaration_span": 3,
+          "coverage": "complete",
+          "outcome": "inconclusive"
+        }
+      }
+    },
+    {
+      "name": "ruby-unused",
+      "repository": "ruby/ruby",
+      "revision": "7a5688e2a27668e48f8d6ff4af5b2208b98a2f5e",
+      "licenses": [
+        {
+          "path": "COPYING",
+          "bytes": 2427,
+          "sha256": "967586d538a28955ec2541910cf63c5ac345fcdea94bfb1f1705a1f6eb36bcbb",
+          "git_blob": "48e5a96de7c82c379035996706a1de98f279110f"
+        },
+        {
+          "path": "BSDL",
+          "bytes": 1291,
+          "sha256": "36a9a6e7347214bbba599a412617204e65bff065dcbe5c46f5cb454c80de9eb0",
+          "git_blob": "66d93598aa32e9574c3615e0a6ec2f5ac1d29a0a"
+        }
+      ],
+      "sources": [
+        {
+          "path": "spec/ruby/fixtures/code/load_wrap_method_fixture.rb",
+          "bytes": 143,
+          "sha256": "b15d13eb5228d9c2219326d856773dee60968a620bbe6ea353fb8ae43cfae701",
+          "git_blob": "b617473b4d07a306ad5bcce6fa8f8c19df73c9b7"
+        }
+      ],
+      "query": {
+        "file": "spec/ruby/fixtures/code/load_wrap_method_fixture.rb",
+        "matches": [],
+        "dead_code": {
+          "name": "top_level_method",
+          "kind": "method",
+          "signature": "def top_level_method",
+          "line": 1,
+          "coverage": "complete",
+          "outcome": "candidate"
+        }
+      }
+    }
+  ]
+}

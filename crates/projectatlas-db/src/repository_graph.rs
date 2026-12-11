@@ -1420,6 +1420,60 @@ impl AtlasStore {
             .page)
     }
 
+    /// Check whether an exact-name, exact-parent slice may select a published symbol.
+    ///
+    /// An exhausted indexed name range is reported as possible. Optional kind
+    /// and signature narrow the test without turning missing proof into absence.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the current publication or the indexed query fails.
+    pub fn repository_graph_symbol_may_match(
+        &self,
+        file: &RepositoryFilePath,
+        name: &str,
+        kind: Option<SymbolKind>,
+        parent: &str,
+        signature: Option<&str>,
+    ) -> DbResult<bool> {
+        let Some(generation) = self.repository_graph_generation()? else {
+            return Ok(false);
+        };
+        let Some(project) = self.project_instance_id()? else {
+            return Ok(false);
+        };
+        self.require_repository_graph_snapshot(project, generation)?;
+        let ceiling = i64::from(crate::MAX_SYMBOL_BATCH_ROWS);
+        self.connection
+            .prepare_cached(
+                "SELECT COUNT(*) > ?4 OR COALESCE(MAX(
+                            symbol_parent = ?5
+                            AND (?6 IS NULL OR symbol_kind = ?6)
+                            AND (?7 IS NULL OR symbol_signature = ?7)
+                        ), 0)
+                   FROM (
+                       SELECT symbol_parent, symbol_kind, symbol_signature
+                         FROM graph_entities
+                        WHERE repository_path = ?1 AND symbol_name = ?2
+                          AND project_instance_id = ?3 AND entity_kind = 'symbol'
+                        LIMIT ?4 + 1
+                   )",
+            )?
+            .query_row(
+                params![
+                    file.as_str(),
+                    name,
+                    &project.as_bytes()[..],
+                    ceiling,
+                    parent,
+                    kind.map(symbol_kind_name),
+                    signature,
+                ],
+                |row| row.get(0),
+            )
+            .map_err(Into::into)
+    }
+
     /// Load one exact-path entity page under a stable graph read envelope.
     ///
     /// # Errors
@@ -1929,6 +1983,65 @@ impl AtlasStore {
             rows: page.rows.into_iter().map(|row| row.relation).collect(),
             truncated: page.truncated,
         })
+    }
+
+    /// Find incomplete general coverage or uncertainty in the selected relation families.
+    ///
+    /// Reuse indexed existence probes for the closed family set without loading rows or
+    /// reference text. Explicitly ignored paths are outside the admitted publication.
+    ///
+    /// # Errors
+    /// Returns an error for a stale project or generation, cancellation, or SQLite failure.
+    pub fn repository_graph_has_relation_gaps(
+        &self,
+        project: ProjectInstanceId,
+        generation: IndexGeneration,
+        select_family: impl Fn(GraphRelationKind) -> bool,
+        control: Option<&IndexWorkControl>,
+    ) -> DbResult<bool> {
+        self.require_repository_graph_snapshot(project, generation)?;
+        let found = with_sqlite_read_progress(
+            &self.connection,
+            control,
+            IndexWorkStage::RepositoryTraversal,
+            || {
+                let mut statement = self.connection.prepare_cached(
+                    "SELECT EXISTS(
+                        SELECT 1 FROM graph_relations INDEXED BY idx_graph_relations_kind_resolution
+                        WHERE relation_scope = ?1 AND relation_kind = ?2
+                          AND resolution_status IN ('unresolved', 'ambiguous')
+                          AND project_instance_id = ?3
+                    ) OR EXISTS(
+                        SELECT 1 FROM graph_coverage INDEXED BY idx_graph_coverage_relation_state
+                        WHERE relation_scope IS ?1 AND relation_kind IS ?2
+                          AND state IN ('partial', 'failed', 'oversized', 'quarantined', 'stale')
+                          AND project_instance_id = ?3
+                    )",
+                )?;
+                let families = GraphRelationKind::ALL
+                    .into_iter()
+                    .filter(|kind| select_family(*kind));
+                let scopes = std::iter::once((None, None)).chain(families.map(|kind| {
+                    let (scope, kind) = relation_parts(kind);
+                    (Some(scope), Some(kind))
+                }));
+                for (scope, kind) in scopes {
+                    if let Some(control) = control {
+                        control.check(IndexWorkStage::RepositoryTraversal)?;
+                    }
+                    let exists = statement
+                        .query_row(params![scope, kind, &project.as_bytes()[..]], |row| {
+                            row.get::<_, bool>(0)
+                        })?;
+                    if exists {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            },
+        )?;
+        self.require_repository_graph_snapshot(project, generation)?;
+        Ok(found)
     }
 
     /// Load the highest-degree resolved endpoints for one relation family.

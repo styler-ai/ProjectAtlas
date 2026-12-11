@@ -2,11 +2,11 @@
 
 This document is generated from the versioned Rust language capability registry. Do not edit the capability table or totals by hand. Canonical rows count once; aliases and extensions never increase a capability total.
 
-Registry version: `5`. Accepted capability-set version: `23`. Detection policy version: `1`. Registry digest: `18705f570aacbda9c57781bacfc6ccb8619a712104fda6e6ceb2abc48e21b803`. Accepted-set digest: `18705f570aacbda9c57781bacfc6ccb8619a712104fda6e6ceb2abc48e21b803`. Semantic-provider digest: `41858a2af7d7db514d7266003ba4f3ab60272879ffb97296b1820b8075a2aca6`.
+Registry version: `5`. Accepted capability-set version: `29`. Detection policy version: `1`. Registry digest: `b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd`. Accepted-set digest: `b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd`. Semantic-provider digest: `b389256907ebada1c8cf64b314825b98bcf75efae5d01cbfa9ab04951e414e69`.
 
 Optional catalog input: `tree-sitter-language-pack@1.13.2` revision `6258abac30304283763a0d2dc8a48cb87fbcf438` under `MIT` metadata license. This catalog identity is not a grammar-license or runtime-support claim.
 
-The registry contains **273** canonical rows: **65** default-core rows and **208** optional-pack candidates. Detection is supported for 273 rows. Parsing is supported for 34, fallback for 239, and unavailable for 0. Symbols are supported for 25, fallback for 239, and unavailable for 9. Semantic resolution and benchmark coverage are reported independently.
+The registry contains **274** canonical rows: **68** default-core rows and **206** optional-pack candidates. Detection is supported for 274 rows. Parsing is supported for 38, fallback for 236, and unavailable for 0. Symbols are supported for 29, fallback for 236, and unavailable for 9. Semantic resolution and benchmark coverage are reported independently.
 
 Rows marked `broad-parser` are detected and, when explicitly admitted to the scan policy, remain usable through the conservative default-core fallback while the optional pack is absent. Catalog recognition alone does not add these extensions to the default scan surface. The pinned catalog is provenance for detection metadata only. A row becomes grammar-backed parsed support only after its exact grammar binary, subtree license, ABI/export, fixtures, and every accepted optional-pack target pass the separate acceptance gates. The v0.4 optional-pack targets are Linux x86-64 and Windows x86-64; macOS keeps the full built-in surface and reports `unsupported_containment` for optional-pack activation. Built-in owners always retain precedence.
 
@@ -60,11 +60,14 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 | `mustache` | `source` | — | `.mustache` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `liquid` | `source` | — | `.liquid` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `erb` | `source` | — | `.erb` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
-| `sql` | `source` | — | `.sql`, `.ddl`, `.dml`, `.mysql`, `.postgresql`, `.psql`, `.sqlite`, `.mssql`, `.oracle`, `.ora`, `.db2`, `.proc`, `.procedure`, `.func`, `.function`, `.view`, `.trigger`, `.index`, `.migration`, `.seed`, `.fixture`, `.schema`, `.cql`, `.cypher`, `.sparql`, `.liquibase`, `.flyway` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
+| `sql` | `source` | — | `.sql`, `.ddl`, `.dml`, `.mysql`, `.postgresql`, `.psql`, `.sqlite`, `.mssql`, `.oracle`, `.ora`, `.db2`, `.proc`, `.procedure`, `.func`, `.function`, `.view`, `.trigger`, `.index`, `.migration`, `.seed`, `.fixture`, `.schema`, `.cql`, `.cypher`, `.sparql`, `.liquibase`, `.flyway`, `.mariadb` | sqlparser@0.64.0 | supported | supported | unavailable | — | unavailable | — | `sqlparser@0.64.0` | `Apache-2.0` |
 | `graphql` | `source` | `gql` | `.gql` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `config` | `configuration_data` | — | `.ini`, `.cfg`, `.conf`, `.properties`, `.env`, `.gitignore`, `.dockerignore`, `.editorconfig` | unavailable | supported | unavailable | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `ruby` | `source` | `rb` | `.rb`, shebang `ruby` | tree-sitter-ruby@0.23.1 | supported | supported | supported (ruby) | — | unavailable | — | `tree-sitter-ruby@0.23.1` | `MIT` |
 | `php` | `source` | — | `.php` | tree-sitter-php@0.24.2 | supported | supported | unavailable | — | unavailable | — | `tree-sitter-php@0.24.2` | `MIT` |
+| `fortran` | `source` | — | `.f`, `.for`, `.ftn`, `.f90`, `.f95`, `.f03`, `.f08` | tree-sitter-fortran@0.6.0 | supported | supported | supported (fortran) | — | unavailable | — | `tree-sitter-fortran@0.6.0` | `MIT` |
+| `abap` | `source` | — | `.abap` | tree-sitter-abap@0.1.0 | supported | supported | unavailable | — | unavailable | — | `tree-sitter-abap@0.1.0` | `MIT` |
+| `cobol` | `source` | — | `.cobol`, `.cob`, `.cbl`, `.cpy` | projectatlas:cobol-records | supported | supported | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `swift` | `source` | — | `.swift` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `scala` | `source` | — | `.scala` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
 | `shell` | `source` | `sh` | `.sh`, `.bash`, `.zsh`, shebang `sh`, shebang `bash`, shebang `dash`, shebang `ash`, shebang `zsh`, shebang `ksh`, shebang `mksh`, shebang `fish` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | — | `projectatlas@0.5.1` | `MIT` |
@@ -108,7 +111,6 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 | `circom` | `source` | — | `.circom` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `clarity` | `source` | — | `.clar` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `cmake` | `source` | — | `.cmake` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
-| `cobol` | `source` | — | `.cobol`, `.cob`, `.cbl`, `.cpy` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `commonlisp` | `source` | — | `.lisp` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `cooklang` | `source` | — | `.cook` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `corn` | `source` | — | `.corn` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
@@ -144,7 +146,6 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 | `firrtl` | `source` | — | `.fir` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `fish` | `source` | — | `.fish` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `forth` | `source` | — | `.fth` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
-| `fortran` | `source` | — | `.f90` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `fsharp_signature` | `source` | — | `.fsi` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `func` | `source` | — | `.fc` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
 | `gap` | `source` | — | `.g` | projectatlas:fallback | fallback | fallback | unavailable | — | unavailable | broad-parser | `tree-sitter-language-pack@1.13.2` | `MIT` |
@@ -290,11 +291,11 @@ Broad candidate rows are admitted only when the pinned catalog supplies a stable
 
 ## Language & Ecosystem Support
 
-Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `ec1d272e16eb508f4980a68e3f69c34707916e212fe414ff11cc02f38acfd6f7`.
+Complete-support schema version: `1`. Ecosystem catalog version: `1`. Catalog digest: `34d74f40e1d5365c4ddd01f518f57ef37feb3926ddc60099d6332a9ef2c2df90`.
 
-`Complete` means conformance to the fixed ProjectAtlas navigation contract, not compiler, build-system, runtime, or whole-language completeness. Final v0.4 MCP navigation revalidation retained every runtime candidate at its achieved detected/parsed/symbol/semantic/benchmarked tier: none has the complete schema-bound capability and agent-navigation evidence required for promotion.
+`Complete` means conformance to the ProjectAtlas navigation contract. Runtime candidates show the achieved detection, parsing, symbol, semantic, and benchmark levels. Complete status requires independently reviewed, schema-bound capability and agent-navigation evidence.
 
-Catalog profile counts stay separate: **29** languages, **22** dialects, **11** domain formats, and **21** framework projections. Current assessment: **23** lower-tier runtime candidates, **12** planned documentation rows, **48** unavailable documentation rows, and **0** accepted complete profiles.
+Catalog profile counts stay separate: **29** languages, **22** dialects, **11** domain formats, and **21** framework projections. Current assessment: **24** lower-tier runtime candidates, **12** planned documentation rows, **47** unavailable documentation rows, and **0** accepted complete profiles.
 
 ### Detection-to-navigation pipeline
 
@@ -347,7 +348,7 @@ The `legacy-modernization` tag identifies source where trustworthy dependency an
 
 | Profile | Kind | Host | Assessment | Dialect evidence | Tags |
 | --- | --- | --- | --- | --- | --- |
-| Fortran | `language` | — | candidate: detected supported, parsed fallback, symbols fallback, semantic unavailable, benchmarked unavailable | — | legacy-modernization |
+| Fortran | `language` | — | candidate: detected supported, parsed supported, symbols supported, semantic supported, benchmarked unavailable | — | legacy-modernization |
 | Fortran fixed form | `dialect` | fortran | unavailable: missing-independent-dialect-evidence | content-signature | legacy-modernization |
 | Fortran free form | `dialect` | fortran | unavailable: missing-independent-dialect-evidence | content-signature | legacy-modernization |
 | SAS | `language` | — | unavailable: no-runtime-capability | — | legacy-modernization |
@@ -356,9 +357,9 @@ The `legacy-modernization` tag identifies source where trustworthy dependency an
 
 | Profile | Kind | Host | Assessment | Dialect evidence | Tags |
 | --- | --- | --- | --- | --- | --- |
-| ABAP | `language` | — | unavailable: no-runtime-capability | — | legacy-modernization |
+| ABAP | `language` | — | candidate: detected supported, parsed supported, symbols supported, semantic unavailable, benchmarked unavailable | — | legacy-modernization |
 | OpenEdge ABL | `language` | — | candidate: detected supported, parsed fallback, symbols fallback, semantic unavailable, benchmarked unavailable | — | legacy-modernization |
-| COBOL | `language` | — | candidate: detected supported, parsed fallback, symbols fallback, semantic unavailable, benchmarked unavailable | — | legacy-modernization |
+| COBOL | `language` | — | candidate: detected supported, parsed supported, symbols supported, semantic unavailable, benchmarked unavailable | — | legacy-modernization |
 | COBOL fixed form | `dialect` | cobol | unavailable: missing-independent-dialect-evidence | content-signature | legacy-modernization |
 | COBOL free form | `dialect` | cobol | unavailable: missing-independent-dialect-evidence | content-signature | legacy-modernization |
 | PL/I | `language` | — | unavailable: no-runtime-capability | — | legacy-modernization |
@@ -389,7 +390,7 @@ The `legacy-modernization` tag identifies source where trustworthy dependency an
 
 | Profile | Kind | Host | Assessment | Dialect evidence | Tags |
 | --- | --- | --- | --- | --- | --- |
-| SQL (unqualified) | `language` | — | candidate: detected supported, parsed fallback, symbols fallback, semantic unavailable, benchmarked unavailable | — | — |
+| SQL (unqualified) | `language` | — | candidate: detected supported, parsed supported, symbols supported, semantic unavailable, benchmarked unavailable | — | — |
 | Oracle PL/SQL | `dialect` | sql | unavailable: missing-independent-dialect-evidence | content-signature | — |
 | PostgreSQL PL/pgSQL | `dialect` | sql | unavailable: missing-independent-dialect-evidence | content-signature | — |
 | T-SQL | `dialect` | sql | unavailable: missing-independent-dialect-evidence | content-signature | — |

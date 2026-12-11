@@ -2,11 +2,13 @@
 
 use super::{
     AnalysisFinding, AnalysisFindingKind, AnalysisStatus, DetailedRelationNode, GitImpactSelection,
-    LocalEdge, RelationAnalysisQuery, RelationAnchor, ServiceResult, SupplementalWork, VcsImpact,
-    analysis_nodes_for, check_control, dependency_relation, entity_matches_anchor, entity_path,
-    load_admitted_symbols, symbol_identity, usage_indegrees,
+    LocalEdge, ServiceResult, SupplementalWork, VcsImpact, analysis_nodes_for, check_control,
+    dependency_relation, entity_path, is_usage_relation, load_admitted_symbols, usage_indegrees,
 };
-use projectatlas_core::IndexWorkControl;
+use projectatlas_core::{
+    IndexGeneration, IndexWorkControl,
+    graph::{ExtendedRelationKind, GraphEntityKey, GraphRelationKind},
+};
 use projectatlas_db::AtlasStore;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::Read;
@@ -49,22 +51,21 @@ pub(super) fn impact_findings(
     nodes: &BTreeMap<String, DetailedRelationNode>,
     edges: &[LocalEdge],
     topology_complete: bool,
-    dead_code_scope_complete: bool,
+    dead_code: Option<(Option<IndexGeneration>, &GraphEntityKey)>,
     vcs: &VcsImpact,
     changed_paths: &[String],
-    query: &RelationAnalysisQuery,
     symbol_byte_budget: u64,
     supplemental_work: &mut SupplementalWork,
     control: Option<&IndexWorkControl>,
 ) -> ServiceResult<Vec<AnalysisFinding>> {
     check_control(control)?;
-    let mut findings = if query.include_dead_code {
+    let mut findings = if let Some((generation, anchor)) = dead_code {
         dead_code_findings(
             store,
             nodes,
             edges,
-            dead_code_scope_complete,
-            &query.relations.anchor,
+            generation,
+            anchor,
             symbol_byte_budget,
             supplemental_work,
             control,
@@ -172,14 +173,14 @@ fn dead_code_findings(
     store: &AtlasStore,
     nodes: &BTreeMap<String, DetailedRelationNode>,
     edges: &[LocalEdge],
-    scope_complete: bool,
-    anchor: &RelationAnchor,
+    generation: Option<IndexGeneration>,
+    anchor: &GraphEntityKey,
     symbol_byte_budget: u64,
     supplemental_work: &mut SupplementalWork,
     control: Option<&IndexWorkControl>,
 ) -> ServiceResult<Vec<AnalysisFinding>> {
     check_control(control)?;
-    if !scope_complete {
+    let Some(generation) = generation else {
         return Ok(vec![AnalysisFinding {
             kind: AnalysisFindingKind::DeadCode,
             status: AnalysisStatus::Inconclusive,
@@ -190,7 +191,7 @@ fn dead_code_findings(
             evidence: None,
             community: None,
         }]);
-    }
+    };
     #[cfg(test)]
     super::analysis_test_observer::notify(
         super::analysis_test_observer::AnalysisPhaseEvent::DeadCodeDiscovery,
@@ -214,7 +215,7 @@ fn dead_code_findings(
         return Ok(vec![AnalysisFinding {
             kind: AnalysisFindingKind::DeadCode,
             status: AnalysisStatus::Inconclusive,
-            summary: "dead-code symbol hydration crossed its path, row, or byte ceiling"
+            summary: "dead-code requires complete declaration hydration within the path, row, and byte ceilings"
                 .to_string(),
             nodes: Vec::new(),
             metric: None,
@@ -226,44 +227,80 @@ fn dead_code_findings(
     let mut candidate = None;
     for (key, node) in nodes {
         check_control(control)?;
-        if !entity_matches_anchor(&node.entity, anchor)
-            || indegree.get(key).copied().unwrap_or_default() != 0
-        {
+        if node.entity.key() != anchor || indegree.get(key).copied().unwrap_or_default() != 0 {
             continue;
         }
-        let Some((path, name, kind, parent, signature)) = symbol_identity(&node.entity) else {
-            continue;
+        let Some(symbol) = symbols.declaration_for_entity(&node.entity, control)? else {
+            return Ok(vec![AnalysisFinding {
+                kind: AnalysisFindingKind::DeadCode,
+                status: AnalysisStatus::Inconclusive,
+                summary: "the published anchor has no unique persisted declaration".to_string(),
+                nodes: analysis_nodes_for(nodes, std::slice::from_ref(key)),
+                metric: None,
+                evidence: None,
+                community: None,
+            }]);
         };
-        if let Some(rows) = symbols.rows_for_path(path) {
-            for symbol in rows {
-                check_control(control)?;
-                if !symbol.exported
-                    && symbol.name == name
-                    && symbol.kind == kind
-                    && symbol.parent.as_deref() == parent
-                    && symbol.signature == signature
-                {
-                    candidate = Some(key.clone());
-                    break;
-                }
+        if !symbol.exported {
+            // A referring file may have no admitted edge when it uses a
+            // Fortran function in an expression. The definition's own
+            // coverage cannot establish the missing inbound evidence.
+            if symbol.language.as_deref() == Some("fortran")
+                && symbol.detail.as_deref() == Some("function")
+            {
+                return Ok(vec![AnalysisFinding {
+                    kind: AnalysisFindingKind::DeadCode,
+                    status: AnalysisStatus::Inconclusive,
+                    summary: "Fortran function references in expressions are not resolved"
+                        .to_string(),
+                    nodes: analysis_nodes_for(nodes, std::slice::from_ref(key)),
+                    metric: None,
+                    evidence: None,
+                    community: None,
+                }]);
             }
+            candidate = Some((key.clone(), node.entity.key().project()));
         }
         break;
     }
     drop(symbols);
     check_control(control)?;
-    Ok(candidate.map_or_else(Vec::new, |key| {
-        vec![AnalysisFinding {
-            kind: AnalysisFindingKind::DeadCode,
-            status: AnalysisStatus::Candidate,
-            summary: "non-exported declaration has no trusted inbound relation in complete scope"
-                .to_string(),
-            nodes: analysis_nodes_for(nodes, std::slice::from_ref(&key)),
-            metric: Some(0),
-            evidence: None,
-            community: None,
-        }]
-    }))
+    let Some((key, project)) = candidate else {
+        return Ok(Vec::new());
+    };
+    // Unknown targets and omitted facts have no inbound adjacency. Reference text
+    // can name an alias, pointer or receiver rather than the target declaration.
+    let uncertain = store.repository_graph_has_relation_gaps(
+        project,
+        generation,
+        |kind| {
+            is_usage_relation(kind)
+                && kind != GraphRelationKind::Extended(ExtendedRelationKind::Documents)
+        },
+        control,
+    )?;
+    let (status, summary, metric) = if uncertain {
+        (
+            AnalysisStatus::Inconclusive,
+            "incomplete coverage or unresolved usage can hide incoming relations",
+            None,
+        )
+    } else {
+        (
+            AnalysisStatus::Candidate,
+            "non-exported declaration has no trusted inbound relation in complete scope",
+            Some(0),
+        )
+    };
+    Ok(vec![AnalysisFinding {
+        kind: AnalysisFindingKind::DeadCode,
+        status,
+        summary: summary.to_string(),
+        nodes: analysis_nodes_for(nodes, std::slice::from_ref(&key)),
+        metric,
+        evidence: None,
+        community: None,
+    }])
 }
 
 /// Bounded normalized VCS evidence and its retained work.

@@ -17,3 +17,10 @@
 *.yaml text eol=lf
 *.yml text eol=lf
 *.ps1 text eol=crlf
+
+# Preserve the pinned upstream grammar and license bytes on every checkout.
+vendor/tree-sitter-abap/LICENSE -text
+vendor/tree-sitter-abap/LICENSE-TREE-SITTER -text
+vendor/tree-sitter-abap/src/parser.c -text
+vendor/tree-sitter-abap/src/scanner.c -text
+vendor/tree-sitter-abap/src/tree_sitter/parser.h -text

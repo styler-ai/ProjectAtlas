@@ -9,7 +9,7 @@ members = [
     "crates/projectatlas-symbols",
 ]
 resolver = "3"
-exclude = ["vendor/ignore"]
+exclude = ["vendor/ignore", "vendor/tree-sitter-abap"]
 
 [patch.crates-io]
 # Preserve canonical matching while exposing operation-owned policy input reads.
@@ -116,6 +116,7 @@ quick-xml = { version = "=0.42.0", default-features = false }
 predicates = "3.1"
 regex = "1.11"
 unicode-ident = "=1.0.27"
+sqlparser = "=0.64.0"
 unicode-properties = { version = "=0.1.4", default-features = false, features = ["general-category"] }
 regex-syntax = { version = "0.8.11", default-features = false, features = ["std", "unicode-case"] }
 rayon = "1.10"
@@ -143,6 +144,7 @@ tree-sitter = "=0.26.13"
 tree-sitter-c = "=0.24.2"
 tree-sitter-c-sharp = "=0.23.5"
 tree-sitter-cpp = "=0.23.4"
+tree-sitter-abap = { version = "=0.1.0", path = "vendor/tree-sitter-abap" }
 tree-sitter-go = "=0.25.0"
 tree-sitter-java = "=0.23.5"
 tree-sitter-javascript = "=0.25.0"
@@ -153,6 +155,7 @@ tree-sitter-objc = "=3.0.2"
 tree-sitter-php = "=0.24.2"
 tree-sitter-python = "=0.25.0"
 tree-sitter-ruby = "=0.23.1"
+tree-sitter-fortran = "=0.6.0"
 tree-sitter-rust = "=0.24.2"
 tree-sitter-typescript = "=0.23.2"
 zstd = "=0.14.3"

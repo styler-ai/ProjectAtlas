@@ -87,7 +87,7 @@ pub(super) fn emits_source_module_keys(graph: &SymbolGraph) -> bool {
         | SemanticProviderOwner::EcmaScript
         | SemanticProviderOwner::Python
         | SemanticProviderOwner::Ruby => return true,
-        SemanticProviderOwner::Cargo => return false,
+        SemanticProviderOwner::Fortran | SemanticProviderOwner::Cargo => return false,
         SemanticProviderOwner::Unavailable => {}
     }
     let Some(embedded) = capability.embedded_language else {
@@ -112,6 +112,7 @@ pub(super) fn parse_imports(
         SemanticProviderOwner::EcmaScript => ecmascript::parse_import(import_text),
         SemanticProviderOwner::Python => python::parse_import(import_text),
         SemanticProviderOwner::Ruby
+        | SemanticProviderOwner::Fortran
         | SemanticProviderOwner::Cargo
         | SemanticProviderOwner::Unavailable => Vec::new(),
     }
@@ -144,7 +145,9 @@ pub(super) fn is_export_candidate(
         SemanticProviderOwner::Cargo => {
             cargo::is_export_candidate(graph.symbols[symbol_index].kind)
         }
-        SemanticProviderOwner::Ruby | SemanticProviderOwner::Unavailable => false,
+        SemanticProviderOwner::Ruby
+        | SemanticProviderOwner::Fortran
+        | SemanticProviderOwner::Unavailable => false,
     }
 }
 
@@ -185,7 +188,9 @@ pub(super) fn import_scopes(
             }
             vec![path]
         }
-        SemanticProviderOwner::Cargo | SemanticProviderOwner::Unavailable => Vec::new(),
+        SemanticProviderOwner::Fortran
+        | SemanticProviderOwner::Cargo
+        | SemanticProviderOwner::Unavailable => Vec::new(),
     }
 }
 

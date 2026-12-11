@@ -153,6 +153,8 @@ fn core_pipeline(capability: &LanguageCapability) -> LanguagePipeline {
             SymbolParserOwner::CargoManifest => "manifest",
             SymbolParserOwner::Vue => "vue-structural",
             SymbolParserOwner::PowerShell => "powershell-structural",
+            SymbolParserOwner::Sql => "sql-structural",
+            SymbolParserOwner::Cobol => "cobol-structural",
             SymbolParserOwner::Markdown => "markdown-structural",
             SymbolParserOwner::Document => "documents",
             SymbolParserOwner::Fallback => "fallback",
@@ -240,7 +242,12 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
         .map(core_pipeline)
         .collect::<Vec<_>>();
     let mut historical_pipelines = pipelines.clone();
-    historical_pipelines.retain(|pipeline| !matches!(pipeline.language.as_str(), "pdf" | "docx"));
+    historical_pipelines.retain(|pipeline| {
+        !matches!(
+            pipeline.language.as_str(),
+            "pdf" | "docx" | "fortran" | "abap" | "cobol"
+        )
+    });
     if let Some(markdown) = historical_pipelines
         .iter_mut()
         .find(|pipeline| pipeline.language == "markdown")
@@ -257,9 +264,23 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
         ruby.support = "fallback".to_string();
         ruby.symbol_adapter = "fallback".to_string();
     }
+    if let Some(sql) = historical_pipelines
+        .iter_mut()
+        .find(|pipeline| pipeline.language == "sql")
+    {
+        assert_eq!(sql.support, "structural");
+        assert_eq!(sql.symbol_adapter, "sql-structural");
+        sql.support = "fallback".to_string();
+        sql.symbol_adapter = "fallback".to_string();
+    }
     assert_eq!(historical_pipelines, fixture.language_pipelines);
     assert!(pipelines.iter().any(|pipeline| {
         pipeline.language == "markdown" && pipeline.symbol_adapter == "markdown-structural"
+    }));
+    assert!(pipelines.iter().any(|pipeline| {
+        pipeline.language == "cobol"
+            && pipeline.support == "structural"
+            && pipeline.symbol_adapter == "cobol-structural"
     }));
     let markdown = extract_symbol_graph("docs/guide.md", Some("markdown"), "# Guide\n");
     assert!(
@@ -390,5 +411,22 @@ fn assert_runtime_semantics(fixture: &RuntimeSemanticsFixture) {
             "{}",
             row.case_id
         );
+    }
+}
+
+#[test]
+fn structural_sql_requires_an_admitted_suffix_and_sql_language() {
+    let source = "CREATE TABLE sales.item (id INT);";
+    for (path, supplied, parser) in [
+        ("schema.sql", Some("sql"), "structural"),
+        ("schema.sparql", Some("sql"), "fallback"),
+        ("schema.sql", Some("swift"), "fallback"),
+    ] {
+        let graph = extract_symbol_graph(path, supplied, source);
+        assert_eq!(graph.parser.to_string(), parser, "{path}: {supplied:?}");
+        if parser == "structural" {
+            assert_eq!(graph.symbols.len(), 1);
+            assert_eq!(graph.symbols[0].name, "sales.item");
+        }
     }
 }
