@@ -43,3 +43,6 @@ upstream tests inside a worktree. Existing test-only path constants in
 unchanged. `src/input.rs` is additive. Upgrade/removal requires an official
 equivalent consumed-input API and passing canonical-library tests, ProjectAtlas
 policy/alias/resource regressions and all native release acceptance targets.
+
+The standalone test lockfile uses `serde_core` and `serde_derive` 1.0.230
+because crates.io yanked 1.0.229.
