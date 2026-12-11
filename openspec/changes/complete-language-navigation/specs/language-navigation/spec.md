@@ -53,7 +53,7 @@ Language navigation SHALL use the exact selected project and its compatible publ
 - **THEN** it returns typed recovery guidance without borrowing a sibling index or creating project state
 
 ### Requirement: Graph analyses produce checked language results
-For every required language, ProjectAtlas SHALL verify impact sets, dependency paths, cycles, and dead-code candidates against expected source facts in focused fixtures and pinned real projects. Each project SHALL retain revision, license, provenance, and expected-answer evidence.
+For every required language, ProjectAtlas SHALL verify impact sets, dependency paths, cycles, and expected dead-code outcomes against source facts in focused fixtures and pinned real projects. Dead-code verification SHALL cover both candidates under complete eligible coverage and inconclusive findings when missing evidence can hide usage. Each project SHALL retain revision, license, provenance, and expected-answer evidence.
 
 #### Scenario: A known dependency graph is queried
 - **WHEN** a fixture or pinned project contains known callers, a dependency path, and a cycle

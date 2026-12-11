@@ -85,11 +85,11 @@ def main():
     projects = manifest["projects"]
     require(
         sorted(project["name"] for project in projects) == [
-            "abap", "abap-recursion", "cobol", "cobol-recursion", "fortran",
+            "abap", "abap-path", "abap-recursion", "cobol", "cobol-recursion", "fortran",
             "fortran-recursion", "fortran-unused", "ruby", "ruby-nested-usage",
-            "ruby-recursion", "ruby-unused", "sql", "sqlite-recursion",
+            "ruby-recursion", "ruby-unused", "sql", "sqlite-path", "sqlite-recursion",
         ],
-        "Expected the required language projects and pinned recursive call witnesses",
+        "Expected the required pinned navigation, trace, cycle, and dead-code witnesses",
     )
     args.destination.mkdir()
     for project in projects:

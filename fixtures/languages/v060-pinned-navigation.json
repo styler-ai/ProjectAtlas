@@ -244,6 +244,51 @@
       }
     },
     {
+      "name": "abap-path",
+      "repository": "SAP-samples/abap-cheat-sheets",
+      "revision": "5e3abfa2cbe586bdadcabc42d36d2fb7bc8cc50f",
+      "licenses": [
+        {
+          "path": "LICENSE",
+          "bytes": 11357,
+          "sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+          "git_blob": "261eeb9e9f8b2b4b0d119366dda99c6fd7d35c64"
+        }
+      ],
+      "sources": [
+        {
+          "path": "src/zcl_demo_abap_objects.clas.abap",
+          "bytes": 48107,
+          "sha256": "690592cbc271a39fc59b74873004f061d95c440ec9a4174341b09d601480557a",
+          "git_blob": "a1380a4cd1b6e5ca49b068d5273363e952d4cd4c"
+        }
+      ],
+      "query": {
+        "file": "src/zcl_demo_abap_objects.clas.abap",
+        "edit_comment": "* ProjectAtlas source refresh proof",
+        "relation": "calls",
+        "symbol": "m08_call_methods",
+        "symbol_signature": "METHOD m08_call_methods.",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_symbol": "hallo_static_method",
+            "lines": [348]
+          },
+          {
+            "status": "unresolved",
+            "reference": "lcl_demo=>hallo_static_ext",
+            "lines": [341]
+          },
+          {
+            "status": "unresolved",
+            "reference": "zcl_demo_abap_aux=>set_example_divider",
+            "lines": [318]
+          }
+        ]
+      }
+    },
+    {
       "name": "abap-recursion",
       "repository": "abap2xlsx/abap2xlsx",
       "revision": "3bdf779f490717bfe0553c95f686e6371ffc326e",
@@ -405,6 +450,44 @@
             "line": 1,
             "start_column": 0,
             "end_column": 44
+          }
+        ]
+      }
+    },
+    {
+      "name": "sqlite-path",
+      "repository": "lerocha/chinook-database",
+      "revision": "7f67772503d71ba90f19283c38e93923addb43fa",
+      "licenses": [
+        {
+          "path": "LICENSE.md",
+          "bytes": 1117,
+          "sha256": "5064d720db431474b0a0b0cef9d2b5e362b6c6f80602b35c6443b07cbc979f77",
+          "git_blob": "7487a9edc2d42e50d7a38ab1fbdba33ac63230f7"
+        }
+      ],
+      "sources": [
+        {
+          "path": "ChinookDatabase/DataSources/Chinook_Sqlite.sql",
+          "bytes": 595545,
+          "sha256": "caf31d698a4a79c628215b552dfe6575e71be052ae02b8f18e763498f55f5d44",
+          "git_blob": "299610dc69f04a2b16b3a2e45bd2af82ed2872a2",
+          "selected_bytes": [1651, 2080],
+          "fixture_sha256": "b40b8b3cae27b4ee40e706ea08b3344ecb7fa85315879f6a2ca96e8957a3af93",
+          "fixture_path": "chinook.sqlite"
+        }
+      ],
+      "query": {
+        "file": "chinook.sqlite",
+        "edit_comment": "-- ProjectAtlas source refresh proof",
+        "relation": "depends_on",
+        "symbol": "[Album]",
+        "symbol_signature": "[Album]",
+        "matches": [
+          {
+            "status": "resolved",
+            "target_symbol": "[Artist]",
+            "lines": [7]
           }
         ]
       }
