@@ -370,6 +370,8 @@ jobs:
               binary=e2e_navigation ;;
             abap_*|cobol_*|fortran_*|ruby_*|sql_*|pinned_legacy_language_navigation|legacy_graphs_report_exact_cycles_paths_and_impact|incomplete_usage_keeps_exact_dead_code_candidates_inconclusive)
               binary=e2e_navigation ;;
+            external_git_exclusions_agree_across_cli_mcp_and_refresh|external_policy_ancestor_restart_preserves_cli_mcp_observation)
+              binary=e2e_navigation ;;
             lint_formats_*|token_tui_*|token_cli_*|conditional_purpose_*|persistent_mcp_purpose_*)
               binary=e2e_maintenance ;;
             holistic_agent_worktree_*|*watch*|*federation*)
@@ -570,6 +572,8 @@ jobs:
               "sql_*" { return "e2e_navigation.exe" }
               "pinned_legacy_language_navigation" { return "e2e_navigation.exe" }
               "legacy_graphs_report_exact_cycles_paths_and_impact" { return "e2e_navigation.exe" }
+              "external_git_exclusions_agree_across_cli_mcp_and_refresh" { return "e2e_navigation.exe" }
+              "external_policy_ancestor_restart_preserves_cli_mcp_observation" { return "e2e_navigation.exe" }
               "incomplete_usage_keeps_exact_dead_code_candidates_inconclusive" { return "e2e_navigation.exe" }
               "lint_formats_*" { return "e2e_maintenance.exe" }
               "token_tui_*" { return "e2e_maintenance.exe" }
@@ -1122,6 +1126,8 @@ jobs:
             pinned_legacy_language_navigation \
             legacy_graphs_report_exact_cycles_paths_and_impact \
             incomplete_usage_keeps_exact_dead_code_candidates_inconclusive \
+            external_git_exclusions_agree_across_cli_mcp_and_refresh \
+            external_policy_ancestor_restart_preserves_cli_mcp_observation \
             sql_declared_dependencies_keep_distinct_source_occurrences \
             sql_sqlite_closed_schema_dependencies_feed_installed_analyses \
             sql_mariadb_reference_follows_the_live_cli_and_mcp_source \
@@ -1609,6 +1615,8 @@ jobs:
             "pinned_legacy_language_navigation",
             "legacy_graphs_report_exact_cycles_paths_and_impact",
             "incomplete_usage_keeps_exact_dead_code_candidates_inconclusive",
+            "external_git_exclusions_agree_across_cli_mcp_and_refresh",
+            "external_policy_ancestor_restart_preserves_cli_mcp_observation",
             "sql_declared_dependencies_keep_distinct_source_occurrences",
             "sql_sqlite_closed_schema_dependencies_feed_installed_analyses",
             "sql_mariadb_reference_follows_the_live_cli_and_mcp_source",

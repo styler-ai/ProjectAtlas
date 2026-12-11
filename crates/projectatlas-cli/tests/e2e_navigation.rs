@@ -16917,10 +16917,25 @@ fn external_git_exclusions_agree_across_cli_mcp_and_refresh() -> Result<(), Box<
         ("HOME", Some(home_text)),
         ("XDG_CONFIG_HOME", Some(xdg_text)),
         ("GIT_CONFIG_GLOBAL", Some(configuration_text)),
-        ("GIT_CONFIG_SYSTEM", Some("")),
-        ("GIT_CONFIG_NOSYSTEM", Some("true")),
+        ("GIT_CONFIG_SYSTEM", Some("/dev/null")),
+        ("GIT_CONFIG_NOSYSTEM", Some("false")),
         ("PROJECTATLAS_NO_TELEMETRY", Some("1")),
     ];
+    for level in ["--global", "--system"] {
+        let output = git_command_for_root(&repo)
+            .args(["config", level, "--list"])
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_SYSTEM", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "false")
+            .output()?;
+        if !output.status.success() || !output.stdout.is_empty() {
+            return Err(io::Error::other(format!(
+                "native Git did not disable {level} configuration: {}",
+                String::from_utf8_lossy(&output.stderr)
+            ))
+            .into());
+        }
+    }
     let executable = mcp_contract_executable();
     let database = repo.join(POLICY_DATABASE_PATH);
     let cli = |root: &Path, db: &Path, arguments: &[&str]| -> Result<Value, Box<dyn Error>> {
@@ -18451,9 +18466,9 @@ fn external_policy_ancestor_restart_preserves_cli_mcp_observation() -> Result<()
             .to_str()
             .ok_or_else(|| io::Error::other("policy config is not UTF-8"))?;
         let environment = [
-            ("GIT_CONFIG_GLOBAL", Some(git_config_text)),
-            ("GIT_CONFIG_SYSTEM", Some("")),
-            ("GIT_CONFIG_NOSYSTEM", Some("1")),
+            ("GIT_CONFIG_GLOBAL", Some("/dev/null")),
+            ("GIT_CONFIG_SYSTEM", Some(git_config_text)),
+            ("GIT_CONFIG_NOSYSTEM", Some("0")),
             ("PROJECTATLAS_NO_TELEMETRY", Some("1")),
         ];
         let executable = mcp_contract_executable();
