@@ -407,21 +407,37 @@
             388,
             490,
             563,
-            790
+            790,
+            798
           ]
         },
         "563": {
           "blocked_by": [
-            790
+            790,
+            798
           ]
         },
         "790": {
+          "blocked_by": []
+        },
+        "798": {
           "blocked_by": []
         }
       }
     }
   },
   "changes": {
+    "replace-yanked-serde-pins": {
+      "contract": "checklist-v1",
+      "primary_issue": 798,
+      "owners": [
+        {
+          "issue": 798,
+          "first_task": "1.1",
+          "last_task": "2.2"
+        }
+      ]
+    },
     "patch-serialization-dependency": {
       "contract": "checklist-v1",
       "primary_issue": 790,
