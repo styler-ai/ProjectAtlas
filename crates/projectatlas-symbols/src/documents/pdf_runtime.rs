@@ -638,8 +638,11 @@ mod tests {
         )
         .unwrap();
 
+        trace_stage(format_args!("creating minimal fixture"));
         let minimal = super::super::tests::minimal_pdf();
+        trace_stage(format_args!("loading minimal fixture"));
         let mut document = lopdf::Document::load_mem(&minimal).unwrap();
+        trace_stage(format_args!("adding opaque image"));
         let mut image = lopdf::Dictionary::new();
         image.set("Subtype", "Image");
         image.set("Filter", "DCTDecode");
@@ -661,6 +664,7 @@ mod tests {
             .unwrap()
             .set_content(b"/Image Do\nBT /F1 12 Tf 72 720 Td (Hello PDF) Tj ET\n".to_vec());
         let mut large_image = Vec::new();
+        trace_stage(format_args!("saving opaque-image fixture"));
         document.save_to(&mut large_image).unwrap();
         assert!(large_image.len() > 2_000_000);
 
@@ -668,7 +672,9 @@ mod tests {
             let started = std::time::Instant::now();
             let control =
                 IndexWorkControl::new(IndexCancellation::new(), Some(Duration::from_secs(10)));
+            trace_stage(format_args!("{name} guest setup"));
             let (mut store, instance, extract) = guest_with_input(&bytes);
+            trace_stage(format_args!("{name} guest extraction"));
             let outcome = run_parser(&mut store, extract, || {
                 control
                     .check(IndexWorkStage::TextIndex)
@@ -715,28 +721,39 @@ mod tests {
         }
     }
 
+    fn trace_stage(stage: std::fmt::Arguments<'_>) {
+        use std::io::Write as _;
+
+        writeln!(std::io::stderr(), "PDF stage: {stage}").unwrap();
+    }
+
     fn guest_with_input(
         bytes: &[u8],
     ) -> (Store<PdfStoreLimits>, Instance, wasmi::TypedFunc<(), i32>) {
         let module = parser_module().expect("fixed module");
+        trace_stage(format_args!("creating guest store"));
         let mut store = Store::new(module.engine(), PdfStoreLimits::default());
         store.limiter(|limits| limits);
         store.set_fuel(TOTAL_FUEL).unwrap();
-        let instance = linker(module.engine())
-            .unwrap()
-            .instantiate_and_start(&mut store, module)
-            .unwrap();
+        trace_stage(format_args!("creating guest linker"));
+        let linker = linker(module.engine()).unwrap();
+        trace_stage(format_args!("instantiating guest"));
+        let instance = linker.instantiate_and_start(&mut store, module).unwrap();
+        trace_stage(format_args!("finding guest input export"));
         let input = instance
             .get_typed_func::<u32, u32>(&store, "input")
             .unwrap();
+        trace_stage(format_args!("calling guest input allocator"));
         let ptr = input
             .call(&mut store, u32::try_from(bytes.len()).unwrap())
             .unwrap();
+        trace_stage(format_args!("writing input to guest memory"));
         instance
             .get_memory(&store, "memory")
             .unwrap()
             .write(&mut store, ptr as usize, bytes)
             .unwrap();
+        trace_stage(format_args!("finding guest extract export"));
         let extract = instance
             .get_typed_func::<(), i32>(&store, "extract")
             .unwrap();

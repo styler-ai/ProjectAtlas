@@ -1,0 +1,64 @@
+# Purpose: Locate the native Windows PDF test crash and compare Wasmi development optimization settings.
+
+name: Windows PDF runtime diagnostic
+
+on:
+  push:
+    branches:
+      - diagnose/796-windows-pdf-runtime
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    name: Compare Windows PDF runtime profiles
+    if: github.repository == 'styler-ai/ProjectAtlas'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      CARGO_PROFILE_DEV_DEBUG: 1
+      CARGO_PROFILE_TEST_DEBUG: 1
+    steps:
+      - name: Checkout the diagnostic and its exact parent
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Verify the pinned Rust toolchain
+        shell: bash
+        run: python3 .github/scripts/verify-rust-toolchain.py --install
+
+      - name: Compare the existing cold PDF test on one Windows host
+        shell: bash
+        run: |
+          set -euo pipefail
+          parent=186499fa90f8fca6f9b6696c93ec27405f0357b3
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = "$parent"
+          runtime=crates/projectatlas-symbols/src/documents/pdf_runtime.rs
+          test_name=documents::pdf_runtime::tests::cold_parser_startup_and_guest_execution_are_measured
+          sha256sum packaging/pdf-parser/parser.wasm
+          status=0
+
+          run_case() {
+            local label="$1" opt="$2" result
+            printf '\nCase %s, Wasmi opt-level %s\n' "$label" "$opt"
+            if cargo --config "profile.dev.package.wasmi.opt-level=$opt" test --locked --verbose \
+              -p projectatlas-symbols --lib "$test_name" -- --exact --ignored --nocapture; then
+              result=0
+            else
+              result=$?
+              status=1
+            fi
+            printf 'Case %s, Wasmi opt-level %s, exit %s\n' "$label" "$opt" "$result" | tee -a "$GITHUB_STEP_SUMMARY"
+          }
+
+          git restore --source "$parent" --worktree -- "$runtime"
+          run_case uninstrumented 2
+          git restore --source HEAD --worktree -- "$runtime"
+          run_case traced 2
+          run_case traced 0
+          run_case traced 1
+          exit "$status"
