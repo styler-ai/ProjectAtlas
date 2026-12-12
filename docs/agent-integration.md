@@ -610,6 +610,13 @@ For a worked example using call occurrences and exact source to plan a behavior-
 | Corrupt or intentionally discarded local index | `atlas_reset_index` dry-run first | `projectatlas reset-index --dry-run`, then `projectatlas reset-index --apply` |
 | Migrating old `.purpose` files | `atlas_strip_legacy_purpose` dry-run first | `projectatlas strip-legacy-purpose --dry-run` |
 
+Use Git's documented `GIT_CONFIG_GLOBAL=/dev/null` or
+`GIT_CONFIG_SYSTEM=/dev/null` to disable that configuration level for an
+isolated CLI or MCP process. The other level, default excludes and repository
+ignore files retain their normal precedence. Start a new process with the
+updated environment and run `atlas watch --once` or `atlas_watch_once` to
+reconcile an existing index.
+
 Case-insensitive literal, fuzzy and regex search uses locale-independent Unicode simple case folding while returning original source lines. Canonical normalization and multi-character folding (`ß` to `ss`) are not applied. Case-sensitive search preserves exact scalar distinctions; candidate acceleration must not discard Unicode equivalents.
 
 Default sequence for single-checkout coding tasks (use the MCP column above when routed-worktree behavior is needed):

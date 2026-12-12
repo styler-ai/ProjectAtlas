@@ -2,7 +2,7 @@
 
 use super::{FsError, FsResult, HASH_BUFFER_BYTES, home_directory};
 use projectatlas_core::{IndexWorkControl, IndexWorkFailure, IndexWorkResource, IndexWorkStage};
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -19,6 +19,8 @@ const GLOBAL_CONFIG_ENV: &str = "GIT_CONFIG_GLOBAL";
 const SYSTEM_CONFIG_ENV: &str = "GIT_CONFIG_SYSTEM";
 /// Canonical Git boolean disabling system configuration.
 const NO_SYSTEM_CONFIG_ENV: &str = "GIT_CONFIG_NOSYSTEM";
+/// Git's documented value for explicitly disabling either direct config source.
+const NULL_CONFIG_OVERRIDE: &str = "/dev/null";
 /// Environment selection of the XDG configuration directory.
 const XDG_CONFIG_ENV: &str = "XDG_CONFIG_HOME";
 
@@ -29,9 +31,9 @@ pub(super) struct ConfigEnvironment {
     home: Option<PathBuf>,
     /// Nonempty XDG directory, or the home fallback when absent.
     xdg: Option<OsString>,
-    /// An explicitly empty value disables the ordinary global config sources.
+    /// An empty value or Git's null-device token disables the global config sources.
     global: Option<OsString>,
-    /// An explicitly empty value disables the system config source.
+    /// An empty value or Git's null-device token disables the system config source.
     system: Option<OsString>,
     /// Optional canonical Git boolean, independent of mere variable presence.
     no_system: Option<OsString>,
@@ -119,25 +121,19 @@ impl ExternalGitConfig {
             .transpose()?
             .unwrap_or(false);
         if !no_system {
-            match environment.system.as_ref() {
-                Some(path) if !path.is_empty() => sources.push(selected_path(root, path)),
-                Some(_disabled) => {}
-                #[cfg(unix)]
-                None => sources.push(PathBuf::from("/etc/gitconfig")),
-                #[cfg(not(unix))]
-                None => {}
-            }
+            sources.extend(environment.system.as_deref().map_or_else(
+                || cfg!(unix).then(|| PathBuf::from("/etc/gitconfig")),
+                |path| config_override_path(root, path),
+            ));
         }
-        match environment.global.as_ref() {
-            Some(path) if !path.is_empty() => sources.push(selected_path(root, path)),
-            Some(_disabled) => {}
-            None => {
-                if let Some(xdg) = &xdg {
-                    sources.push(selected_path(root, xdg.join("git/config").as_os_str()));
-                }
-                if let Some(home) = &environment.home {
-                    sources.push(selected_path(root, home.join(".gitconfig").as_os_str()));
-                }
+        if let Some(path) = environment.global.as_deref() {
+            sources.extend(config_override_path(root, path));
+        } else {
+            if let Some(xdg) = &xdg {
+                sources.push(selected_path(root, xdg.join("git/config").as_os_str()));
+            }
+            if let Some(home) = &environment.home {
+                sources.push(selected_path(root, home.join(".gitconfig").as_os_str()));
             }
         }
         let mut configured = None;
@@ -185,8 +181,14 @@ impl ExternalGitConfig {
     }
 }
 
+/// Interpret an explicit config disable before resolving a native content path.
+fn config_override_path(root: &Path, value: &OsStr) -> Option<PathBuf> {
+    (!value.is_empty() && value != OsStr::new(NULL_CONFIG_OVERRIDE))
+        .then(|| selected_path(root, value))
+}
+
 /// Resolve relative operator selections against the exact captured project root.
-fn selected_path(root: &Path, value: &std::ffi::OsStr) -> PathBuf {
+fn selected_path(root: &Path, value: &OsStr) -> PathBuf {
     let path = Path::new(value);
     if path.is_absolute() {
         path.to_path_buf()
@@ -570,6 +572,48 @@ mod tests {
             "empty direct selectors did not disable their sources",
         )?;
         Ok(())
+    }
+
+    #[test]
+    fn null_override_disables_only_its_config_level() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let home = root.join("home");
+        fs::create_dir_all(home.join(".config/git"))?;
+        fs::write(home.join(".gitconfig"), "[core]\nexcludesFile=home-rules\n")?;
+        fs::write(
+            home.join(".config/git/config"),
+            "[core]\nexcludesFile=xdg-rules\n",
+        )?;
+        fs::write(root.join("null"), "[core]\nexcludesFile=system-rules\n")?;
+        fs::write(root.join("global"), "[core]\nexcludesFile=global-rules\n")?;
+        let mut environment = environment(&home);
+
+        environment.system = Some(OsString::from("null"));
+        environment.global = Some(OsString::from("/dev/null"));
+        let selected = ExternalGitConfig::from_environment(root, &environment, &control())?;
+        require(
+            selected.sources == [root.join("null")]
+                && selected.excludes == Some(root.join("system-rules")),
+            "disabling global config must retain an ordinary system file named null",
+        )?;
+
+        environment.system = Some(OsString::from("/dev/null"));
+        environment.global = Some(OsString::from("global"));
+        let selected = ExternalGitConfig::from_environment(root, &environment, &control())?;
+        require(
+            selected.sources == [root.join("global")]
+                && selected.excludes == Some(root.join("global-rules")),
+            "disabling system config must retain the selected global file",
+        )?;
+
+        environment.global = Some(OsString::from("/dev/null"));
+        let selected = ExternalGitConfig::from_environment(root, &environment, &control())?;
+        require(
+            selected.sources.is_empty()
+                && selected.excludes == Some(home.join(".config/git/ignore")),
+            "disabling both levels must retain default exclusions and omit home and XDG configs",
+        )
     }
 
     #[test]
