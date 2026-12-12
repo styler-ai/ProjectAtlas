@@ -398,6 +398,7 @@
           "blocked_by": [
             310,
             563,
+            796,
             802
           ]
         },
@@ -409,6 +410,7 @@
             490,
             563,
             790,
+            796,
             798,
             802
           ]
@@ -427,6 +429,11 @@
         },
         "802": {
           "blocked_by": []
+        },
+        "796": {
+          "blocked_by": [
+            802
+          ]
         }
       }
     }
@@ -1049,6 +1056,17 @@
           "issue": 766,
           "first_task": "1.1",
           "last_task": "3.1"
+        }
+      ]
+    },
+    "restore-tagged-pdf-indexing": {
+      "contract": "checklist-v1",
+      "primary_issue": 796,
+      "owners": [
+        {
+          "issue": 796,
+          "first_task": "1.1",
+          "last_task": "2.3"
         }
       ]
     }

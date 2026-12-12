@@ -25,6 +25,10 @@ homepage = "https://styler-ai.github.io/ProjectAtlas/"
 [profile.release]
 codegen-units = 1
 
+# Keep the bounded PDF interpreter fast enough for normal development scans.
+[profile.dev.package.wasmi]
+opt-level = 2
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"

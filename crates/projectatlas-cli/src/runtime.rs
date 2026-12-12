@@ -97,8 +97,8 @@ use projectatlas_service::{
     validate_federated_root_count,
 };
 use projectatlas_symbols::{
-    DocumentExtractionError, DocumentLimit, MAX_DOCUMENT_COMPRESSED_BYTES, MarkdownFacts,
-    SourceSemanticFacts, document_format_for_path, extract_document_symbol_facts_controlled,
+    DocumentExtractionError, MAX_DOCUMENT_COMPRESSED_BYTES, MarkdownFacts, SourceSemanticFacts,
+    document_format_for_path, extract_document_symbol_facts_controlled,
     extract_document_text_controlled, extract_markdown_facts_controlled,
     extract_symbol_graph_with_semantics_controlled, semantic_resolution_contract_digest,
 };
@@ -272,7 +272,7 @@ const NORMAL_READ_REFRESH_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum current source bytes one navigation read may allocate and inspect.
 const MAX_INDEXED_NAVIGATION_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 /// Explicit version of the built-in derived-index projection contract.
-const INDEX_DERIVATION_CONTRACT_VERSION: &str = "29";
+const INDEX_DERIVATION_CONTRACT_VERSION: &str = "30";
 
 /// Closed state returned when an index-backed read cannot proceed safely.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -2763,6 +2763,9 @@ pub(crate) struct InitScanPhase {
     /// Error text when the scan/index phase failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error: Option<String>,
+    /// Exact document error details when extraction blocked publication.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) document_failure: Option<crate::document_failure::DocumentFailureDetail>,
 }
 
 /// Registered-worktree initialization source state.
@@ -3088,8 +3091,8 @@ pub(crate) fn run_init_bootstrap(
     let mut store = open_atlas_store_for_project(db_path, &root)?;
 
     let mut ok = true;
-    let (scan_status, scan_report, scan_error) = if options.no_scan {
-        (InitPhaseStatus::Skipped, None, None)
+    let (scan_status, scan_report, scan_error, document_failure) = if options.no_scan {
+        (InitPhaseStatus::Skipped, None, None, None)
     } else {
         let symbol_options = SymbolBuildOptions::new(MAX_SYMBOL_FILE_BYTES, None, None);
         let control = index_work_control(&symbol_options);
@@ -3101,10 +3104,19 @@ pub(crate) fn run_init_bootstrap(
         )
         .and_then(|plan| run_scan_pipeline_controlled(&mut store, &plan, &symbol_options, &control))
         {
-            Ok(report) => (InitPhaseStatus::Verified, Some(report), None),
+            Ok(report) => (InitPhaseStatus::Verified, Some(report), None, None),
             Err(error) => {
                 ok = false;
-                (InitPhaseStatus::Failed, None, Some(error.to_string()))
+                let detail = match &error {
+                    CliError::Document(failure) => Some(failure.detail()),
+                    _ => None,
+                };
+                (
+                    InitPhaseStatus::Failed,
+                    None,
+                    Some(error.to_string()),
+                    detail,
+                )
             }
         }
     };
@@ -3147,6 +3159,7 @@ pub(crate) fn run_init_bootstrap(
             force_rescan: options.force_rescan,
             report: scan_report,
             error: scan_error,
+            document_failure,
         },
         hydration: None,
         purpose_handoff: purpose_curator_handoff(purpose_queue),
@@ -6873,13 +6886,8 @@ pub(crate) enum SymbolParseOutcome {
         /// Repository-relative file path.
         path: String,
     },
-    /// A supported document failed its typed format, archive, or parser boundary.
-    InvalidInput {
-        /// Repository-relative file path.
-        path: String,
-        /// Bounded extraction diagnostic.
-        message: String,
-    },
+    /// A supported document failed its typed extraction boundary.
+    Document(Box<crate::document_failure::DocumentFailure>),
     /// Source bytes changed after the staged filesystem scan.
     SourceChanged {
         /// Repository-relative file path.
@@ -6994,17 +7002,14 @@ fn source_input_byte_limit(
     observed: Option<u64>,
     source_limit: u64,
     stage: IndexWorkStage,
-) -> Result<u64, IndexWorkFailure> {
+) -> Result<u64, Box<crate::document_failure::DocumentFailure>> {
     if document_format_for_path(path, language).is_none() {
         return Ok(source_limit);
     }
     let maximum = MAX_DOCUMENT_COMPRESSED_BYTES as u64;
     if let Some(observed) = observed.filter(|observed| *observed > maximum) {
-        return Err(IndexWorkFailure::resource_limit(
-            stage,
-            IndexWorkResource::SourceBytes,
-            maximum,
-            observed,
+        return Err(Box::new(
+            crate::document_failure::DocumentFailure::input_limit(path, stage, observed),
         ));
     }
     Ok(maximum)
@@ -7246,10 +7251,8 @@ fn stage_symbols_for_nodes_with_limits(
                     changes.push(SymbolProjectionChange::Clear { path, language });
                     report.binary_or_non_utf8 += 1;
                 }
-                SymbolParseOutcome::InvalidInput { path, message } => {
-                    return Err(CliError::InvalidInput(format!(
-                        "document extraction failed for {path}: {message}"
-                    )));
+                SymbolParseOutcome::Document(failure) => {
+                    return Err(CliError::Document(failure));
                 }
                 SymbolParseOutcome::SourceChanged { path } => {
                     return Err(source_changed_during_derivation(&root, &path));
@@ -7511,7 +7514,8 @@ fn admit_symbol_job_bytes(
         options.max_bytes,
         IndexWorkStage::SymbolParsing,
     )
-    .map_err(|failure| Box::new(SymbolParseOutcome::IndexWork(failure)))?;
+    .map_err(|failure| Box::new(SymbolParseOutcome::Document(failure)))?;
+    let is_document = document_format_for_path(&job.path, job.language.as_deref()).is_some();
     let bytes = match read_source_bytes_controlled(
         &job.native_path,
         max_bytes,
@@ -7527,6 +7531,15 @@ fn admit_symbol_job_bytes(
         }
         Err(SourceReadFailure::IndexWork(failure)) => {
             return Err(Box::new(SymbolParseOutcome::IndexWork(failure)));
+        }
+        Err(SourceReadFailure::LimitExceeded { observed }) if is_document => {
+            return Err(Box::new(SymbolParseOutcome::Document(Box::new(
+                crate::document_failure::DocumentFailure::input_limit(
+                    &job.path,
+                    IndexWorkStage::SymbolParsing,
+                    observed,
+                ),
+            ))));
         }
         Err(SourceReadFailure::LimitExceeded { observed }) => {
             return Err(Box::new(SymbolParseOutcome::IndexWork(
@@ -7564,7 +7577,15 @@ fn parse_document_symbol_job(
         control,
     ) {
         Ok(facts) => facts,
-        Err(error) => return document_parse_error_outcome(&job.path, error),
+        Err(error) => {
+            return SymbolParseOutcome::Document(Box::new(
+                crate::document_failure::DocumentFailure::new(
+                    &job.path,
+                    IndexWorkStage::SymbolParsing,
+                    error,
+                ),
+            ));
+        }
     };
     let summary = document_summary_from_facts(&facts);
     let graph = facts.symbol_graph(&job.path, job.language.as_deref());
@@ -7583,74 +7604,13 @@ fn parse_document_symbol_job(
     })
 }
 
-/// Preserve typed cancellation/resource failures while surfacing malformed documents as input errors.
-fn document_parse_error_outcome(path: &str, error: DocumentExtractionError) -> SymbolParseOutcome {
-    match error {
-        DocumentExtractionError::Work(failure) => SymbolParseOutcome::IndexWork(failure),
-        DocumentExtractionError::ResourceLimit {
-            limit,
-            observed,
-            maximum,
-        } => {
-            let resource = match limit {
-                DocumentLimit::FactCount => IndexWorkResource::SymbolRows,
-                DocumentLimit::ExecutionFuel => IndexWorkResource::ParserFuel,
-                DocumentLimit::ParserWorkBytes => IndexWorkResource::ParserWorkBytes,
-                DocumentLimit::OutputBytes => IndexWorkResource::OutputBytes,
-                DocumentLimit::EntryCount | DocumentLimit::NestingDepth => {
-                    IndexWorkResource::Entries
-                }
-                DocumentLimit::InputBytes
-                | DocumentLimit::CompressedBytes
-                | DocumentLimit::ExpandedBytes
-                | DocumentLimit::MemoryBytes => IndexWorkResource::SourceBytes,
-            };
-            SymbolParseOutcome::IndexWork(IndexWorkFailure::resource_limit(
-                IndexWorkStage::SymbolParsing,
-                resource,
-                maximum as u64,
-                observed as u64,
-            ))
-        }
-        other => SymbolParseOutcome::InvalidInput {
-            path: path.to_owned(),
-            message: other.to_string(),
-        },
-    }
-}
-
-/// Map one document extraction failure to the navigation boundary's typed error contract.
+/// Attach the admitted path to a text extraction failure.
 fn document_navigation_error(path: &str, error: DocumentExtractionError) -> CliError {
-    match error {
-        DocumentExtractionError::Work(failure) => failure.into(),
-        DocumentExtractionError::ResourceLimit {
-            limit,
-            observed,
-            maximum,
-        } => {
-            let resource = match limit {
-                DocumentLimit::FactCount => IndexWorkResource::SymbolRows,
-                DocumentLimit::ExecutionFuel => IndexWorkResource::ParserFuel,
-                DocumentLimit::ParserWorkBytes => IndexWorkResource::ParserWorkBytes,
-                DocumentLimit::OutputBytes => IndexWorkResource::OutputBytes,
-                DocumentLimit::EntryCount | DocumentLimit::NestingDepth => {
-                    IndexWorkResource::Entries
-                }
-                DocumentLimit::InputBytes
-                | DocumentLimit::CompressedBytes
-                | DocumentLimit::ExpandedBytes
-                | DocumentLimit::MemoryBytes => IndexWorkResource::SourceBytes,
-            };
-            IndexWorkFailure::resource_limit(
-                IndexWorkStage::TextIndex,
-                resource,
-                maximum as u64,
-                observed as u64,
-            )
-            .into()
-        }
-        other => CliError::InvalidInput(format!("document extraction failed for {path}: {other}")),
-    }
+    CliError::Document(Box::new(crate::document_failure::DocumentFailure::new(
+        path,
+        IndexWorkStage::TextIndex,
+        error,
+    )))
 }
 
 /// Extract conservative facts from admitted source and retain independent source provenance.
@@ -18614,23 +18574,33 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
             &[node],
             TextIndexOptions::new(MAX_SYMBOL_FILE_BYTES),
         );
-        if matches!(
-            result,
-            Err(CliError::IndexWork(
-                IndexWorkFailure::ResourceLimitExceeded {
-                    stage: IndexWorkStage::TextIndex,
-                    resource: IndexWorkResource::SourceBytes,
-                    ..
-                }
+        let Err(error) = result else {
+            return Err(io::Error::other("oversized document was accepted").into());
+        };
+        let CliError::Document(failure) = &error else {
+            return Err(io::Error::other(format!(
+                "document resource refusal lost its type: {error:?}"
             ))
-        ) {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!(
-                "document resource refusal lost its type: {result:?}"
-            ))
-            .into())
-        }
+            .into());
+        };
+        require_eq(
+            &serde_json::to_value(failure.detail())?,
+            &serde_json::json!({
+                "path": "oversized.pdf",
+                "stage": "text_index",
+                "reason": "resource_limit",
+                "resource": "source_bytes",
+                "document_limit": "input_bytes",
+                "maximum": maximum,
+                "observed": bytes.len(),
+            }),
+            "exact oversized document diagnostic",
+        )?;
+        require_eq(
+            &incremental_refresh_needs_full(&error),
+            &false,
+            "a file-specific input limit must not retry as aggregate source-budget exhaustion",
+        )
     }
 
     #[test]

@@ -67,6 +67,22 @@ const UNRESOLVED_DOCUMENT_INPUTS_SQL: &str = "SELECT relation.relation_key, sour
                         AND relation.relation_key > ?2
                       ORDER BY relation.relation_key LIMIT ?3";
 
+/// Persisted reason prefix for incomplete document text extraction.
+const DOCUMENT_TEXT_GAP_PREFIX: &str = "document_text_incomplete:";
+/// Exclusive binary upper bound for the document text gap reason prefix.
+const DOCUMENT_TEXT_GAP_END: &str = "document_text_incomplete;";
+
+/// One persisted document extraction gap and its current search classification.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RepositoryDocumentTextGap {
+    /// Validated repository-relative document path.
+    pub path: RepositoryNodePath,
+    /// Exact graph coverage reason.
+    pub reason: GraphIdentityText,
+    /// Persisted file classification in the publication.
+    pub classification: ContentClassification,
+}
+
 /// One bounded page of typed normalized graph rows.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RepositoryGraphPage<T> {
@@ -3653,15 +3669,7 @@ impl AtlasStore {
         let mut values = vec![Value::Blob(project.as_bytes().to_vec())];
 
         if let Some(prefix) = path_prefix {
-            sql.push_str(
-                " AND coverage.scope_kind = 'path'
-                  AND coverage.scope_path >= ? AND coverage.scope_path < ?
-                  AND (coverage.scope_path = ? OR coverage.scope_path >= ?)",
-            );
-            values.push(Value::Text(prefix.to_string()));
-            values.push(Value::Text(format!("{prefix}0")));
-            values.push(Value::Text(prefix.to_string()));
-            values.push(Value::Text(format!("{prefix}/")));
+            append_coverage_path_scope(&mut sql, &mut values, prefix);
         }
         if let Some(parser) = query.parser {
             sql.push_str(" AND metadata.source_parser = ?");
@@ -3749,6 +3757,122 @@ impl AtlasStore {
         page_from_raw(raw, query.limit, |row| {
             coverage_discovery_from_row(row, project, generation)
         })
+    }
+
+    /// Discover a bounded page of document text gaps without opening indexed text.
+    ///
+    /// A caller without a pinned read snapshot or a current graph publication cannot certify document coverage.
+    ///
+    /// # Errors
+    ///
+    /// Returns typed validation, resource, cancellation, or storage errors.
+    pub fn repository_document_text_gaps(
+        &self,
+        prefix: Option<&str>,
+        basename: Option<&str>,
+        limit: u32,
+        control: &IndexWorkControl,
+    ) -> DbResult<Option<RepositoryGraphPage<RepositoryDocumentTextGap>>> {
+        if !self.has_active_read_snapshot() {
+            return Ok(None);
+        }
+        let limit_plus_one = validated_limit_plus_one(
+            limit,
+            GraphLimits::MAX_ROWS,
+            "document coverage rows must be nonzero and within the product ceiling",
+        )?;
+        let Some(_generation) = self.repository_graph_generation()? else {
+            return Ok(None);
+        };
+        let project = self
+            .project_instance_id()?
+            .ok_or(DbError::ProjectInstanceIdentityMissing)?;
+        let mut query = String::from(
+            "WITH selected AS MATERIALIZED (
+               SELECT id, project_instance_id, scope_kind, scope_path, relation_scope,
+                      relation_kind, state, reason
+                 FROM graph_coverage AS coverage
+                WHERE reason >= ? AND reason < ?",
+        );
+        let mut values = vec![
+            Value::Text(DOCUMENT_TEXT_GAP_PREFIX.to_string()),
+            Value::Text(DOCUMENT_TEXT_GAP_END.to_string()),
+        ];
+        if let Some(basename) = basename {
+            query
+                .push_str(" AND (scope_path = ? OR substr(scope_path, -length(?) - 1) = '/' || ?)");
+            values.extend((0..3).map(|_| Value::Text(basename.to_string())));
+        }
+        let ordering = if let Some(prefix) = prefix {
+            append_coverage_path_scope(&mut query, &mut values, prefix);
+            "scope_path, id"
+        } else {
+            "reason, scope_path, id"
+        };
+        query.push_str(" ORDER BY ");
+        query.push_str(ordering);
+        query.push_str(
+            " LIMIT ?)
+             SELECT selected.project_instance_id, selected.scope_kind, selected.scope_path,
+                    selected.relation_scope, selected.relation_kind, selected.state,
+                    selected.reason, file.classification
+               FROM selected
+               LEFT JOIN file_content_classifications AS file ON file.path = selected.scope_path
+              ORDER BY ",
+        );
+        query.push_str(ordering);
+        values.push(Value::Integer(limit_plus_one));
+        let page = with_sqlite_read_progress(
+            &self.connection,
+            Some(control),
+            IndexWorkStage::RepositoryTraversal,
+            || {
+                let mut statement = self.connection.prepare_cached(&query)?;
+                let rows = statement.query_map(params_from_iter(values.iter()), |row| {
+                    Ok((
+                        row.get::<_, Vec<u8>>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, Option<String>>(4)?,
+                        row.get::<_, String>(5)?,
+                        row.get::<_, String>(6)?,
+                        row.get::<_, Option<String>>(7)?,
+                    ))
+                })?;
+                let rows = rows.collect::<Result<Vec<_>, _>>()?;
+                page_from_raw(
+                    rows,
+                    limit,
+                    |(id, scope, path, relation_scope, relation, state, reason, classification)| {
+                        if project_from_blob("document coverage project identity", id)? != project
+                            || scope != "path"
+                            || relation_scope.is_some()
+                            || relation.is_some()
+                            || !matches!(state.as_str(), "partial" | "failed")
+                        {
+                            return Err(DbError::GraphRowShape {
+                                table: "graph_coverage",
+                                reason: "document coverage does not match the selected project and path scope",
+                            });
+                        }
+                        let path = path.ok_or(DbError::GraphRowShape {
+                            table: "graph_coverage",
+                            reason: "document coverage path is missing",
+                        })?;
+                        let classification = classification.ok_or_else(|| {
+                            DbError::FileContentClassificationMissing { path: path.clone() }
+                        })?;
+                        Ok(RepositoryDocumentTextGap {
+                            path: RepositoryNodePath::new(Path::new(&path))?,
+                            reason: GraphIdentityText::new(reason)?,
+                            classification: parse_classification(classification)?,
+                        })
+                    },
+                )
+            },
+        )?;
+        Ok(Some(page))
     }
 
     /// Load bounded typed identity rejections for the current graph generation.
@@ -7766,6 +7890,19 @@ fn page_from_raw<Raw, Domain>(
         rows.pop();
     }
     Ok(RepositoryGraphPage { rows, truncated })
+}
+
+/// Add the exact path and descendant range to a coverage selection.
+fn append_coverage_path_scope(query: &mut String, values: &mut Vec<Value>, prefix: &str) {
+    query.push_str(
+        " AND coverage.scope_kind = 'path'
+          AND coverage.scope_path >= ? AND coverage.scope_path < ?
+          AND (coverage.scope_path = ? OR coverage.scope_path >= ?)",
+    );
+    values.push(Value::Text(prefix.to_string()));
+    values.push(Value::Text(format!("{prefix}0")));
+    values.push(Value::Text(prefix.to_string()));
+    values.push(Value::Text(format!("{prefix}/")));
 }
 
 /// Return an empty graph page when no project graph has been initialized.

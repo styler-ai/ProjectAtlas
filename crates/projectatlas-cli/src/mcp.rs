@@ -4577,6 +4577,7 @@ impl ProjectAtlasMcpServer {
                     force_rescan: options.force_rescan,
                     report: Some(*scan),
                     error: None,
+                    document_failure: None,
                 };
                 report.next_steps =
                     init_next_steps(false, false, report.purpose_handoff.queue.total);
@@ -5777,6 +5778,7 @@ impl ProjectAtlasMcpServer {
                     message: Some(MCP_TASK_PROGRESS_ACCEPTED.to_string()),
                 }),
                 error: None,
+                document_failure: None,
                 result_ref: None,
                 cancelable: true,
                 control: Some(control.clone()),
@@ -5801,10 +5803,11 @@ impl ProjectAtlasMcpServer {
             }
             let outcome =
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&control, options)));
-            let (state, progress, error, completed_result_ref) = match outcome {
+            let (state, progress, error, document_failure, completed_result_ref) = match outcome {
                 Ok(Ok(())) => (
                     McpTaskState::Complete,
                     MCP_TASK_PROGRESS_COMPLETE,
+                    None,
                     None,
                     Some(result_ref.to_string()),
                 ),
@@ -5822,6 +5825,10 @@ impl ProjectAtlasMcpServer {
                             MCP_TASK_PROGRESS_FAILED
                         },
                         Some(bounded_task_error(&error)),
+                        match &error {
+                            CliError::Document(failure) => Some(failure.detail()),
+                            _ => None,
+                        },
                         None,
                     )
                 }
@@ -5829,6 +5836,7 @@ impl ProjectAtlasMcpServer {
                     McpTaskState::Failed,
                     MCP_TASK_PROGRESS_FAILED,
                     Some(MCP_INDEX_WORKER_PANIC_ERROR.to_string()),
+                    None,
                     None,
                 ),
             };
@@ -5842,6 +5850,7 @@ impl ProjectAtlasMcpServer {
                         message: Some(progress.to_string()),
                     });
                     record.error = error;
+                    record.document_failure = document_failure;
                     record.result_ref = completed_result_ref;
                     record.cancelable = false;
                     record.control = None;
@@ -7779,6 +7788,9 @@ impl ProjectAtlasMcpServer {
 
     /// Encode an MCP error as a structured agent-readable payload.
     fn encode_error_payload(error: &CliError) -> String {
+        if let Some(response) = crate::document_failure::response(error) {
+            return encode_agent_payload(&response);
+        }
         if let Some(response) = crate::legacy_relation_error_response(error) {
             return encode_agent_payload(&response);
         }
@@ -10672,6 +10684,9 @@ fn task_error_is_canceled(error: &CliError) -> bool {
 
 /// Retain one concise task failure without letting diagnostics grow unbounded.
 fn bounded_task_error(error: &CliError) -> String {
+    if let CliError::Document(failure) = error {
+        return failure.bounded_task_message(MCP_TASK_ERROR_MAX_CHARS);
+    }
     error
         .to_string()
         .chars()

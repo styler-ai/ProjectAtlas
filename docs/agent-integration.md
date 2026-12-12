@@ -631,6 +631,26 @@ Default sequence for single-checkout coding tasks (use the MCP column above when
 8. Run health/lint/tests.
 9. Report tokens only when requested.
 
+### Document search coverage and indexing errors
+
+Lexical search counts matches in text from the current published index. When the
+selection includes documentation, read `document_coverage` alongside
+`total_is_complete`. A document can have an extraction gap even when search
+reports zero matches over persisted text. Each gap names the repository-relative
+path and its extraction reason. `checked` covers the full selected metadata
+scope, `bounded` indicates a time, row, or output limit, and `unavailable` means
+the current coverage check could not run. Narrow the path for a bounded result.
+Source-only search omits the document coverage field.
+
+When document admission or extraction prevents publication, the structured CLI
+or synchronous MCP error includes `document_failure` with the affected path,
+stage, and reason. CLI initialization exposes it under `scan` on failure.
+An MCP background task exposes the detail in `atlas_task_status`. Its existing
+bounded error string retains the reason and a useful path suffix for long paths.
+A file-specific resource failure includes the parser limit when available.
+Repair the identified input and refresh the selected index. A fatal failure
+preserves the last valid publication.
+
 ### Token reporting and human TUI
 
 Token savings estimate context that ProjectAtlas prevented the agent from wasting: wrong-folder exploration,

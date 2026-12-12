@@ -20,7 +20,7 @@ const PARSER: &[u8] = include_bytes!("../../../../packaging/pdf-parser/parser.wa
 /// Guest heap, input, decoded objects, text and wire all share this ceiling.
 const MEMORY_BYTES: usize = 64 * 1024 * 1024;
 /// Includes allocation, parser execution, and output accessor calls.
-const TOTAL_FUEL: u64 = 500_000_000;
+const TOTAL_FUEL: u64 = 1_000_000_000;
 /// Yield often enough to observe the caller's cancellation during parsing.
 const FUEL_SLICE: u64 = 10_000;
 
