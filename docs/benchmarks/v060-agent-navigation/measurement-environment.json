@@ -1,0 +1,22 @@
+{
+  "loaded_native_extensions": [
+    "_psutil_linux.abi3.so",
+    "_psutil_posix.abi3.so"
+  ],
+  "psutil_files": {
+    "__init__.py": "b4f4a4154a17f441adbca883cd17123188546c79487456c2c39edae32b0dccb1",
+    "_common.py": "d15ea993fe9daa4688301d9f6dd971111595d2322df26d722f130f0aab15cc0a",
+    "_psaix.py": "e6168ae48b2aa201fbc2cfae8a46e1ecb272c2ab104cbe22855f8a4f7089f9ff",
+    "_psbsd.py": "de97636b3f5054f8f639e0914125d75c67fcf62b3d1628eddf6f1d3488bc2678",
+    "_pslinux.py": "dbdb17ee0c3ab4b5f0a7c7922d9fcd715a9ae368259199461a89dc9165a54eb7",
+    "_psosx.py": "3b41c0e7c58c40c7ccc3a4ab8f20a7d90de83771a94330bae812bdf36eb0d37f",
+    "_psposix.py": "907c08549d09dda2efb4d26b72ce21d0e14c45514a46d56618c52f0616706915",
+    "_pssunos.py": "fcdd2dd2f28fbf8865fab6d59113a27805a058ffe93d406c34edbd99eef181ce",
+    "_psutil_linux.abi3.so": "6c2ebac21139007410080811a015c249ed6fb2f207b1a64e018e47ae19174081",
+    "_psutil_posix.abi3.so": "2a5df9471ff35bcfcdd66361b38387ff2e19477b6af4fd9e1c2054592bba91c0",
+    "_pswindows.py": "d767d4c4eed7c701ced3e2150ac59f95cd825db5e0f0dcdfbe01e9b604ebe272"
+  },
+  "psutil_version": "7.0.0",
+  "python_cache_tag": "cpython-314",
+  "python_version": "3.14.4 (main, Aug 20 2026, 10:41:58) [GCC 15.2.0]"
+}

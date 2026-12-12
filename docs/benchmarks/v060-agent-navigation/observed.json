@@ -1,0 +1,2908 @@
+{
+  "by_case_and_condition": [
+    {
+      "both_completed": 3,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 3,
+        "maximum": 7.593787,
+        "median": -14.857248,
+        "values": [
+          7.593787,
+          -32.084765,
+          -14.857248
+        ]
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 3,
+        "maximum": 0.160694,
+        "median": -0.616627,
+        "values": [
+          0.160694,
+          -1.023853,
+          -0.616627
+        ]
+      },
+      "case": "cobol-migration",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 3,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "cold",
+      "non_verdict_pair_counts": {
+        "neither_completed": 0,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 3,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 3,
+        "maximum": 325.571653,
+        "median": -13.260211,
+        "values": [
+          -13.594634,
+          325.571653,
+          -13.260211
+        ]
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 3,
+        "maximum": 0.8437,
+        "median": -0.434216,
+        "values": [
+          -0.559511,
+          0.8437,
+          -0.434216
+        ]
+      },
+      "case": "cobol-migration",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 3,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "warm",
+      "non_verdict_pair_counts": {
+        "neither_completed": 0,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 3,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 3,
+        "maximum": -17.65672,
+        "median": -18.053665,
+        "values": [
+          -56.584606,
+          -17.65672,
+          -18.053665
+        ]
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 3,
+        "maximum": -0.911592,
+        "median": -0.988745,
+        "values": [
+          -2.614646,
+          -0.988745,
+          -0.911592
+        ]
+      },
+      "case": "ruby-load-path",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 3,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "cold",
+      "non_verdict_pair_counts": {
+        "neither_completed": 0,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 3,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 3,
+        "maximum": 9.49438,
+        "median": -1.358627,
+        "values": [
+          -49.987645,
+          -1.358627,
+          9.49438
+        ]
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 3,
+        "maximum": 0.216608,
+        "median": -0.036452,
+        "values": [
+          -2.554769,
+          -0.036452,
+          0.216608
+        ]
+      },
+      "case": "ruby-load-path",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 3,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "warm",
+      "non_verdict_pair_counts": {
+        "neither_completed": 0,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 3,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "case": "huge-vscode",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 2,
+        "both_correct": 0,
+        "neither_correct": 0,
+        "plain_only": 1
+      },
+      "condition": "cold",
+      "non_verdict_pair_counts": {
+        "neither_completed": 0,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 3,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 3,
+        "maximum": 305.617153,
+        "median": -23.110296,
+        "values": [
+          305.617153,
+          -23.110296,
+          -39.114901
+        ]
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 3,
+        "maximum": 0.8628,
+        "median": -1.045129,
+        "values": [
+          0.8628,
+          -1.045129,
+          -1.905767
+        ]
+      },
+      "case": "huge-vscode",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 3,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "warm",
+      "non_verdict_pair_counts": {
+        "neither_completed": 0,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    }
+  ],
+  "case_condition_measurements": [
+    {
+      "both_correct_pairs": 3,
+      "case": "cobol-migration",
+      "condition": "cold",
+      "plain_minus_atlas": {
+        "cache_write_input_tokens": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "cached_input_tokens": {
+          "count": 3,
+          "maximum": -97280,
+          "median": -102400,
+          "values": [
+            -143360,
+            -102400,
+            -97280
+          ]
+        },
+        "end_to_end_seconds": {
+          "count": 3,
+          "maximum": 7.379989,
+          "median": -14.953684,
+          "values": [
+            7.379989,
+            -32.179795,
+            -14.953684
+          ]
+        },
+        "file_visits_classified": {
+          "count": 3,
+          "maximum": -3,
+          "median": -3,
+          "values": [
+            -3,
+            -3,
+            -3
+          ]
+        },
+        "input_tokens": {
+          "count": 3,
+          "maximum": -116845,
+          "median": -129229,
+          "values": [
+            -158592,
+            -129229,
+            -116845
+          ]
+        },
+        "materialization_seconds": {
+          "count": 3,
+          "maximum": 0.010951,
+          "median": -0.000226,
+          "values": [
+            -0.000226,
+            0.010951,
+            -0.000249
+          ]
+        },
+        "mcp_calls_failed": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "mcp_calls_observed": {
+          "count": 3,
+          "maximum": -6,
+          "median": -6,
+          "values": [
+            -6,
+            -6,
+            -6
+          ]
+        },
+        "mcp_calls_succeeded": {
+          "count": 3,
+          "maximum": -6,
+          "median": -6,
+          "values": [
+            -6,
+            -6,
+            -6
+          ]
+        },
+        "output_tokens": {
+          "count": 3,
+          "maximum": -190,
+          "median": -210,
+          "values": [
+            -210,
+            -425,
+            -190
+          ]
+        },
+        "reasoning_output_tokens": {
+          "count": 3,
+          "maximum": 77,
+          "median": 58,
+          "values": [
+            77,
+            -54,
+            58
+          ]
+        },
+        "setup_phase_seconds": {
+          "count": 3,
+          "maximum": -0.102307,
+          "median": -0.102471,
+          "values": [
+            -0.116984,
+            -0.102471,
+            -0.102307
+          ]
+        },
+        "shell_calls_observed": {
+          "count": 3,
+          "maximum": 1,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            1
+          ]
+        },
+        "task_wall_seconds": {
+          "count": 3,
+          "maximum": 7.593787,
+          "median": -14.857248,
+          "values": [
+            7.593787,
+            -32.084765,
+            -14.857248
+          ]
+        },
+        "tool_actions_reviewed": {
+          "count": 3,
+          "maximum": -5,
+          "median": -6,
+          "values": [
+            -6,
+            -6,
+            -5
+          ]
+        },
+        "tool_actions_with_unknown_file_scope": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "tool_calls_observed": {
+          "count": 3,
+          "maximum": -5,
+          "median": -6,
+          "values": [
+            -6,
+            -6,
+            -5
+          ]
+        },
+        "tool_output_bytes": {
+          "count": 3,
+          "maximum": -72624,
+          "median": -73919,
+          "values": [
+            -72624,
+            -73919,
+            -95720
+          ]
+        },
+        "wrong_file_visits_classified": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "both_correct_pairs": 3,
+      "case": "cobol-migration",
+      "condition": "warm",
+      "plain_minus_atlas": {
+        "cache_write_input_tokens": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "cached_input_tokens": {
+          "count": 3,
+          "maximum": -93952,
+          "median": -107904,
+          "values": [
+            -129024,
+            -93952,
+            -107904
+          ]
+        },
+        "end_to_end_seconds": {
+          "count": 3,
+          "maximum": 325.433193,
+          "median": -13.38148,
+          "values": [
+            -13.608754,
+            325.433193,
+            -13.38148
+          ]
+        },
+        "file_visits_classified": {
+          "count": 3,
+          "maximum": -2,
+          "median": -2,
+          "values": [
+            -3,
+            -2,
+            -2
+          ]
+        },
+        "input_tokens": {
+          "count": 3,
+          "maximum": -108635,
+          "median": -126239,
+          "values": [
+            -128952,
+            -108635,
+            -126239
+          ]
+        },
+        "materialization_seconds": {
+          "count": 3,
+          "maximum": 0.015121,
+          "median": 0.001333,
+          "values": [
+            0.001171,
+            0.001333,
+            0.015121
+          ]
+        },
+        "mcp_calls_failed": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "mcp_calls_observed": {
+          "count": 3,
+          "maximum": -5,
+          "median": -6,
+          "values": [
+            -6,
+            -6,
+            -5
+          ]
+        },
+        "mcp_calls_succeeded": {
+          "count": 3,
+          "maximum": -5,
+          "median": -6,
+          "values": [
+            -6,
+            -6,
+            -5
+          ]
+        },
+        "output_tokens": {
+          "count": 3,
+          "maximum": -120,
+          "median": -220,
+          "values": [
+            -220,
+            -120,
+            -329
+          ]
+        },
+        "reasoning_output_tokens": {
+          "count": 3,
+          "maximum": 131,
+          "median": 73,
+          "values": [
+            73,
+            131,
+            62
+          ]
+        },
+        "setup_phase_seconds": {
+          "count": 3,
+          "maximum": -0.126234,
+          "median": -0.133868,
+          "values": [
+            -0.145388,
+            -0.126234,
+            -0.133868
+          ]
+        },
+        "shell_calls_observed": {
+          "count": 3,
+          "maximum": 1,
+          "median": 0,
+          "values": [
+            0,
+            1,
+            0
+          ]
+        },
+        "task_wall_seconds": {
+          "count": 3,
+          "maximum": 325.571653,
+          "median": -13.260211,
+          "values": [
+            -13.594634,
+            325.571653,
+            -13.260211
+          ]
+        },
+        "tool_actions_reviewed": {
+          "count": 3,
+          "maximum": -5,
+          "median": -5,
+          "values": [
+            -6,
+            -5,
+            -5
+          ]
+        },
+        "tool_actions_with_unknown_file_scope": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "tool_calls_observed": {
+          "count": 3,
+          "maximum": -5,
+          "median": -5,
+          "values": [
+            -6,
+            -5,
+            -5
+          ]
+        },
+        "tool_output_bytes": {
+          "count": 3,
+          "maximum": -70957,
+          "median": -73335,
+          "values": [
+            -75378,
+            -70957,
+            -73335
+          ]
+        },
+        "wrong_file_visits_classified": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "both_correct_pairs": 3,
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "plain_minus_atlas": {
+        "cache_write_input_tokens": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "cached_input_tokens": {
+          "count": 3,
+          "maximum": -107776,
+          "median": -158720,
+          "values": [
+            -220544,
+            -107776,
+            -158720
+          ]
+        },
+        "end_to_end_seconds": {
+          "count": 3,
+          "maximum": -17.804781,
+          "median": -18.208567,
+          "values": [
+            -56.737061,
+            -17.804781,
+            -18.208567
+          ]
+        },
+        "file_visits_classified": {
+          "count": 3,
+          "maximum": -2,
+          "median": -3,
+          "values": [
+            -2,
+            -3,
+            -3
+          ]
+        },
+        "input_tokens": {
+          "count": 3,
+          "maximum": -158321,
+          "median": -179738,
+          "values": [
+            -219147,
+            -158321,
+            -179738
+          ]
+        },
+        "materialization_seconds": {
+          "count": 3,
+          "maximum": 0.002166,
+          "median": 0.001574,
+          "values": [
+            0.002166,
+            -0.012736,
+            0.001574
+          ]
+        },
+        "mcp_calls_failed": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "mcp_calls_observed": {
+          "count": 3,
+          "maximum": -2,
+          "median": -6,
+          "values": [
+            -2,
+            -6,
+            -6
+          ]
+        },
+        "mcp_calls_succeeded": {
+          "count": 3,
+          "maximum": -2,
+          "median": -6,
+          "values": [
+            -2,
+            -6,
+            -6
+          ]
+        },
+        "output_tokens": {
+          "count": 3,
+          "maximum": -450,
+          "median": -503,
+          "values": [
+            -883,
+            -450,
+            -503
+          ]
+        },
+        "reasoning_output_tokens": {
+          "count": 3,
+          "maximum": 81,
+          "median": -11,
+          "values": [
+            -446,
+            -11,
+            81
+          ]
+        },
+        "setup_phase_seconds": {
+          "count": 3,
+          "maximum": -0.134735,
+          "median": -0.15365,
+          "values": [
+            -0.15365,
+            -0.134735,
+            -0.154581
+          ]
+        },
+        "shell_calls_observed": {
+          "count": 3,
+          "maximum": 0,
+          "median": -2,
+          "values": [
+            -5,
+            0,
+            -2
+          ]
+        },
+        "task_wall_seconds": {
+          "count": 3,
+          "maximum": -17.65672,
+          "median": -18.053665,
+          "values": [
+            -56.584606,
+            -17.65672,
+            -18.053665
+          ]
+        },
+        "tool_actions_reviewed": {
+          "count": 3,
+          "maximum": -6,
+          "median": -7,
+          "values": [
+            -7,
+            -6,
+            -8
+          ]
+        },
+        "tool_actions_with_unknown_file_scope": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "tool_calls_observed": {
+          "count": 3,
+          "maximum": -6,
+          "median": -7,
+          "values": [
+            -7,
+            -6,
+            -8
+          ]
+        },
+        "tool_output_bytes": {
+          "count": 3,
+          "maximum": -71442,
+          "median": -80875,
+          "values": [
+            -71442,
+            -80875,
+            -81698
+          ]
+        },
+        "wrong_file_visits_classified": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "both_correct_pairs": 3,
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "plain_minus_atlas": {
+        "cache_write_input_tokens": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "cached_input_tokens": {
+          "count": 3,
+          "maximum": -114048,
+          "median": -153088,
+          "values": [
+            -182656,
+            -153088,
+            -114048
+          ]
+        },
+        "end_to_end_seconds": {
+          "count": 3,
+          "maximum": 9.306182,
+          "median": -1.545815,
+          "values": [
+            -50.171532,
+            -1.545815,
+            9.306182
+          ]
+        },
+        "file_visits_classified": {
+          "count": 3,
+          "maximum": -3,
+          "median": -3,
+          "values": [
+            -3,
+            -3,
+            -3
+          ]
+        },
+        "input_tokens": {
+          "count": 3,
+          "maximum": -162696,
+          "median": -172637,
+          "values": [
+            -202235,
+            -172637,
+            -162696
+          ]
+        },
+        "materialization_seconds": {
+          "count": 3,
+          "maximum": 0.001405,
+          "median": 1.8e-05,
+          "values": [
+            -0.000115,
+            1.8e-05,
+            0.001405
+          ]
+        },
+        "mcp_calls_failed": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "mcp_calls_observed": {
+          "count": 3,
+          "maximum": -6,
+          "median": -6,
+          "values": [
+            -6,
+            -6,
+            -6
+          ]
+        },
+        "mcp_calls_succeeded": {
+          "count": 3,
+          "maximum": -6,
+          "median": -6,
+          "values": [
+            -6,
+            -6,
+            -6
+          ]
+        },
+        "output_tokens": {
+          "count": 3,
+          "maximum": -122,
+          "median": -459,
+          "values": [
+            -480,
+            -459,
+            -122
+          ]
+        },
+        "reasoning_output_tokens": {
+          "count": 3,
+          "maximum": 130,
+          "median": 40,
+          "values": [
+            40,
+            2,
+            130
+          ]
+        },
+        "setup_phase_seconds": {
+          "count": 3,
+          "maximum": -0.180237,
+          "median": -0.184535,
+          "values": [
+            -0.180237,
+            -0.187124,
+            -0.184535
+          ]
+        },
+        "shell_calls_observed": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            -1,
+            0,
+            0
+          ]
+        },
+        "task_wall_seconds": {
+          "count": 3,
+          "maximum": 9.49438,
+          "median": -1.358627,
+          "values": [
+            -49.987645,
+            -1.358627,
+            9.49438
+          ]
+        },
+        "tool_actions_reviewed": {
+          "count": 3,
+          "maximum": -6,
+          "median": -6,
+          "values": [
+            -7,
+            -6,
+            -6
+          ]
+        },
+        "tool_actions_with_unknown_file_scope": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "tool_calls_observed": {
+          "count": 3,
+          "maximum": -6,
+          "median": -6,
+          "values": [
+            -7,
+            -6,
+            -6
+          ]
+        },
+        "tool_output_bytes": {
+          "count": 3,
+          "maximum": -82006,
+          "median": -90268,
+          "values": [
+            -91077,
+            -90268,
+            -82006
+          ]
+        },
+        "wrong_file_visits_classified": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        }
+      }
+    },
+    {
+      "both_correct_pairs": 0,
+      "case": "huge-vscode",
+      "condition": "cold",
+      "plain_minus_atlas": {
+        "cache_write_input_tokens": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "cached_input_tokens": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "end_to_end_seconds": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "file_visits_classified": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "input_tokens": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "materialization_seconds": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "mcp_calls_failed": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "mcp_calls_observed": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "mcp_calls_succeeded": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "output_tokens": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "reasoning_output_tokens": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "setup_phase_seconds": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "shell_calls_observed": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "task_wall_seconds": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "tool_actions_reviewed": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "tool_actions_with_unknown_file_scope": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "tool_calls_observed": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "tool_output_bytes": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "wrong_file_visits_classified": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        }
+      }
+    },
+    {
+      "both_correct_pairs": 3,
+      "case": "huge-vscode",
+      "condition": "warm",
+      "plain_minus_atlas": {
+        "cache_write_input_tokens": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "cached_input_tokens": {
+          "count": 3,
+          "maximum": -142464,
+          "median": -221696,
+          "values": [
+            -142464,
+            -221696,
+            -224768
+          ]
+        },
+        "end_to_end_seconds": {
+          "count": 3,
+          "maximum": -86.575599,
+          "median": -402.02584,
+          "values": [
+            -86.575599,
+            -402.02584,
+            -414.033734
+          ]
+        },
+        "file_visits_classified": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        },
+        "input_tokens": {
+          "count": 3,
+          "maximum": -155907,
+          "median": -236861,
+          "values": [
+            -155907,
+            -236861,
+            -247205
+          ]
+        },
+        "materialization_seconds": {
+          "count": 3,
+          "maximum": 0.031672,
+          "median": -0.008313,
+          "values": [
+            -0.067991,
+            -0.008313,
+            0.031672
+          ]
+        },
+        "mcp_calls_failed": {
+          "count": 3,
+          "maximum": 0,
+          "median": 0,
+          "values": [
+            0,
+            0,
+            0
+          ]
+        },
+        "mcp_calls_observed": {
+          "count": 3,
+          "maximum": -5,
+          "median": -6,
+          "values": [
+            -5,
+            -6,
+            -8
+          ]
+        },
+        "mcp_calls_succeeded": {
+          "count": 3,
+          "maximum": -5,
+          "median": -6,
+          "values": [
+            -5,
+            -6,
+            -8
+          ]
+        },
+        "output_tokens": {
+          "count": 3,
+          "maximum": -456,
+          "median": -499,
+          "values": [
+            -499,
+            -456,
+            -701
+          ]
+        },
+        "reasoning_output_tokens": {
+          "count": 3,
+          "maximum": 2,
+          "median": -1,
+          "values": [
+            -112,
+            -1,
+            2
+          ]
+        },
+        "setup_phase_seconds": {
+          "count": 3,
+          "maximum": -375.041512,
+          "median": -378.866075,
+          "values": [
+            -392.119265,
+            -378.866075,
+            -375.041512
+          ]
+        },
+        "shell_calls_observed": {
+          "count": 3,
+          "maximum": 1,
+          "median": -1,
+          "values": [
+            1,
+            -3,
+            -1
+          ]
+        },
+        "task_wall_seconds": {
+          "count": 3,
+          "maximum": 305.617153,
+          "median": -23.110296,
+          "values": [
+            305.617153,
+            -23.110296,
+            -39.114901
+          ]
+        },
+        "tool_actions_reviewed": {
+          "count": 3,
+          "maximum": -4,
+          "median": -9,
+          "values": [
+            -4,
+            -9,
+            -9
+          ]
+        },
+        "tool_actions_with_unknown_file_scope": {
+          "count": 3,
+          "maximum": 3,
+          "median": 1,
+          "values": [
+            3,
+            1,
+            -2
+          ]
+        },
+        "tool_calls_observed": {
+          "count": 3,
+          "maximum": -4,
+          "median": -9,
+          "values": [
+            -4,
+            -9,
+            -9
+          ]
+        },
+        "tool_output_bytes": {
+          "count": 3,
+          "maximum": -88146,
+          "median": -104945,
+          "values": [
+            -88146,
+            -104945,
+            -120079
+          ]
+        },
+        "wrong_file_visits_classified": {
+          "count": 0,
+          "maximum": null,
+          "median": null,
+          "values": []
+        }
+      }
+    }
+  ],
+  "execution_closed": true,
+  "lock": "3029931faaef40cfcc3a1b1960b490944eaf151b576960e9a16ca8221e951171",
+  "measurement_notes": {
+    "absent_values": "unavailable; excluded only from the denominator for that quantity",
+    "end_to_end_seconds": "materialization through observed terminal capture and source verification; excludes fixture disposal, journal writes, and review",
+    "file_work": "verified tool-action and repository-path pairs; partial observations remain per trial; paired differences require complete file scope in both arms",
+    "provider_tokens": "provider-reported counters; separate from application estimates",
+    "setup_phase_seconds": "timed admitted setup phases; excludes source materialization",
+    "tool_measurements": "only tool lifecycles surfaced in captured CLI events"
+  },
+  "observed": {
+    "both_completed": 18,
+    "both_correct_plain_minus_atlas_seconds": {
+      "count": 15,
+      "maximum": 325.571653,
+      "median": -14.857248,
+      "values": [
+        -13.594634,
+        7.593787,
+        -49.987645,
+        -56.584606,
+        305.617153,
+        -17.65672,
+        -1.358627,
+        -23.110296,
+        -32.084765,
+        325.571653,
+        -39.114901,
+        -13.260211,
+        -14.857248,
+        -18.053665,
+        9.49438
+      ]
+    },
+    "both_correct_relative_plain_minus_atlas": {
+      "count": 15,
+      "maximum": 0.8628,
+      "median": -0.616627,
+      "values": [
+        -0.559511,
+        0.160694,
+        -2.554769,
+        -2.614646,
+        0.8628,
+        -0.988745,
+        -0.036452,
+        -1.045129,
+        -1.023853,
+        0.8437,
+        -1.905767,
+        -0.434216,
+        -0.616627,
+        -0.911592,
+        0.216608
+      ]
+    },
+    "completed_pair_verdict_counts": {
+      "atlas_only": 2,
+      "both_correct": 15,
+      "neither_correct": 0,
+      "plain_only": 1
+    },
+    "non_verdict_pair_counts": {
+      "neither_completed": 0,
+      "one_completed": 0
+    },
+    "scheduled_pairs": 18
+  },
+  "observed_measurements": {
+    "both_correct_pairs": 15,
+    "plain_minus_atlas": {
+      "cache_write_input_tokens": {
+        "count": 15,
+        "maximum": 0,
+        "median": 0,
+        "values": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "cached_input_tokens": {
+        "count": 15,
+        "maximum": -93952,
+        "median": -142464,
+        "values": [
+          -129024,
+          -143360,
+          -182656,
+          -220544,
+          -142464,
+          -107776,
+          -153088,
+          -221696,
+          -102400,
+          -93952,
+          -224768,
+          -107904,
+          -97280,
+          -158720,
+          -114048
+        ]
+      },
+      "end_to_end_seconds": {
+        "count": 15,
+        "maximum": 325.433193,
+        "median": -17.804781,
+        "values": [
+          -13.608754,
+          7.379989,
+          -50.171532,
+          -56.737061,
+          -86.575599,
+          -17.804781,
+          -1.545815,
+          -402.02584,
+          -32.179795,
+          325.433193,
+          -414.033734,
+          -13.38148,
+          -14.953684,
+          -18.208567,
+          9.306182
+        ]
+      },
+      "file_visits_classified": {
+        "count": 12,
+        "maximum": -2,
+        "median": -3.0,
+        "values": [
+          -3,
+          -3,
+          -3,
+          -2,
+          -3,
+          -3,
+          -3,
+          -2,
+          -2,
+          -3,
+          -3,
+          -3
+        ]
+      },
+      "input_tokens": {
+        "count": 15,
+        "maximum": -108635,
+        "median": -158592,
+        "values": [
+          -128952,
+          -158592,
+          -202235,
+          -219147,
+          -155907,
+          -158321,
+          -172637,
+          -236861,
+          -129229,
+          -108635,
+          -247205,
+          -126239,
+          -116845,
+          -179738,
+          -162696
+        ]
+      },
+      "materialization_seconds": {
+        "count": 15,
+        "maximum": 0.031672,
+        "median": 0.001171,
+        "values": [
+          0.001171,
+          -0.000226,
+          -0.000115,
+          0.002166,
+          -0.067991,
+          -0.012736,
+          1.8e-05,
+          -0.008313,
+          0.010951,
+          0.001333,
+          0.031672,
+          0.015121,
+          -0.000249,
+          0.001574,
+          0.001405
+        ]
+      },
+      "mcp_calls_failed": {
+        "count": 15,
+        "maximum": 0,
+        "median": 0,
+        "values": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "mcp_calls_observed": {
+        "count": 15,
+        "maximum": -2,
+        "median": -6,
+        "values": [
+          -6,
+          -6,
+          -6,
+          -2,
+          -5,
+          -6,
+          -6,
+          -6,
+          -6,
+          -6,
+          -8,
+          -5,
+          -6,
+          -6,
+          -6
+        ]
+      },
+      "mcp_calls_succeeded": {
+        "count": 15,
+        "maximum": -2,
+        "median": -6,
+        "values": [
+          -6,
+          -6,
+          -6,
+          -2,
+          -5,
+          -6,
+          -6,
+          -6,
+          -6,
+          -6,
+          -8,
+          -5,
+          -6,
+          -6,
+          -6
+        ]
+      },
+      "output_tokens": {
+        "count": 15,
+        "maximum": -120,
+        "median": -450,
+        "values": [
+          -220,
+          -210,
+          -480,
+          -883,
+          -499,
+          -450,
+          -459,
+          -456,
+          -425,
+          -120,
+          -701,
+          -329,
+          -190,
+          -503,
+          -122
+        ]
+      },
+      "reasoning_output_tokens": {
+        "count": 15,
+        "maximum": 131,
+        "median": 40,
+        "values": [
+          73,
+          77,
+          40,
+          -446,
+          -112,
+          -11,
+          2,
+          -1,
+          -54,
+          131,
+          2,
+          62,
+          58,
+          81,
+          130
+        ]
+      },
+      "setup_phase_seconds": {
+        "count": 15,
+        "maximum": -0.102307,
+        "median": -0.15365,
+        "values": [
+          -0.145388,
+          -0.116984,
+          -0.180237,
+          -0.15365,
+          -392.119265,
+          -0.134735,
+          -0.187124,
+          -378.866075,
+          -0.102471,
+          -0.126234,
+          -375.041512,
+          -0.133868,
+          -0.102307,
+          -0.154581,
+          -0.184535
+        ]
+      },
+      "shell_calls_observed": {
+        "count": 15,
+        "maximum": 1,
+        "median": 0,
+        "values": [
+          0,
+          0,
+          -1,
+          -5,
+          1,
+          0,
+          0,
+          -3,
+          0,
+          1,
+          -1,
+          0,
+          1,
+          -2,
+          0
+        ]
+      },
+      "task_wall_seconds": {
+        "count": 15,
+        "maximum": 325.571653,
+        "median": -14.857248,
+        "values": [
+          -13.594634,
+          7.593787,
+          -49.987645,
+          -56.584606,
+          305.617153,
+          -17.65672,
+          -1.358627,
+          -23.110296,
+          -32.084765,
+          325.571653,
+          -39.114901,
+          -13.260211,
+          -14.857248,
+          -18.053665,
+          9.49438
+        ]
+      },
+      "tool_actions_reviewed": {
+        "count": 15,
+        "maximum": -4,
+        "median": -6,
+        "values": [
+          -6,
+          -6,
+          -7,
+          -7,
+          -4,
+          -6,
+          -6,
+          -9,
+          -6,
+          -5,
+          -9,
+          -5,
+          -5,
+          -8,
+          -6
+        ]
+      },
+      "tool_actions_with_unknown_file_scope": {
+        "count": 15,
+        "maximum": 3,
+        "median": 0,
+        "values": [
+          0,
+          0,
+          0,
+          0,
+          3,
+          0,
+          0,
+          1,
+          0,
+          0,
+          -2,
+          0,
+          0,
+          0,
+          0
+        ]
+      },
+      "tool_calls_observed": {
+        "count": 15,
+        "maximum": -4,
+        "median": -6,
+        "values": [
+          -6,
+          -6,
+          -7,
+          -7,
+          -4,
+          -6,
+          -6,
+          -9,
+          -6,
+          -5,
+          -9,
+          -5,
+          -5,
+          -8,
+          -6
+        ]
+      },
+      "tool_output_bytes": {
+        "count": 15,
+        "maximum": -70957,
+        "median": -81698,
+        "values": [
+          -75378,
+          -72624,
+          -91077,
+          -71442,
+          -88146,
+          -80875,
+          -90268,
+          -104945,
+          -73919,
+          -70957,
+          -120079,
+          -73335,
+          -95720,
+          -81698,
+          -82006
+        ]
+      },
+      "wrong_file_visits_classified": {
+        "count": 12,
+        "maximum": 0,
+        "median": 0.0,
+        "values": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "pairs": [
+    {
+      "case": "cobol-migration",
+      "condition": "warm",
+      "id": "1/cobol-migration/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 161536,
+            "end_to_end_seconds": 38.20056778402068,
+            "file_visits_classified": 5,
+            "input_tokens": 194324,
+            "materialization_seconds": 0.04236337309703231,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1023,
+            "reasoning_output_tokens": 93,
+            "setup_phase_seconds": 0.219233,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 37.89198785298504,
+            "tool_actions_reviewed": 9,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 9,
+            "tool_output_bytes": 77772,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 37.89198785298504
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 32512,
+            "end_to_end_seconds": 24.59181333403103,
+            "file_visits_classified": 2,
+            "input_tokens": 65372,
+            "materialization_seconds": 0.04353460483253002,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 803,
+            "reasoning_output_tokens": 166,
+            "setup_phase_seconds": 0.073845,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 24.297354247188196,
+            "tool_actions_reviewed": 3,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 3,
+            "tool_output_bytes": 2394,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 24.297354247188196
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "cold",
+      "id": "1/cobol-migration/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 195072,
+            "end_to_end_seconds": 40.006633064942434,
+            "file_visits_classified": 5,
+            "input_tokens": 223513,
+            "materialization_seconds": 0.0441671188455075,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1059,
+            "reasoning_output_tokens": 75,
+            "setup_phase_seconds": 0.169477,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 39.662522305967286,
+            "tool_actions_reviewed": 9,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 9,
+            "tool_output_bytes": 74256,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 39.662522305967286
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 51712,
+            "end_to_end_seconds": 47.386622053105384,
+            "file_visits_classified": 2,
+            "input_tokens": 64921,
+            "materialization_seconds": 0.043941578129306436,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 849,
+            "reasoning_output_tokens": 152,
+            "setup_phase_seconds": 0.052493,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 47.25630914606154,
+            "tool_actions_reviewed": 3,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 3,
+            "tool_output_bytes": 1632,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 47.25630914606154
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "id": "1/ruby-load-path/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 230912,
+            "end_to_end_seconds": 69.89036288717762,
+            "file_visits_classified": 5,
+            "input_tokens": 267793,
+            "materialization_seconds": 0.04429956106469035,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1074,
+            "reasoning_output_tokens": 32,
+            "setup_phase_seconds": 0.252531,
+            "shell_calls_observed": 5,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 69.55405201204121,
+            "tool_actions_reviewed": 11,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 11,
+            "tool_output_bytes": 93812,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 69.55405201204121
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 48256,
+            "end_to_end_seconds": 19.718831289792433,
+            "file_visits_classified": 2,
+            "input_tokens": 65558,
+            "materialization_seconds": 0.04418412386439741,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 594,
+            "reasoning_output_tokens": 72,
+            "setup_phase_seconds": 0.072294,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 19.566407482838258,
+            "tool_actions_reviewed": 4,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 4,
+            "tool_output_bytes": 2735,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 19.566407482838258
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "id": "1/ruby-load-path/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 252288,
+            "end_to_end_seconds": 78.5103973490186,
+            "file_visits_classified": 4,
+            "input_tokens": 284653,
+            "materialization_seconds": 0.04300443991087377,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 2,
+            "mcp_calls_succeeded": 2,
+            "output_tokens": 1541,
+            "reasoning_output_tokens": 547,
+            "setup_phase_seconds": 0.205292,
+            "shell_calls_observed": 9,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 78.22600874491036,
+            "tool_actions_reviewed": 11,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 11,
+            "tool_output_bytes": 73898,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 78.22600874491036
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 31744,
+            "end_to_end_seconds": 21.77333637792617,
+            "file_visits_classified": 2,
+            "input_tokens": 65506,
+            "materialization_seconds": 0.04517001588828862,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 658,
+            "reasoning_output_tokens": 101,
+            "setup_phase_seconds": 0.051642,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 21.64140281197615,
+            "tool_actions_reviewed": 4,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 4,
+            "tool_output_bytes": 2456,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 21.64140281197615
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "cold",
+      "id": "1/huge-vscode/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": false,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 261248,
+            "end_to_end_seconds": 454.088346702978,
+            "file_visits_classified": 3,
+            "input_tokens": 298470,
+            "materialization_seconds": 5.525473939953372,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1232,
+            "reasoning_output_tokens": 56,
+            "setup_phase_seconds": 398.627569,
+            "shell_calls_observed": 6,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 48.66655450291,
+            "tool_actions_reviewed": 12,
+            "tool_actions_with_unknown_file_scope": 2,
+            "tool_calls_observed": 12,
+            "tool_output_bytes": 92783,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 48.66655450291
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 33536,
+            "end_to_end_seconds": 32.04298443789594,
+            "file_visits_classified": 2,
+            "input_tokens": 52115,
+            "materialization_seconds": 5.486307688988745,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 651,
+            "reasoning_output_tokens": 63,
+            "setup_phase_seconds": 2.478001,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 22.8299148241058,
+            "tool_actions_reviewed": 3,
+            "tool_actions_with_unknown_file_scope": 2,
+            "tool_calls_observed": 3,
+            "tool_output_bytes": 7148,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 22.8299148241058
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "warm",
+      "id": "1/huge-vscode/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 175744,
+            "end_to_end_seconds": 449.9503476128448,
+            "file_visits_classified": 3,
+            "input_tokens": 207758,
+            "materialization_seconds": 5.490142268827185,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 5,
+            "mcp_calls_succeeded": 5,
+            "output_tokens": 1097,
+            "reasoning_output_tokens": 112,
+            "setup_phase_seconds": 394.612157,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 48.598261697916314,
+            "tool_actions_reviewed": 9,
+            "tool_actions_with_unknown_file_scope": 1,
+            "tool_calls_observed": 9,
+            "tool_output_bytes": 94355,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 48.598261697916314
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 33280,
+            "end_to_end_seconds": 363.37474879506044,
+            "file_visits_classified": 2,
+            "input_tokens": 51851,
+            "materialization_seconds": 5.422151076141745,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 598,
+            "reasoning_output_tokens": 0,
+            "setup_phase_seconds": 2.492892,
+            "shell_calls_observed": 5,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 354.21541475481354,
+            "tool_actions_reviewed": 5,
+            "tool_actions_with_unknown_file_scope": 4,
+            "tool_calls_observed": 5,
+            "tool_output_bytes": 6209,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 354.21541475481354
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "id": "2/ruby-load-path/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 159232,
+            "end_to_end_seconds": 35.795378155075014,
+            "file_visits_classified": 5,
+            "input_tokens": 222476,
+            "materialization_seconds": 0.057175274938344955,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 935,
+            "reasoning_output_tokens": 29,
+            "setup_phase_seconds": 0.185964,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 35.51442237501033,
+            "tool_actions_reviewed": 10,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 10,
+            "tool_output_bytes": 81476,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 35.51442237501033
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 51456,
+            "end_to_end_seconds": 17.99059734516777,
+            "file_visits_classified": 2,
+            "input_tokens": 64155,
+            "materialization_seconds": 0.04443928110413253,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 485,
+            "reasoning_output_tokens": 18,
+            "setup_phase_seconds": 0.051229,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 17.857702031033114,
+            "tool_actions_reviewed": 4,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 4,
+            "tool_output_bytes": 601,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 17.857702031033114
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "id": "2/ruby-load-path/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 201344,
+            "end_to_end_seconds": 38.97312015504576,
+            "file_visits_classified": 5,
+            "input_tokens": 238177,
+            "materialization_seconds": 0.04443130409345031,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1058,
+            "reasoning_output_tokens": 90,
+            "setup_phase_seconds": 0.260752,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 38.630389785859734,
+            "tool_actions_reviewed": 10,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 10,
+            "tool_output_bytes": 93003,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 38.630389785859734
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 48256,
+            "end_to_end_seconds": 37.427305639954284,
+            "file_visits_classified": 2,
+            "input_tokens": 65540,
+            "materialization_seconds": 0.04444929305464029,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 599,
+            "reasoning_output_tokens": 92,
+            "setup_phase_seconds": 0.073628,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 37.27176255406812,
+            "tool_actions_reviewed": 4,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 4,
+            "tool_output_bytes": 2735,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 37.27176255406812
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "warm",
+      "id": "2/huge-vscode/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 248832,
+            "end_to_end_seconds": 433.38323635212146,
+            "file_visits_classified": 3,
+            "input_tokens": 289176,
+            "materialization_seconds": 5.503271395107731,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1175,
+            "reasoning_output_tokens": 50,
+            "setup_phase_seconds": 381.365956,
+            "shell_calls_observed": 6,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 45.22268887399696,
+            "tool_actions_reviewed": 12,
+            "tool_actions_with_unknown_file_scope": 2,
+            "tool_calls_observed": 12,
+            "tool_output_bytes": 114421,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 45.22268887399696
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 27136,
+            "end_to_end_seconds": 31.35739668807946,
+            "file_visits_classified": 2,
+            "input_tokens": 52315,
+            "materialization_seconds": 5.49495842307806,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 719,
+            "reasoning_output_tokens": 49,
+            "setup_phase_seconds": 2.499881,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 22.112392985029146,
+            "tool_actions_reviewed": 3,
+            "tool_actions_with_unknown_file_scope": 3,
+            "tool_calls_observed": 3,
+            "tool_output_bytes": 9476,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 22.112392985029146
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "cold",
+      "id": "2/huge-vscode/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 231424,
+            "end_to_end_seconds": 434.3712672297843,
+            "file_visits_classified": 3,
+            "input_tokens": 267711,
+            "materialization_seconds": 5.399299372918904,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1236,
+            "reasoning_output_tokens": 104,
+            "setup_phase_seconds": 377.039565,
+            "shell_calls_observed": 6,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 50.67688176315278,
+            "tool_actions_reviewed": 12,
+            "tool_actions_with_unknown_file_scope": 2,
+            "tool_calls_observed": 12,
+            "tool_output_bytes": 111226,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 50.67688176315278
+        },
+        "plain": {
+          "correct": false,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 17024,
+            "end_to_end_seconds": 668.049565267982,
+            "file_visits_classified": 2,
+            "input_tokens": 51876,
+            "materialization_seconds": 5.387448973953724,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 713,
+            "reasoning_output_tokens": 36,
+            "setup_phase_seconds": 2.460725,
+            "shell_calls_observed": 6,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 658.8394149779342,
+            "tool_actions_reviewed": 6,
+            "tool_actions_with_unknown_file_scope": 4,
+            "tool_calls_observed": 6,
+            "tool_output_bytes": 6168,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 658.8394149779342
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "cold",
+      "id": "2/cobol-migration/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 161536,
+            "end_to_end_seconds": 63.65619653300382,
+            "file_visits_classified": 5,
+            "input_tokens": 194301,
+            "materialization_seconds": 0.04312556702643633,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1094,
+            "reasoning_output_tokens": 118,
+            "setup_phase_seconds": 0.153538,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 63.42204528814182,
+            "tool_actions_reviewed": 9,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 9,
+            "tool_output_bytes": 75549,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 63.42204528814182
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 59136,
+            "end_to_end_seconds": 31.47640161192976,
+            "file_visits_classified": 2,
+            "input_tokens": 65072,
+            "materialization_seconds": 0.0540766860358417,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 669,
+            "reasoning_output_tokens": 64,
+            "setup_phase_seconds": 0.051067,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 31.337280304171145,
+            "tool_actions_reviewed": 3,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 3,
+            "tool_output_bytes": 1630,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 31.337280304171145
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "warm",
+      "id": "2/cobol-migration/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 158976,
+            "end_to_end_seconds": 60.60842777509242,
+            "file_visits_classified": 5,
+            "input_tokens": 191194,
+            "materialization_seconds": 0.04401158099062741,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1100,
+            "reasoning_output_tokens": 126,
+            "setup_phase_seconds": 0.200707,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 60.31370774609968,
+            "tool_actions_reviewed": 9,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 9,
+            "tool_output_bytes": 73571,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 60.31370774609968
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 65024,
+            "end_to_end_seconds": 386.04162034089677,
+            "file_visits_classified": 3,
+            "input_tokens": 82559,
+            "materialization_seconds": 0.045344125013798475,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 980,
+            "reasoning_output_tokens": 257,
+            "setup_phase_seconds": 0.074473,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 385.8853608239442,
+            "tool_actions_reviewed": 4,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 4,
+            "tool_output_bytes": 2614,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 385.8853608239442
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "cold",
+      "id": "3/huge-vscode/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 200064,
+            "end_to_end_seconds": 423.3517096089199,
+            "file_visits_classified": 3,
+            "input_tokens": 235369,
+            "materialization_seconds": 5.506727311993018,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1013,
+            "reasoning_output_tokens": 0,
+            "setup_phase_seconds": 373.426374,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 43.089788145851344,
+            "tool_actions_reviewed": 9,
+            "tool_actions_with_unknown_file_scope": 2,
+            "tool_calls_observed": 9,
+            "tool_output_bytes": 84672,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 43.089788145851344
+        },
+        "plain": {
+          "correct": false,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 34048,
+            "end_to_end_seconds": 33.99808777496219,
+            "file_visits_classified": 2,
+            "input_tokens": 68630,
+            "materialization_seconds": 5.488069980870932,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 651,
+            "reasoning_output_tokens": 0,
+            "setup_phase_seconds": 2.471743,
+            "shell_calls_observed": 6,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 24.70274787186645,
+            "tool_actions_reviewed": 6,
+            "tool_actions_with_unknown_file_scope": 4,
+            "tool_calls_observed": 6,
+            "tool_output_bytes": 4479,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 24.70274787186645
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "warm",
+      "id": "3/huge-vscode/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 260352,
+            "end_to_end_seconds": 443.7928578138817,
+            "file_visits_classified": 3,
+            "input_tokens": 302683,
+            "materialization_seconds": 5.366698081837967,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 8,
+            "mcp_calls_succeeded": 8,
+            "output_tokens": 1299,
+            "reasoning_output_tokens": 47,
+            "setup_phase_seconds": 377.541062,
+            "shell_calls_observed": 5,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 59.63939610403031,
+            "tool_actions_reviewed": 13,
+            "tool_actions_with_unknown_file_scope": 4,
+            "tool_calls_observed": 13,
+            "tool_output_bytes": 131916,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 59.63939610403031
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 35584,
+            "end_to_end_seconds": 29.759123486932367,
+            "file_visits_classified": 1,
+            "input_tokens": 55478,
+            "materialization_seconds": 5.398370479932055,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 598,
+            "reasoning_output_tokens": 49,
+            "setup_phase_seconds": 2.49955,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 20.524494701996446,
+            "tool_actions_reviewed": 4,
+            "tool_actions_with_unknown_file_scope": 2,
+            "tool_calls_observed": 4,
+            "tool_output_bytes": 11837,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 20.524494701996446
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "warm",
+      "id": "3/cobol-migration/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 170112,
+            "end_to_end_seconds": 44.08812088891864,
+            "file_visits_classified": 4,
+            "input_tokens": 191408,
+            "materialization_seconds": 0.04558392986655235,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 5,
+            "mcp_calls_succeeded": 5,
+            "output_tokens": 1060,
+            "reasoning_output_tokens": 101,
+            "setup_phase_seconds": 0.207402,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 43.798527367878705,
+            "tool_actions_reviewed": 8,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 8,
+            "tool_output_bytes": 75083,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 43.798527367878705
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 62208,
+            "end_to_end_seconds": 30.70664073480293,
+            "file_visits_classified": 2,
+            "input_tokens": 65169,
+            "materialization_seconds": 0.06070529599674046,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 731,
+            "reasoning_output_tokens": 163,
+            "setup_phase_seconds": 0.073534,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 30.538316221907735,
+            "tool_actions_reviewed": 3,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 3,
+            "tool_output_bytes": 1748,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 30.538316221907735
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "cold",
+      "id": "3/cobol-migration/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 145280,
+            "end_to_end_seconds": 39.18584283092059,
+            "file_visits_classified": 5,
+            "input_tokens": 181847,
+            "materialization_seconds": 0.04425908299162984,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 985,
+            "reasoning_output_tokens": 73,
+            "setup_phase_seconds": 0.153452,
+            "shell_calls_observed": 2,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 38.951621633954346,
+            "tool_actions_reviewed": 8,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 8,
+            "tool_output_bytes": 97483,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 38.951621633954346
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 48000,
+            "end_to_end_seconds": 24.232158398022875,
+            "file_visits_classified": 2,
+            "input_tokens": 65002,
+            "materialization_seconds": 0.04400966805405915,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 795,
+            "reasoning_output_tokens": 131,
+            "setup_phase_seconds": 0.051145,
+            "shell_calls_observed": 3,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 24.094373343046755,
+            "tool_actions_reviewed": 3,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 3,
+            "tool_output_bytes": 1763,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 24.094373343046755
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "id": "3/ruby-load-path/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 194432,
+            "end_to_end_seconds": 38.14650939498097,
+            "file_visits_classified": 5,
+            "input_tokens": 228632,
+            "materialization_seconds": 0.04378235409967601,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 1048,
+            "reasoning_output_tokens": 45,
+            "setup_phase_seconds": 0.207632,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 37.858215821906924,
+            "tool_actions_reviewed": 10,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 10,
+            "tool_output_bytes": 84366,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 37.858215821906924
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 35712,
+            "end_to_end_seconds": 19.937942317919806,
+            "file_visits_classified": 2,
+            "input_tokens": 48894,
+            "materialization_seconds": 0.04535596608184278,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 545,
+            "reasoning_output_tokens": 126,
+            "setup_phase_seconds": 0.053051,
+            "shell_calls_observed": 2,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 19.8045508810319,
+            "tool_actions_reviewed": 2,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 2,
+            "tool_output_bytes": 2668,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 19.8045508810319
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "id": "3/ruby-load-path/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 176512,
+            "end_to_end_seconds": 34.67822353099473,
+            "file_visits_classified": 5,
+            "input_tokens": 228434,
+            "materialization_seconds": 0.04257593397051096,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 6,
+            "mcp_calls_succeeded": 6,
+            "output_tokens": 946,
+            "reasoning_output_tokens": 44,
+            "setup_phase_seconds": 0.257629,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 34.33772036805749,
+            "tool_actions_reviewed": 10,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 10,
+            "tool_output_bytes": 84277,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 34.33772036805749
+        },
+        "plain": {
+          "correct": true,
+          "measurements": {
+            "cache_write_input_tokens": 0,
+            "cached_input_tokens": 62464,
+            "end_to_end_seconds": 43.98440570291132,
+            "file_visits_classified": 2,
+            "input_tokens": 65738,
+            "materialization_seconds": 0.043980831978842616,
+            "mcp_calls_failed": 0,
+            "mcp_calls_observed": 0,
+            "mcp_calls_succeeded": 0,
+            "output_tokens": 824,
+            "reasoning_output_tokens": 174,
+            "setup_phase_seconds": 0.073094,
+            "shell_calls_observed": 4,
+            "source_integrity": "unchanged",
+            "task_wall_seconds": 43.83210018416867,
+            "tool_actions_reviewed": 4,
+            "tool_actions_with_unknown_file_scope": 0,
+            "tool_calls_observed": 4,
+            "tool_output_bytes": 2271,
+            "wrong_file_visits_classified": 0
+          },
+          "state": "completed",
+          "wall_seconds": 43.83210018416867
+        }
+      }
+    }
+  ],
+  "review_projection": {
+    "answers_with_masked_tool_mentions": {
+      "atlas": 0,
+      "plain": 0
+    },
+    "completed_answers": 36
+  },
+  "scheduled_trials": 36,
+  "trial_state_counts": {
+    "completed": 36
+  }
+}

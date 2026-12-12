@@ -532,6 +532,10 @@ aborted attempts, and limitations. These results preserve the product's
 purpose-led indexed-navigation contract without relabeling it as a universal
 latency or token advantage.
 
+The [0.6 candidate evaluation](benchmarks/v0.6-agent-navigation.md) compares
+18 pairs on COBOL, RubyGems and VS Code. It reports answer quality, setup,
+tool work and provider counters separately from modeled savings.
+
 Full system-scale and agent-navigation campaigns are manual-only retained
 publications, not standard CI or release gates. If their owning inputs no longer
 match a candidate, the prior publication is historical or unavailable for that

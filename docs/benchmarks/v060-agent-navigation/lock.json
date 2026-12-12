@@ -1,0 +1,231 @@
+{
+  "effort": "medium",
+  "inputs": {
+    "atlas_runtime": {
+      "bytes": 78893336,
+      "kind": "file",
+      "sha256": "128237f1d70883e744964e3d5ad63fd4dc891a3cea9b6070a3b6ad1d937a7ce4"
+    },
+    "atlas_skill": {
+      "kind": "directory",
+      "sha256": "5e7d8d79ea7847e1c9e6fc11ec866edf5a8cd9a579dec6359401192761486824"
+    },
+    "codex": {
+      "bytes": 292071096,
+      "kind": "file",
+      "sha256": "3ad531ae35b6619a9a6545d8d337aefb6efe9a63c7595da813a2c1e837944c1f"
+    },
+    "launch_profile": {
+      "bytes": 210,
+      "kind": "file",
+      "sha256": "9b4547aac3ab14af8299e56bad48beb2ec467d94a6debb124f8ee5014be6f379"
+    },
+    "measurement_environment": {
+      "bytes": 1232,
+      "kind": "file",
+      "sha256": "c3deb70e8149f465a53784d11e7eea1ae14c03cdca0825e58eee1fe724b08e34"
+    },
+    "prompts": {
+      "bytes": 1998,
+      "kind": "file",
+      "sha256": "2f6003ca9ae318f9457eaa005a8f71dd9f20e167f77166c0b74c462b55345a74"
+    },
+    "python": {
+      "bytes": 7477160,
+      "kind": "file",
+      "sha256": "52e0a13e60a981d8c4b6478be2ba5176f69da07948a056bf49cf6f077e30cb41"
+    },
+    "rg": {
+      "bytes": 5220648,
+      "kind": "file",
+      "sha256": "a60f4ad2206cb0234c077d9789231fd8a0f9895ff2e2dbbb3d2c944dc14b2613"
+    },
+    "rubric": {
+      "bytes": 6517,
+      "kind": "file",
+      "sha256": "8798e5b21602b445337c3f07f198e0648fb8e4682c9d2ee54c583ecdcec27ef4"
+    },
+    "runner_manifest": {
+      "bytes": 2055,
+      "kind": "file",
+      "sha256": "09a467fb21602c27ff9b3c69196db424812ffd842e749d7ce7c4072cb4895625"
+    },
+    "source_cases": {
+      "bytes": 1243,
+      "kind": "file",
+      "sha256": "b3a99e2409ce16708f6e728e9a0463ed75458340dbb3bcd8abb4868b96f17364"
+    },
+    "tool_catalog": {
+      "bytes": 297,
+      "kind": "file",
+      "sha256": "551d43f8d044d1dade60ad7f24564de09a8fd2e81345672e69625f9d0c7ce0be"
+    }
+  },
+  "model": "gpt-6.2-sol",
+  "pairs": [
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "cobol-migration",
+      "condition": "warm",
+      "repeat": 1
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "cobol-migration",
+      "condition": "cold",
+      "repeat": 1
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "repeat": 1
+    },
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "repeat": 1
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "huge-vscode",
+      "condition": "cold",
+      "repeat": 1
+    },
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "huge-vscode",
+      "condition": "warm",
+      "repeat": 1
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "repeat": 2
+    },
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "repeat": 2
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "huge-vscode",
+      "condition": "warm",
+      "repeat": 2
+    },
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "huge-vscode",
+      "condition": "cold",
+      "repeat": 2
+    },
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "cobol-migration",
+      "condition": "cold",
+      "repeat": 2
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "cobol-migration",
+      "condition": "warm",
+      "repeat": 2
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "huge-vscode",
+      "condition": "cold",
+      "repeat": 3
+    },
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "huge-vscode",
+      "condition": "warm",
+      "repeat": 3
+    },
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "cobol-migration",
+      "condition": "warm",
+      "repeat": 3
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "cobol-migration",
+      "condition": "cold",
+      "repeat": 3
+    },
+    {
+      "armOrder": [
+        "plain",
+        "atlas"
+      ],
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "repeat": 3
+    },
+    {
+      "armOrder": [
+        "atlas",
+        "plain"
+      ],
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "repeat": 3
+    }
+  ],
+  "schema_version": 1,
+  "source_commit": "7b36c61e76c96d8f3a426b9f62ffb70b69ed4848"
+}

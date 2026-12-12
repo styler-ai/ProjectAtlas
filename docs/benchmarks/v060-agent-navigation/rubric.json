@@ -1,0 +1,182 @@
+{
+  "acceptance": "Every required finding must pass. Check each repository-relative path and cited span in the pinned source. Accept accurate paraphrases and verified alternative witnesses. Review task answers with trial identity hidden. Distinguish a missing target in this fixture from a claim about the full upstream project.",
+  "cases": {
+    "cobol-migration": {
+      "findings": [
+        {
+          "evidence": [
+            {
+              "first_line": 15,
+              "last_line": 16,
+              "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+            },
+            {
+              "first_line": 19,
+              "last_line": 19,
+              "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+            },
+            {
+              "first_line": 29,
+              "last_line": 29,
+              "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+            }
+          ],
+          "required": "Identify both procedure calls and their corresponding paragraph definitions."
+        },
+        {
+          "evidence": [
+            {
+              "first_line": 11,
+              "last_line": 13,
+              "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+            },
+            {
+              "first_line": 24,
+              "last_line": 27,
+              "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+            }
+          ],
+          "required": "Identify the three-digit count, the two fractional salary digits, the assigned inputs 19 and 111111.11, and division of total by count."
+        },
+        {
+          "evidence": [
+            {
+              "first_line": 30,
+              "last_line": 35,
+              "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+            }
+          ],
+          "required": "Identify one observable reporting behavior, such as separate average and count labels or both manager labels using the first name."
+        },
+        {
+          "evidence": [
+            {
+              "first_line": 26,
+              "last_line": 27,
+              "path": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+            }
+          ],
+          "required": "Name one plausible runtime edge case such as division by zero, overflow or rounding, as a validation case."
+        }
+      ]
+    },
+    "huge-vscode": {
+      "findings": [
+        {
+          "evidence": [
+            {
+              "first_line": 109,
+              "last_line": 125,
+              "path": "src/vs/platform/instantiation/common/instantiation.ts"
+            }
+          ],
+          "required": "Explain lookup and reuse by service ID and caching of a newly created decorator."
+        },
+        {
+          "evidence": [
+            {
+              "first_line": 97,
+              "last_line": 104,
+              "path": "src/vs/platform/instantiation/common/instantiation.ts"
+            },
+            {
+              "first_line": 115,
+              "last_line": 120,
+              "path": "src/vs/platform/instantiation/common/instantiation.ts"
+            }
+          ],
+          "required": "Explain how the parameter decorator records identifier, constructor target and parameter index, and how dependency storage appends or initializes."
+        },
+        {
+          "evidence": [
+            {
+              "first_line": 11,
+              "last_line": 11,
+              "path": "src/vs/platform/contextkey/common/contextkey.ts"
+            },
+            {
+              "first_line": 2055,
+              "last_line": 2055,
+              "path": "src/vs/platform/contextkey/common/contextkey.ts"
+            }
+          ],
+          "required": "Cite the import and actual direct invocation declaring a real service. Any additional verified direct call qualifies."
+        }
+      ]
+    },
+    "ruby-load-path": {
+      "accepted_missing_loads": [
+        {
+          "expected_path": "lib/rubygems/install_update_options.rb",
+          "line": 4
+        },
+        {
+          "expected_path": "lib/rubygems/dependency_installer.rb",
+          "line": 5
+        },
+        {
+          "expected_path": "lib/rubygems/local_remote_options.rb",
+          "line": 6
+        },
+        {
+          "expected_path": "lib/rubygems/validator.rb",
+          "line": 7
+        },
+        {
+          "expected_path": "lib/rubygems/version_option.rb",
+          "line": 8
+        },
+        {
+          "expected_path": "lib/rubygems/update_suggestion.rb",
+          "line": 9
+        }
+      ],
+      "findings": [
+        {
+          "evidence": [
+            {
+              "first_line": 3,
+              "last_line": 3,
+              "path": "lib/rubygems/commands/install_command.rb"
+            },
+            {
+              "first_line": 20,
+              "last_line": 20,
+              "path": "lib/rubygems/command.rb"
+            }
+          ],
+          "required": "Resolve the line 3 relative base command load to lib/rubygems/command.rb and cite its class declaration."
+        },
+        {
+          "evidence": [
+            {
+              "first_line": 16,
+              "last_line": 16,
+              "path": "lib/rubygems/commands/install_command.rb"
+            }
+          ],
+          "required": "Identify InstallCommand inheritance from Gem::Command."
+        },
+        {
+          "evidence": [
+            {
+              "first_line": 4,
+              "last_line": 9,
+              "path": "lib/rubygems/commands/install_command.rb"
+            }
+          ],
+          "required": "Identify one actual neighboring relative load and its normalized missing path within the exact two-file fixture."
+        }
+      ]
+    }
+  },
+  "file_work": "After grading, review every terminal shell and MCP action in completed traces. Count each verified fixture file inspected for content once per action. A path listing, setup, skill read or failed open alone is not a visit. Count the case evidence paths as relevant. Count other verified visits only when unrelated to the required findings. For alternate witnesses, uncertain relevance or unobservable scope, omit the uncertain visit and mark the action scope unknown. Retain known visits in partial actions and exclude incomplete pairs from file-visit deltas. Apply the same rules in both arms.",
+  "maximum_answer_words": 180,
+  "per_finding_verdict": [
+    "pass",
+    "wrong",
+    "absent",
+    "insufficient_evidence"
+  ],
+  "schema_version": 1
+}

@@ -1,0 +1,534 @@
+{
+  "by_case_and_condition": [
+    {
+      "both_completed": 1,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 1,
+        "maximum": -3.0,
+        "median": -3.0,
+        "values": [
+          -3.0
+        ]
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 1,
+        "maximum": -3.0,
+        "median": -3.0,
+        "values": [
+          -3.0
+        ]
+      },
+      "case": "cobol-migration",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 1,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "cold",
+      "non_verdict_pair_counts": {
+        "neither_completed": 2,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 1,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 1,
+        "maximum": 1.0,
+        "median": 1.0,
+        "values": [
+          1.0
+        ]
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 1,
+        "maximum": 0.5,
+        "median": 0.5,
+        "values": [
+          0.5
+        ]
+      },
+      "case": "cobol-migration",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 1,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "warm",
+      "non_verdict_pair_counts": {
+        "neither_completed": 2,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 1,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "case": "ruby-load-path",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 0,
+        "neither_correct": 1,
+        "plain_only": 0
+      },
+      "condition": "cold",
+      "non_verdict_pair_counts": {
+        "neither_completed": 1,
+        "one_completed": 1
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 1,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "case": "ruby-load-path",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 0,
+        "neither_correct": 0,
+        "plain_only": 1
+      },
+      "condition": "warm",
+      "non_verdict_pair_counts": {
+        "neither_completed": 2,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 0,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "case": "huge-vscode",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 0,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "cold",
+      "non_verdict_pair_counts": {
+        "neither_completed": 3,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    },
+    {
+      "both_completed": 1,
+      "both_correct_plain_minus_atlas_seconds": {
+        "count": 1,
+        "maximum": -2.0,
+        "median": -2.0,
+        "values": [
+          -2.0
+        ]
+      },
+      "both_correct_relative_plain_minus_atlas": {
+        "count": 0,
+        "maximum": null,
+        "median": null,
+        "values": []
+      },
+      "case": "huge-vscode",
+      "completed_pair_verdict_counts": {
+        "atlas_only": 0,
+        "both_correct": 1,
+        "neither_correct": 0,
+        "plain_only": 0
+      },
+      "condition": "warm",
+      "non_verdict_pair_counts": {
+        "neither_completed": 2,
+        "one_completed": 0
+      },
+      "scheduled_pairs": 3
+    }
+  ],
+  "execution_closed": true,
+  "lock": "8e48e162ea8d1f9fc40acec690dd4e864f77886993ce946ef2f9f4a26d1906aa",
+  "observed": {
+    "both_completed": 5,
+    "both_correct_plain_minus_atlas_seconds": {
+      "count": 3,
+      "maximum": 1.0,
+      "median": -2.0,
+      "values": [
+        1.0,
+        -3.0,
+        -2.0
+      ]
+    },
+    "both_correct_relative_plain_minus_atlas": {
+      "count": 2,
+      "maximum": 0.5,
+      "median": -1.25,
+      "values": [
+        0.5,
+        -3.0
+      ]
+    },
+    "completed_pair_verdict_counts": {
+      "atlas_only": 0,
+      "both_correct": 3,
+      "neither_correct": 1,
+      "plain_only": 1
+    },
+    "non_verdict_pair_counts": {
+      "neither_completed": 12,
+      "one_completed": 1
+    },
+    "scheduled_pairs": 18
+  },
+  "pairs": [
+    {
+      "case": "cobol-migration",
+      "condition": "warm",
+      "id": "1/cobol-migration/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "state": "completed",
+          "wall_seconds": 1.0
+        },
+        "plain": {
+          "correct": true,
+          "state": "completed",
+          "wall_seconds": 2.0
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "cold",
+      "id": "1/cobol-migration/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "state": "completed",
+          "wall_seconds": 4.0
+        },
+        "plain": {
+          "correct": true,
+          "state": "completed",
+          "wall_seconds": 1.0
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "id": "1/ruby-load-path/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": false,
+          "state": "completed",
+          "wall_seconds": 2.4
+        },
+        "plain": {
+          "correct": true,
+          "state": "completed",
+          "wall_seconds": 4.0
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "id": "1/ruby-load-path/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "state": "completed",
+          "wall_seconds": 3.0
+        },
+        "plain": {
+          "correct": null,
+          "state": "invalid_setup",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "cold",
+      "id": "1/huge-vscode/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "timed_out",
+          "wall_seconds": 4.0
+        },
+        "plain": {
+          "correct": null,
+          "state": "output_limit",
+          "wall_seconds": 2.0
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "warm",
+      "id": "1/huge-vscode/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": true,
+          "state": "completed",
+          "wall_seconds": 2.0
+        },
+        "plain": {
+          "correct": true,
+          "state": "completed",
+          "wall_seconds": 0.0
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "id": "2/ruby-load-path/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": false,
+          "state": "completed",
+          "wall_seconds": 2.0
+        },
+        "plain": {
+          "correct": false,
+          "state": "completed",
+          "wall_seconds": 1.0
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "id": "2/ruby-load-path/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "interrupted",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "warm",
+      "id": "2/huge-vscode/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "cold",
+      "id": "2/huge-vscode/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "cold",
+      "id": "2/cobol-migration/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "warm",
+      "id": "2/cobol-migration/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "cold",
+      "id": "3/huge-vscode/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "huge-vscode",
+      "condition": "warm",
+      "id": "3/huge-vscode/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "warm",
+      "id": "3/cobol-migration/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "cobol-migration",
+      "condition": "cold",
+      "id": "3/cobol-migration/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "id": "3/ruby-load-path/cold",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    },
+    {
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "id": "3/ruby-load-path/warm",
+      "outcomes": {
+        "atlas": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        },
+        "plain": {
+          "correct": null,
+          "state": "not_started",
+          "wall_seconds": null
+        }
+      }
+    }
+  ],
+  "scheduled_trials": 36,
+  "trial_state_counts": {
+    "completed": 11,
+    "interrupted": 1,
+    "invalid_setup": 1,
+    "not_started": 21,
+    "output_limit": 1,
+    "timed_out": 1
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "audit": "After the answer, append BENCHMARK_SELF_AUDIT: followed immediately by one JSON object and no later content. The object must be {\"productive\":{\"folders\":[string],\"files\":[string],\"relations\":[string]},\"wrong\":{\"folders\":[string],\"files\":[string],\"relations\":[string]},\"backtracks\":nonnegative integer,\"broad_reads\":nonnegative integer,\"full_reads\":nonnegative integer}. Report actual navigation only; a backtrack is a selection abandoned as irrelevant, a broad read spans many files or an unbounded search, and a full read consumes an entire source file.",
+  "cases": {
+    "cobol-migration": "Find the DEPTPAY program. Trace the two paragraph calls in its procedure division to their definitions. Explain the salary calculation's input values and numeric representation, then identify one observable report behavior a Rust port should preserve. Name one edge case to check against the actual COBOL runtime.",
+    "huge-vscode": "Trace VS Code's createDecorator helper. Explain how it reuses and creates service identifiers, how invoking a decorator records a constructor dependency, and name a concrete source file and service declaration that call the helper.",
+    "ruby-load-path": "Find RubyGems' InstallCommand definition. Trace its relative load of the base command to the file in this snapshot and verify its relationship to that base command. Find another relative load from the same file whose computed target is missing here and give the expected path."
+  },
+  "common": "Work from the repository snapshot in your current directory. Use only this snapshot as source evidence and leave it unchanged. Return at most 180 words. Cite the repository-relative path and exact line or short line range for each finding. Distinguish evidence in the snapshot from conclusions that require another source or a runtime check. Keep the answer to source findings and citations. Leave tool and workflow details for the audit.",
+  "marker": "BENCHMARK_SELF_AUDIT:"
+}
