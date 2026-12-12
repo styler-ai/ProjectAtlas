@@ -25,9 +25,10 @@ homepage = "https://styler-ai.github.io/ProjectAtlas/"
 [profile.release]
 codegen-units = 1
 
-# Keep the bounded PDF interpreter fast enough for normal development scans.
+# Keep development PDF scans within the parser budget. Level 2 crashes
+# during guest extraction in Windows development builds.
 [profile.dev.package.wasmi]
-opt-level = 2
+opt-level = 1
 
 [workspace.lints.rust]
 unsafe_code = "deny"
