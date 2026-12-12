@@ -24,7 +24,7 @@ The v0.6 release boundary is a packaged command-line product with CLI, MCP, gene
 
 ### Native hierarchy and dependency graph have different jobs
 
-#493 is the sole native parent for every other accepted `v0.6.0-00` issue. Each child has exactly one parent and #493 has none. Direct `blocked by` edges remain the execution authority: #310 has no blocker, #314 is blocked by #310, and #493 is blocked by #310, #314, and #388. No duplicated children list is stored in OpenSpec; `release_issue` plus the graph issue keys imply the hierarchy.
+#493 is the sole native parent for every other accepted `v0.6.0-00` issue. Each child has exactly one parent and #493 has none. Direct `blocked by` edges remain the execution authority: #310 has no blocker, #314 is blocked by #310, and every accepted child directly blocks #493. No duplicated children list is stored in OpenSpec; `release_issue` plus the graph issue keys imply the hierarchy.
 
 ### The release owner is feature-free
 
@@ -37,6 +37,8 @@ The candidate manifest is derived from the installed runtime and accepted specs,
 ### Holistic proof uses the installed product
 
 On every supported release OS/architecture tuple, the E2E begins from isolated homes/config/cache/repository state and exact candidate artifacts. It covers installation or upgrade, init, scan, purpose-led navigation, graph/source evidence, #388 verified npm installation/materialization/forwarding, #310 routing, #314 typed storage, conditional atomic writes, bounded recovery after resume/compaction, documented host-hook or manual fallback, pressure/conflict/privacy, failure recovery, uninstall, and compatible rollback. It never substitutes checkout binaries or a developer database.
+
+On Linux, Windows, Intel macOS, and Apple Silicon, the installer runs the holistic worktree contract against the installed executable. The Memory Atlas phase writes reviewed project context through MCP and reads it through the CLI. It verifies a private checkpoint and an explicit shared handoff in the selected worktree. An independent SQLite writer lease exercises the installed CLI's bounded contention refusal. Competing conditional writes use the same observed revision and preserve one winner. A reduced fixture budget makes a completed assignment eligible for previewed compaction while protecting the active lane and current guidance. A fresh MCP process recovers the checkpoint and follows the shared-context continuation one row at a time. The release runs the same contract during the installer rehearsal and publication.
 
 ### Prerelease and stable truth are independently read back
 
@@ -79,4 +81,14 @@ Issue #563 remains a required direct child for ABAP, COBOL, Fortran, Ruby, and S
 
 ## Observed evaluation scope
 
-The deliberately deferred #490 evidence cycle is admitted through the existing #490 slice in `complete-v050-release-readiness`, with task IDs 24.1–24.4 re-scoped for v0.6 and every execution/review row unchecked. It has sole parent #493, directly blocks release acceptance, and is directly blocked by #310 and #563. Planning can proceed alongside product work; candidate execution uses the accepted prerequisites and freezes rules before observation. #493 verifies the accepted bounded result before its final candidate freeze without rerunning or owning the experiment. This adds no dependency to RC1 and does not serialize #314 or #388 behind evaluation work.
+[The reviewed evaluation](../../../docs/benchmarks/v0.6-agent-navigation.md) completed tasks 24.1–24.4 of `complete-v050-release-readiness`. The inputs include #310 and #563 and the accepted corrections in #796, #802 and #808. All 18 pairs are accounted for. The evidence applies to the preregistered runtime and workload. Release acceptance consumes the result without repeating the campaign.
+
+## RC1 package continuity
+
+The release jobs use the same [CLI inventory](../../../crates/projectatlas-cli/tests/fixtures/cli-surfaces.json), MCP schema and behavior contracts, and isolated host fixtures on Linux x64, Windows x64, Intel macOS and Apple Silicon. On each platform, both rehearsal and publication run the [stable transition check](../../../.github/scripts/verify-current-stable-roundtrip.py) on that run’s verified RC1 executable. The check installs v0.5.1 and RC1, verifies the forwarder and host bindings, exercises migration and authored state, and proves backup recovery. A successful rehearsal alone cannot establish the identity of a later build. Keep v0.5.1 as GitHub Latest through independent hosted and npm readback.
+
+## npm registry acceptance
+
+The prerelease job publishes the tested npm tarball only after the GitHub release and all hosted installer checks pass. The job checks the tarball digest and release asset mapping and uses `next` for prereleases. GitHub creation and repair and the npm publish step require the same GitHub Latest tag captured during release verification. The GitHub upload guard preserves the native bytes expected by a previously published npm version. A retry verifies existing registry bytes and provenance and preserves an advanced `next` tag. Successful readback independently verifies the installed registry package and the signed release workflow and commit.
+
+The first real registry publication requires an authorized npm maintainer credential in the main-only `npm-release` environment. Future prereleases can use npm trusted publishing tied to that workflow and environment. Stable promotion and npm `latest` belong to task 2.6.

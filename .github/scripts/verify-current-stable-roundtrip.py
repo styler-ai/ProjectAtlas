@@ -7,9 +7,11 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
+from contextlib import closing
 
 
 STABLE = "0.5.1"
@@ -23,6 +25,7 @@ NATIVE_SUFFIXES = {
 SOURCE = "src/lib.rs"
 ORIGINAL_PURPOSE = "Return the marker from the published stable fixture."
 CANDIDATE_PURPOSE = "Return the marker from the candidate fixture."
+CANDIDATE_CONTEXT = "Keep the package transition marker in the selected checkout."
 
 
 def digest(path):
@@ -36,6 +39,26 @@ def digest(path):
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def database_schema(path):
+    with closing(sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True)) as connection:
+        return connection.execute(
+            "SELECT CAST(value AS INTEGER) FROM metadata WHERE key = 'schema_version'"
+        ).fetchone()[0]
+
+
+def verified_database_backup(source, destination):
+    with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as original:
+        with closing(sqlite3.connect(destination)) as copy:
+            original.backup(copy)
+            require(copy.execute("PRAGMA quick_check").fetchall() == [("ok",)],
+                    "Restored or backed-up database failed SQLite integrity validation")
+
+
+def persistent_database_hashes(path):
+    wal = path.with_name(path.name + "-wal")
+    return {entry.name: digest(entry) for entry in (path, wal) if entry.exists()}
 
 
 def fixture_search_path(windows):
@@ -95,6 +118,7 @@ def verify_roundtrip(workspace, inputs, root):
     (project / ".gitignore").write_text(".projectatlas/\n", encoding="utf-8")
     (project / SOURCE).write_text("pub fn package_transition_marker() -> u32 { 42 }\n", encoding="utf-8")
     atlas_dir = project / ".projectatlas"
+    database = atlas_dir / "projectatlas.db"
     env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home / ".codex"),
                USERPROFILE=str(home), APPDATA=str(home / "roaming"), LOCALAPPDATA=str(home / "local"),
                XDG_CONFIG_HOME=str(home / ".config"), XDG_DATA_HOME=str(home / ".local"),
@@ -139,22 +163,29 @@ def verify_roundtrip(workspace, inputs, root):
         require(Path(server["command"]).resolve() == executable.resolve()
                 and Path(server["cwd"]).resolve() == project.resolve()
                 and args[:2] == ["--require-version", version] and args[-1] == "mcp"
-                and Path(args[args.index("--db") + 1]).resolve() == (atlas_dir / "projectatlas.db").resolve(),
+                and Path(args[args.index("--db") + 1]).resolve() == database.resolve(),
                 "Generated Codex transport selected a different runtime or project")
         print(f"Verified installed {version} runtime SHA256 {digest(executable)}")
         return str(alias)
 
+    def summary_request(alias, check=True):
+        return run([alias, "--format", "json", "summary", SOURCE], check=check)
+
+    def error_payload(result, kind):
+        require(result.returncode != 0, f"Expected {kind} refusal")
+        error = json.loads(result.stdout or result.stderr)
+        error = error.get("error", error)
+        require(error["kind"] == kind, f"Expected {kind}, got {error}")
+        return error
+
     def purpose_and_identity(alias, purpose):
-        args = [alias, "--format", "json", "summary", SOURCE]
-        summary = run(args, check=False)
+        summary = summary_request(alias, check=False)
         if summary.returncode:
-            refusal = json.loads(summary.stdout or summary.stderr)
-            error = refusal.get("error", refusal)
-            require(error["kind"] == "refresh_required", f"Unexpected migration refusal: {error}")
+            error = error_payload(summary, "refresh_required")
             command = error["next"]["command"]
             require(command in ("watch", "scan"), f"Unexpected refresh route: {command}")
             run([alias, "watch", "--once"] if command == "watch" else [alias, "scan"])
-            summary = run(args)
+            summary = summary_request(alias)
         data = json.loads(summary.stdout)
         require(data["file_purpose"] == purpose and data["file_purpose_status"] == "approved",
                 "Version transition lost authored purpose")
@@ -165,12 +196,63 @@ def verify_roundtrip(workspace, inputs, root):
     run([stable, "init"])
     run([stable, "purpose", "set", SOURCE, ORIGINAL_PURPOSE])
     identity = purpose_and_identity(stable, ORIGINAL_PURPOSE)
+    stable_schema = database_schema(database)
+    stable_backup = root / "stable-backup.db"
+    verified_database_backup(database, stable_backup)
+
     candidate = activate(workspace, candidate_runtime, CANDIDATE)
+    before_migration = persistent_database_hashes(database)
+    migration = error_payload(summary_request(candidate, check=False),
+                              "schema_migration_required")["schema_migration_required"]
+    candidate_schema = migration["supported_schema_version"]
+    require(migration["found_schema_version"] == stable_schema < candidate_schema
+            and migration["migration_steps_remaining"] > 0
+            and migration["runtime_version"] == CANDIDATE
+            and "projectatlas init" in migration["recovery"], "Unexpected schema migration handoff")
+    require(persistent_database_hashes(database) == before_migration,
+            "Migration read changed the stable database")
+    run([candidate, "init"])
+    require(database_schema(database) == candidate_schema, "Candidate init did not migrate the schema")
     require(purpose_and_identity(candidate, ORIGINAL_PURPOSE) == identity, "Upgrade changed project identity")
     run([candidate, "purpose", "set", SOURCE, CANDIDATE_PURPOSE])
+    packet = root / "candidate-context.json"
+    packet.write_text(json.dumps({
+        "scope": "shared_context", "expected_revision": "0", "upsert": [{
+            "key": "package-transition", "summary": CANDIDATE_CONTEXT, "review": "reviewed",
+            "lifecycle": {"state": "current"}, "body": {"kind": "technical_context"},
+        }],
+    }), encoding="utf-8")
+    run([candidate, "memory", "update", "--input", str(packet)])
+    candidate_backup = root / "candidate-backup.db"
+    verified_database_backup(database, candidate_backup)
+
+    prior_runtime = root / STABLE / executable_name
+    require(digest(prior_runtime) == expected_stable, "Installed stable runtime changed before rollback")
+    before_refusal = persistent_database_hashes(database)
+    mismatch = error_payload(summary_request(str(prior_runtime), check=False),
+                             "schema_version_mismatch")["schema_version_mismatch"]
+    require(mismatch["found_schema_version"] == candidate_schema
+            and mismatch["supported_schema_version"] == stable_schema
+            and mismatch["runtime_version"] == STABLE
+            and "do not reset" in mismatch["recovery"], "Unexpected downgrade refusal")
+    require(persistent_database_hashes(database) == before_refusal,
+            "Incompatible stable read changed the candidate database")
+
+    # All installer and CLI processes have exited before restoring either fixture backup.
+    verified_database_backup(stable_backup, database)
+    require(database_schema(database) == stable_schema, "Stable backup restored the wrong schema")
     stable = activate(stable_source, stable_runtime, STABLE)
-    require(purpose_and_identity(stable, CANDIDATE_PURPOSE) == identity, "Rollback changed project identity")
-    print("Upgrade and rollback preserved project identity and both authored changes.")
+    require(purpose_and_identity(stable, ORIGINAL_PURPOSE) == identity, "Rollback changed project identity")
+    verified_database_backup(candidate_backup, database)
+    require(database_schema(database) == candidate_schema, "Candidate backup restored the wrong schema")
+    candidate = activate(workspace, candidate_runtime, CANDIDATE)
+    require(purpose_and_identity(candidate, CANDIDATE_PURPOSE) == identity, "Recovery changed project identity")
+    memory = json.loads(run([candidate, "--format", "json", "memory", "read"]).stdout)
+    require(memory["project_instance"] == identity and memory["sequence"] == "1"
+            and memory["returned"] == 1 and memory["outcome"]["facts"][0]["fact"]["summary"] == CANDIDATE_CONTEXT,
+            "Candidate recovery lost authored Memory Atlas context")
+    print(f"Verified schema {stable_schema} to {candidate_schema} migration, stable refusal, "
+          "and compatible rollback and recovery with authored state.")
 
 
 def main():

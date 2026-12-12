@@ -260,6 +260,14 @@ RELEASE_VERSION=v0.5.0
 
 - If a publish run fails after creating a tag or leaves a GitHub release with missing or stale assets, rerun the release workflow for the same exact version. Repair is accepted only when the existing non-draft release classification and tag head match the derived stable/RC policy; replaceable assets may then be repaired without moving the tag or changing classification, while validated immutable seed assets are never clobbered. If interruption left exactly one seed-pair member, recovery also requires the complete staged pair and exact byte equality, then uploads only the missing companion. The workflow rechecks release metadata, exact head, and requires the previously captured Latest release to remain unchanged during repair.
 
+### npm prerelease publication
+
+Before dispatching a real prerelease, configure the GitHub `npm-release` environment to accept only the `main` branch. The first publication of `projectatlas` requires an authorized npm maintainer's short-lived granular token with publish permission and bypass 2FA enabled. Set it in that environment as `NPM_TOKEN`. After the first successful publication, remove the bootstrap secret and configure npm trusted publishing for `styler-ai/ProjectAtlas`, `release.yml`, and the same environment before the next release. [npm publication options](https://docs.npmjs.com/creating-and-publishing-unscoped-public-packages/) · [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+
+All four npm smoke jobs check the same staged tarball digest. The GitHub publish job checks its proposed native archive bytes against the staged package before a release or repair. If that npm version already exists, its immutable tarball integrity must also match. After both hosted installer jobs pass, the npm job verifies the four hosted archives, publishes the staged bytes under `next`, and checks the public npm version and the signed provenance for the exact workflow and release commit.
+
+A rerun accepts the matching signed version and preserves a newer `next` tag. The GitHub release and npm publication are separate writes. If the registry stage fails, keep the exact release refs and resolve the npm failure before rerunning the failed job. Accept the candidate only after independently verifying both endpoints.
+
 ## CI behavior
 
 - Rust and native platform jobs use limited dev/test debug metadata (`CARGO_PROFILE_DEV_DEBUG=1`, `CARGO_PROFILE_TEST_DEBUG=1`) to bound hosted disk while independent executable copies and release artifacts coexist. This debug-metadata setting retains debug assertions and unoptimized code; it does not change release profiles, source/test selectors or time budgets.

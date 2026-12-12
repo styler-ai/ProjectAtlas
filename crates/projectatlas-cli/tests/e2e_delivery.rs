@@ -4368,11 +4368,18 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         (candidate_version.as_str(), true),
     ] {
         for repair in [false, true] {
-            for (ready, matching_workflow_head, matching_release_refs, expected_status) in [
-                (false, true, true, 41),
-                (true, false, true, 1),
-                (true, true, false, 44),
-                (true, true, true, 0),
+            for (
+                ready,
+                matching_workflow_head,
+                matching_release_refs,
+                matching_latest,
+                expected_status,
+            ) in [
+                (false, true, true, true, 41),
+                (true, false, true, true, 1),
+                (true, true, false, true, 44),
+                (true, true, true, false, i32::from(prerelease)),
+                (true, true, true, true, 0),
             ] {
                 let script = format!(
                     r#"set -euo pipefail
@@ -4398,7 +4405,14 @@ git() {{
   fi
   return 2
 }}
-gh() {{ echo "$*" >> mutations; }}
+gh() {{
+  if [[ "$*" == "api /repos/$GITHUB_REPOSITORY/releases/latest --jq .tag_name" ]]; then
+    echo latest >> calls
+    echo "$FIXTURE_LATEST_TAG"
+    return
+  fi
+  echo "$*" >> mutations
+}}
 {verification}
 gate_status={gate_status}
 {publication}
@@ -4423,16 +4437,24 @@ gate_status={gate_status}
                     .env("RELEASE_VERSION", release_version)
                     .env("EXPECTED_RELEASE_PRERELEASE", prerelease.to_string())
                     .env("EXPECTED_STABLE_TAG", &stable_version)
+                    .env("VERIFIED_CURRENT_STABLE_TAG", "v0.0.1")
+                    .env(
+                        "FIXTURE_LATEST_TAG",
+                        if matching_latest { "v0.0.1" } else { "v0.0.2" },
+                    )
                     .env("PROJECTATLAS_RELEASE_EXISTS", repair.to_string())
                     .env("RUNNER_TEMP", ".")
                     .output()?;
                 let calls = fs::read_to_string(&calls_path)?;
                 let mutations = fs::read_to_string(&mutations_path)?;
-                let expected_calls = if ready && matching_workflow_head {
-                    "gate\ngate\nrefs\n"
-                } else {
-                    "gate\ngate\n"
-                };
+                let expected_calls =
+                    if ready && matching_workflow_head && matching_release_refs && prerelease {
+                        "gate\ngate\nrefs\nlatest\n"
+                    } else if ready && matching_workflow_head {
+                        "gate\ngate\nrefs\n"
+                    } else {
+                        "gate\ngate\n"
+                    };
                 let valid_mutation = if expected_status != 0 {
                     mutations.is_empty()
                 } else if repair {
@@ -4449,7 +4471,7 @@ gate_status={gate_status}
                     || !valid_mutation
                 {
                     return Err(io::Error::other(format!(
-                        "publication readiness failed for prerelease={prerelease}, repair={repair}, ready={ready}, matching_workflow_head={matching_workflow_head}, matching_release_refs={matching_release_refs}: calls={calls:?}, mutations={mutations:?}, status={}, stderr={}",
+                        "publication readiness failed for prerelease={prerelease}, repair={repair}, ready={ready}, matching_workflow_head={matching_workflow_head}, matching_release_refs={matching_release_refs}, matching_latest={matching_latest}: calls={calls:?}, mutations={mutations:?}, status={}, stderr={}",
                         output.status,
                         String::from_utf8_lossy(&output.stderr),
                     ))
@@ -4567,6 +4589,30 @@ gate_status={gate_status}
                 "release {job} package job omitted the current stable tag binding"
             ))
             .into());
+        }
+    }
+    for job in [
+        "prepublish-installer-smoke-unix",
+        "prepublish-installer-smoke-windows",
+    ] {
+        for (name, required) in [
+            ("Prepare published v0.5.1 roundtrip inputs", "--tag v0.5.1"),
+            (
+                "Verify installed v0.5.1 upgrade and rollback",
+                "verify-current-stable-roundtrip.py",
+            ),
+        ] {
+            let step = workflow_job_step(&release, job, name)?;
+            if step["if"].as_str() != Some("${{ inputs.version == 'v0.6.0-rc1' }}")
+                || !step["run"]
+                    .as_str()
+                    .is_some_and(|script| script.contains(required))
+            {
+                return Err(io::Error::other(format!(
+                    "{job} must run {name} on both rehearsed and published RC1 packages"
+                ))
+                .into());
+            }
         }
     }
     let exact_main_gate = workflow_job_step(

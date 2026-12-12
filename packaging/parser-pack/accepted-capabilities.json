@@ -18,16 +18,16 @@
   },
   "runtime": {
     "consumer": "projectatlas-parser-worker",
-    "projectatlas_version": "0.5.1",
+    "projectatlas_version": "0.6.0-rc1",
     "tree_sitter_version": "0.26.13",
     "minimum_abi": 13,
     "maximum_abi": 15
   },
   "registry": {
     "registry_version": 5,
-    "registry_digest": "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd",
-    "accepted_set_version": 29,
-    "accepted_set_digest": "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd"
+    "registry_digest": "1b7e20cc8dbc7703f9145577b35af188741fa2931dab48929e11eb09d36b56f2",
+    "accepted_set_version": 30,
+    "accepted_set_digest": "1b7e20cc8dbc7703f9145577b35af188741fa2931dab48929e11eb09d36b56f2"
   },
   "required_platforms": [
     "x86_64-unknown-linux-gnu",
@@ -7497,5 +7497,5 @@
       "capability_digest": "d11ac33f63f87c732d6bcac6b300eace2a4eba4775097f03c0f835f5fa2db4e9"
     }
   ],
-  "capability_set_digest": "4aca46c31f405d03efb1daaed0b502bcae97d648664c6b07a6c6bdbc63856e29"
+  "capability_set_digest": "df8d6e3538e1d4f5e27a50ef8f61f823620523652a237b6e066a95b894f2d83f"
 }

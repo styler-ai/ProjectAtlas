@@ -973,7 +973,7 @@ jobs:
             map_response_preserves_legacy_file_and_separates_format_from_json_sidecar
             packaged_cli_upgrades_published_predecessor_without_losing_state
           )
-          if [[ "${{ inputs.prepublish_only }}" == true && "${{ matrix.label }}" != macos-arm64-posix ]]; then
+          if [[ "${{ matrix.label }}" != macos-arm64-posix ]]; then
             tests+=(holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp)
           fi
           for test in "${tests[@]}"
@@ -1054,7 +1054,7 @@ jobs:
           done
 
       - name: Prepare published v0.5.1 roundtrip inputs
-        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        if: ${{ inputs.version == 'v0.6.0-rc1' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: >-
@@ -1063,7 +1063,7 @@ jobs:
           --destination "$PWD/.tmp/projectatlas-current-stable/predecessor"
 
       - name: Verify installed v0.5.1 upgrade and rollback
-        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        if: ${{ inputs.version == 'v0.6.0-rc1' }}
         timeout-minutes: 12
         run: |
           set -euo pipefail
@@ -1503,11 +1503,9 @@ jobs:
             "packaged_cli_surface_preserves_frozen_routes_and_defaults",
             "packaged_cli_commands_own_their_real_sqlite_effects",
             "map_response_preserves_legacy_file_and_separates_format_from_json_sidecar",
-            "packaged_cli_upgrades_published_predecessor_without_losing_state"
+            "packaged_cli_upgrades_published_predecessor_without_losing_state",
+            "holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp"
           )
-          if ("${{ inputs.prepublish_only }}" -eq "true") {
-            $tests += "holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp"
-          }
           foreach ($test in $tests) {
             $matches = @($inventory | Where-Object { $_ -ceq "${test}: test" }).Count
             if ($matches -ne 1) {
@@ -1549,7 +1547,7 @@ jobs:
           }
 
       - name: Prepare published v0.5.1 roundtrip inputs
-        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        if: ${{ inputs.version == 'v0.6.0-rc1' }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1559,7 +1557,7 @@ jobs:
           --destination "$env:GITHUB_WORKSPACE/.tmp/projectatlas-current-stable/predecessor"
 
       - name: Verify installed v0.5.1 upgrade and rollback
-        if: ${{ inputs.prepublish_only && inputs.version == 'v0.6.0-rc1' }}
+        if: ${{ inputs.version == 'v0.6.0-rc1' }}
         shell: pwsh
         timeout-minutes: 12
         run: |
@@ -1807,6 +1805,8 @@ jobs:
     name: stage verified npm package
     needs: [verify, package-unix, package-windows]
     runs-on: ubuntu-latest
+    outputs:
+      tarball_sha256: ${{ steps.pack.outputs.tarball_sha256 }}
     env:
       PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
     steps:
@@ -1828,10 +1828,12 @@ jobs:
           path: native-proofs
           merge-multiple: true
       - name: Build and verify npm tarball
+        id: pack
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 .github/scripts/test-npm-release-publication.py
           npm ci --prefix packaging/npm --ignore-scripts --no-fund --no-audit
           npm test --prefix packaging/npm
           npm audit --prefix packaging/npm --omit=dev --audit-level=low
@@ -1839,6 +1841,8 @@ jobs:
             "$GITHUB_WORKSPACE/native-archives" "$GITHUB_WORKSPACE/native-proofs" "$RUNNER_TEMP/npm-stage"
           mkdir "$RUNNER_TEMP/npm-candidate"
           npm pack "$RUNNER_TEMP/npm-stage" --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-candidate"
+          digest="$(sha256sum "$RUNNER_TEMP/npm-candidate/projectatlas-$PACKAGE_VERSION.tgz")"
+          echo "tarball_sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
       - name: Upload tested npm publication input
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -1852,6 +1856,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
+      NPM_TARBALL_SHA256: ${{ needs.npm-package.outputs.tarball_sha256 }}
       NATIVE_ASSET_SUFFIX: ${{ matrix.suffix }}
       NATIVE_ARCHIVE_EXTENSION: ${{ matrix.extension }}
     strategy:
@@ -1893,6 +1898,7 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/npm-consumer-floor" --ignore-scripts --no-fund --no-audit npm@9.0.0
           python packaging/npm/smoke-release.py \
             --tarball "npm-candidate/projectatlas-$PACKAGE_VERSION.tgz" \
+            --expected-sha256 "$NPM_TARBALL_SHA256" \
             --archive "native-archives/projectatlas-$RELEASE_VERSION-$NATIVE_ASSET_SUFFIX.$NATIVE_ARCHIVE_EXTENSION" \
             --version "$PACKAGE_VERSION" \
             --npm-cli "$RUNNER_TEMP/npm-consumer-floor/node_modules/npm/bin/npm-cli.js"
@@ -1905,6 +1911,7 @@ jobs:
       - prepublish-installer-smoke-unix
       - prepublish-installer-smoke-windows
       - parser-pack-assets
+      - npm-package
       - npm-package-smoke
     runs-on: ubuntu-latest
     permissions:
@@ -1915,6 +1922,9 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       EXPECTED_RELEASE_PRERELEASE: ${{ needs.verify.outputs.is_prerelease }}
       EXPECTED_STABLE_TAG: ${{ needs.verify.outputs.stable_tag }}
+      VERIFIED_CURRENT_STABLE_TAG: ${{ needs.verify.outputs.current_stable_tag }}
+      PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
+      NPM_TARBALL_SHA256: ${{ needs.npm-package.outputs.tarball_sha256 }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1935,7 +1945,11 @@ jobs:
         run: |
           set -euo pipefail
           git fetch --tags
-          latest_before="$(gh api "/repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null || true)"
+          latest_before="$(gh api "/repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null)" || latest_before=""
+          if [[ "$EXPECTED_RELEASE_PRERELEASE" == "true" && ( -z "$VERIFIED_CURRENT_STABLE_TAG" || "$latest_before" != "$VERIFIED_CURRENT_STABLE_TAG" ) ]]; then
+            echo "GitHub Latest at release preparation differs from the verified stable release" >&2
+            exit 1
+          fi
           release_exists=false
           release_json="$RUNNER_TEMP/projectatlas-release.json"
           if gh release view "$RELEASE_VERSION" --json tagName,isDraft,isPrerelease,assets > "$release_json" 2>/dev/null; then
@@ -2047,6 +2061,23 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/release-notes.py > release-notes.md
 
+      - name: Download the tested npm package for release repair checks
+        if: ${{ needs.verify.outputs.is_prerelease == 'true' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-native-distribution
+          path: npm-candidate
+
+      - name: Verify npm archive bindings before GitHub publication
+        if: ${{ needs.verify.outputs.is_prerelease == 'true' }}
+        run: |
+          set -euo pipefail
+          npm_tarball="npm-candidate/projectatlas-$PACKAGE_VERSION.tgz"
+          printf '%s  %s\n' "$NPM_TARBALL_SHA256" "$npm_tarball" | sha256sum --check
+          python3 .github/scripts/npm-release-publication.py \
+            --version "$RELEASE_VERSION" --revision "$GITHUB_SHA" --tarball "$npm_tarball" \
+            --prepared-assets release-assets
+
       - name: Create GitHub release
         run: |
           set -euo pipefail
@@ -2072,6 +2103,12 @@ jobs:
                 echo "Could not verify that stable tag $EXPECTED_STABLE_TAG is absent" >&2
                 exit "$status"
               fi
+            fi
+            local latest_now
+            latest_now="$(gh api "/repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" || return
+            if [[ -z "$VERIFIED_CURRENT_STABLE_TAG" || "$latest_now" != "$VERIFIED_CURRENT_STABLE_TAG" ]]; then
+              echo "GitHub Latest before release mutation differs from the verified stable release" >&2
+              return 1
             fi
           }
           if [[ "${PROJECTATLAS_RELEASE_EXISTS:-false}" == "true" ]]; then
@@ -2125,6 +2162,103 @@ jobs:
             echo "GitHub Latest is '$latest_after', expected '$expected_latest'" >&2
             exit 1
           fi
+
+  publish-npm:
+    name: publish and verify npm prerelease
+    if: ${{ !inputs.prepublish_only && needs.verify.outputs.is_prerelease == 'true' }}
+    needs: [verify, publish, installer-smoke-unix, installer-smoke-windows, npm-package, npm-package-smoke]
+    runs-on: ubuntu-latest
+    environment: npm-release
+    concurrency:
+      group: projectatlas-npm-publication
+      queue: max
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      PACKAGE_VERSION: ${{ needs.verify.outputs.package_version }}
+      NPM_TARBALL_SHA256: ${{ needs.npm-package.outputs.tarball_sha256 }}
+      EXPECTED_LATEST: ${{ needs.verify.outputs.current_stable_tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.21.0'
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-native-distribution
+          path: npm-candidate
+      - name: Verify the exact prerelease and choose the npm publication action
+        id: npm-publication
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = styler-ai/ProjectAtlas
+          test "$GITHUB_REF" = refs/heads/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 .github/scripts/release_version.py "$RELEASE_VERSION" --require-release-refs-at "$GITHUB_SHA"
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$EXPECTED_LATEST"
+          gh api "/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_VERSION" > "$RUNNER_TEMP/npm-hosted-release.json"
+          tarball="npm-candidate/projectatlas-$PACKAGE_VERSION.tgz"
+          printf '%s  %s\n' "$NPM_TARBALL_SHA256" "$tarball" | sha256sum --check
+          python3 .github/scripts/npm-release-publication.py \
+            --version "$RELEASE_VERSION" --revision "$GITHUB_SHA" --tarball "$tarball" \
+            --release "$RUNNER_TEMP/npm-hosted-release.json"
+      - name: Prepare the pinned npm publisher
+        run: |
+          npm install --prefix "$RUNNER_TEMP/npm-publisher" --ignore-scripts --no-fund --no-audit \
+            --registry https://registry.npmjs.org npm@11.21.3
+      - name: Publish the tested tarball with provenance
+        if: ${{ steps.npm-publication.outputs.publish == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NPM_BOOTSTRAP: ${{ steps.npm-publication.outputs.bootstrap }}
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/release_version.py "$RELEASE_VERSION" --require-release-refs-at "$GITHUB_SHA"
+          latest_now="$(gh api "/repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          test "$latest_now" = "${EXPECTED_LATEST:?Missing verified stable release tag}"
+          if [[ "$NPM_BOOTSTRAP" == "true" ]]; then
+            : "${NODE_AUTH_TOKEN:?First npm publication requires an authorized NPM_TOKEN}"
+            export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/projectatlas-npm-publish.npmrc"
+            printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          else
+            unset NODE_AUTH_TOKEN
+          fi
+          node "$RUNNER_TEMP/npm-publisher/node_modules/npm/bin/npm-cli.js" publish \
+            "./npm-candidate/projectatlas-$PACKAGE_VERSION.tgz" \
+            --ignore-scripts --access public --registry https://registry.npmjs.org --provenance --tag next \
+            || echo "::warning::npm publish returned an error; verifying the exact public registry state"
+      - name: Independently read the package and verify registry signatures and provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tarball="npm-candidate/projectatlas-$PACKAGE_VERSION.tgz"
+          release="$RUNNER_TEMP/npm-hosted-release.json"
+          npm_cli="$RUNNER_TEMP/npm-publisher/node_modules/npm/bin/npm-cli.js"
+          audit="$RUNNER_TEMP/npm-publication-audit.json"
+          consumer="$RUNNER_TEMP/npm-public-consumer"
+          gh api "/repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_VERSION" > "$release"
+          python3 .github/scripts/npm-release-publication.py \
+            --version "$RELEASE_VERSION" --revision "$GITHUB_SHA" --tarball "$tarball" \
+            --release "$release" --verify-published
+          mkdir "$consumer"
+          printf '%s\n' '{"private":true}' > "$consumer/package.json"
+          (
+            cd "$consumer"
+            node "$npm_cli" install --ignore-scripts --no-fund --no-audit \
+              --registry https://registry.npmjs.org "projectatlas@$PACKAGE_VERSION"
+            node "$npm_cli" audit signatures --include-attestations --json \
+              --registry https://registry.npmjs.org > "$audit"
+          )
+          python3 .github/scripts/npm-release-publication.py \
+            --version "$RELEASE_VERSION" --revision "$GITHUB_SHA" --tarball "$tarball" \
+            --release "$release" --verify-published --audit "$audit"
+          test "$(gh api "/repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = "$EXPECTED_LATEST"
 
   installer-smoke-unix:
     name: installer smoke ${{ matrix.label }}

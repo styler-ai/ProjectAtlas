@@ -2476,7 +2476,7 @@ dependencies = [
 
 [[package]]
 name = "projectatlas-cli"
-version = "0.5.1"
+version = "0.6.0-rc1"
 dependencies = [
  "assert_cmd",
  "blake3",
@@ -2533,7 +2533,7 @@ dependencies = [
 
 [[package]]
 name = "projectatlas-core"
-version = "0.5.1"
+version = "0.6.0-rc1"
 dependencies = [
  "blake3",
  "object 0.40.0",
@@ -2550,7 +2550,7 @@ dependencies = [
 
 [[package]]
 name = "projectatlas-db"
-version = "0.5.1"
+version = "0.6.0-rc1"
 dependencies = [
  "blake3",
  "getrandom 0.4.3",
@@ -2569,7 +2569,7 @@ dependencies = [
 
 [[package]]
 name = "projectatlas-fs"
-version = "0.5.1"
+version = "0.6.0-rc1"
 dependencies = [
  "blake3",
  "cap-fs-ext",
@@ -2586,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "projectatlas-lints"
-version = "0.5.1"
+version = "0.6.0-rc1"
 dependencies = [
  "proc-macro2",
  "regex",
@@ -2595,7 +2595,7 @@ dependencies = [
 
 [[package]]
 name = "projectatlas-service"
-version = "0.5.1"
+version = "0.6.0-rc1"
 dependencies = [
  "blake3",
  "globset",
@@ -2612,7 +2612,7 @@ dependencies = [
 
 [[package]]
 name = "projectatlas-symbols"
-version = "0.5.1"
+version = "0.6.0-rc1"
 dependencies = [
  "blake3",
  "getrandom 0.4.3",
