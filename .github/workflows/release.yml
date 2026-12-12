@@ -673,7 +673,7 @@ jobs:
 
   prepublish-installer-smoke-unix:
     name: prepublish installer smoke ${{ matrix.label }}
-    needs: package-unix
+    needs: [package-unix, npm-package]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -1053,6 +1053,13 @@ jobs:
               "$contract" "$test" --exact --include-ignored --nocapture
           done
 
+      - name: Download staged npm package for the installed lifecycle
+        if: ${{ inputs.version == 'v0.6.0-rc1' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-native-distribution
+          path: npm-candidate
+
       - name: Prepare published v0.5.1 roundtrip inputs
         if: ${{ inputs.version == 'v0.6.0-rc1' }}
         env:
@@ -1063,6 +1070,8 @@ jobs:
           --destination "$PWD/.tmp/projectatlas-current-stable/predecessor"
 
       - name: Verify installed v0.5.1 upgrade and rollback
+        env:
+          NPM_TARBALL_SHA256: ${{ needs.npm-package.outputs.tarball_sha256 }}
         if: ${{ inputs.version == 'v0.6.0-rc1' }}
         timeout-minutes: 12
         run: |
@@ -1299,7 +1308,7 @@ jobs:
 
   prepublish-installer-smoke-windows:
     name: prepublish installer smoke windows-x64
-    needs: package-windows
+    needs: [package-windows, npm-package]
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -1546,6 +1555,13 @@ jobs:
             throw "Packaged host reader contract '$test' failed with exit code $LASTEXITCODE."
           }
 
+      - name: Download staged npm package for the installed lifecycle
+        if: ${{ inputs.version == 'v0.6.0-rc1' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: npm-native-distribution
+          path: npm-candidate
+
       - name: Prepare published v0.5.1 roundtrip inputs
         if: ${{ inputs.version == 'v0.6.0-rc1' }}
         shell: pwsh
@@ -1557,6 +1573,8 @@ jobs:
           --destination "$env:GITHUB_WORKSPACE/.tmp/projectatlas-current-stable/predecessor"
 
       - name: Verify installed v0.5.1 upgrade and rollback
+        env:
+          NPM_TARBALL_SHA256: ${{ needs.npm-package.outputs.tarball_sha256 }}
         if: ${{ inputs.version == 'v0.6.0-rc1' }}
         shell: pwsh
         timeout-minutes: 12
@@ -1834,6 +1852,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           python3 .github/scripts/test-npm-release-publication.py
+          python3 .github/scripts/test-current-stable-roundtrip.py
           npm ci --prefix packaging/npm --ignore-scripts --no-fund --no-audit
           npm test --prefix packaging/npm
           npm audit --prefix packaging/npm --omit=dev --audit-level=low
