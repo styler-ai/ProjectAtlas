@@ -1,0 +1,70 @@
+name: ProjectAtlas #796 native PDF predecessor proof
+run-name: pdf-predecessors-796-b8441661-held-48936421250
+
+on:
+  push:
+    branches: [diagnose/796-native-predecessor-proof]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  predecessor-proof:
+    name: Native PDF upgrade ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            python: python3
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            python: python
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            python: python3
+          - os: macos-15
+            target: aarch64-apple-darwin
+            python: python3
+    defaults:
+      run:
+        shell: bash
+    env:
+      CANDIDATE_HEAD: b8441661d36340df89e02a191bb5229590836b09
+      CANDIDATE_RUN: '48936421250'
+      PYTHON: ${{ matrix.python }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - name: Checkout the verification source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Authenticate the published predecessor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$PYTHON" .github/scripts/prepare-published-predecessor.py \
+            --suffix "$TARGET" --tag v0.5.1 --destination "$RUNNER_TEMP/pdf-probe-stable"
+      - name: Authenticate both held package inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$PYTHON" .github/scripts/prepare-pdf-predecessor-proof.py \
+            --target "$TARGET" --candidate-head "$CANDIDATE_HEAD" --candidate-run "$CANDIDATE_RUN" \
+            --published "$PROJECTATLAS_CURRENT_STABLE_EXECUTABLE" --destination "$RUNNER_TEMP/pdf-probe-inputs"
+      - name: Verify the two native PDF upgrade paths
+        run: |
+          "$PYTHON" .github/scripts/verify-pdf-predecessors.py \
+            --fixture fixtures/documents/pdf-predecessor/inventory.pdf \
+            --inputs "$RUNNER_TEMP/pdf-probe-inputs/inputs.json" \
+            --receipt "$RUNNER_TEMP/pdf-probe-inputs/receipt.json"
+      - name: Upload the bound predecessor proof
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pdf-predecessors-796-${{ matrix.target }}
+          path: ${{ runner.temp }}/pdf-probe-inputs/receipt.json
+          if-no-files-found: error
