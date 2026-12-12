@@ -114,6 +114,34 @@ the tagged table and reported the exact expected text. The MCP server started
 from the generated configuration reported a separate PDF's incomplete coverage.
 A fatal document error through the installed command retained the last publication.
 
+## Hosted verification
+
+The protected source workflow ran the fixed-PDF platform proof on Linux,
+Windows, Intel macOS, and Apple Silicon. The original uninstrumented Windows
+cold check passed with Wasmi development optimization level 1. Native parser
+tests cover cancellation, deadlines, and resource limits. The four-platform
+installer rehearsal covers installed CLI and MCP publication, file-local
+coverage, fatal error retention, and repair. It also checks 15 pinned projects
+on each platform. The four staged npm installs passed and publication was
+skipped.
+[Protected source](https://github.com/styler-ai/ProjectAtlas/actions/runs/48932524686)
+[Clean parser](https://github.com/styler-ai/ProjectAtlas/actions/runs/48932526373)
+[Installer rehearsal](https://github.com/styler-ai/ProjectAtlas/actions/runs/48936421250)
+
+On all four native platforms, an ordinary watch from the published v0.5.1
+predecessor migrates schema 23 to 24 and recovers the unchanged PDF. The
+separate Memory Atlas-capable predecessor already uses schema 24 and retains
+reviewed shared context and two independent assignments and checkpoints. Both
+paths preserve the project identity and approved document purpose. An
+unchanged repeat keeps the reconciled publication.
+[Native predecessor proof](https://github.com/styler-ai/ProjectAtlas/actions/runs/48943117040)
+
+A separate Linux SQLite service check built at the tested revision held a
+reader open while the exact staged Linux executable published the recovery
+from the Memory Atlas-capable predecessor. The original reader retained
+generation 1 with zero matches and the known gap. A new reader resolved the
+exact phrase and returned checked coverage with no gap in generation 2.
+
 ## Dependencies / Cross-Issue Impact
 
 #625 and the existing RC3 document continuity specification own the safe admission contract. #796 follows #802 in the RC1 closeout sequence. #490 uses the accepted candidate after both fixes, and #493 owns the integrated release gates. Reconcile this change with the documented index and transactional publication flow.
