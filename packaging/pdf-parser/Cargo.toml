@@ -16,7 +16,8 @@ pdf-extract = { path = "vendor/pdf-extract", version = "=0.12.0" }
 # Keep optimization and link input independent of parallel codegen partitioning.
 codegen-units = 1
 opt-level = 3
-lto = "fat"
+# Cross-crate LTO made the final bytes depend on the Cargo registry path.
+lto = "off"
 panic = "abort"
 strip = true
 
