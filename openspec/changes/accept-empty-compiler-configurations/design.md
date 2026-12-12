@@ -18,6 +18,14 @@ Explicit null, root arrays, and invalid comments must never be treated as defaul
 
 The existing full initialization and incremental paths use the corrected loader. An incomplete first scan can retry on the corrected executable. A previously valid publication uses the same nearest-config, hash freshness, and generation contracts.
 
+## Verification
+
+The unmodified VS Code snapshot at `1b6a188127eeaf9194f945eb6eb89a657e93c54c` still has all four zero-byte compiler configuration files. The corrected optimized Linux runtime indexed 16,236 files and returned `createDecorator` from the exact published source file. The pinned source digest matched before and after the operation.
+
+Both compiler configuration kinds passed the unit matrix for absent roots and explicit invalid roots. The CLI and MCP regression verified initial publication, parent inheritance after removing a nested configuration, and restoration of the default boundary after adding it back. The frozen delivery inventory and tamper controls passed.
+
+[Protected CI](https://github.com/styler-ai/ProjectAtlas/actions/runs/48954303157) passed on Linux, Windows, Intel macOS and Apple Silicon for `3aa43df7`. The [Rust job](https://github.com/styler-ai/ProjectAtlas/actions/runs/48954303157/job/150568600066) ran the loader, CLI and MCP regression and all three frozen inventory controls. Terra High found no material issues. [PR #809](https://github.com/styler-ai/ProjectAtlas/pull/809) merged with the same tree at `ea9c19e7`.
+
 ## Dependencies / Cross-Issue Impact
 
 This change builds on #385 and blocks #490 fixture acceptance and #493 RC1 publication. It shares the existing [transactional publication flow](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/projectatlas-3-architecture.md#user-content-index-and-transactional-publication-flow).
