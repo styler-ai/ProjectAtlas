@@ -25,6 +25,11 @@ homepage = "https://styler-ai.github.io/ProjectAtlas/"
 [profile.release]
 codegen-units = 1
 
+# Keep development PDF scans within the parser budget. Level 2 crashes
+# during guest extraction in Windows development builds.
+[profile.dev.package.wasmi]
+opt-level = 1
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 missing_docs = "deny"

@@ -158,6 +158,8 @@ Use this table after selecting MCP for its alias, compact-brief, or federation b
 
 Search is lexical by default. Literal/token acceleration must preserve exact results; regex, fuzzy, short, punctuation-sensitive, or Unicode-unsafe queries may use bounded persisted-text fallback. Inspect searched files/bytes, completeness, and truncation before widening. Semantic or hybrid retrieval is explicit and may return typed unavailable/stale lifecycle state.
 
+For document searches, inspect `document_coverage` alongside the persisted-text match count. A selected PDF or DOCX can have incomplete extraction even when the persisted match count is exact. Use the reported path and reason, and narrow the path if the coverage check was bounded. If an indexing command fails with `document_failure`, use its path and typed reason to select the file to inspect before refreshing again.
+
 Case-insensitive literal, fuzzy and regex matching uses locale-independent Unicode simple case folding. It does not normalize canonically equivalent text or expand multi-character folds such as `ß` to `ss`. Results retain original source lines; case-sensitive matching keeps exact scalar distinctions.
 
 ## Freshness, Trust, and Bounds

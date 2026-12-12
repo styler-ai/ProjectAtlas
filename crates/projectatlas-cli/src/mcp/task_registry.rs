@@ -34,6 +34,7 @@ impl McpTaskRegistry {
                 message: Some(MCP_TASK_PROGRESS_CONTRACT_MESSAGE.to_string()),
             }),
             error: None,
+            document_failure: None,
             result_ref: Some(MCP_TOOL_ATLAS_TASK_STATUS.to_string()),
             cancelable: false,
             control: None,
@@ -127,6 +128,9 @@ pub(super) struct McpTaskRecord {
     pub(super) progress: Option<McpTaskProgress>,
     /// Concise failure diagnostic when present.
     pub(super) error: Option<String>,
+    /// Typed file and reason when document extraction stopped the task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) document_failure: Option<crate::document_failure::DocumentFailureDetail>,
     /// Result reference or follow-up tool when present.
     pub(super) result_ref: Option<String>,
     /// Whether this task can be canceled by the current server.
@@ -206,6 +210,7 @@ mod tests {
             updated_at_ms: 0,
             progress: None,
             error: None,
+            document_failure: None,
             result_ref: None,
             cancelable: true,
             control: None,
@@ -219,6 +224,7 @@ mod tests {
                 updated_at_ms: index as u128,
                 progress: None,
                 error: None,
+                document_failure: None,
                 result_ref: None,
                 cancelable: false,
                 control: None,
@@ -233,6 +239,7 @@ mod tests {
             updated_at_ms: 100,
             progress: None,
             error: None,
+            document_failure: None,
             result_ref: Some(MCP_TOOL_ATLAS_TASK_STATUS.to_string()),
             cancelable: false,
             control: None,

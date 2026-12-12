@@ -15181,15 +15181,7 @@ fn pdf_parser_limits_preserve_cli_and_mcp_publication() -> Result<(), Box<dyn Er
     let before_heavy = AtlasStore::open_read_only(&database)?
         .index_publication()?
         .ok_or_else(|| io::Error::other("PDF publication missing before failed input"))?;
-    let exhausting_repetitions = if cfg!(debug_assertions) {
-        50_000
-    } else {
-        8_000
-    };
-    fs::write(
-        &pdf_path,
-        pdf_with_closed_path_curves(exhausting_repetitions, PdfLatePage::None),
-    )?;
+    fs::write(&pdf_path, include_bytes!("fixtures/inventory-600.pdf"))?;
     match run_watch_once(&repo, &database) {
         Ok(()) => {
             let store = Connection::open(&database)?;
@@ -15233,6 +15225,36 @@ fn pdf_parser_limits_preserve_cli_and_mcp_publication() -> Result<(), Box<dyn Er
             if !serde_json::to_string(&health)?.contains("resource_limit:execution_fuel") {
                 return Err(io::Error::other("CLI hid file-local PDF fuel coverage").into());
             }
+            let search_queries = [
+                ("Storage", "fts5-bm25-candidates-exact-verified"),
+                ("Sample item 600", "persisted-text-fallback"),
+            ];
+            let assert_gap = |report: &Value, strategy: &str| -> Result<(), Box<dyn Error>> {
+                require_json_string(report, &["strategy"], strategy)?;
+                require_json_usize(report, &["total"], 0)?;
+                require_json_bool(report, &["total_is_complete"], true)?;
+                require_json_string(report, &["document_coverage", "state"], "checked")?;
+                require_json_array_len(report, &["document_coverage", "gaps"], 1)?;
+                require_json_string(
+                    report,
+                    &["document_coverage", "gaps", "0", "path"],
+                    "docs/fuel.pdf",
+                )?;
+                require_json_string(
+                    report,
+                    &["document_coverage", "gaps", "0", "reason"],
+                    "document_text_incomplete:resource_limit:execution_fuel",
+                )
+            };
+            for (pattern, strategy) in search_queries {
+                let report = run_packaged_cli_json(
+                    &executable,
+                    &repo,
+                    &database,
+                    &["search", pattern, "--file-pattern", "fuel.pdf"],
+                )?;
+                assert_gap(&report, strategy)?;
+            }
             let mut session = McpContractSession::spawn(&executable, &repo, &database)?;
             let result = (|| -> Result<(), Box<dyn Error>> {
                 let health = session.call_tool(
@@ -15241,6 +15263,14 @@ fn pdf_parser_limits_preserve_cli_and_mcp_publication() -> Result<(), Box<dyn Er
                 )?;
                 if !health.contains("resource_limit:execution_fuel") {
                     return Err(io::Error::other("MCP hid file-local PDF fuel coverage").into());
+                }
+                for (pattern, strategy) in search_queries {
+                    let search = session.call_tool(
+                        "atlas_search",
+                        &json!({"project_path": repo.as_path(), "pattern": pattern, "file_pattern": "fuel.pdf"}),
+                    )?;
+                    let reply: Value = toon_format::decode_default(&search)?;
+                    assert_gap(&reply["search"], strategy)?;
                 }
                 let source = session.call_tool(
                     "atlas_search",
@@ -15269,22 +15299,46 @@ fn pdf_parser_limits_preserve_cli_and_mcp_publication() -> Result<(), Box<dyn Er
         .index_publication()?
         .ok_or_else(|| io::Error::other("PDF publication missing before unsafe input"))?;
     let late_repetitions = if cfg!(debug_assertions) { 100 } else { 8_000 };
-    for invalid in [
-        b"%PDF-1.4\ntruncated".to_vec(),
-        pdf_with_closed_path_curves(late_repetitions, PdfLatePage::MalformedContent),
-        pdf_with_closed_path_curves(late_repetitions, PdfLatePage::WrongParent),
-        {
-            let mut oversized = vec![b' '; projectatlas_symbols::MAX_DOCUMENT_COMPRESSED_BYTES + 1];
-            oversized[..5].copy_from_slice(b"%PDF-");
-            oversized
-        },
+    let input_maximum = projectatlas_symbols::MAX_DOCUMENT_COMPRESSED_BYTES;
+    let mut oversized = vec![b' '; input_maximum + 1];
+    oversized[..5].copy_from_slice(b"%PDF-");
+    for (input, reason) in [
+        (b"%PDF-1.4\ntruncated".to_vec(), Some("malformed")),
+        (
+            pdf_with_closed_path_curves(late_repetitions, PdfLatePage::MalformedContent),
+            None,
+        ),
+        (
+            pdf_with_closed_path_curves(late_repetitions, PdfLatePage::WrongParent),
+            None,
+        ),
+        (oversized, Some("resource_limit")),
     ] {
-        fs::write(&pdf_path, invalid)?;
-        if run_watch_once(&repo, &database).is_ok()
+        fs::write(&pdf_path, input)?;
+        let output = StdCommand::new(&executable)
+            .current_dir(&repo)
+            .env("PROJECTATLAS_NO_TELEMETRY", "1")
+            .arg("--db")
+            .arg(&database)
+            .args(["--format", "json", "watch", ".", "--once"])
+            .output()?;
+        if output.status.success()
             || AtlasStore::open_read_only(&database)?.index_publication()?
                 != Some(before_failure.clone())
         {
             return Err(io::Error::other("invalid PDF replaced the last publication").into());
+        }
+        if let Some(reason) = reason {
+            let report: Value = serde_json::from_slice(&output.stderr)?;
+            require_json_string(&report, &["error", "kind"], "error")?;
+            let failure = &report["error"]["document_failure"];
+            require_json_string(failure, &["path"], "docs/fuel.pdf")?;
+            require_json_string(failure, &["reason"], reason)?;
+            if reason == "resource_limit" {
+                require_json_string(failure, &["document_limit"], "input_bytes")?;
+                require_json_usize(failure, &["maximum"], input_maximum)?;
+                require_json_usize(failure, &["observed"], input_maximum + 1)?;
+            }
         }
     }
     fs::write(
@@ -15319,7 +15373,83 @@ fn pdf_parser_limits_preserve_cli_and_mcp_publication() -> Result<(), Box<dyn Er
             io::Error::other("PDF repair retained stale fuel coverage or lost text").into(),
         );
     }
+    #[cfg(not(debug_assertions))]
+    verify_ordinary_tagged_pdf_navigation(&executable)?;
     Ok(())
+}
+
+#[cfg(not(debug_assertions))]
+fn verify_ordinary_tagged_pdf_navigation(executable: &Path) -> Result<(), Box<dyn Error>> {
+    const TAGGED: &str = "docs/tagged.pdf";
+    const UNTAGGED: &str = "docs/untagged.pdf";
+    const WRITER: &str = "docs/writer.pdf";
+
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path();
+    let database = repo.join(PROJECT_DATABASE_PATH);
+    fs::create_dir_all(repo.join("docs"))?;
+    fs::create_dir_all(repo.join(ATLAS_DIR_NAME))?;
+    fs::write(
+        repo.join(ATLAS_DIR_NAME).join("config.toml"),
+        "[project]\nroot = \".\"\n",
+    )?;
+    fs::write(
+        repo.join(TAGGED),
+        include_bytes!("fixtures/tagged-table.pdf"),
+    )?;
+    fs::write(
+        repo.join(UNTAGGED),
+        include_bytes!("fixtures/untagged-table.pdf"),
+    )?;
+    run_scan(repo, &database)?;
+
+    let read = |file: &str| -> Result<String, Box<dyn Error>> {
+        Ok(Connection::open(&database)?.query_row(
+            "SELECT content FROM file_texts WHERE path = ?1",
+            [file],
+            |row| row.get(0),
+        )?)
+    };
+    let tagged = read(TAGGED)?;
+    if tagged != read(UNTAGGED)?
+        || tagged.lines().count() != 150
+        || tagged.lines().last() != Some("Row 150 Value 150.00 EUR")
+    {
+        return Err(io::Error::other("tagged Chromium table lost exact parsed lines").into());
+    }
+
+    let check_pages = |file, count, last_locator| -> Result<(), Box<dyn Error>> {
+        let report = run_packaged_cli_json(
+            executable,
+            repo,
+            &database,
+            &["symbols", "list", "--file", file, "--limit", "256"],
+        )?;
+        require_json_array_len(&report, &[], count)?;
+        require_json_string(&report[count - 1], &["signature"], last_locator)
+    };
+    check_pages(TAGGED, 150, "pdf:page=4;text-span=150..174")?;
+    check_pages(UNTAGGED, 150, "pdf:page=4;text-span=150..174")?;
+    fs::write(
+        repo.join(WRITER),
+        include_bytes!("fixtures/tagged-writer-inventory.pdf"),
+    )?;
+    let mut session = McpContractSession::spawn(executable, repo, &database)?;
+    let result = (|| -> Result<(), Box<dyn Error>> {
+        session.call_tool("atlas_watch_once", &json!({"project_path": repo}))?;
+        let search = session.call_tool(
+            "atlas_search",
+            &json!({"project_path": repo, "pattern": "Sample item 200 Storage room 1 76", "file_pattern": WRITER}),
+        )?;
+        let reply: Value = toon_format::decode_default(&search)?;
+        let report = &reply["search"];
+        require_json_usize(report, &["total"], 1)?;
+        require_json_string(report, &["results", "0", "path"], WRITER)?;
+        require_json_string(report, &["document_coverage", "state"], "checked")?;
+        require_json_array_len(report, &["document_coverage", "gaps"], 0)
+    })();
+    complete_mcp_test_after_shutdown(result, || session.shutdown())?;
+    check_pages(WRITER, 205, "pdf:page=4;text-span=1682..1715")
 }
 
 #[test]

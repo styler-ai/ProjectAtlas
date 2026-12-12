@@ -3,6 +3,7 @@
 mod atlas_map;
 #[cfg(feature = "derived-snapshot")]
 mod derived_snapshot_archive;
+mod document_failure;
 mod mcp;
 mod memory;
 mod project_state;
@@ -191,6 +192,9 @@ enum CliError {
     /// Cooperative index work was canceled or exceeded a declared bound.
     #[error("{0}")]
     IndexWork(#[from] projectatlas_core::IndexWorkFailure),
+    /// A document extraction failed at an admitted repository path.
+    #[error("{0}")]
+    Document(#[from] Box<document_failure::DocumentFailure>),
     /// Database operation failed.
     #[error("{0}")]
     Db(#[from] DbError),
@@ -3574,6 +3578,16 @@ fn legacy_relation_error_response(error: &CliError) -> Option<LegacyRelationErro
 
 /// Render typed source-state failures in the selected agent/script format.
 fn render_cli_error(format: OutputFormat, error: &CliError) -> Result<String, serde_json::Error> {
+    if let Some(response) = document_failure::response(error) {
+        return match format {
+            OutputFormat::Toon => {
+                serde_json::to_value(response).map(|value| encode_agent_payload(&value))
+            }
+            OutputFormat::Json => {
+                serde_json::to_string_pretty(&response).map(|text| format!("{text}\n"))
+            }
+        };
+    }
     if let Some(response) = legacy_relation_error_response(error) {
         return match format {
             OutputFormat::Toon => {

@@ -1089,6 +1089,39 @@ pub struct SearchQuery<'query> {
     pub retrieval_mode: SearchRetrievalMode,
 }
 
+/// Maximum coverage metadata candidates examined for one search.
+const SEARCH_DOCUMENT_COVERAGE_ROWS: u32 = 64;
+
+/// Whether the bounded query could check every selected coverage gap.
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SearchDocumentCoverageState {
+    /// Search did not reach a current document coverage query.
+    Unavailable,
+    /// The coverage query checked its full scope.
+    Checked,
+    /// A time, row, or output bound stopped the coverage query.
+    Bounded,
+}
+
+/// One selected file whose indexed text is incomplete.
+#[derive(Debug, Serialize)]
+pub struct SearchDocumentGap {
+    /// Repository-relative file path.
+    pub path: String,
+    /// Exact persisted extraction reason.
+    pub reason: String,
+}
+
+/// Coverage of document text within the selected lexical scope.
+#[derive(Debug, Serialize)]
+pub struct SearchDocumentCoverage {
+    /// Completeness of this metadata read, independently of lexical match counts.
+    pub state: SearchDocumentCoverageState,
+    /// Incomplete document text detected in the selected paths.
+    pub gaps: Vec<SearchDocumentGap>,
+}
+
 /// Search report returned by CLI and MCP adapters.
 #[derive(Debug, Serialize)]
 pub struct SearchReport {
@@ -1129,6 +1162,9 @@ pub struct SearchReport {
     pub truncation_reason: Option<String>,
     /// Search matches.
     pub results: Vec<SearchMatch>,
+    /// Coverage evidence for requests that include documentation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document_coverage: Option<SearchDocumentCoverage>,
 }
 
 /// Agent-facing next-step recommendation report built from indexed metadata.
@@ -1833,6 +1869,13 @@ fn search_indexed_files_with_bounds(
         truncated: false,
         truncation_reason: None,
         results: Vec::new(),
+        document_coverage: query
+            .content_selection
+            .includes(ContentClassification::Documentation)
+            .then(|| SearchDocumentCoverage {
+                state: SearchDocumentCoverageState::Unavailable,
+                gaps: Vec::new(),
+            }),
     };
     let bounded_control = control.map_or_else(
         || IndexWorkControl::new(IndexCancellation::new(), Some(bounds.elapsed)),
@@ -1854,12 +1897,13 @@ fn search_indexed_files_with_bounds(
     if let Some(literal_token) = matcher.fts_literal_token()
         && store.file_text_fts_ready()?
     {
-        let mut page = match store.query_file_text_fts_candidates(
+        let mut page = match store.query_file_text_fts_candidates_scoped(
             &FileTextFtsQuery {
                 literal_token,
                 path_prefix: path_prefix.as_deref(),
                 limit: MAX_FILE_TEXT_FTS_CANDIDATES,
             },
+            search_literal_basename(query.file_pattern).as_deref(),
             Some(&bounded_control),
         ) {
             Ok(page) => page,
@@ -2021,7 +2065,71 @@ fn search_indexed_files_with_bounds(
             mark_search_truncated(&mut report, reason);
         }
     }
+    if let Some(coverage) = &mut report.document_coverage {
+        load_search_document_coverage(
+            coverage,
+            store,
+            query,
+            path_prefix.as_deref(),
+            path_matcher.as_ref(),
+            bounds.retained_bytes.saturating_sub(report.retained_bytes),
+            &bounded_control,
+        )?;
+    }
     Ok(finalize_search_report(report))
+}
+
+/// Explain extraction gaps without changing persisted-text match counts.
+fn load_search_document_coverage(
+    coverage: &mut SearchDocumentCoverage,
+    store: &AtlasStore,
+    query: &SearchQuery<'_>,
+    path_prefix: Option<&str>,
+    matcher: Option<&GlobSet>,
+    mut remaining_bytes: usize,
+    control: &IndexWorkControl,
+) -> ServiceResult<()> {
+    let page = match store.repository_document_text_gaps(
+        path_prefix,
+        search_literal_basename(query.file_pattern).as_deref(),
+        SEARCH_DOCUMENT_COVERAGE_ROWS,
+        control,
+    ) {
+        Ok(Some(page)) => page,
+        Ok(None) | Err(DbError::GraphPublicationUnavailable) => return Ok(()),
+        Err(error) if is_search_deadline(&error) => {
+            coverage.state = SearchDocumentCoverageState::Bounded;
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    coverage.state = if page.truncated {
+        SearchDocumentCoverageState::Bounded
+    } else {
+        SearchDocumentCoverageState::Checked
+    };
+    for row in page.rows {
+        let path = row.path.as_str();
+        if !path_matches(path, matcher) || !query.content_selection.includes(row.classification) {
+            continue;
+        }
+        let reason = row.reason.as_str();
+        let retained = path
+            .len()
+            .saturating_add(reason.len())
+            .saturating_mul(6)
+            .saturating_add(64);
+        let Some(available) = remaining_bytes.checked_sub(retained) else {
+            coverage.state = SearchDocumentCoverageState::Bounded;
+            break;
+        };
+        remaining_bytes = available;
+        coverage.gaps.push(SearchDocumentGap {
+            path: path.to_owned(),
+            reason: reason.to_owned(),
+        });
+    }
+    Ok(())
 }
 
 /// Finalize counters that describe the bounded work observed by one search.
@@ -3544,10 +3652,17 @@ fn build_path_matcher(pattern: Option<&str>) -> ServiceResult<Option<GlobSet>> {
         .map_err(|source| ServiceError::InvalidInput(source.to_string()))
 }
 
+/// Recognize a literal filename whose matcher accepts it at any depth.
+fn search_literal_basename(pattern: Option<&str>) -> Option<String> {
+    let literal = pattern?.trim();
+    (!literal.is_empty() && !literal.contains(['/', '\\', '*', '?', '[', '{']))
+        .then(|| literal.to_string())
+}
+
 /// Return an exact path-or-descendant prefix that safely narrows a glob.
 fn search_path_prefix(pattern: Option<&str>) -> Option<String> {
     let normalized = pattern?.trim().replace('\\', "/");
-    if normalized.is_empty() || normalized == "*" {
+    if !normalized.contains('/') {
         return None;
     }
     let wildcard = normalized
@@ -6507,6 +6622,33 @@ mod tests {
             &overflow_rows,
             &authoritative_rows,
             "overflow and authoritative fallback rows",
+        )?;
+
+        let basename = format!("{:04}.rs", MATCHING_FILES - 1);
+        let scoped = search_indexed_files_with_control(
+            &store,
+            &SearchQuery {
+                file_pattern: Some(&basename),
+                start_index: 0,
+                ..request
+            },
+            None,
+        )?;
+        require_eq(
+            &scoped.strategy.as_str(),
+            &"fts5-bm25-candidates-exact-verified",
+            "basename stays within the FTS candidate limit",
+        )?;
+        require_eq(
+            &scoped.candidate_files,
+            &1,
+            "only candidates with that basename",
+        )?;
+        require_eq(&scoped.total, &1, "exact basename match count")?;
+        require_eq(
+            &scoped.results[0].path,
+            &overflow.results[0].path,
+            "scoped search finds the same nested file",
         )?;
         Ok(())
     }

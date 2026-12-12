@@ -370,7 +370,7 @@ fn terminal_parse_outcome(outcome: &SymbolParseOutcome) -> bool {
         outcome,
         SymbolParseOutcome::SourceChanged { .. }
             | SymbolParseOutcome::Io { .. }
-            | SymbolParseOutcome::InvalidInput { .. }
+            | SymbolParseOutcome::Document(_)
             | SymbolParseOutcome::IndexWork(_)
     )
 }

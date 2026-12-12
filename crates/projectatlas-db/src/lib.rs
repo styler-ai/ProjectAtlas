@@ -45,8 +45,8 @@ pub use legacy_relations::{
 pub use project_identity::{ProjectRootTransition, ProjectRootTransitionResult};
 pub use repository_graph::{
     MAX_REPOSITORY_GRAPH_FRONTIER, RepositoryAffectedSourceFootprint, RepositoryCoverageQuery,
-    RepositoryCoverageRow, RepositoryGraphAdjacencyContinuation, RepositoryGraphAdjacencyPage,
-    RepositoryGraphAdjacencyReadPage, RepositoryGraphAdjacencyRow,
+    RepositoryCoverageRow, RepositoryDocumentTextGap, RepositoryGraphAdjacencyContinuation,
+    RepositoryGraphAdjacencyPage, RepositoryGraphAdjacencyReadPage, RepositoryGraphAdjacencyRow,
     RepositoryGraphClassifiedRelationRow, RepositoryGraphDirection, RepositoryGraphPage,
     RepositoryGraphReadBatch, RepositoryGraphReadBudget, RepositoryGraphReadPage,
     RepositoryGraphReadPages, RepositoryGraphReadWork, RepositoryGraphRelationQuery,
@@ -2345,6 +2345,24 @@ impl AtlasStore {
         query: &FileTextFtsQuery<'_>,
         control: Option<&IndexWorkControl>,
     ) -> DbResult<FileTextFtsPage> {
+        self.query_file_text_fts_candidates_scoped(query, None, control)
+    }
+
+    /// Apply a literal basename before the candidate limit, at the root or any depth.
+    ///
+    /// An exact basename takes precedence over a path prefix. Callers still exact-verify the
+    /// returned candidate text under the original search filter.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same validation, cancellation, deadline, and storage errors as
+    /// [`Self::query_file_text_fts_candidates`].
+    pub fn query_file_text_fts_candidates_scoped(
+        &self,
+        query: &FileTextFtsQuery<'_>,
+        basename: Option<&str>,
+        control: Option<&IndexWorkControl>,
+    ) -> DbResult<FileTextFtsPage> {
         validate_file_text_fts_token(query.literal_token)?;
         if query.limit > MAX_FILE_TEXT_FTS_CANDIDATES {
             return Err(DbError::FileTextFtsCandidateLimit {
@@ -2352,54 +2370,28 @@ impl AtlasStore {
                 maximum: MAX_FILE_TEXT_FTS_CANDIDATES,
             });
         }
-        let match_expression = format!("\"{}\"", query.literal_token);
-        let row_limit = usize_to_i64(query.limit.saturating_add(1));
+        let mut sql = String::from(
+            "SELECT f.path, f.content_hash, f.byte_count, f.line_count, bm25(file_text_fts)
+             FROM file_text_fts
+             JOIN file_texts AS f ON f.rowid = file_text_fts.rowid
+             WHERE file_text_fts MATCH ?1",
+        );
+        let mut bindings = vec![Value::Text(format!("\"{}\"", query.literal_token))];
+        if let Some(basename) = basename {
+            sql.push_str(" AND (f.path = ?2 OR substr(f.path, -length(?2) - 1) = '/' || ?2)");
+            bindings.push(Value::Text(basename.to_owned()));
+        } else if let Some(path_prefix) = normalized_file_text_path_prefix(query.path_prefix) {
+            sql.push_str(" AND (f.path = ?2 OR f.path LIKE ?3 ESCAPE '\\')");
+            bindings.push(Value::Text(path_prefix.to_owned()));
+            bindings.push(Value::Text(sqlite_descendant_pattern(path_prefix)));
+        }
+        sql.push_str(" ORDER BY bm25(file_text_fts), f.path LIMIT ?");
+        bindings.push(Value::Integer(usize_to_i64(query.limit.saturating_add(1))));
         with_file_text_progress(&self.connection, control, || {
             let mut candidates = Vec::with_capacity(query.limit.saturating_add(1));
-            if let Some(path_prefix) = normalized_file_text_path_prefix(query.path_prefix) {
-                let descendant_pattern = sqlite_descendant_pattern(path_prefix);
-                let mut statement = self.connection.prepare_cached(
-                    "
-                    SELECT
-                        f.path,
-                        f.content_hash,
-                        f.byte_count,
-                        f.line_count,
-                        bm25(file_text_fts)
-                    FROM file_text_fts
-                    JOIN file_texts AS f ON f.rowid = file_text_fts.rowid
-                    WHERE file_text_fts MATCH ?1
-                      AND (f.path = ?2 OR f.path LIKE ?3 ESCAPE '\\')
-                    ORDER BY bm25(file_text_fts), f.path
-                    LIMIT ?4
-                    ",
-                )?;
-                let mut rows = statement.query(params![
-                    match_expression,
-                    path_prefix,
-                    descendant_pattern,
-                    row_limit,
-                ])?;
-                collect_file_text_fts_candidates(&mut rows, control, &mut candidates)?;
-            } else {
-                let mut statement = self.connection.prepare_cached(
-                    "
-                    SELECT
-                        f.path,
-                        f.content_hash,
-                        f.byte_count,
-                        f.line_count,
-                        bm25(file_text_fts)
-                    FROM file_text_fts
-                    JOIN file_texts AS f ON f.rowid = file_text_fts.rowid
-                    WHERE file_text_fts MATCH ?1
-                    ORDER BY bm25(file_text_fts), f.path
-                    LIMIT ?2
-                    ",
-                )?;
-                let mut rows = statement.query(params![match_expression, row_limit])?;
-                collect_file_text_fts_candidates(&mut rows, control, &mut candidates)?;
-            }
+            let mut statement = self.connection.prepare_cached(&sql)?;
+            let mut rows = statement.query(params_from_iter(bindings.iter()))?;
+            collect_file_text_fts_candidates(&mut rows, control, &mut candidates)?;
             let overflow = candidates.len() > query.limit;
             candidates.truncate(query.limit);
             Ok(FileTextFtsPage {
