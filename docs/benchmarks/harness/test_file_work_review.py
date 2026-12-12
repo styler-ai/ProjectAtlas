@@ -1,6 +1,7 @@
 import hashlib
 import json
 import unittest
+from pathlib import PurePosixPath
 
 from file_work_review import summarize_file_work
 
@@ -59,7 +60,8 @@ class FileWorkReview(unittest.TestCase):
             summarize(stream("a"), [review("a")], stderr_length=2 * 1024**2)
 
     def test_deduplicates_by_requiring_canonical_paths(self):
-        for path in ("./foo", "/home/private", "src/../other", "src//other", "src\\other", ""):
+        absolute = PurePosixPath("/", "fixture", "file").as_posix()
+        for path in ("./foo", absolute, "src/../other", "src//other", "src\\other", ""):
             with self.subTest(path=path), self.assertRaisesRegex(ValueError, "repository-relative"):
                 summarize(stream("a"), [review("a", [path])])
         with self.assertRaisesRegex(ValueError, "counted once"):
