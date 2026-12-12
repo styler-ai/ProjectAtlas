@@ -7680,12 +7680,250 @@ fn document_target_prefixes_preserve_cli_mcp_and_operator_roots() -> Result<(), 
     complete_mcp_test_after_shutdown(result, || session.shutdown())
 }
 
+/// Exercise the shipped directional recipe with actual specification and source bytes.
+fn verify_specification_links(root: &Path) -> Result<(), Box<dyn Error>> {
+    const SOURCE: &str = "crates/projectatlas-service/src/relations.rs";
+    const GRAPH: &str = "openspec/changes/connect-classified-documentation-graph/specs/documentation-graph-relations/spec.md";
+    const FILES: &str = "openspec/changes/restore-document-file-traversal/specs/document-file-graph-coverage/spec.md";
+    const ORIGINAL: &str = "Compose bounded relation pages";
+    const UPDATED: &str = "Hydrate exact relation endpoints and approved purposes";
+    let executable = mcp_contract_executable();
+    let database = root.join(ATLAS_DIR_NAME).join("projectatlas.db");
+    let fixtures = [
+        (
+            SOURCE,
+            include_str!("../../projectatlas-service/src/relations.rs"),
+            ORIGINAL,
+        ),
+        (
+            GRAPH,
+            include_str!(
+                "../../../openspec/changes/connect-classified-documentation-graph/specs/documentation-graph-relations/spec.md"
+            ),
+            "Define canonical documentation facts",
+        ),
+        (
+            FILES,
+            include_str!(
+                "../../../openspec/changes/restore-document-file-traversal/specs/document-file-graph-coverage/spec.md"
+            ),
+            "Specify file-first navigation",
+        ),
+    ];
+    for (path, content, _) in fixtures {
+        let destination = root.join(path);
+        fs::create_dir_all(
+            destination
+                .parent()
+                .ok_or_else(|| io::Error::other("missing fixture parent"))?,
+        )?;
+        fs::write(destination, content)?;
+    }
+    let cli = |args: &[&str]| run_packaged_cli_json(&executable, root, &database, args);
+    cli(&["init"])?;
+    for (path, _, purpose) in fixtures {
+        cli(&["purpose", "set", path, purpose])?;
+    }
+    let args = [
+        "symbols",
+        "relations",
+        "--view",
+        "detailed",
+        "--file",
+        SOURCE,
+        "--direction",
+        "inbound",
+        "--relation",
+        "documents",
+        "--content-selection",
+        "both",
+        "--include-occurrences",
+        "--limit",
+        "1",
+    ];
+    let first = cli(&args)?;
+    let first = &first["symbol_relations"];
+    require_json_string(first, &["anchor", "purpose", "purpose"], ORIGINAL)?;
+    let cursor = json_string_at(first, &["continuation"])?;
+    cli(&["purpose", "set", SOURCE, UPDATED])?;
+    let rejected = StdCommand::new(&executable)
+        .current_dir(root)
+        .args(args)
+        .args(["--cursor", cursor])
+        .output()?;
+    if rejected.status.success()
+        || !String::from_utf8_lossy(&rejected.stderr).contains("authored-purpose revision")
+    {
+        return Err(
+            io::Error::other("stale specification cursor was not explicitly rejected").into(),
+        );
+    }
+    let mut session = McpContractSession::spawn(&executable, root, &database)?;
+    let result = (|| -> Result<(), Box<dyn Error>> {
+        // Compare exactly the requested bounded page, without relying on a
+        // particular project-specific call ordering or adapter byte overhead.
+        let mut query = |file: &str,
+                         direction: &str,
+                         documents: bool|
+         -> Result<Value, Box<dyn Error>> {
+            let selection = if documents { "both" } else { "source" };
+            let limit = if documents { 10 } else { 1 };
+            let limit_text = limit.to_string();
+            let mut request = json!({
+                "project_path":root,"view":"detailed","file":file,"direction":direction,
+                "content_selection":selection,"limit":limit,"output_bytes":131_072
+            });
+            let mut args = vec![
+                "symbols",
+                "relations",
+                "--view",
+                "detailed",
+                "--file",
+                file,
+                "--direction",
+                direction,
+                "--content-selection",
+                selection,
+                "--limit",
+                &limit_text,
+                "--output-bytes",
+                "131072",
+            ];
+            if documents {
+                request["relation"] = json!("documents");
+                request["include_occurrences"] = json!(true);
+                args.extend(["--relation", "documents", "--include-occurrences"]);
+            } else {
+                request["resolution"] = json!("resolved");
+                request["relation"] = json!("calls");
+                request["edge_limit"] = json!(128);
+                args.extend([
+                    "--resolution",
+                    "resolved",
+                    "--relation",
+                    "calls",
+                    "--edge-limit",
+                    "128",
+                ]);
+            }
+            let response = cli(&args)?;
+            let page = &response["symbol_relations"];
+            let toon = StdCommand::new(&executable)
+                .current_dir(root)
+                .args(["--format", "toon"])
+                .args(&args)
+                .output()?;
+            if !toon.status.success() {
+                return Err(
+                    io::Error::other(String::from_utf8_lossy(&toon.stderr).into_owned()).into(),
+                );
+            }
+            let decoded: Value = toon_format::decode_default(std::str::from_utf8(&toon.stdout)?)?;
+            let mcp: Value = toon_format::decode_default(
+                &session.call_tool("atlas_symbol_relations", &request)?,
+            )?;
+            for observed in [&decoded, &mcp] {
+                for field in [
+                    "generation",
+                    "authored_purpose_revision",
+                    "rows",
+                    "truncated",
+                ] {
+                    if !json_values_equivalent(&page[field], &observed["symbol_relations"][field]) {
+                        return Err(io::Error::other(format!(
+                            "specification adapter drift in {direction} {file} {field}"
+                        ))
+                        .into());
+                    }
+                }
+            }
+            Ok(response)
+        };
+        let dependencies = query(SOURCE, "outbound", false)?;
+        let dependency = &dependencies["symbol_relations"]["rows"][0];
+        require_json_string(dependency, &["relation", "kind", "value"], "calls")?;
+        require_json_string(
+            dependency,
+            &["relation", "resolution", "status"],
+            "resolved",
+        )?;
+        require_json_string(
+            dependency,
+            &["target", "entity", "selector", "symbol", "file"],
+            SOURCE,
+        )?;
+        let inbound = query(SOURCE, "inbound", true)?;
+        let page = &inbound["symbol_relations"];
+        require_json_usize(page, &["returned"], 2)?;
+        require_json_bool(page, &["truncated"], false)?;
+        if first["generation"] != page["generation"]
+            || first["authored_purpose_revision"] == page["authored_purpose_revision"]
+            || dependencies["symbol_relations"]["generation"] != page["generation"]
+            || dependencies["symbol_relations"]["authored_purpose_revision"]
+                != page["authored_purpose_revision"]
+        {
+            return Err(
+                io::Error::other("specification recipe mixed graph or purpose revisions").into(),
+            );
+        }
+        for (path, content, purpose) in &fixtures[1..] {
+            let row = page["rows"]
+                .as_array()
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|r| r["source"]["entity"]["selector"]["path"] == *path)
+                })
+                .ok_or_else(|| io::Error::other(format!("missing inbound specification {path}")))?;
+            require_json_string(row, &["inbound_view"], "documented_by")?;
+            for (endpoint, owner, text) in
+                [("source", *path, *purpose), ("target", SOURCE, UPDATED)]
+            {
+                require_json_string(row, &[endpoint, "purpose", "path"], owner)?;
+                require_json_string(row, &[endpoint, "purpose", "purpose"], text)?;
+                require_json_string(row, &[endpoint, "purpose", "state"], "approved")?;
+                require_json_string(row, &[endpoint, "purpose", "source"], "agent")?;
+            }
+            let outbound = query(path, "outbound", true)?;
+            let reverse = outbound["symbol_relations"]["rows"]
+                .as_array()
+                .and_then(|rows| {
+                    rows.iter()
+                        .find(|r| r["target"]["entity"]["selector"]["path"] == SOURCE)
+                })
+                .ok_or_else(|| io::Error::other(format!("missing outbound link from {path}")))?;
+            let link = format!("[relation service](../../../../../{SOURCE})");
+            let (line, column) = content
+                .lines()
+                .enumerate()
+                .find_map(|(i, text)| text.find(&link).map(|pos| (i + 1, pos)))
+                .ok_or_else(|| io::Error::other(format!("missing authored link in {path}")))?;
+            require_json_string(row, &["occurrences", "0", "file"], path)?;
+            let span = &row["occurrences"][0]["span"];
+            require_json_usize(span, &["start_line"], line)?;
+            require_json_usize(span, &["end_line"], line)?;
+            require_json_usize(span, &["start_column"], column)?;
+            require_json_usize(span, &["end_column"], column + link.len())?;
+            if row["relation"] != reverse["relation"]
+                || row["occurrences"] != reverse["occurrences"]
+            {
+                return Err(io::Error::other(
+                    "canonical specification evidence differs by direction",
+                )
+                .into());
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || session.shutdown())
+}
+
 #[test]
 fn classified_document_navigation_agrees_across_cli_and_mcp() -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "macos")]
     let temp = tempfile::tempdir_in("/var/tmp")?;
     #[cfg(not(target_os = "macos"))]
     let temp = tempfile::tempdir()?;
+    verify_specification_links(&temp.path().join("trace"))?;
     let repo = temp.path().join("classified-document-navigation");
     fs::create_dir_all(repo.join("docs"))?;
     fs::create_dir_all(repo.join(SRC_DIR_NAME))?;

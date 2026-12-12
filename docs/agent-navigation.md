@@ -180,10 +180,24 @@ similar wording, or topic overlap into a fan-out across source files.
 Every returned file endpoint retains classification alongside purpose, parser,
 coverage, resolution, completeness, freshness, and truncation. Exact next calls
 carry the selected project, file or heading selector, selection, generation, and
-bounds. In a shared host or linked-worktree session, pass the addressed
-checkout's `project_path` on every call: each checkout owns an ignored writable
-database, and a verified stable seed is read-only input rather than shared live
-state.
+bounds. In shared MCP sessions, pass the registered `worktree` alias on each
+scoped call. For unregistered roots or compatibility diagnostics use the exact
+`project_path` instead. The two selectors are mutually exclusive. Each checkout
+owns an ignored writable database. A verified seed provides read-only input.
+
+For example, start at the relation service in this repository.
+
+```bash
+atlas symbols relations --file crates/projectatlas-service/src/relations.rs --direction outbound --content-selection source --limit 10
+atlas symbols relations --file crates/projectatlas-service/src/relations.rs --direction inbound --relation documents --content-selection both --include-occurrences --limit 10
+```
+
+The first query finds dependencies. The second finds explicit documentation
+backlinks. Follow a returned document path outbound with the same document filter
+and compare the occurrence span and target. Keep the same worktree, generation
+and purpose revision. Use the returned cursor with unchanged arguments even
+when a truncated page has no rows. Check the linked specification’s lifecycle
+and inspect current source before claiming that a requirement applies or passes.
 
 ### Anchored Analysis Views
 

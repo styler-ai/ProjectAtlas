@@ -87,7 +87,16 @@ try to fetch the whole graph.
 - Follow an explicit document bridge with `atlas_symbol_relations` using `view: "detailed"`, `relation: "documents"`, and the exact file or heading anchor. Outbound traversal moves from documentation to its validated repository target. Inbound traversal from source returns the same stored relation under the read-only `documented_by` view; no inverse fact is stored.
 - Inspect parser provenance, coverage, completeness, resolution, and typed unresolved reason together with classification. Missing, ignored, outside-root, case-conflicting, unsupported, and non-static targets are evidence to narrow or repair the navigation request, never permission to guess.
 - Submit the returned `next_call` unchanged. It preserves the exact file or heading selector, content selection, generation, and bounds; finish at current source evidence before making an implementation claim.
-- In linked-worktree or shared-host sessions, pass the exact checkout `project_path` on every call. Each checkout owns its ignored writable database and classified graph; never substitute a sibling database or combine sibling graph generations.
+- In a shared MCP session, pass the registered `worktree` alias on every scoped call. For an unregistered checkout or compatibility diagnostics, use its exact `project_path` instead. Never pass both. Each checkout owns its ignored writable database and classified graph. Keep explicitly federated results labelled by checkout and generation.
+
+For a source file's dependencies and specifications, run both bounded requests from the same checkout.
+
+```bash
+atlas symbols relations --view detailed --file <source-path> --direction outbound --content-selection source --limit 10
+atlas symbols relations --view detailed --file <source-path> --direction inbound --relation documents --content-selection both --include-occurrences --limit 10
+```
+
+With MCP, pass the same arguments in snake case to `atlas_symbol_relations` with the same exact root selector. For the reverse check, use the returned document file with `direction: "outbound"`, `relation: "documents"` and `content_selection: "both"`. Compare the canonical relation, occurrence span, checkout, generation and authored-purpose revision. Each endpoint owns its own approved purpose. Restart a stale cursor after a purpose edit. Continue truncated CLI pages with the exact returned `--cursor` and unchanged arguments. A filter can consume the edge budget before returning a row. Continue even an empty page when it is truncated and provides a cursor. A source-only page cannot establish whether a specification exists. Check the project's specification lifecycle and read the linked source before inferring which requirements apply. Examples, proposals and historical links can all appear in the same graph.
 
 ## PHP Navigation
 

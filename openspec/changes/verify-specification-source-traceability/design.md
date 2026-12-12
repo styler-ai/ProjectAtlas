@@ -135,3 +135,11 @@ Before closing, reconcile the issue, tasks, spec, actual source, architecture an
 ## Open Questions
 
 None. Runtime edits are conditional on reproduced defects; the required behavior, ownership, bounded interfaces, acceptance matrix and v0.6.0 RC1 activation condition are specified.
+
+## Source-link verification
+
+The documentation graph and file traversal specifications described behavior without linking to the owning files. Their example paths could yield unresolved references. Neither specification supplied a backlink to the relation service. Adding five static links made the Markdown extractor, graph publisher, repository graph store and relation service reachable. No change to parser semantics, graph storage, upgrade behavior or query defaults was needed.
+
+The packaged navigation test uses unchanged copies of the two specifications and the relation service. It checks a resolved source call, both document backlinks, exact authored spans, distinct endpoint purposes and purpose-bound cursor invalidation through the existing adapters. Follow the returned continuation even on an empty filtered page. A work limit can stop traversal before the first matching edge.
+
+On Linux, the staged runtime resolved all five new links in both directions in the full checkout. Two linked checkouts with copies of the six files reproduced the same links. Editing, removing, restoring and ignoring a specification changed the inbound set only in the selected checkout. Renaming the target removed the binding. Restoration recovered it. Incremental and full reads agreed on the inbound set after each specification transition and target restoration. Purpose approvals were verified through the local API and remain private to that checkout. Other installations may report unavailable purposes.
