@@ -1,0 +1,16 @@
+{
+  "atlas_tools": [
+    "atlas_file_summary",
+    "atlas_files",
+    "atlas_folders",
+    "atlas_next",
+    "atlas_outline",
+    "atlas_overview",
+    "atlas_search",
+    "atlas_session_brief",
+    "atlas_slice",
+    "atlas_symbol_relations",
+    "atlas_symbols"
+  ],
+  "plain_atlas_tools": []
+}

@@ -11,7 +11,13 @@ import tempfile
 import textwrap
 from pathlib import Path, PurePosixPath
 
-CAMPAIGN_ENTRYPOINTS = ("agent_navigation.py", "system_scale.py", "indexing_acceptance.py", "indexing_navigation_resources.py", "native_navigation_memory.py")
+AGENT_CAMPAIGNS = ("agent_navigation.py", "v060_runner.py", "system_scale.py")
+CAMPAIGN_ENTRYPOINTS = (
+    *AGENT_CAMPAIGNS,
+    "indexing_acceptance.py",
+    "indexing_navigation_resources.py",
+    "native_navigation_memory.py",
+)
 MAX_TRACKED_RAW_BENCHMARK_BYTES = 4 * 1024 * 1024
 INDEXING_MEASUREMENT_PLATFORMS = (
     "all", "linux-x64-posix", "windows-x64", "macos-x64-posix", "macos-arm64-posix",
@@ -141,12 +147,13 @@ def campaign_entrypoint(line: str) -> bool:
 
 def explicit_indexing_diagnostic(relative: str, lines: list[str], position: int) -> bool:
     """Admit separately guarded manual measurement or original-artifact inspection."""
-    if "native_navigation_memory.py" in lines[position]:
-        return explicit_navigation_memory_diagnostic(relative, lines, position)
-    supplemental = "indexing_navigation_resources.py" in lines[position]
-    if relative != ".github/workflows/release.yml" or not ("indexing_acceptance.py" in lines[position] or supplemental):
+    command = lines[position]
+    if any(entrypoint in command for entrypoint in AGENT_CAMPAIGNS):
         return False
-    if any(name in lines[position] for name in ("system_scale.py", "agent_navigation.py")):
+    if "native_navigation_memory.py" in command:
+        return explicit_navigation_memory_diagnostic(relative, lines, position)
+    supplemental = "indexing_navigation_resources.py" in command
+    if relative != ".github/workflows/release.yml" or not ("indexing_acceptance.py" in command or supplemental):
         return False
     source = "\n".join(lines)
     event = re.search(r"^on:\n(.*?)(?=^\S)", source, re.MULTILINE | re.DOTALL)
@@ -400,6 +407,10 @@ def main() -> int:
         raise RuntimeError("indexing arithmetic unit tests must remain allowed")
     if campaign_entrypoint("python docs/benchmarks/harness/test_agent_navigation.py"):
         raise RuntimeError("benchmark unit tests must remain allowed")
+    if campaign_entrypoint("python docs/benchmarks/harness/test_v060_runner.py"):
+        raise RuntimeError("paired runner unit tests must remain allowed")
+    if not campaign_entrypoint("python3 docs/benchmarks/harness/v060_runner.py --lock run.json"):
+        raise RuntimeError("paired campaign invocation must be detected")
     if not campaign_entrypoint(
         r"python docs\benchmarks\harness\agent_navigation.py --repeats 3"
     ):

@@ -1,0 +1,31 @@
+{
+  "cobol-migration": {
+    "fixture_sha256": "d4776391ae97f20c785fe710283e7bc499d11c619f3530c291ee685312dbc78a",
+    "license_count": 1,
+    "repository": "openmainframeproject/cobol-programming-course",
+    "revision": "780b1c9624e066b9d784a738896e493282c5fbf4",
+    "source_paths": [
+      "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+    ],
+    "warmup_anchor": "COBOL Programming Course #4 - Testing/Labs/cbl/DEPTPAY.CBL"
+  },
+  "huge-vscode": {
+    "fixture_sha256": "1ca668946f4bcc44a9ac0b82a0a573abd7eec859b6f7f1dfc979fa2b3757edf5",
+    "git_tree": "f796245e1336739091b65fe9f3353c9e615c8022",
+    "repository": "microsoft/vscode",
+    "revision": "1b6a188127eeaf9194f945eb6eb89a657e93c54c",
+    "tracked_path_count": 16646,
+    "warmup_anchor": "src/vs/platform/instantiation/common/instantiation.ts"
+  },
+  "ruby-load-path": {
+    "fixture_sha256": "ad4b04101310db65c05c917888f15e2a7ccbe3781f377d8ffb1154a16071334c",
+    "license_count": 2,
+    "repository": "ruby/rubygems",
+    "revision": "1df238a47214b14abc8ce9f894ee756850b05e72",
+    "source_paths": [
+      "lib/rubygems/commands/install_command.rb",
+      "lib/rubygems/command.rb"
+    ],
+    "warmup_anchor": "lib/rubygems/commands/install_command.rb"
+  }
+}

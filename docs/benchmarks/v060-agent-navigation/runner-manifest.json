@@ -1,0 +1,26 @@
+{
+  "files": {
+    "agent_navigation.py": "76b3150be4bb71f3c6dcb6ab55c6a242f5107750862eb0d807dba04338d553ae",
+    "blind_trial_grading.py": "a29db2aef89161e74c6e7e5b2f3cd7298bf7849ef5f2536912cd9586bff47497",
+    "bounded_agent_capture.py": "86b00b06fb0ed772d425965b70a79e63ef3a71772505704863e4889acf249746",
+    "evaluate_trial.py": "bb87673fb48e4b6362fe6520f75cf64456f38eec428030b3e33a5ca43652c69d",
+    "file_work_review.py": "f7683000c098959243d16945561e76dfb7801c8d9aa9aaed42a2b2632a417487",
+    "fixture_digest.py": "e12147cde96e29359968618ff585e01c337c401c355ad8cddcfd32bdf0d78bcb",
+    "materialize_v060_case.py": "081a4010d5be75256a2f5f3c54f02c02f0d7a709ccc6399b617f87112b418182",
+    "mcp_composition.py": "e602209ba4cb04363074cb7d336374b1decf4dd63952f2524856b18eb8519a03",
+    "paired_observed_metrics.py": "94f4e7d0a57bac0d1de4f92a2d0df2390e34bd0c1d91c91f12044fcad99021be",
+    "paired_report.py": "1820977f6104258dbb57e81db91db8706dbdaa7818fb778798cb79f818571167",
+    "prepare_v060_trial.py": "e0e3c4161a8868fea0c95a84b6cea03c017177c05f831607c8d602e271609212",
+    "system_scale.py": "4ac9bff37cf2b44bf1997e90db3515ff17f8367dc8d02027e573c75f3af9f686",
+    "trace_accounting.py": "dbea7baccba327a15c297a023405e1cd974dc4e8dbb71c519946374c7a139f67",
+    "v060-trial-schedule.json": "8e48e162ea8d1f9fc40acec690dd4e864f77886993ce946ef2f9f4a26d1906aa",
+    "v060_case_attempt.py": "5b5e2f03efa36a0cd654ba4623e95d59ebaa6366dbee98c8605c2e0bafcb80e3",
+    "v060_review_export.py": "e7a0538cc504f3747b63440b65495c109655840ce97b86c3cbb7764af68fb1f9",
+    "v060_runner.py": "2ef7b448afd610472c5b5a8c8c6ec929ccf8399bf8defaf3536a2ca90f565900",
+    "v060_schedule_run.py": "ec88c9b9bfd0cd4e884868dc0b716c029d084cadf036b453650dd97151723a77",
+    "v060_trial_attempt.py": "31d6ca9be7602f5ae72a67d720b803b5937db29fde502901fa3d34b24efcf526",
+    "v060_trial_command.py": "a0b0448d4cbff918f3f049f61eb00f06913e02625325071971a05050a1f8e7e1",
+    "v060_trial_lock.py": "8328a3c6d547e330ebde8f070a88fe004dfb06f24943f7a812bde8ccb9224585"
+  },
+  "schema_version": 1
+}

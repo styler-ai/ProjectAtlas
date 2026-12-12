@@ -161,7 +161,7 @@
 
 ## 24. Repeatable real-task agent evaluation (#490)
 
-- [ ] 24.1 After prerequisite acceptance, gap-audit the existing harness and published evaluation, then freeze representative v0.6 tasks, repositories, exact baseline/candidate/runtime/tool identities, equal-arm prompts and capabilities, success and stop rules, cold/warm conditions, rotated ordering, repeats, metrics, uncertainty, privacy and output bounds before observing either arm.
+- [x] 24.1 After prerequisite acceptance, gap-audit the existing harness and published evaluation, then freeze representative v0.6 tasks, repositories, exact baseline/candidate/runtime/tool identities, equal-arm prompts and capabilities, success and stop rules, cold/warm conditions, rotated ordering, repeats, metrics, uncertainty, privacy and output bounds before observing either arm.
 - [ ] 24.2 Reuse the existing harness unchanged when adequate, correct only demonstrated gaps with causal and positive compatibility proof plus applicable locked Rust/database/workspace gates, and execute both arms in rotated order while retaining every success, failure, timeout, invalid/setup trace, uncertainty and self-audit outcome.
 - [ ] 24.3 Validate repeatability and metric calculations, equal arm treatment, preregistered exclusions, sanitization and artifact bounds; publish compact observed results separately from modeled estimates, accept null or negative and no-product-code outcomes, and pass applicable owning harness, documentation and dependency gates without private paths, content or secrets.
 - [ ] 24.4 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.

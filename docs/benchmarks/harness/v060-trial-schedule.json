@@ -1,0 +1,187 @@
+{
+  "status": "planned, execution requires the accepted RC1 candidate and verified pinned source fixtures",
+  "pairCount": 18,
+  "trialCount": 36,
+  "pairedArmFirst": {
+    "atlas": 9,
+    "plain": 9
+  },
+  "conditionFirst": {
+    "warm": 4,
+    "cold": 5
+  },
+  "startingArmsByPosition": [
+    {
+      "plain": 4,
+      "atlas": 5
+    },
+    {
+      "atlas": 4,
+      "plain": 5
+    }
+  ],
+  "pairs": [
+    {
+      "repeat": 1,
+      "case": "cobol-migration",
+      "condition": "warm",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 1,
+      "case": "cobol-migration",
+      "condition": "cold",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    },
+    {
+      "repeat": 1,
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    },
+    {
+      "repeat": 1,
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 1,
+      "case": "huge-vscode",
+      "condition": "cold",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    },
+    {
+      "repeat": 1,
+      "case": "huge-vscode",
+      "condition": "warm",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 2,
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    },
+    {
+      "repeat": 2,
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 2,
+      "case": "huge-vscode",
+      "condition": "warm",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    },
+    {
+      "repeat": 2,
+      "case": "huge-vscode",
+      "condition": "cold",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 2,
+      "case": "cobol-migration",
+      "condition": "cold",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 2,
+      "case": "cobol-migration",
+      "condition": "warm",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    },
+    {
+      "repeat": 3,
+      "case": "huge-vscode",
+      "condition": "cold",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    },
+    {
+      "repeat": 3,
+      "case": "huge-vscode",
+      "condition": "warm",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 3,
+      "case": "cobol-migration",
+      "condition": "warm",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 3,
+      "case": "cobol-migration",
+      "condition": "cold",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    },
+    {
+      "repeat": 3,
+      "case": "ruby-load-path",
+      "condition": "cold",
+      "armOrder": [
+        "plain",
+        "atlas"
+      ]
+    },
+    {
+      "repeat": 3,
+      "case": "ruby-load-path",
+      "condition": "warm",
+      "armOrder": [
+        "atlas",
+        "plain"
+      ]
+    }
+  ]
+}

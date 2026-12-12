@@ -1,0 +1,8 @@
+{
+  "atlas_version": "0.6.0-rc1",
+  "effort": "medium",
+  "model": "gpt-6.2-sol",
+  "setup_timeout_seconds": 1800,
+  "source_commit": "7b36c61e76c96d8f3a426b9f62ffb70b69ed4848",
+  "task_timeout_seconds": 900
+}
