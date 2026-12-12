@@ -100,7 +100,11 @@ Built-in navigation covers Rust, Python, JavaScript, TypeScript, Java, Kotlin, C
 
 The published v0.5.1 optional parser pack contains **150 grammars** for Linux x64 and Windows x64. The current source provides Fortran and a COBOL source outline in the native runtime. Its optional pack retains the other **148 grammars**. The generated [language matrix](docs/language-support.md) and [relation matrix](docs/relation-support.md) show coverage for parsing, declarations, and relation resolution.
 
-Broader ABAP, COBOL, Fortran, Ruby, and SQL navigation is planned for [0.6.0](https://github.com/styler-ai/ProjectAtlas/issues/563).
+## Testing 0.6.0
+
+The [RC1 notes](docs/v0.6.0-rc1-release-notes.md) cover per-agent Memory Atlas checkpoints, ABAP, COBOL, Fortran, Ruby and SQL navigation, verified npm delivery and the [18-pair navigation evaluation](docs/benchmarks/v0.6-agent-navigation.md).
+
+Once [v0.6.0-rc1](https://github.com/styler-ai/ProjectAtlas/releases/tag/v0.6.0-rc1) is published as a prerelease, it does not replace the preceding stable GitHub Latest release. The stable installation default remains `v0.5.1`.
 
 ## In 0.5.1
 
