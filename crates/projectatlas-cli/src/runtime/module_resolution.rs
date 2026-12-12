@@ -5,13 +5,13 @@ use super::{
     NodeKind, SourceReadFailure, read_source_bytes_controlled, repo_path_to_native,
     source_changed_during_derivation,
 };
-use jsonc_parser::{ParseOptions as JsoncParseOptions, parse_to_serde_value};
+use jsonc_parser::{ParseOptions as JsoncParseOptions, parse_to_serde_value, parse_to_value};
 use projectatlas_symbols::{
     ConfiguredModuleResolution, EcmaScriptConfigKind, EcmaScriptModuleConfig,
     EcmaScriptPathMapping, MAX_CONFIGURED_MODULE_CONFIGS, MAX_CONFIGURED_MODULE_MAPPINGS,
     MAX_CONFIGURED_MODULE_TARGETS,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::path::Path;
 
 /// Maximum complete bytes admitted from one compiler configuration.
@@ -97,13 +97,22 @@ pub(super) fn load_configured_module_resolution(
                 ))
             },
         )?;
-        let value: Value =
-            parse_to_serde_value(content, &JsoncParseOptions::default()).map_err(|error| {
-                CliError::InvalidInput(format!(
-                    "failed to parse compiler configuration '{}': {error}",
-                    node.path
-                ))
-            })?;
+        let options = JsoncParseOptions::default();
+        let invalid_syntax = |error| {
+            CliError::InvalidInput(format!(
+                "failed to parse compiler configuration '{}': {error}",
+                node.path
+            ))
+        };
+        let mut value: Value = parse_to_serde_value(content, &options).map_err(invalid_syntax)?;
+        // The serde adapter represents both a missing root and an explicit null as JSON null.
+        if value.is_null()
+            && parse_to_value(content, &options)
+                .map_err(invalid_syntax)?
+                .is_none()
+        {
+            value = Value::Object(Map::new());
+        }
         let config = decode_config(node.path.as_str(), kind, &value, control)?;
         claim_module_config_total(
             &mut total_mappings,
@@ -380,14 +389,79 @@ mod tests {
     }
 
     #[test]
-    fn compiler_config_loader_rejects_malformed_and_non_utf8_after_bom()
+    fn compiler_config_loader_treats_absent_root_as_a_default_configuration()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let control = IndexWorkControl::new(IndexCancellation::new(), None);
+        for config_path in ["tsconfig.json", "jsconfig.json"] {
+            let path = temp.path().join(config_path);
+            fs::write(&path, b"{}")?;
+            let defaults = load_configured_module_resolution(
+                temp.path(),
+                &[config_node(config_path, b"{}")],
+                &control,
+            )?;
+            if defaults == projectatlas_symbols::ConfiguredModuleResolution::default() {
+                return Err(std::io::Error::other(
+                    "the default configuration must retain its scope",
+                )
+                .into());
+            }
+            for content in [
+                b"".as_slice(),
+                b" \t\n".as_slice(),
+                b"// Defaults\n/* No compiler overrides. */".as_slice(),
+                b"\xEF\xBB\xBF\r\n// Defaults".as_slice(),
+                UTF8_BOM,
+            ] {
+                fs::write(&path, content)?;
+                let configured = load_configured_module_resolution(
+                    temp.path(),
+                    &[config_node(config_path, content)],
+                    &control,
+                )?;
+                if configured != defaults {
+                    return Err(std::io::Error::other(format!(
+                        "{config_path} without a root changed its default configuration"
+                    ))
+                    .into());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compiler_config_loader_rejects_invalid_syntax_non_utf8_and_non_object_roots()
     -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let control = IndexWorkControl::new(IndexCancellation::new(), None);
 
         for config_path in ["tsconfig.json", "jsconfig.json"] {
+            for explicit in [
+                b"null".as_slice(),
+                b"/* present */ null".as_slice(),
+                b"[]".as_slice(),
+            ] {
+                fs::write(temp.path().join(config_path), explicit)?;
+                match load_configured_module_resolution(
+                    temp.path(),
+                    &[config_node(config_path, explicit)],
+                    &control,
+                ) {
+                    Err(CliError::InvalidInput(message))
+                        if message.contains("must contain a JSON object") => {}
+                    result => {
+                        return Err(std::io::Error::other(format!(
+                            "{config_path} explicit non-object root returned {result:?}"
+                        ))
+                        .into());
+                    }
+                }
+            }
             for (case, malformed) in [
                 ("after a leading BOM", [UTF8_BOM, b"{"].concat()),
+                ("with an unterminated comment", b"/* unfinished".to_vec()),
                 (
                     "with a complete BOM after byte zero",
                     [b"{".as_slice(), UTF8_BOM, b"}".as_slice()].concat(),

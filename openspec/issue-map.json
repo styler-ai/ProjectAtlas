@@ -399,7 +399,8 @@
             310,
             563,
             796,
-            802
+            802,
+            808
           ]
         },
         "493": {
@@ -412,7 +413,8 @@
             790,
             796,
             798,
-            802
+            802,
+            808
           ]
         },
         "563": {
@@ -434,6 +436,9 @@
           "blocked_by": [
             802
           ]
+        },
+        "808": {
+          "blocked_by": []
         }
       }
     }
@@ -1067,6 +1072,17 @@
           "issue": 796,
           "first_task": "1.1",
           "last_task": "2.3"
+        }
+      ]
+    },
+    "accept-empty-compiler-configurations": {
+      "contract": "checklist-v1",
+      "primary_issue": 808,
+      "owners": [
+        {
+          "issue": 808,
+          "first_task": "1.1",
+          "last_task": "2.2"
         }
       ]
     }

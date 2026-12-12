@@ -9334,6 +9334,7 @@ fn scan_does_not_exclude_repository_under_excluded_parent_name() -> Result<(), B
 #[test]
 fn compiler_config_utf8_bom_refreshes_through_cli_and_mcp() -> Result<(), Box<dyn Error>> {
     const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
+    const PAGE_TS_FILE: &str = "page.ts";
     const COMPILER_CONFIG: &[u8] =
         br#"{"compilerOptions":{"baseUrl":"src","paths":{"@/*":["*"]}}}"#;
     let temp = tempfile::tempdir()?;
@@ -9344,11 +9345,19 @@ fn compiler_config_utf8_bom_refreshes_through_cli_and_mcp() -> Result<(), Box<dy
         "export function useController(): string { return \"ok\"; }\n",
     )?;
     fs::write(
-        repo.join(SRC_DIR_NAME).join("page.ts"),
+        repo.join(SRC_DIR_NAME).join(PAGE_TS_FILE),
         "import { useController } from \"@/controller\";\nexport const value = useController();\n",
     )?;
     let config_path = repo.join(TS_CONFIG_FILE_NAME);
     fs::write(&config_path, [UTF8_BOM, COMPILER_CONFIG].concat())?;
+    let nested = repo.join(SRC_DIR_NAME).join("nested");
+    fs::create_dir_all(&nested)?;
+    let nested_config_path = nested.join(TS_CONFIG_FILE_NAME);
+    fs::write(&nested_config_path, b"")?;
+    fs::write(
+        nested.join(PAGE_TS_FILE),
+        "import { useController } from \"@/controller\";\nexport const nestedValue = useController();\n",
+    )?;
 
     let executable = mcp_contract_executable();
     let init = Command::new(&executable)
@@ -9358,7 +9367,7 @@ fn compiler_config_utf8_bom_refreshes_through_cli_and_mcp() -> Result<(), Box<dy
         .output()?;
     if !init.status.success() {
         return Err(io::Error::other(format!(
-            "init rejected UTF-8 BOM compiler configuration: {}",
+            "init rejected compiler configurations: {}",
             String::from_utf8_lossy(&init.stderr)
         ))
         .into());
@@ -9399,7 +9408,17 @@ fn compiler_config_utf8_bom_refreshes_through_cli_and_mcp() -> Result<(), Box<dy
         .into());
     }
 
+    fs::remove_file(&nested_config_path)?;
+    run_watch_once(&repo, &db)?;
+    let inherited_relation =
+        detailed_relation_payload(&repo, &db, "src/controller.ts", None, "inbound")?;
+    assert_detailed_resolution(&inherited_relation, 2, "resolved")?;
+
     fs::write(&config_path, [UTF8_BOM, COMPILER_CONFIG].concat())?;
+    fs::write(
+        &nested_config_path,
+        [UTF8_BOM, b"\n// Default nested configuration.\n"].concat(),
+    )?;
     let mut session = McpContractSession::spawn(&executable, &repo, &db)?;
     let report = session.call_tool(
         "atlas_watch_once",
@@ -9419,7 +9438,7 @@ fn compiler_config_utf8_bom_refreshes_through_cli_and_mcp() -> Result<(), Box<dy
     session.shutdown()?;
     if !report.contains("watch:") || !report.contains("single-refresh") {
         return Err(io::Error::other(format!(
-            "MCP watch did not report a successful BOM refresh: {report}"
+            "MCP watch did not report a successful compiler configuration refresh: {report}"
         ))
         .into());
     }
