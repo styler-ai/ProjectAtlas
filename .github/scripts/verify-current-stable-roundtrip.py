@@ -11,7 +11,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from contextlib import closing
+from contextlib import closing, ExitStack
 
 
 STABLE = "0.5.1"
@@ -48,17 +48,25 @@ def database_schema(path):
         ).fetchone()[0]
 
 
-def verified_database_backup(source, destination):
-    with closing(sqlite3.connect(f"{source.as_uri()}?mode=ro", uri=True)) as original:
-        with closing(sqlite3.connect(destination)) as copy:
-            original.backup(copy)
-            require(copy.execute("PRAGMA quick_check").fetchall() == [("ok",)],
-                    "Restored or backed-up database failed SQLite integrity validation")
+def transfer_snapshot(database, snapshot, *, restore=False):
+    # All fixture clients have exited. Allow SQLite to manage WAL sidecars on
+    # macOS, but refuse to create a missing project database. Keep both small
+    # snapshots in memory so their journal state cannot follow a restore.
+    with closing(sqlite3.connect(f"{database.as_uri()}?mode=rw", uri=True)) as disk:
+        source, destination = (snapshot, disk) if restore else (disk, snapshot)
+        source.backup(destination)
+        require(destination.execute("PRAGMA quick_check").fetchall() == [("ok",)],
+                "Restored or backed-up database failed SQLite integrity validation")
 
 
 def persistent_database_hashes(path):
     wal = path.with_name(path.name + "-wal")
-    return {entry.name: digest(entry) for entry in (path, wal) if entry.exists()}
+    # SQLite can create an empty WAL while opening a WAL-mode database for
+    # a refused read. Compare all persistent bytes, including any WAL frames.
+    hashes = {path.name: digest(path)}
+    if wal.exists() and wal.stat().st_size:
+        hashes[wal.name] = digest(wal)
+    return hashes
 
 
 def fixture_search_path(windows):
@@ -88,7 +96,7 @@ def verify_forwarder_identity(runtime, alias, native, forwarded, version, window
     require(native == forwarded, "Forwarder runtime capabilities or identity differ")
 
 
-def verify_roundtrip(workspace, inputs, root):
+def verify_roundtrip(workspace, inputs, root, stack):
     windows = os.name == "nt"
     executable_name = "projectatlas.exe" if windows else "projectatlas"
     stable = inputs / "predecessor"
@@ -111,7 +119,8 @@ def verify_roundtrip(workspace, inputs, root):
     require(candidate_manifest.count(f"{digest(candidate_runtime)}  {member}") == 1,
             "Staged candidate runtime does not match the verified package")
     home = root / "home"
-    home.mkdir()
+    home.mkdir(mode=0o700)
+    (home / ".cache").mkdir(mode=0o700)
     project = root / "project"
     (project / "src").mkdir(parents=True)
     subprocess.run(["git", "init", "--quiet", str(project)], check=True, timeout=30)
@@ -197,8 +206,8 @@ def verify_roundtrip(workspace, inputs, root):
     run([stable, "purpose", "set", SOURCE, ORIGINAL_PURPOSE])
     identity = purpose_and_identity(stable, ORIGINAL_PURPOSE)
     stable_schema = database_schema(database)
-    stable_backup = root / "stable-backup.db"
-    verified_database_backup(database, stable_backup)
+    stable_backup = stack.enter_context(closing(sqlite3.connect(":memory:")))
+    transfer_snapshot(database, stable_backup)
 
     candidate = activate(workspace, candidate_runtime, CANDIDATE)
     before_migration = persistent_database_hashes(database)
@@ -222,9 +231,58 @@ def verify_roundtrip(workspace, inputs, root):
             "lifecycle": {"state": "current"}, "body": {"kind": "technical_context"},
         }],
     }), encoding="utf-8")
-    run([candidate, "memory", "update", "--input", str(packet)])
-    candidate_backup = root / "candidate-backup.db"
-    verified_database_backup(database, candidate_backup)
+    # Cross the npm/native boundary on the same migrated project and carry
+    # the shim's authored write through uninstall, rollback and recovery.
+    tarball = workspace / "npm-candidate" / f"projectatlas-{CANDIDATE}.tgz"
+    require(digest(tarball) == os.environ["NPM_TARBALL_SHA256"], "Unexpected npm package digest")
+    archive = workspace / "release-assets" / manifest_path.name.removesuffix(".sha256")
+    require(candidate_manifest.count(f"{digest(archive)}  {archive.name}") == 1,
+            "Unexpected native archive digest")
+    consumer = root / "consumer"
+    consumer.mkdir()
+    npm = ["npm"]
+    if windows:
+        npm = ["node", str(Path(shutil.which("npm.cmd", path=env["PATH"])).parent
+                           / "node_modules/npm/bin/npm-cli.js")]
+    env.update(PROJECTATLAS_NPM_OFFLINE="1", PROJECTATLAS_NPM_ARCHIVE="",
+               npm_config_cache=str(home / "npm-cache"))
+
+    def package(*args, archive_path=""):
+        return subprocess.run([*npm, *args], cwd=consumer, check=True, timeout=120,
+                              env={**env, "PROJECTATLAS_NPM_ARCHIVE": archive_path},
+                              stdout=subprocess.PIPE, encoding="utf-8")
+
+    package("install", str(tarball), "--ignore-scripts", "--no-fund", "--no-audit")
+    installed = package("explore", "projectatlas", "--", "npm", "run", "materialize",
+                        archive_path=str(archive))
+    native = Path(installed.stdout.strip().splitlines()[-1]).resolve(strict=True)
+    require(native.is_relative_to(home) and digest(native) == digest(candidate_runtime),
+            "npm materialized a different runtime")
+    shims = consumer / "node_modules/.bin"
+    shim = ["pwsh", "-NoProfile", "-File", str(shims / "atlas.ps1")] if windows else [str(shims / "atlas")]
+    info = json.loads(run([*shim, "--format", "json", "runtime-info"]).stdout)
+    require(info["version"] == CANDIDATE and native.samefile(info["executable"]),
+            "npm did not forward to the materialized executable")
+    run([*shim, "memory", "update", "--input", str(packet)])
+    read = json.loads(run([candidate, "--format", "json", "memory", "read"]).stdout)
+    require(read["project_instance"] == identity and read["outcome"]["facts"][0]["fact"]["summary"]
+            == CANDIDATE_CONTEXT, "Installed plugin did not see the npm write")
+
+    test = "holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_and_mcp"
+    runner = workspace / "contract-artifacts/bin" / ("e2e_worktrees.exe" if windows else "e2e_worktrees")
+    result = subprocess.run(
+        [str(runner), test, "--exact", "--include-ignored", "--nocapture"], cwd=workspace,
+        env={**env, "PROJECTATLAS_MCP_CONTRACT_EXECUTABLE": str(native),
+             "PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT": str(workspace / "plugins/projectatlas")},
+        check=True, timeout=480, stdout=subprocess.PIPE, encoding="utf-8",
+    )
+    require(f"test {test} ... ok" in result.stdout.splitlines(), "Missing installed worktree test")
+    package("uninstall", "projectatlas", "--offline", "--ignore-scripts", "--no-audit")
+    require(not (consumer / "node_modules/projectatlas").exists() and not list(shims.glob("atlas*"))
+            and not list(shims.glob("projectatlas*")), "npm uninstall retained the package or a shim")
+    print(f"Verified npm lifecycle and installed worktree contract with runtime SHA256 {digest(native)}")
+    candidate_backup = stack.enter_context(closing(sqlite3.connect(":memory:")))
+    transfer_snapshot(database, candidate_backup)
 
     prior_runtime = root / STABLE / executable_name
     require(digest(prior_runtime) == expected_stable, "Installed stable runtime changed before rollback")
@@ -239,11 +297,11 @@ def verify_roundtrip(workspace, inputs, root):
             "Incompatible stable read changed the candidate database")
 
     # All installer and CLI processes have exited before restoring either fixture backup.
-    verified_database_backup(stable_backup, database)
+    transfer_snapshot(database, stable_backup, restore=True)
     require(database_schema(database) == stable_schema, "Stable backup restored the wrong schema")
     stable = activate(stable_source, stable_runtime, STABLE)
     require(purpose_and_identity(stable, ORIGINAL_PURPOSE) == identity, "Rollback changed project identity")
-    verified_database_backup(candidate_backup, database)
+    transfer_snapshot(database, candidate_backup, restore=True)
     require(database_schema(database) == candidate_schema, "Candidate backup restored the wrong schema")
     candidate = activate(workspace, candidate_runtime, CANDIDATE)
     require(purpose_and_identity(candidate, CANDIDATE_PURPOSE) == identity, "Recovery changed project identity")
@@ -261,8 +319,11 @@ def main():
     inputs = workspace / ".tmp/projectatlas-current-stable"
     for path in (inputs, inputs / "candidate", inputs / "predecessor", inputs / "predecessor/source"):
         require(path.resolve() == path, "Prepared roundtrip inputs must stay in the workspace")
-    with tempfile.TemporaryDirectory(prefix="projectatlas-stable-roundtrip-", dir=workspace) as scratch:
-        verify_roundtrip(workspace, inputs, Path(scratch))
+    # Use the same private cache ancestry as the native npm smoke fixture.
+    parent = Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else Path.home()
+    with tempfile.TemporaryDirectory(prefix="pa-rc-", dir=parent) as scratch:
+        with ExitStack() as stack:
+            verify_roundtrip(workspace, inputs, Path(scratch), stack)
 
 
 if __name__ == "__main__":
