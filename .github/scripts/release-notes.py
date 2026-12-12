@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from datetime import datetime
 from html.parser import HTMLParser
 
@@ -171,18 +172,33 @@ def section_for(title="", labels=(), fallback_title=""):
     return "Chores"
 
 
-def gh_json(endpoint):
-    return json.loads(
-        run(
-            [
-                "gh",
-                "api",
-                endpoint,
-                "-H",
-                "Accept: application/vnd.github+json",
-            ]
-        ).stdout
+def gh_json(endpoint, *fields):
+    """Read GitHub metadata, retrying only bounded transport and server failures."""
+    command = ["gh", "api", endpoint, "-H", "Accept: application/vnd.github+json", *fields]
+    transient_errors = (
+        "tls handshake timeout",
+        "connection reset by peer",
+        "unexpected eof",
+        "i/o timeout",
+        "http 500",
+        "http 502",
+        "http 503",
+        "http 504",
     )
+    for delay in (1, 3, None):
+        try:
+            process = subprocess.run(command, capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            error = "the request exceeded its 30-second timeout"
+            retryable = True
+        else:
+            if process.returncode == 0:
+                return json.loads(process.stdout)
+            error = process.stderr.strip()
+            retryable = any(marker in error.lower() for marker in transient_errors)
+        if delay is None or not retryable:
+            raise SystemExit(f"GitHub metadata read failed for {endpoint}: {error}")
+        time.sleep(delay)
 
 
 def previous_tag(version):
@@ -235,22 +251,16 @@ query($owner: String!, $name: String!, $number: Int!) {
   }
 }
 """
-    payload = json.loads(
-        run(
-            [
-                "gh",
-                "api",
-                "graphql",
-                "-f",
-                f"query={query}",
-                "-F",
-                f"owner={owner}",
-                "-F",
-                f"name={name}",
-                "-F",
-                f"number={number}",
-            ]
-        ).stdout
+    payload = gh_json(
+        "graphql",
+        "-f",
+        f"query={query}",
+        "-F",
+        f"owner={owner}",
+        "-F",
+        f"name={name}",
+        "-F",
+        f"number={number}",
     )
     pull_request = payload["data"]["repository"]["pullRequest"]
     closed_issues = [
@@ -321,6 +331,57 @@ def write_notes(repo, version):
 
 
 def self_test():
+    from unittest.mock import patch
+
+    endpoint = "/repos/example/project/commits/sample/pulls"
+    reset = subprocess.CompletedProcess([], 1, "", "read: connection reset by peer")
+    success = subprocess.CompletedProcess([], 0, "[]", "")
+    with patch.object(subprocess, "run", side_effect=[reset, success]) as command, patch.object(
+        time, "sleep"
+    ) as sleep:
+        assert gh_json(endpoint) == []
+        assert command.call_count == 2
+        sleep.assert_called_once_with(1)
+
+    timeout = subprocess.TimeoutExpired(["gh", "api", endpoint], 30)
+    with patch.object(subprocess, "run", side_effect=[timeout, reset, reset]) as command, patch.object(
+        time, "sleep"
+    ) as sleep:
+        try:
+            gh_json(endpoint)
+        except SystemExit as error:
+            assert "connection reset by peer" in str(error)
+        else:
+            raise AssertionError("exhausted GitHub metadata retries unexpectedly succeeded")
+        assert command.call_count == 3
+        assert [call.args for call in sleep.call_args_list] == [(1,), (3,)]
+
+    forbidden = subprocess.CompletedProcess([], 1, "", "gh: Forbidden (HTTP 403)")
+    with patch.object(subprocess, "run", return_value=forbidden) as command, patch.object(
+        time, "sleep"
+    ) as sleep:
+        try:
+            gh_json(endpoint)
+        except SystemExit as error:
+            assert "HTTP 403" in str(error)
+        else:
+            raise AssertionError("a forbidden GitHub metadata request unexpectedly succeeded")
+        assert command.call_count == 1
+        sleep.assert_not_called()
+
+    malformed = subprocess.CompletedProcess([], 0, "not json", "")
+    with patch.object(subprocess, "run", return_value=malformed) as command, patch.object(
+        time, "sleep"
+    ) as sleep:
+        try:
+            gh_json(endpoint)
+        except json.JSONDecodeError:
+            pass
+        else:
+            raise AssertionError("malformed GitHub metadata unexpectedly succeeded")
+        assert command.call_count == 1
+        sleep.assert_not_called()
+
     body_html = """
 <blockquote>
   <h2>Summary</h2>

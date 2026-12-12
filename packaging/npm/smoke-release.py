@@ -397,10 +397,13 @@ def verify_consumer(tarball, archive, version, root, npm_cli=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tarball", required=True, type=Path)
+    parser.add_argument("--expected-sha256")
     parser.add_argument("--archive", required=True, type=Path)
     parser.add_argument("--version", required=True)
     parser.add_argument("--npm-cli", type=Path)
     args = parser.parse_args()
+    if args.expected_sha256 is not None and executable_digest(args.tarball) != args.expected_sha256:
+        parser.error("Staged npm tarball differs from the package job output")
     # Use a private profile path on a native volume. A checkout can be shared
     # and the system temp directory can use tmpfs, which the database rejects.
     fixture_parent = Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else Path.home()

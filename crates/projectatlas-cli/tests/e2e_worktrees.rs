@@ -1098,6 +1098,8 @@ fn holistic_agent_worktree_flow_keeps_local_atlases_isolated_across_cli_watch_an
     }
     let aggregate_calls_before_remove = aggregate_calls_after_tui;
 
+    verify_installed_memory_lifecycle(&executable, &review, &review_db, &linked)?;
+
     let git_before_remove = git_command_for_root(&repo)
         .args(["worktree", "list", "--porcelain"])
         .output()?;
@@ -5053,6 +5055,296 @@ fn watch_once_detects_new_files_folders_text_and_symbols() -> Result<(), Box<dyn
         .success()
         .stdout(predicate::str::contains("auto_detected_new_file"));
     Ok(())
+}
+
+/// Exercise the installed runtime's authored memory lifecycle in a live worktree.
+fn verify_installed_memory_lifecycle(
+    executable: &Path,
+    root: &Path,
+    database: &Path,
+    sibling: &Path,
+) -> Result<(), Box<dyn Error>> {
+    const READ: &str = "atlas_memory";
+    const UPDATE: &str = "atlas_memory_update";
+    const PRIVATE: &str = "Private agent checkpoint evidence";
+    const HANDOFF: &str = "Reviewed worktree handoff";
+    const REVIEWED_FACT: &str = "Reviewed project architecture context";
+    const FIRST_DECISION: &str = "First competing review";
+    const SECOND_DECISION: &str = "Second competing review";
+    let cli = |args: &[&str], request: Option<&Value>| {
+        memory_contract_command(executable, root, args, request)
+    };
+    let shared = |revision: &Value, key, summary| {
+        json!({
+            "scope":"shared_context", "expected_revision":revision, "upsert":[{
+                "key":key, "summary":summary, "review":"reviewed",
+                "lifecycle":{"state":"current"}, "body":{"kind":"technical_context"}
+            }]
+        })
+    };
+    let mut mcp = McpContractSession::spawn(executable, root, database)?;
+    let written = mcp.call_tool(
+        UPDATE,
+        &json!({"request":shared(&json!("0"), "architecture", REVIEWED_FACT)}),
+    );
+    let written = complete_mcp_test_after_shutdown(written, || mcp.shutdown())?;
+    if !written.contains("status: changed") {
+        return Err(io::Error::other(format!(
+            "installed MCP did not store reviewed context: {written}"
+        ))
+        .into());
+    }
+    let initial = cli(&["read"], None)?;
+    require_json_string(
+        &initial,
+        &["outcome", "facts", "0", "fact", "summary"],
+        REVIEWED_FACT,
+    )?;
+
+    let revision = &initial["scope_revision"];
+    let first = shared(revision, "decision", FIRST_DECISION);
+    let second = shared(revision, "decision", SECOND_DECISION);
+    let mut blocker = Connection::open(database)?;
+    let lease = blocker.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let blocked = memory_contract_cli(executable, root, &["update"], Some(&first)).output()?;
+    let before_release = cli(&["status"], None)?;
+    lease.rollback()?;
+    if blocked.status.success()
+        || !String::from_utf8_lossy(&blocked.stderr).contains("database is locked")
+        || before_release["sequence"] != initial["sequence"]
+    {
+        return Err(io::Error::other(format!(
+            "installed memory writer did not refuse SQLite contention atomically: {blocked:?}"
+        ))
+        .into());
+    }
+
+    let start = std::sync::Barrier::new(2);
+    let (main_write, competing_write) = thread::scope(|scope| {
+        let competitor = scope.spawn(|| {
+            start.wait();
+            cli(&["update"], Some(&second)).map_err(|error| error.to_string())
+        });
+        start.wait();
+        let main_write = cli(&["update"], Some(&first));
+        let competing_write = competitor
+            .join()
+            .map_err(|error| io::Error::other(format!("memory writer panicked: {error:?}")))?;
+        Ok::<_, io::Error>((main_write, competing_write))
+    })?;
+    let writes = [main_write?, competing_write.map_err(io::Error::other)?];
+    let statuses: BTreeSet<_> = writes
+        .iter()
+        .filter_map(|value| value["status"].as_str())
+        .collect();
+    if statuses != BTreeSet::from(["changed", "conflict"]) {
+        return Err(io::Error::other(format!(
+            "competing installed memory writes returned {writes:?}"
+        ))
+        .into());
+    }
+    let winning_decision = if writes[0]["status"] == "changed" {
+        FIRST_DECISION
+    } else {
+        SECOND_DECISION
+    };
+    let after_race = cli(&["status"], None)?;
+    require_json_string(&after_race, &["sequence"], "2")?;
+
+    let assignment = |target: &Value, revision: &Value, change: &Value| {
+        json!({
+            "scope":"assignment", "target":target, "expected_revision":revision, "change":change
+        })
+    };
+    let terms = json!({"action":"admit", "terms":{
+        "outcome":"Review the selected worktree", "completion":"Share checked evidence"
+    }});
+    let project = &after_race["project_instance"];
+    let active = json!({"project_instance":project,"agent_instance":"reviewer","assignment":"3-worktree-review"});
+    let admit = cli(&["update"], Some(&assignment(&active, &json!("0"), &terms)))?;
+    require_json_string(&admit, &["status"], "changed")?;
+    let checkpoint = |target: &Value, revision: &Value| {
+        json!({
+            "scope":"checkpoint", "target":target, "expected_revision":"0", "assignment_revision":revision,
+            "change":{"action":"replace", "checkpoint":{"progress":PRIVATE,"next_action":"Share checked evidence"},
+                      "handoff":{"summary":HANDOFF}}
+        })
+    };
+    let saved = cli(&["update"], Some(&checkpoint(&active, &admit["revision"])))?;
+    require_json_string(&saved, &["status"], "changed")?;
+    let finished = json!({"project_instance":project,"agent_instance":"finished-reviewer","assignment":"5-scope-review"});
+    let started = cli(
+        &["update"],
+        Some(&assignment(&finished, &json!("0"), &terms)),
+    )?;
+    require_json_string(&started, &["status"], "changed")?;
+    let ended = cli(
+        &["update"],
+        Some(&assignment(
+            &finished,
+            &started["revision"],
+            &json!({"action":"complete"}),
+        )),
+    )?;
+    require_json_string(&ended, &["status"], "changed")?;
+    let terminal_write = cli(
+        &["update"],
+        Some(&checkpoint(&finished, &ended["revision"])),
+    )?;
+    require_json_string(&terminal_write, &["status"], "assignment_unavailable")?;
+
+    let before = cli(&["status"], None)?;
+    let rows = before["pressure"]["usage"]["rows"]
+        .as_u64()
+        .and_then(|rows| rows.checked_sub(1))
+        .ok_or_else(|| io::Error::other("worktree must retain an eligible terminal assignment"))?;
+    let path = root.join(ATLAS_DIR_NAME).join("config.toml");
+    let original = fs::read_to_string(&path)?;
+    let mut config: toml::Value = toml::from_str(&original)?;
+    config
+        .as_table_mut()
+        .ok_or_else(|| io::Error::other("worktree configuration is not a table"))?
+        .insert(
+            "memory_atlas".to_owned(),
+            toml::Value::try_from(projectatlas_core::memory::MemoryBudgetLimits {
+                rows: u32::try_from(rows)?,
+                checkpoints: 2,
+                // Agent recovery reserves room for the assignment, checkpoint, and handoff.
+                recovery_rows: 3,
+                ..Default::default()
+            })?,
+        );
+    fs::write(&path, toml::to_string(&config)?)?;
+    let preview = cli(&["compact"], None)?;
+    require_json_bool(&preview, &["applied"], false)?;
+    if preview["after"]["rows"] != rows || cli(&["status"], None)?["sequence"] != before["sequence"]
+    {
+        return Err(io::Error::other(format!(
+            "preview failed to select exactly one releasable row: {preview}"
+        ))
+        .into());
+    }
+    let token = preview["preview_token"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("memory cleanup omitted its preview token"))?;
+    let applied = cli(&["compact", "--apply", "--preview-token", token], None)?;
+    require_json_bool(&applied, &["applied"], true)?;
+    if applied["after"] != preview["after"] || applied["sequence"] == preview["sequence"] {
+        return Err(io::Error::other(format!(
+            "applied cleanup differed from its preview: {applied}"
+        ))
+        .into());
+    }
+
+    let shared_read = cli(&["read"], None)?;
+    let pressure = cli(
+        &["update"],
+        Some(&shared(
+            &shared_read["scope_revision"],
+            "excess",
+            "Additional proposed context",
+        )),
+    )?;
+    require_json_string(&pressure, &["status"], "pressure")?;
+    let after_refusal = cli(&["status"], None)?;
+    if after_refusal["sequence"] != applied["sequence"]
+        || after_refusal["pressure"]["usage"] != applied["after"]
+    {
+        return Err(io::Error::other("refused memory write changed retained state").into());
+    }
+    let isolated = memory_contract_command(executable, sibling, &["read"], None)?;
+    require_json_array_len(&isolated, &["outcome", "facts"], 0)?;
+
+    let mut resumed = McpContractSession::spawn(executable, root, database)?;
+    let result = (|| {
+        let agent = resumed.call_tool(
+            READ,
+            &json!({"request":{"scope":{"view":"agent","target":active}}}),
+        )?;
+        let handoff = resumed.call_tool(
+            READ,
+            &json!({"request":{"scope":{"view":"handoff","target":active}}}),
+        )?;
+        let shared_context = resumed.call_tool(
+            READ,
+            &json!({"request":{"scope":{"view":"shared_context"},"mode":"list","limit":1}}),
+        )?;
+        let cursor = memory_page_cursor(&shared_context)?.ok_or_else(|| {
+            io::Error::other("first bounded installed memory page omitted its continuation")
+        })?;
+        let next = resumed.call_tool(READ, &json!({"request":{"scope":{"view":"shared_context"},"mode":"list","limit":1,"cursor":cursor}}))?;
+        let facts_on_page = |page: &str| {
+            [
+                page.contains(REVIEWED_FACT),
+                page.contains(winning_decision),
+            ]
+        };
+        let (first, second) = (facts_on_page(&shared_context), facts_on_page(&next));
+        if !agent.contains(PRIVATE)
+            || !handoff.contains(HANDOFF)
+            || handoff.contains(PRIVATE)
+            || [&shared_context, &next].iter().any(|page| {
+                page.contains(PRIVATE) || !page.lines().any(|line| line == "returned: 1")
+            })
+            || !matches!(
+                (first, second),
+                ([true, false], [false, true]) | ([false, true], [true, false])
+            )
+            || memory_page_cursor(&next)?.is_some()
+        {
+            return Err(io::Error::other(format!("bounded installed recovery or handoff isolation failed: {agent}\n{handoff}\n{shared_context}\n{next}")).into());
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || resumed.shutdown())?;
+    fs::write(path, original)?;
+    Ok(())
+}
+
+fn memory_contract_command(
+    executable: &Path,
+    root: &Path,
+    args: &[&str],
+    request: Option<&Value>,
+) -> Result<Value, Box<dyn Error>> {
+    let output = memory_contract_cli(executable, root, args, request)
+        .assert()
+        .success();
+    Ok(serde_json::from_slice(&output.get_output().stdout)?)
+}
+
+/// Parse only the top-level TOON continuation scalar, preserving the opaque value.
+fn memory_page_cursor(page: &str) -> Result<Option<String>, Box<dyn Error>> {
+    let scalar = page
+        .lines()
+        .find_map(|line| line.strip_prefix("next_cursor: "))
+        .ok_or_else(|| io::Error::other("memory page omitted the continuation field"))?;
+    match YamlLoader::load_from_str(scalar)?.as_slice() {
+        [Yaml::Null] => Ok(None),
+        [Yaml::String(token)] if !token.is_empty() => Ok(Some(token.clone())),
+        _ => Err(io::Error::other("memory page returned an invalid continuation").into()),
+    }
+}
+
+fn memory_contract_cli(
+    executable: &Path,
+    root: &Path,
+    args: &[&str],
+    request: Option<&Value>,
+) -> Command {
+    let mut command = Command::new(executable);
+    command
+        .current_dir(root)
+        .env("PROJECTATLAS_NO_TELEMETRY", "1")
+        .timeout(Duration::from_secs(30))
+        .args(["--format", "json", "memory"])
+        .args(args);
+    if let Some(request) = request {
+        command
+            .args(["--input", "-"])
+            .write_stdin(request.to_string());
+    }
+    command
 }
 
 /// Persistent real MCP session used by E2E contract clients.

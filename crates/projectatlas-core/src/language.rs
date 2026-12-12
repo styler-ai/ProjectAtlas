@@ -20,7 +20,7 @@ const SQLPARSER_VERSION: &str = "0.64.0";
 pub const SEMANTIC_PROVIDER_CONTRACT_VERSION: u32 = 1;
 
 /// Version of the accepted language capability floor.
-pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 29;
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION: u32 = 30;
 
 /// Version of exact detector precedence and content-matching semantics.
 pub const LANGUAGE_DETECTION_POLICY_VERSION: u32 = 1;
@@ -198,6 +198,10 @@ pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V28_DIGEST: &str =
 pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V29_DIGEST: &str =
     "b65333b1b1d145026afcb98cf97c612030c8da149f35155c863b581f50f63bbd";
 
+/// Acceptance seal binding ProjectAtlas-owned parser provenance to the v0.6.0 RC1 runtime.
+pub const ACCEPTED_LANGUAGE_CAPABILITY_SET_V30_DIGEST: &str =
+    "1b7e20cc8dbc7703f9145577b35af188741fa2931dab48929e11eb09d36b56f2";
+
 /// Historical digest seals indexed by accepted capability-set version.
 const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_VERSION as usize] = [
@@ -230,6 +234,7 @@ const HISTORICAL_ACCEPTED_LANGUAGE_CAPABILITY_DIGESTS: [&str;
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V27_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V28_DIGEST,
     ACCEPTED_LANGUAGE_CAPABILITY_SET_V29_DIGEST,
+    ACCEPTED_LANGUAGE_CAPABILITY_SET_V30_DIGEST,
 ];
 
 /// Maximum content prefix inspected by the bounded content/dialect detector.

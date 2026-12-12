@@ -13,7 +13,7 @@ Issue #493 SHALL be the sole native parent of every other accepted `v0.6.0-00` i
 
 #### Scenario: Deferred real-task evaluation is reconciled
 - **WHEN** #490 is admitted for the v0.6 evidence cycle under its current specification
-- **THEN** it is a direct #493 child and blocker, #310 and #563 are its direct prerequisites, and release acceptance consumes its reviewed preregistration and bounded observed results without claiming historical v0.5 execution or adding evaluation work to v0.5.1-rc1
+- **THEN** it is a direct #493 child and blocker, #310, #563, #796, #802 and #808 are its direct prerequisites, and release acceptance consumes its reviewed preregistration and bounded observed results without claiming historical v0.5 execution or adding evaluation work to v0.5.1-rc1
 
 ### Requirement: Release acceptance freezes exact complete inputs
 #493 SHALL freeze one exact revision/artifact set only after every child issue, mapped task, required test/document/diagram, dependency, and actionable review finding is complete.
@@ -53,6 +53,10 @@ The exact installed candidate SHALL pass one end-to-end workflow composing the a
 
 ### Requirement: Prerelease and stable state are independently read back
 `v0.6.0-rc1` SHALL be a non-draft prerelease and preserve the stable Latest tag captured at the candidate freeze. Stable v0.6.0 SHALL repeat installed and hosted proof before Latest/downstream/milestone finalization.
+
+#### Scenario: RC1 artifacts are rebuilt for publication
+- **WHEN** a rehearsal or publication assembles RC1 native packages
+- **THEN** every supported platform verifies the v0.5.1 upgrade and backup rollback with that run’s verified candidate executable before publication can proceed
 
 #### Scenario: RC1 publication
 - **WHEN** explicit authorization exists and all candidate proof passes
