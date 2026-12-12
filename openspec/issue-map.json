@@ -394,6 +394,11 @@
         "388": {
           "blocked_by": []
         },
+        "466": {
+          "blocked_by": [
+            751
+          ]
+        },
         "490": {
           "blocked_by": [
             310,
@@ -408,8 +413,11 @@
             310,
             314,
             388,
+            466,
             490,
             563,
+            751,
+            767,
             790,
             796,
             798,
@@ -423,19 +431,29 @@
             798
           ]
         },
+        "751": {
+          "blocked_by": []
+        },
+        "767": {
+          "blocked_by": [
+            314,
+            466,
+            751
+          ]
+        },
         "790": {
-          "blocked_by": []
-        },
-        "798": {
-          "blocked_by": []
-        },
-        "802": {
           "blocked_by": []
         },
         "796": {
           "blocked_by": [
             802
           ]
+        },
+        "798": {
+          "blocked_by": []
+        },
+        "802": {
+          "blocked_by": []
         },
         "808": {
           "blocked_by": []
@@ -1083,6 +1101,39 @@
           "issue": 808,
           "first_task": "1.1",
           "last_task": "2.2"
+        }
+      ]
+    },
+    "verify-specification-source-traceability": {
+      "contract": "checklist-v1",
+      "primary_issue": 751,
+      "owners": [
+        {
+          "issue": 751,
+          "first_task": "1.1",
+          "last_task": "3.2"
+        }
+      ]
+    },
+    "bounded-local-graph-browser": {
+      "contract": "checklist-v1",
+      "primary_issue": 466,
+      "owners": [
+        {
+          "issue": 466,
+          "first_task": "1.1",
+          "last_task": "3.2"
+        }
+      ]
+    },
+    "architecture-steering-center": {
+      "contract": "checklist-v1",
+      "primary_issue": 767,
+      "owners": [
+        {
+          "issue": 767,
+          "first_task": "1.1",
+          "last_task": "4.2"
         }
       ]
     }
