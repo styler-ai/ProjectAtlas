@@ -10,13 +10,33 @@ A Linux release probe using the committed guest on generated tagged Writer inven
 | 900 | 1052365 | 4111590280 | 15794176 | Fatal |
 | 1200 | 1397276 | 5500434306 | 20250624 | Fatal |
 
+## Goals / Non-Goals
+
+Admit larger tagged reports within predictable per-document work and memory limits. Preserve page locators, companion code and atomic publication. No unlimited execution, page-local reparse or change to the bundled guest is required.
+
+## Dependencies / Cross-Issue Impact
+
+#796 established tagged extraction and publication behavior. #819 changes the host allowance and reuses verified extraction for summaries and symbols. #493 must repeat installed indexing, upgrade and rollback checks with the new derivation policy. The frozen #490 evaluation remains historical evidence.
+
 ## Decisions
 
 These inputs cost roughly 3822–3937 units per byte. Use 4096 units per byte with a floor of one billion and a hard ceiling of three billion. The floor keeps the existing small compressed rendering control and protects ordinary short inputs. The ceiling covers the 600-row case with bounded headroom and fits the public 32-bit count including the first disallowed unit. Compute from actual input bytes using saturating arithmetic. Large opaque images may receive extra headroom but never incur prepaid work.
 
 Reuse the same suspended call and remaining balance across 10000-unit grants, including larger single-operation requests. Never restart parsing, independently split cross-referenced objects or replenish per page. Retain the ten-second execution deadline, shared cancellation, 64 MiB guest memory and decoded stream limits. Preserve fatal pre-admission stops and explicit incomplete coverage after admission. The 900-row report tests the latter boundary. Inputs whose structure alone exceeds the hard limit can still refuse publication.
 
-## Upgrade and verification
+## Risks / Trade-offs
+
+Input size is an imperfect estimate of decoded work. A compressed report can exhaust the allowance even at a modest size. The existing ceiling, deadline and cancellation checks stay in force. Reusing an extraction can retain extra memory during publication. Charge it to the shared staging budget and discard it before graph processing. If the cache cannot retain a result, perform the ordinary extraction.
+
+## Open Questions
+
+None.
+
+## Migration Plan
+
+Policy 31 invalidates older derived evidence once. Preserve authored state, project identity and the last usable generation until the replacement publishes. A rollback to a compatible earlier runtime must rebuild under that runtime's own policy before relying on derived results.
+
+### Upgrade and verification
 
 Advance the existing derivation policy once. Compare unchanged recovery with cold indexing and subsequent no-op refresh. Check companion code, page locators, the small rendering-gap fixture and malformed input. No new storage or architecture component is needed.
 
