@@ -39,3 +39,11 @@ None.
 The manifest and lockfile matched the automated Cargo proposal byte for byte. Both workflow files matched the Actions proposal and still request cargo-deny 0.20.2. The pinned Rust preflight, locked offline inventory, duplicate review, all-feature deny check with warnings denied, and npm audit of the Mermaid parser passed. Terra High reviewed the diff and dependency ownership.
 
 On Linux, both repository policy tests passed. Five focused native tests covered packaged CLI and MCP SQLite effects, snapshot round trips preserving authored state, DOCX updates and partial coverage, and bounded PDF and DOCX navigation. The dispatch-only release installer still requires a rehearsal on the integrated revision.
+
+## Integrated verification
+
+[The reviewed change](https://github.com/styler-ai/ProjectAtlas/pull/827) merged with the tested tree. The [protected run](https://github.com/styler-ai/ProjectAtlas/actions/runs/49167549967) passed the installer action and dependency policy, Rust checks, and native jobs on Linux, Windows, Intel macOS and Apple Silicon. All four passed the fixed PDF parser and document resource steps. CodeQL passed.
+
+The merged manifest and lockfile matched [the rebased Cargo proposal](https://github.com/styler-ai/ProjectAtlas/pull/813) byte for byte. Both workflow files matched [the Actions proposal](https://github.com/styler-ai/ProjectAtlas/pull/795). Both superseded proposals closed. GitHub reported zero open Dependabot alerts and zero outstanding Dependabot PRs on 14 December 2026 in Berlin.
+
+A separate integrated Linux preview passed the packaged CLI and Center browser workflows. A 600-row numbered PDF retained every item, and an unchanged refresh performed no parsing. The dependency updates introduce no new architecture boundary. Keep the final release rehearsal and fresh parser proof under #493 because the lockfile changed.
