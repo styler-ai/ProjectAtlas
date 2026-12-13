@@ -1,6 +1,6 @@
 ## 1. Recovery and navigation
 
-- [ ] 1.1 Freeze the recovery matrix for empty and populated checkouts, parent and child scopes, governing skills, references, freshness and retention. Reproduce the stale open handoff and establish read and write baselines.
+- [x] 1.1 Freeze the recovery matrix for empty and populated checkouts, parent and child scopes, governing skills, references, freshness and retention. Reproduce the stale open handoff and establish read and write baselines.
 - [ ] 1.2 Compose bounded, deduplicated recovery for startup, resume and compaction. Verify goal, decisions, assignment, blockers, next action, trusted skill order, conflict handling and useful empty-state navigation across CLI and MCP.
 - [ ] 1.3 Route agents from relevant architecture views to verified symbols, dependencies, callers, tests and specifications. Verify reflection on changes, explicit unknowns and recovery when evidence returns.
 
