@@ -423,7 +423,9 @@
             798,
             802,
             808,
-            818
+            818,
+            819,
+            824
           ]
         },
         "563": {
@@ -460,6 +462,12 @@
           "blocked_by": []
         },
         "818": {
+          "blocked_by": []
+        },
+        "819": {
+          "blocked_by": []
+        },
+        "824": {
           "blocked_by": []
         }
       }
@@ -1141,6 +1149,17 @@
         }
       ]
     },
+    "refresh-rc1-dependabot-inputs": {
+      "contract": "checklist-v1",
+      "primary_issue": 824,
+      "owners": [
+        {
+          "issue": 824,
+          "first_task": "1.1",
+          "last_task": "2.2"
+        }
+      ]
+    },
     "architecture-steering-center": {
       "contract": "checklist-v1",
       "primary_issue": 767,
@@ -1149,6 +1168,17 @@
           "issue": 767,
           "first_task": "1.1",
           "last_task": "4.2"
+        }
+      ]
+    },
+    "scale-pdf-execution-fuel": {
+      "contract": "checklist-v1",
+      "primary_issue": 819,
+      "owners": [
+        {
+          "issue": 819,
+          "first_task": "1.1",
+          "last_task": "1.3"
         }
       ]
     }

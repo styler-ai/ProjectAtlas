@@ -280,6 +280,32 @@ pub struct DocumentFacts {
 }
 
 impl DocumentFacts {
+    /// Allocation payload retained when this result is reused by symbol staging.
+    #[must_use]
+    pub fn retained_bytes(&self) -> usize {
+        fn locator_bytes(locator: &DocumentLocator) -> usize {
+            match locator {
+                DocumentLocator::Pdf { .. } => 0,
+                DocumentLocator::Docx { part, .. } => part.capacity(),
+            }
+        }
+        let mut bytes = size_of::<Self>()
+            + self.text.capacity()
+            + self.facts.capacity() * size_of::<DocumentFact>()
+            + self.symbols.capacity() * size_of::<DocumentSymbol>();
+        if let DocumentCompleteness::Partial { gaps } = &self.completeness {
+            bytes += gaps.capacity() * size_of::<DocumentCoverageGap>();
+        }
+        for fact in &self.facts {
+            bytes += fact.text.capacity() + locator_bytes(&fact.locator);
+        }
+        for symbol in &self.symbols {
+            bytes +=
+                symbol.font.as_ref().map_or(0, String::capacity) + locator_bytes(&symbol.locator);
+        }
+        bytes
+    }
+
     /// Project exact document facts into the existing sparse symbol graph.
     /// The admitted format, not a caller's optional language hint, owns the graph language.
     #[must_use]

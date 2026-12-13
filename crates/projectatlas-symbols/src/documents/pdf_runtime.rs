@@ -19,8 +19,15 @@ use wasmi_core::LimiterError;
 const PARSER: &[u8] = include_bytes!("../../../../packaging/pdf-parser/parser.wasm");
 /// Guest heap, input, decoded objects, text and wire all share this ceiling.
 const MEMORY_BYTES: usize = 64 * 1024 * 1024;
-/// Includes allocation, parser execution, and output accessor calls.
-const TOTAL_FUEL: u64 = 1_000_000_000;
+/// Scale once from the admitted input, never from guest-declared sizes or page counts.
+/// Tagged Writer reports cost just under 4096 units per byte. Keep the existing
+/// small-document allowance and leave room for the first refused unit on 32-bit hosts.
+fn document_fuel(input_bytes: usize) -> usize {
+    input_bytes
+        .saturating_mul(4096)
+        .clamp(1_000_000_000, 3_000_000_000)
+}
+
 /// Yield often enough to observe the caller's cancellation during parsing.
 const FUEL_SLICE: u64 = 10_000;
 
@@ -28,12 +35,15 @@ const FUEL_SLICE: u64 = 10_000;
 struct PdfStoreLimits {
     /// Configured Wasmi resource ceilings.
     limits: StoreLimits,
+    /// Original ceiling including allocation, execution and output accessors.
+    fuel_limit: usize,
     /// Set only after the guest's structural admission pass.
     admitted: bool,
 }
 
-impl Default for PdfStoreLimits {
-    fn default() -> Self {
+impl PdfStoreLimits {
+    /// Set up a fresh, isolated allowance for one PDF.
+    fn for_input(bytes: usize) -> Self {
         Self {
             limits: StoreLimitsBuilder::new()
                 .memory_size(MEMORY_BYTES)
@@ -43,6 +53,7 @@ impl Default for PdfStoreLimits {
                 .table_elements(4096)
                 .trap_on_grow_failure(true)
                 .build(),
+            fuel_limit: document_fuel(bytes),
             admitted: false,
         }
     }
@@ -128,15 +139,13 @@ fn expanded_result(
 }
 
 /// Preserve interpreter resource refusals as typed document limits.
-fn vm_error(error: &wasmi::Error) -> DocumentExtractionError {
+fn vm_error(error: &wasmi::Error, maximum: usize) -> DocumentExtractionError {
     match error.as_trap_code() {
         Some(wasmi::TrapCode::GrowthOperationLimited) => {
             limit(DocumentLimit::MemoryBytes, MEMORY_BYTES)
         }
         Some(wasmi::TrapCode::StackOverflow) => malformed("PDF guest stack overflow"),
-        Some(wasmi::TrapCode::OutOfFuel) => {
-            limit(DocumentLimit::ExecutionFuel, TOTAL_FUEL as usize)
-        }
+        Some(wasmi::TrapCode::OutOfFuel) => limit(DocumentLimit::ExecutionFuel, maximum),
         _ => malformed(error.to_string()),
     }
 }
@@ -284,21 +293,22 @@ pub(super) fn extract_pages(
 ) -> Result<PdfPages, DocumentExtractionError> {
     let (module, control) = initialize_parser(control, stage, parser_module)?;
     let engine = module.engine();
-    let mut store = Store::new(engine, PdfStoreLimits::default());
+    let mut store = Store::new(engine, PdfStoreLimits::for_input(bytes.len()));
+    let maximum = store.data().fuel_limit;
     store.limiter(|limits| limits);
     store
-        .set_fuel(TOTAL_FUEL)
-        .map_err(|error| vm_error(&error))?;
+        .set_fuel(maximum as u64)
+        .map_err(|error| vm_error(&error, maximum))?;
     let instance = linker(engine)?
         .instantiate_and_start(&mut store, module)
-        .map_err(|error| vm_error(&error))?;
+        .map_err(|error| vm_error(&error, maximum))?;
     let input = instance
         .get_typed_func::<u32, u32>(&store, "input")
-        .map_err(|error| vm_error(&error))?;
+        .map_err(|error| vm_error(&error, maximum))?;
     let size = u32::try_from(bytes.len()).map_err(|error| malformed(error.to_string()))?;
     let ptr = input
         .call(&mut store, size)
-        .map_err(|error| vm_error(&error))?;
+        .map_err(|error| vm_error(&error, maximum))?;
     if ptr == 0 {
         return Err(malformed("PDF guest refused input"));
     }
@@ -311,7 +321,7 @@ pub(super) fn extract_pages(
     control.check(stage)?;
     let extract = instance
         .get_typed_func::<(), i32>(&store, "extract")
-        .map_err(|error| vm_error(&error))?;
+        .map_err(|error| vm_error(&error, maximum))?;
     let outcome = run_parser(&mut store, extract, || {
         control.check(stage).map_err(DocumentExtractionError::from)
     })?;
@@ -384,10 +394,14 @@ fn run_parser(
     extract: wasmi::TypedFunc<(), i32>,
     mut check: impl FnMut() -> Result<(), DocumentExtractionError>,
 ) -> Result<ParserRun, DocumentExtractionError> {
-    let mut remaining = store.get_fuel().map_err(|error| vm_error(&error))?;
-    let maximum = usize::try_from(remaining).map_err(|error| malformed(error.to_string()))?;
+    let maximum = store.data().fuel_limit;
+    let mut remaining = store
+        .get_fuel()
+        .map_err(|error| vm_error(&error, maximum))?;
     let mut grant = FUEL_SLICE.min(remaining);
-    store.set_fuel(grant).map_err(|error| vm_error(&error))?;
+    store
+        .set_fuel(grant)
+        .map_err(|error| vm_error(&error, maximum))?;
     let mut state = match extract.call_resumable(&mut *store, ()) {
         Ok(state) => state,
         Err(error)
@@ -397,10 +411,13 @@ fn run_parser(
             check()?;
             return Ok(ParserRun::MemoryExhausted);
         }
-        Err(error) => return Err(vm_error(&error)),
+        Err(error) => return Err(vm_error(&error, maximum)),
     };
     let status = loop {
-        remaining -= grant - store.get_fuel().map_err(|error| vm_error(&error))?;
+        remaining -= grant
+            - store
+                .get_fuel()
+                .map_err(|error| vm_error(&error, maximum))?;
         check()?;
         match state {
             TypedResumableCall::Finished(status) => break status,
@@ -414,7 +431,9 @@ fn run_parser(
                     };
                 }
                 grant = FUEL_SLICE.max(needed).min(remaining);
-                store.set_fuel(grant).map_err(|error| vm_error(&error))?;
+                store
+                    .set_fuel(grant)
+                    .map_err(|error| vm_error(&error, maximum))?;
                 state = match call.resume(&mut *store) {
                     Ok(state) => state,
                     Err(error)
@@ -425,7 +444,7 @@ fn run_parser(
                         check()?;
                         return Ok(ParserRun::MemoryExhausted);
                     }
-                    Err(error) => return Err(vm_error(&error)),
+                    Err(error) => return Err(vm_error(&error, maximum)),
                 };
             }
             TypedResumableCall::HostTrap(_) => {
@@ -435,7 +454,7 @@ fn run_parser(
     };
     store
         .set_fuel(remaining)
-        .map_err(|error| vm_error(&error))?;
+        .map_err(|error| vm_error(&error, maximum))?;
     Ok(ParserRun::Complete(status))
 }
 
@@ -445,16 +464,17 @@ fn read_output(
     store: &mut Store<PdfStoreLimits>,
     expected_bytes: usize,
 ) -> Result<Vec<(u32, String)>, DocumentExtractionError> {
+    let maximum = store.data().fuel_limit;
     let ptr = instance
         .get_typed_func::<(), u32>(&*store, "output_ptr")
-        .map_err(|error| vm_error(&error))?
+        .map_err(|error| vm_error(&error, maximum))?
         .call(&mut *store, ())
-        .map_err(|error| vm_error(&error))? as usize;
+        .map_err(|error| vm_error(&error, maximum))? as usize;
     let len = instance
         .get_typed_func::<(), u32>(&*store, "output_len")
-        .map_err(|error| vm_error(&error))?
+        .map_err(|error| vm_error(&error, maximum))?
         .call(&mut *store, ())
-        .map_err(|error| vm_error(&error))? as usize;
+        .map_err(|error| vm_error(&error, maximum))? as usize;
     if len > MAX_DOCUMENT_OUTPUT_BYTES + MAX_DOCUMENT_FACTS * 8 + 4 {
         return Err(limit(DocumentLimit::OutputBytes, MAX_DOCUMENT_OUTPUT_BYTES));
     }
@@ -676,7 +696,9 @@ mod tests {
             });
             let guest_elapsed = started.elapsed();
             let completed_fuel = match &outcome {
-                Ok(ParserRun::Complete(_)) => Some(TOTAL_FUEL - store.get_fuel().unwrap()),
+                Ok(ParserRun::Complete(_)) => {
+                    Some(store.data().fuel_limit as u64 - store.get_fuel().unwrap())
+                }
                 _ => None,
             };
             writeln!(
@@ -719,9 +741,9 @@ mod tests {
         bytes: &[u8],
     ) -> (Store<PdfStoreLimits>, Instance, wasmi::TypedFunc<(), i32>) {
         let module = parser_module().expect("fixed module");
-        let mut store = Store::new(module.engine(), PdfStoreLimits::default());
+        let mut store = Store::new(module.engine(), PdfStoreLimits::for_input(bytes.len()));
         store.limiter(|limits| limits);
-        store.set_fuel(TOTAL_FUEL).unwrap();
+        store.set_fuel(store.data().fuel_limit as u64).unwrap();
         let instance = linker(module.engine())
             .unwrap()
             .instantiate_and_start(&mut store, module)
@@ -832,28 +854,83 @@ mod tests {
     }
 
     #[test]
-    fn resumptions_cannot_refill_the_total_execution_budget() {
-        let (mut store, _, extract) = admitted_guest();
-        store.set_fuel(FUEL_SLICE * 2).unwrap();
+    fn large_object_table_finishes_in_one_resumable_parse() {
+        // Exercise the same eager object loading as a tagged report without
+        // committing a large PDF or requiring an office suite on test hosts.
+        let mut document = lopdf::Document::load_mem(&super::super::tests::minimal_pdf()).unwrap();
+        for row in 0..7_000 {
+            let mut item = lopdf::Dictionary::new();
+            item.set("Type", "Inventory");
+            item.set("Name", "Storage");
+            item.set("Page", (3, 0));
+            item.set("Index", row);
+            item.set("Count", row / 3);
+            document.add_object(item);
+        }
+        let mut bytes = Vec::new();
+        document.save_to(&mut bytes).unwrap();
+        let (mut store, instance, extract) = guest_with_input(&bytes);
         let mut checkpoints = 0;
         let result = run_parser(&mut store, extract, || {
             checkpoints += 1;
             Ok(())
-        });
-        assert!(
-            matches!(
-                result,
-                Err(DocumentExtractionError::ResourceLimit {
-                    limit: DocumentLimit::ExecutionFuel,
-                    ..
-                })
-            ),
-            "{result:?}"
+        })
+        .unwrap();
+        let status = match result {
+            ParserRun::Complete(status) => Some(status),
+            _ => None,
+        }
+        .expect("object table completes");
+        assert!(status >= 0);
+        let spent = store.data().fuel_limit as u64 - store.get_fuel().unwrap();
+        assert!(spent > 1_000_000_000, "fixture only spent {spent}");
+        assert!(checkpoints > 1);
+        assert_eq!(
+            read_output(instance, &mut store, status as usize).unwrap(),
+            vec![(1, "Hello PDF".to_owned())]
         );
-        assert!(
-            checkpoints >= 2,
-            "must resume actual parsing before exhausting total fuel"
-        );
+    }
+
+    #[test]
+    fn document_budget_is_bounded_even_for_unrepresentable_products() {
+        assert_eq!(document_fuel(0), 1_000_000_000);
+        assert_eq!(document_fuel(244_140), 1_000_000_000);
+        assert_eq!(document_fuel(244_141), 1_000_001_536);
+        assert_eq!(document_fuel(535_031), 2_191_486_976);
+        assert_eq!(document_fuel(732_421), 2_999_996_416);
+        assert_eq!(document_fuel(732_422), 3_000_000_000);
+        assert_eq!(document_fuel(usize::MAX), 3_000_000_000);
+    }
+
+    #[test]
+    fn resumptions_cannot_refill_the_total_execution_budget() {
+        let mut bytes = super::super::tests::minimal_pdf();
+        for (size, ceiling) in [(bytes.len(), 1_000_000_000), (535_031, 2_191_486_976)] {
+            bytes.resize(size, b' ');
+            let (mut store, _, extract) = guest_with_input(&bytes);
+            // Model a nearly exhausted store after the allocation call.
+            assert!(store.get_fuel().unwrap() < ceiling as u64);
+            store.set_fuel(FUEL_SLICE * 2).unwrap();
+            let mut checkpoints = 0;
+            let result = run_parser(&mut store, extract, || {
+                checkpoints += 1;
+                Ok(())
+            });
+            assert!(
+                matches!(
+                    result,
+                    Err(DocumentExtractionError::ResourceLimit {
+                        limit: DocumentLimit::ExecutionFuel,
+                        maximum, observed,
+                    }) if maximum == ceiling && observed == ceiling + 1
+                ),
+                "{result:?}"
+            );
+            assert!(
+                checkpoints >= 2,
+                "must resume actual parsing before exhausting total fuel"
+            );
+        }
     }
 
     #[test]
@@ -917,9 +994,9 @@ mod tests {
         let wasm = b"\0asm\x01\0\0\0\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x05\x03\x01\x00\x01\x07\x0a\x01\x06invoke\x00\x00\x0a\x09\x01\x07\x00\x41\x80\x09\x40\x00\x0b";
         let module = Module::new(engine, wasm).unwrap();
         for admitted in [false, true] {
-            let mut store = Store::new(engine, PdfStoreLimits::default());
+            let mut store = Store::new(engine, PdfStoreLimits::for_input(0));
             store.limiter(|limits| limits);
-            store.set_fuel(TOTAL_FUEL).unwrap();
+            store.set_fuel(store.data().fuel_limit as u64).unwrap();
             let instance = linker(engine)
                 .unwrap()
                 .instantiate_and_start(&mut store, &module)
@@ -953,7 +1030,7 @@ mod tests {
     fn stack_overflow_is_fatal_not_an_accepted_linear_memory_gap() {
         let error = wasmi::Error::from(wasmi::TrapCode::StackOverflow);
         assert!(matches!(
-            vm_error(&error),
+            vm_error(&error, document_fuel(0)),
             DocumentExtractionError::Malformed { .. }
         ));
     }
@@ -964,9 +1041,9 @@ mod tests {
         let wasm = b"\0asm\x01\0\0\0\x01\x05\x01\x60\x00\x01\x7f\x03\x02\x01\x00\x05\x03\x01\x00\x01\x07\x0a\x01\x06invoke\x00\x00\x0a\x09\x01\x07\x00\x41\x80\x09\x40\x00\x0b";
         let module = Module::new(engine, wasm).unwrap();
         for cancelled in [true, false] {
-            let mut store = Store::new(engine, PdfStoreLimits::default());
+            let mut store = Store::new(engine, PdfStoreLimits::for_input(0));
             store.limiter(|limits| limits);
-            store.set_fuel(TOTAL_FUEL).unwrap();
+            store.set_fuel(store.data().fuel_limit as u64).unwrap();
             let instance = linker(engine)
                 .unwrap()
                 .instantiate_and_start(&mut store, &module)
@@ -1033,13 +1110,13 @@ mod tests {
         let linker = linker(&engine).unwrap();
         for name in ["path_open", "sock_open", "clock_time_get"] {
             let module = import_fixture(&engine, name, 0, 0);
-            let mut store = Store::new(&engine, PdfStoreLimits::default());
+            let mut store = Store::new(&engine, PdfStoreLimits::for_input(0));
             assert!(
                 linker.instantiate_and_start(&mut store, &module).is_err(),
                 "{name} must remain unavailable"
             );
         }
-        let mut store = Store::new(&engine, PdfStoreLimits::default());
+        let mut store = Store::new(&engine, PdfStoreLimits::for_input(0));
         let module = import_fixture(&engine, "fd_write", 4, 1);
         let instance = linker.instantiate_and_start(&mut store, &module).unwrap();
         let write = instance
