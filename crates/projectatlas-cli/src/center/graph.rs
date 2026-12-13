@@ -38,6 +38,9 @@ pub(super) enum Request {
         snapshot: String,
         /// Exact file or declaration selected by the user.
         anchor: RelationAnchor,
+        /// Request exact assignment focus eligibility for a dependency map.
+        #[serde(default)]
+        map: bool,
         /// Traversal orientation from the anchor.
         direction: RelationDirection,
         /// Admitted file classifications.
@@ -55,6 +58,8 @@ pub(super) enum Request {
         snapshot: String,
         /// Exact file or declaration selected by the user.
         anchor: RelationAnchor,
+        /// Optional exact declaration in an admitted infrastructure view.
+        resource: Option<String>,
         /// First requested file line, one-based.
         line: usize,
     },
@@ -77,15 +82,8 @@ pub(super) fn read(
         checkout.config.as_deref(),
         control,
         |store, _stamp| {
-            if store.project_instance_id()? != Some(checkout.project) {
-                return Err(invalid("wrong_checkout"));
-            }
-            let generation = store
-                .repository_graph_generation()?
-                .ok_or_else(|| invalid("missing_index"))?;
-            let revision = store.authored_purpose_revision()?;
-            let binding = serde_json::to_vec(&(checkout.project, generation, revision))?;
-            let id = blake3::hash(&binding).to_hex().to_string();
+            checkout.verify_store(store)?;
+            let id = snapshot_id(store, checkout)?;
             let output = project(store, request, &id, checkout, control)?;
             control.check(IndexWorkStage::ScanFinalization)?;
             if output.len() > OUTPUT as usize {
@@ -131,6 +129,7 @@ fn project(
         Request::Graph {
             communities,
             anchor,
+            map,
             direction,
             selection,
             relation,
@@ -167,6 +166,9 @@ fn project(
                 cursor: cursor.clone(),
             };
             if *communities {
+                if *map {
+                    return Err(invalid("conflicting_graph_views"));
+                }
                 let analysis = crate::RelationAnalysisQuery {
                     relations: query,
                     mode: crate::RelationAnalysisMode::Architecture,
@@ -182,26 +184,57 @@ fn project(
                     draft.fit_output(|report, control| -> Result<String, CliError> {
                         control.check(IndexWorkStage::ScanFinalization)?;
                         Ok(serde_json::to_string(
-                            &json!({"snapshot":id,"analysis":report}),
+                            &json!({"snapshot":id,"analysis":report,
+                                "checkout":checkout.root.file_name().and_then(|n|n.to_str()),
+                                "project":checkout.project,
+                                "project_path":checkout.root.to_str().ok_or_else(||invalid("non_utf8_root"))?,
+                            }),
                         )?)
                     })?;
                 return Ok(output);
             }
             let draft = load_detailed_relation_page(store, &query, Some(control))?;
+            let mut eligibility = Vec::new();
             let (_, output) =
                 draft.fit_output(Some(control), |page| -> Result<String, CliError> {
+                    // The service fits the full report first, then shorter prefixes.
+                    // Never re-query symbol rows when it shrinks a page.
+                    if *map && eligibility.is_empty() {
+                        eligibility = focus_eligibility(store, page, control)?;
+                    }
                     Ok(serde_json::to_string(
-                        &json!({"snapshot":id, "graph":page}),
+                        &json!({"snapshot":id, "graph":page,
+                            "focus":eligibility.get(..=page.rows.len()),
+                            "checkout":checkout.root.file_name().and_then(|n|n.to_str()),
+                            "project":checkout.project,
+                            "project_path":checkout.root.to_str().ok_or_else(||invalid("non_utf8_root"))?,
+                        }),
                     )?)
                 })?;
             Ok(output)
         }
-        Request::Slice { anchor, line, .. } => {
+        Request::Slice {
+            anchor,
+            line,
+            resource,
+            ..
+        } => {
             if *line == 0 {
                 return Err(invalid("invalid_line"));
             }
             let file = match anchor {
                 RelationAnchor::File { file } | RelationAnchor::Symbol { file, .. } => file,
+            };
+            let (last, selection) = if let Some(resource) = resource {
+                let end =
+                    super::live::declaration_end(checkout, id, file.as_str(), resource, *line)
+                        .ok_or_else(|| invalid("stale_snapshot"))?;
+                (
+                    end.min(line.saturating_add(39)),
+                    ContentSelection::UnspecifiedLegacy,
+                )
+            } else {
+                (line.saturating_add(39), ContentSelection::Both)
             };
             let path = Path::new(file.as_str());
             let key = validated_indexed_file_key(store, path)?;
@@ -215,10 +248,10 @@ fn project(
                         store,
                         path,
                         *line,
-                        Some(line.saturating_add(39)),
+                        Some(last),
                         &content,
                         budget,
-                        ContentSelection::Both,
+                        selection,
                     )?
                 }
                 RelationAnchor::Symbol {
@@ -249,4 +282,60 @@ fn project(
             })
         }
     }
+}
+
+/// Use one revision for graph requests and architecture links.
+pub(super) fn snapshot_id(store: &AtlasStore, checkout: &Checkout) -> Result<String, CliError> {
+    let generation = store
+        .repository_graph_generation()?
+        .ok_or_else(|| invalid("missing_index"))?;
+    let revision = store.authored_purpose_revision()?;
+    let binding = serde_json::to_vec(&(checkout.project, generation, revision))?;
+    Ok(blake3::hash(&binding).to_hex().to_string())
+}
+
+/// Match unqualified activity only to a unique indexed declaration. A
+/// qualified graph selector on its own cannot disambiguate a host event.
+fn focus_eligibility(
+    store: &AtlasStore,
+    page: &projectatlas_service::DetailedRelationReport,
+    control: &IndexWorkControl,
+) -> Result<Vec<bool>, CliError> {
+    use projectatlas_core::graph::EntitySelector;
+    let selectors = std::iter::once(Some(&page.anchor))
+        .chain(page.rows.iter().map(|row| row.target.as_ref()))
+        .map(|node| node.map(|n| n.entity.selector()));
+    let paths = selectors
+        .clone()
+        .filter_map(|s| match s {
+            Some(EntitySelector::Symbol { symbol }) => Some(symbol.file.as_str().to_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let batch = store.load_symbols_for_paths_bounded(
+        &paths,
+        projectatlas_db::SymbolBatchReadBudget::new(64, 4096, 4 * 1024 * 1024)?,
+        Some(control),
+    )?;
+    Ok(selectors
+        .map(|s| match s {
+            Some(EntitySelector::File { .. }) => true,
+            Some(EntitySelector::Symbol { symbol }) if !batch.truncated => {
+                let mut rows = batch
+                    .rows
+                    .iter()
+                    .filter(|r| r.path == symbol.file.as_str() && r.name == symbol.name.as_str());
+                rows.next().is_some_and(|r| {
+                    r.kind == symbol.kind
+                        && r.parent.as_deref()
+                            == symbol
+                                .parent
+                                .as_ref()
+                                .map(projectatlas_core::graph::GraphIdentityText::as_str)
+                        && r.signature == symbol.signature.as_str()
+                }) && rows.next().is_none()
+            }
+            _ => false,
+        })
+        .collect())
 }

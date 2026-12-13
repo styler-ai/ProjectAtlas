@@ -769,7 +769,7 @@ pub(crate) fn open_exact_fresh_atlas_store_for_project_controlled(
         root,
         config_path,
         control,
-        true,
+        RepairAuthority::Navigation,
         ScanLimits::default(),
     )
 }
@@ -815,18 +815,42 @@ pub(crate) fn open_exact_saved_source_matches_index_controlled(
         root,
         config_path,
         control,
-        false,
+        RepairAuthority::ReadOnly,
         ScanLimits::default(),
     )
 }
 
-/// Open a current read snapshot without repairing stale source or durable state.
+/// A prepared publication can be run exactly once inside control-catalog exclusion.
+pub(crate) type PreparedCommit<'a> =
+    Box<dyn FnOnce() -> Result<IndexPublicationOutcome, CliError> + 'a>;
+
+/// Original object check plus final registration exclusion after source staging.
+#[derive(Clone, Copy)]
+pub(crate) struct BoundRepair<'a> {
+    /// Admit the assessed reader and opened writer.
+    pub(crate) verify: &'a dyn Fn(&AtlasStore) -> Result<(), CliError>,
+    /// Retain the active registration until the local publication finishes.
+    pub(crate) commit: &'a dyn Fn(PreparedCommit<'_>) -> Result<IndexPublicationOutcome, CliError>,
+}
+
+/// A long-lived selection must still own both the assessed and writable objects.
+#[derive(Clone, Copy)]
+enum RepairAuthority<'a> {
+    /// Never change a selected database.
+    ReadOnly,
+    /// Ordinary automatic repair with the current project binding.
+    Navigation,
+    /// Check the original session identity and route on each open.
+    Bound(BoundRepair<'a>),
+}
+
+/// Admit only the repairs covered by the caller's authority.
 fn open_exact_fresh_atlas_store_for_project_with_repair(
     db_path: &Path,
     root: &Path,
     config_path: Option<&Path>,
     control: &IndexWorkControl,
-    repair_safe_delta: bool,
+    authority: RepairAuthority<'_>,
     scan_limits: ScanLimits,
 ) -> Result<ExactFreshIndexRead, CliError> {
     let bounded_control = bounded_index_work_control(control);
@@ -841,7 +865,7 @@ fn open_exact_fresh_atlas_store_for_project_with_repair(
             policies: assessment.source.policies,
         });
     };
-    if !repair_safe_delta {
+    if matches!(authority, RepairAuthority::ReadOnly) {
         return Err(CliError::RefreshRequired(Box::new(delta.report)));
     }
     if delta.report.scope != IndexRefreshScope::Incremental {
@@ -850,14 +874,35 @@ fn open_exact_fresh_atlas_store_for_project_with_repair(
 
     let refresh_required = delta.report.clone();
     let policies = Arc::clone(&assessment.source.policies);
+    if let RepairAuthority::Bound(bound) = authority {
+        (bound.verify)(&store)?;
+    }
     drop(store);
     let repair = (|| {
-        let mut writer = open_atlas_store_for_project(db_path, &plan.root)?;
+        let mut writer = if let RepairAuthority::Bound(bound) = authority {
+            let writer = open_existing_atlas_store_for_project(db_path, &plan.root)?;
+            (bound.verify)(&writer)?;
+            writer
+        } else {
+            open_atlas_store_for_project(db_path, &plan.root)?
+        };
         let changes = WatchChangeSet {
             requires_full_scan: false,
             document_paths: delta.paths.clone(),
             paths: delta.paths,
         };
+        if let RepairAuthority::Bound(bound) = authority {
+            return attempt_scoped_incremental_refresh(
+                &mut writer,
+                &plan,
+                &changes,
+                &SymbolBuildOptions::new(MAX_SYMBOL_FILE_BYTES, None, None),
+                Some(assessment.source),
+                control,
+                Some(bound),
+            )?
+            .ok_or_else(|| CliError::RefreshRequired(Box::new(refresh_required.clone())));
+        }
         refresh_index_for_changes_from_source_controlled(
             &mut writer,
             &plan,
@@ -1013,7 +1058,7 @@ pub(crate) fn open_federated_atlas_stores_for_project(
             &root,
             config,
             control,
-            false,
+            RepairAuthority::ReadOnly,
             ScanLimits::new(
                 default_scan_limits.max_entries(),
                 remaining_input_bytes,
@@ -5641,7 +5686,7 @@ impl NodePublicationBatch {
 }
 
 /// Reports produced after a staged batch commits successfully.
-struct IndexPublicationOutcome {
+pub(crate) struct IndexPublicationOutcome {
     /// Legacy-purpose import decisions made against current authored state.
     purpose_import: PurposeImportReport,
     /// Persisted source-text report.
@@ -9575,6 +9620,27 @@ fn attempt_incremental_refresh_controlled(
     captured: Option<CapturedSourceState>,
     control: &IndexWorkControl,
 ) -> Result<Option<IndexRefreshReport>, CliError> {
+    attempt_scoped_incremental_refresh(
+        store,
+        plan,
+        changes,
+        symbol_options,
+        captured,
+        control,
+        None,
+    )
+}
+
+/// Keep costly source staging outside optional control-catalog writer exclusion.
+fn attempt_scoped_incremental_refresh(
+    store: &mut AtlasStore,
+    plan: &ScanRuntimePlan,
+    changes: &WatchChangeSet,
+    symbol_options: &SymbolBuildOptions,
+    captured: Option<CapturedSourceState>,
+    control: &IndexWorkControl,
+    admission: Option<BoundRepair<'_>>,
+) -> Result<Option<IndexRefreshReport>, CliError> {
     let bounded_control = bounded_index_work_control(control);
     let control = &bounded_control;
     control.check(IndexWorkStage::RepositoryTraversal)?;
@@ -9828,7 +9894,14 @@ fn attempt_incremental_refresh_controlled(
         None,
         control,
     )?;
-    let outcome = publish_index_batch(store, batch, &plan.scan_options, control)?;
+    let outcome = if let Some(bound) = admission {
+        (bound.commit)(Box::new(|| {
+            (bound.verify)(store)?;
+            publish_index_batch(store, batch, &plan.scan_options, control)
+        }))?
+    } else {
+        publish_index_batch(store, batch, &plan.scan_options, control)?
+    };
     Ok(Some(IndexRefreshReport {
         text_index: outcome.text_index,
         structural_summaries: outcome.structural_summaries,
@@ -12935,6 +13008,94 @@ mod tests {
                 "controlled freshness parsed policy outside the caller cancellation boundary",
             )
             .into());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bound_observer_refuses_replaced_writer() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().join("repo");
+        fs::create_dir(&root)?;
+        let file = root.join("lib.rs");
+        let before = "pub fn before() {}\n";
+        fs::write(&file, before)?;
+        let db = root.join(".projectatlas/projectatlas.db");
+        let plan = ScanRuntimePlan::for_path(None, &root, None)?;
+        let mut initial = open_atlas_store_for_project(&db, &plan.root)?;
+        run_scan_pipeline(
+            &mut initial,
+            &plan,
+            &SymbolBuildOptions::new(MAX_SYMBOL_FILE_BYTES, None, None),
+        )?;
+        let generation = initial.repository_graph_generation()?;
+        drop(initial);
+        fs::write(&file, "pub fn after() {}\n")?;
+        let observed = SourceObservationRegistry::default();
+        let checks = std::cell::Cell::new(0);
+        // Model retirement between assessment and opening the writer.
+        let result = observed.with_bound_read(
+            &db,
+            &plan.root,
+            None,
+            &standalone_index_work_control(),
+            BoundRepair {
+                verify: &|store| {
+                    checks.set(checks.get() + 1);
+                    if store.is_read_only() {
+                        Ok(())
+                    } else {
+                        Err(CliError::InvalidInput("retired".into()))
+                    }
+                },
+                commit: &|commit| commit(),
+            },
+            |_, _| Ok(()),
+        );
+        if !matches!(result,Err(CliError::InvalidInput(ref message)) if message=="retired")
+            || checks.get() != 2
+        {
+            return Err(io::Error::other("writer skipped the final route check").into());
+        }
+        let late = observed.with_bound_read(
+            &db,
+            &plan.root,
+            None,
+            &standalone_index_work_control(),
+            BoundRepair {
+                verify: &|_| Ok(()),
+                commit: &|_| Err(CliError::InvalidInput("late retirement".into())),
+            },
+            |_, _| Ok(()),
+        );
+        if !matches!(late,Err(CliError::InvalidInput(ref message)) if message=="late retirement") {
+            return Err(io::Error::other("staged batch skipped registration exclusion").into());
+        }
+        let unchanged = open_atlas_store_read_only_for_project(&db, &plan.root)?;
+        require_eq(
+            &unchanged.repository_graph_generation()?,
+            &generation,
+            "refused writer generation",
+        )?;
+        require_eq(
+            &unchanged.load_file_text("lib.rs")?.map(|t| t.content),
+            &Some(before.to_string()),
+            "refused writer content",
+        )?;
+        drop(unchanged);
+        let refreshed = observed.with_bound_read(
+            &db,
+            &plan.root,
+            None,
+            &standalone_index_work_control(),
+            BoundRepair {
+                verify: &|_| Ok(()),
+                commit: &|commit| commit(),
+            },
+            |store, _| Ok(store.repository_graph_generation()?),
+        )?;
+        if refreshed.value == generation {
+            return Err(io::Error::other("admitted writer did not repair changed source").into());
         }
         Ok(())
     }

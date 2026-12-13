@@ -36,6 +36,12 @@ The workspace SHALL render a readable, interactive representation of admitted ar
 - **THEN** the view shows useful labels at the current detail level, keeps the selected item findable and avoids moving the viewport on routine activity updates
 - **AND** keyboard controls and a navigable list provide access to the same items
 
+#### Scenario: An architect explores the diagram directly
+- **WHEN** the architect rolls the wheel over a diagram or drags the background
+- **THEN** zoom preserves the point under the pointer and panning moves the diagram
+- **AND** Fit resumes automatic sizing, keyboard controls remain available and a manual camera survives routine activity updates
+- **AND** hover or keyboard focus traces connections, while the selected location remains identifiable in the path and diagram independently of agent activity
+
 #### Scenario: An architect switches diagrams within Architecture
 - **WHEN** an architect selects System, Flow, Sequence, UML, or Platform from the Architecture switcher, or follows a link from the system view
 - **THEN** the browser opens the selected diagram at its last viewport and preserves the exact checkout, agent and any verified equivalent selection
@@ -106,6 +112,12 @@ The Overview SHALL show admitted agents with their current host task, open-task 
 - **WHEN** an earlier source answer or activity event arrives after a worktree switch, reassignment, source publication or stream gap
 - **THEN** the viewer discards it unless its scope, revisions and request or stream position match the current subscription and verified snapshot
 - **AND** the viewer labels retained historical state and suspends the affected live highlight, Follow and target-dependent steering until source and assignment are verified
+
+#### Scenario: A private edit briefly interrupts checkout verification
+- **WHEN** an explicitly opened public handoff is unchanged and its checkout enters reconciliation
+- **THEN** the viewer hides its body and retains only the selected subscription and its unexpired public evidence
+- **AND** after checkout verification it confirms the same assignment and publication before restoring text, without downloading an unchanged body again
+- **AND** a reply from before reconciliation cannot clear or restore the resumed detail
 
 ### Requirement: The open workspace stays current and can follow an agent
 
@@ -198,6 +210,19 @@ The viewer SHALL use explicit project admission, stable selector identities, bou
 - **WHEN** the last subscriber leaves a scope, the browser reconnects or its requested projection exceeds a supported limit
 - **THEN** updates stop when no longer needed, reconnect is bounded, and the interface describes any truncation or unavailable state
 - **AND** the last coherent view remains usable
+
+#### Scenario: A browser tab is hidden or frozen
+- **WHEN** a live tab becomes hidden
+- **THEN** it stops renewing its workspace lease and refreshing token estimates, marks retained mappings historical and clears active highlights
+- **AND** other visible tabs continue observing their own checkouts
+- **WHEN** the tab becomes visible again
+- **THEN** it requires a fresh workspace response before restoring current attribution and resumes the selected token range when applicable
+
+#### Scenario: Valid agent reports exceed a single workspace response
+- **WHEN** the current projections from multiple admitted checkouts exceed the response byte limit
+- **THEN** the browser can recover all admitted rows through bounded pages without increasing the response limit
+- **AND** an assignment, activity or source change during paging invalidates the affected continuation and the browser discards its partial result
+- **AND** other checkouts remain usable and private assignment fields stay private
 
 #### Scenario: The architect uses a second monitor
 - **WHEN** the installed product opens on standard and large desktop viewports and at increased browser zoom

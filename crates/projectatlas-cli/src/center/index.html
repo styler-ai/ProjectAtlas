@@ -4,7 +4,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Code &amp; Docs Graph · ProjectAtlas</title>
 <link rel="stylesheet" href="/center.css">
+<link rel="stylesheet" href="/workspace.css">
 <script src="/center.js" defer></script>
+<script src="/workspace.js" defer></script>
+<nav hidden aria-label="Steering Center"><strong>ProjectAtlas</strong></nav>
+<header id="bar" hidden><label>Worktree <select id="worktrees"></select></label><span id="health" role="status"></span></header>
+<div id="graphShell">
 <header><strong><span aria-hidden="true">⌘</span> ProjectAtlas</strong><span>Steering Center</span><span id="checkout"></span><span id="scope">Local checkout</span></header>
 <main>
 <div class="heading"><h1>Code &amp; Docs Graph</h1><button id="back" disabled>← Back</button><button id="refresh">Refresh</button></div>
@@ -29,6 +34,13 @@
 </section>
 <aside aria-label="Evidence" id="inspector"></aside>
 </div>
-<dialog id="source"><form method="dialog"><strong id="filename"></strong><button>Close</button></form><pre></pre></dialog>
+
 </main>
+</div>
+<main id="desk" hidden>
+<h1 id="pageTitle" tabindex="-1"></h1>
+<div id="tools"></div>
+<div class="workspace"><section id="surface"></section><aside id="details" aria-label="Details"></aside></div>
+</main>
+<dialog id="source"><form method="dialog"><strong id="filename"></strong><button>Close</button></form><pre></pre></dialog>
 </html>

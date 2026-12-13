@@ -70,7 +70,9 @@ pub(super) fn report_observation_test_diagnostic(message: fmt::Arguments<'_>) {
 
 /// Whether exact verification may repair a bounded delta before returning a read.
 #[derive(Clone, Copy)]
-enum SourceRepairPolicy {
+enum SourceRepairPolicy<'a> {
+    /// Recheck long-lived checkout admission before any incremental repair.
+    Bound(super::BoundRepair<'a>),
     /// Ordinary navigation may reconcile a safe incremental delta.
     Incremental,
     /// Refresh no-op admission requires an already current publication.
@@ -102,7 +104,7 @@ impl<T> SourceReadAdmission<T> {
     }
 }
 
-impl SourceRepairPolicy {
+impl SourceRepairPolicy<'_> {
     /// Open exact source evidence with the caller's explicit mutation policy.
     fn open_exact(
         self,
@@ -111,6 +113,15 @@ impl SourceRepairPolicy {
         control: &IndexWorkControl,
     ) -> Result<SourceReadAdmission<super::ExactFreshIndexRead>, CliError> {
         match self {
+            Self::Bound(verify) => super::open_exact_fresh_atlas_store_for_project_with_repair(
+                &binding.database,
+                &binding.root,
+                binding.config.as_deref(),
+                control,
+                super::RepairAuthority::Bound(verify),
+                projectatlas_fs::ScanLimits::default(),
+            )
+            .map(SourceReadAdmission::Current),
             Self::Incremental => open_exact_fresh_atlas_store_for_project_controlled(
                 &binding.database,
                 &binding.root,
@@ -1408,6 +1419,60 @@ impl Default for SourceObservationRegistry {
 }
 
 impl SourceObservationRegistry {
+    /// A Center checkout owns one registry. Queued events invalidate the display
+    /// immediately, even while the next read is reconciling its source epoch.
+    pub(crate) fn still_observed(&self, stamp: &VerifiedReadStamp) -> bool {
+        let start = Instant::now();
+        self.observe_with_retry(stamp, || {
+            std::thread::yield_now();
+            start.elapsed() < Duration::from_millis(1)
+        })
+    }
+
+    /// Simultaneous readers can briefly own either mutex. Only retry contention,
+    /// releasing both locks before yielding. Never retry a negative observation.
+    fn observe_with_retry(
+        &self,
+        stamp: &VerifiedReadStamp,
+        mut retry: impl FnMut() -> bool,
+    ) -> bool {
+        use std::sync::TryLockError::{Poisoned, WouldBlock};
+        loop {
+            match self.entries.try_lock() {
+                Ok(entries) => {
+                    let mut values = entries.values();
+                    let (Some(entry), None) = (values.next(), values.next()) else {
+                        return false;
+                    };
+                    match entry.state.try_lock() {
+                        Ok(state) => {
+                            return state.verified.as_ref().is_some_and(|epoch| {
+                                &epoch.stamp == stamp
+                                    && epoch.ingress_sequence
+                                        == entry.ingress_sequence.load(Ordering::Acquire)
+                                    && !entry.continuity_lost.load(Ordering::Acquire)
+                            });
+                        }
+                        Err(Poisoned(_)) => return false,
+                        Err(WouldBlock) => {}
+                    }
+                }
+                Err(Poisoned(_)) => return false,
+                Err(WouldBlock) => {}
+            }
+            if !retry() {
+                return false;
+            }
+        }
+    }
+
+    /// Drop native watches once the explicitly opened Center loses all readers.
+    pub(crate) fn release_idle_observers(&self) {
+        if let Ok(mut entries) = self.entries.lock() {
+            entries.retain(|_, entry| Arc::strong_count(entry) > 1);
+        }
+    }
+
     /// Run one complete query inside a source-epoch and `SQLite`-generation boundary.
     pub(crate) fn with_verified_read<T, F>(
         &self,
@@ -1426,6 +1491,30 @@ impl SourceObservationRegistry {
             config,
             control,
             SourceRepairPolicy::Incremental,
+            query,
+        )
+        .and_then(SourceReadAdmission::require_current)
+    }
+
+    /// Permit incremental reconciliation only against the original live selection.
+    pub(crate) fn with_bound_read<T, F>(
+        &self,
+        database: &Path,
+        root: &Path,
+        config: Option<&Path>,
+        control: &IndexWorkControl,
+        verify: super::BoundRepair<'_>,
+        query: F,
+    ) -> Result<VerifiedReadOutcome<T>, CliError>
+    where
+        F: FnMut(&AtlasStore, VerifiedReadStamp) -> Result<T, CliError>,
+    {
+        self.with_read_policy(
+            database,
+            root,
+            config,
+            control,
+            SourceRepairPolicy::Bound(verify),
             query,
         )
         .and_then(SourceReadAdmission::require_current)
@@ -1486,7 +1575,7 @@ impl SourceObservationRegistry {
         root: &Path,
         config: Option<&Path>,
         control: &IndexWorkControl,
-        repair: SourceRepairPolicy,
+        repair: SourceRepairPolicy<'_>,
         mut query: F,
     ) -> Result<SourceReadAdmission<VerifiedReadOutcome<T>>, CliError>
     where
@@ -1701,7 +1790,7 @@ impl SourceObservationRegistry {
         &self,
         entry: &SourceObservationEntry,
         control: &IndexWorkControl,
-        repair: SourceRepairPolicy,
+        repair: SourceRepairPolicy<'_>,
         mut query: F,
     ) -> Result<SourceReadAdmission<VerifiedReadOutcome<T>>, CliError>
     where
@@ -1797,7 +1886,7 @@ impl SourceObservationRegistry {
         control: &IndexWorkControl,
         work: &mut VerifiedReadWork,
         force_exact: bool,
-        repair: SourceRepairPolicy,
+        repair: SourceRepairPolicy<'_>,
     ) -> Result<
         SourceReadAdmission<
             Option<(
@@ -2104,7 +2193,7 @@ impl SourceObservationRegistry {
         &self,
         binding: &SourceBinding,
         control: &IndexWorkControl,
-        repair: SourceRepairPolicy,
+        repair: SourceRepairPolicy<'_>,
         mut query: F,
     ) -> Result<SourceReadAdmission<VerifiedReadOutcome<T>>, CliError>
     where
@@ -5188,6 +5277,65 @@ mod tests {
                 &test_control(),
             )? && entry.policy_selection.recursive_rebind_pending(),
             "a notification on the selected root lost full-verification handling",
+        )
+    }
+
+    #[test]
+    fn center_rechecks_contention_without_ignoring_ingress() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let (database, source) = indexed_project(temp.path())?;
+        let registry = SourceObservationRegistry::default();
+        let read = registry.with_verified_read(
+            &database,
+            temp.path(),
+            None,
+            &test_control(),
+            |_, _| Ok(()),
+        )?;
+        let mut guard = Some(
+            registry
+                .entries
+                .lock()
+                .map_err(|_poisoned| lock_error(temp.path(), "test observer"))?,
+        );
+        require(
+            !registry.still_observed(&read.stamp),
+            "persistent contention exposed an unverified frame",
+        )?;
+        require(
+            registry.observe_with_retry(&read.stamp, || guard.take().is_some()),
+            "brief contention invalidated an unchanged frame",
+        )?;
+        let entry = registry
+            .entry(
+                SourceBinding::new(&database, temp.path(), None)?,
+                &test_control(),
+            )?
+            .ok_or_else(|| std::io::Error::other("missing observer"))?;
+        let mut state = Some(
+            entry
+                .state
+                .lock()
+                .map_err(|_poisoned| lock_error(temp.path(), "test state"))?,
+        );
+        require(
+            registry.observe_with_retry(&read.stamp, || state.take().is_some()),
+            "brief state contention invalidated an unchanged frame",
+        )?;
+        registry.inject_test_event(
+            &database,
+            temp.path(),
+            None,
+            Event::new(EventKind::Modify(notify::event::ModifyKind::Any)).add_path(source),
+        )?;
+        let mut retried = false;
+        let current = registry.observe_with_retry(&read.stamp, || {
+            retried = true;
+            false
+        });
+        require(
+            !current && !retried,
+            "queued source change was reported as current or retried",
         )
     }
 

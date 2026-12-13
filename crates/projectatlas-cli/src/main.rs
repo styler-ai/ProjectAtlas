@@ -1368,8 +1368,18 @@ enum Command {
         #[arg(long)]
         strict_untracked: bool,
     },
-    /// Serve the local Code & Docs Graph for this checkout in a browser.
-    Center,
+    /// Open the local Architecture Steering Center for this checkout.
+    Center {
+        /// Serve only the read-only graph, without automatic refresh.
+        #[arg(long)]
+        graph_only: bool,
+        /// Accept a private 32-byte host key on stdin for local agent integration.
+        #[arg(long, conflicts_with = "graph_only")]
+        host_stdin: bool,
+        /// Also admit a registered worktree alias (up to three).
+        #[arg(long, conflicts_with = "graph_only")]
+        worktree: Vec<String>,
+    },
     /// Print estimated token savings for recorded funnel usage.
     Token {
         /// Optional caller-visible compatibility-label filter.
@@ -3170,7 +3180,11 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                 std::process::exit(report.exit_code);
             }
         }
-        Command::Center => center::serve(cli)?,
+        Command::Center {
+            graph_only,
+            worktree,
+            host_stdin,
+        } => center::serve(cli, *graph_only, worktree, *host_stdin)?,
         Command::Token {
             session,
             view,
@@ -5902,7 +5916,7 @@ fn cli_command_name(command: &Command) -> &'static str {
         Command::HealthCheck { .. } => "health-check",
         Command::Health { .. } => "health",
         Command::Lint { .. } => "lint",
-        Command::Center => "center",
+        Command::Center { .. } => "center",
         Command::Token { .. } => "token",
         Command::Parity { .. } => "parity",
         Command::StripLegacyPurpose { .. } => "strip-legacy-purpose",

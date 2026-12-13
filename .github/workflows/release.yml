@@ -817,6 +817,16 @@ jobs:
           chmod +x "$verifier"
           echo "PROJECTATLAS_PARSER_PACK_RELEASE_VERIFIER=$PWD/$verifier" >> "$GITHUB_ENV"
 
+      - name: Prepare installed Architecture Center checks
+        timeout-minutes: 5
+        shell: bash
+        working-directory: docs/design/architecture-steering
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run install-browser
+          node check_process.cjs
+
       - name: Install packaged runtime through plugin
         timeout-minutes: 20
         env:
@@ -824,6 +834,7 @@ jobs:
           PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE: "1"
           PROJECTATLAS_SKIP_CODEX_MCP_REGISTRY_UPDATE: "1"
           PROJECTATLAS_RELEASE_PREPUBLISH_ONLY: ${{ inputs.prepublish_only }}
+          PROJECTATLAS_TEST_CENTER_BROWSER: "1"
         run: |
           archive="release-assets/projectatlas-${RELEASE_VERSION}-${PROJECTATLAS_SUFFIX}.tar.gz"
           mkdir -p "$RUNNER_TEMP/projectatlas-prepublish"
@@ -1378,6 +1389,16 @@ jobs:
           "PROJECTATLAS_CODEX_COMMAND=$codexCommand" | Add-Content -LiteralPath $env:GITHUB_ENV
           "PROJECTATLAS_CODEX_VERSION=0.162.1" | Add-Content -LiteralPath $env:GITHUB_ENV
 
+      - name: Prepare installed Architecture Center checks
+        timeout-minutes: 5
+        shell: bash
+        working-directory: docs/design/architecture-steering
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run install-browser
+          node check_process.cjs
+
       - name: Install packaged runtime through plugin
         timeout-minutes: 20
         shell: pwsh
@@ -1385,6 +1406,7 @@ jobs:
           PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE: "1"
           PROJECTATLAS_SKIP_CODEX_MCP_REGISTRY_UPDATE: "1"
           PROJECTATLAS_RELEASE_PREPUBLISH_ONLY: ${{ inputs.prepublish_only }}
+          PROJECTATLAS_TEST_CENTER_BROWSER: "1"
         run: |
           $archive = Join-Path "release-assets" "projectatlas-$($env:RELEASE_VERSION)-x86_64-pc-windows-msvc.zip"
           $archiveName = [System.IO.Path]::GetFileName($archive)

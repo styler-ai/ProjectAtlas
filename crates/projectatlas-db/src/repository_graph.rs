@@ -5649,6 +5649,8 @@ fn affected_source_footprint(
 }
 
 /// Build one bounded union of exact-path footprint branches.
+/// Keep both inputs outside each owner lookup. SQLite can otherwise scan
+/// a whole covering index before joining the project singleton.
 fn affected_source_footprint_sql(path_count: usize) -> String {
     let requested = vec!["(?)"; path_count].join(",");
     format!(
@@ -5785,21 +5787,23 @@ fn affected_source_footprint_sql(path_count: usize) -> String {
              UNION ALL
              SELECT 80 + length(CAST(export.owner_path AS BLOB))
                     + length(CAST(export.resolution_domain AS BLOB))
-               FROM requested
-               JOIN graph_entity_exports AS export INDEXED BY idx_graph_entity_exports_owner
-                 ON export.owner_path = requested.path
-               JOIN selected_project
-                 ON selected_project.project_instance_id = export.project_instance_id
+               FROM selected_project
+               CROSS JOIN requested
+               CROSS JOIN graph_entity_exports AS export
+                    INDEXED BY idx_graph_entity_exports_owner
+                 ON export.project_instance_id = selected_project.project_instance_id
+                AND export.owner_path = requested.path
              UNION ALL
              SELECT length(witness.project_instance_id)
                     + length(CAST(witness.resolution_domain AS BLOB))
                     + length(witness.key_digest)
                     + length(CAST(witness.canonical_identity AS BLOB))
-               FROM requested
-               JOIN graph_entity_exports AS export INDEXED BY idx_graph_entity_exports_owner
-                 ON export.owner_path = requested.path
-               JOIN selected_project
-                 ON selected_project.project_instance_id = export.project_instance_id
+               FROM selected_project
+               CROSS JOIN requested
+               CROSS JOIN graph_entity_exports AS export
+                    INDEXED BY idx_graph_entity_exports_owner
+                 ON export.project_instance_id = selected_project.project_instance_id
+                AND export.owner_path = requested.path
                LEFT JOIN graph_resolution_keys AS witness
                  ON witness.project_instance_id = export.project_instance_id
                 AND witness.resolution_domain = export.resolution_domain
@@ -5807,23 +5811,23 @@ fn affected_source_footprint_sql(path_count: usize) -> String {
              UNION ALL
              SELECT 80 + length(CAST(dependency.owner_path AS BLOB))
                     + length(CAST(dependency.resolution_domain AS BLOB))
-               FROM requested
-               JOIN graph_relation_dependencies AS dependency
+               FROM selected_project
+               CROSS JOIN requested
+               CROSS JOIN graph_relation_dependencies AS dependency
                     INDEXED BY idx_graph_relation_dependencies_owner
-                 ON dependency.owner_path = requested.path
-               JOIN selected_project
-                 ON selected_project.project_instance_id = dependency.project_instance_id
+                 ON dependency.project_instance_id = selected_project.project_instance_id
+                AND dependency.owner_path = requested.path
              UNION ALL
              SELECT length(witness.project_instance_id)
                     + length(CAST(witness.resolution_domain AS BLOB))
                     + length(witness.key_digest)
                     + length(CAST(witness.canonical_identity AS BLOB))
-               FROM requested
-               JOIN graph_relation_dependencies AS dependency
+               FROM selected_project
+               CROSS JOIN requested
+               CROSS JOIN graph_relation_dependencies AS dependency
                     INDEXED BY idx_graph_relation_dependencies_owner
-                 ON dependency.owner_path = requested.path
-               JOIN selected_project
-                 ON selected_project.project_instance_id = dependency.project_instance_id
+                 ON dependency.project_instance_id = selected_project.project_instance_id
+                AND dependency.owner_path = requested.path
                LEFT JOIN graph_resolution_keys AS witness
                  ON witness.project_instance_id = dependency.project_instance_id
                 AND witness.resolution_domain = dependency.resolution_domain
@@ -11548,40 +11552,70 @@ mod tests {
         )?;
         require_eq(&footprint.truncated, &false, "exact footprint truncation")?;
 
-        let sql = format!("EXPLAIN QUERY PLAN {}", affected_source_footprint_sql(1));
-        let values = [
-            Value::Blob(fixture.graph.project.as_bytes().to_vec()),
-            Value::Text("src/Äuth.rs".to_string()),
-            Value::Integer(101),
-        ];
-        let mut statement = store.connection.prepare(&sql)?;
-        let details = statement
-            .query_map(params_from_iter(values.iter()), |row| {
-                row.get::<_, String>(3)
-            })?
-            .collect::<Result<Vec<_>, _>>()?;
-        for index in [
-            "sqlite_autoindex_source_parse_metadata_1",
-            "idx_symbols_path",
-            "idx_symbol_relations_path",
-            "idx_graph_entities_path",
-            "idx_graph_entities_manifest_path",
-            "idx_graph_relations_source_kind",
-            "idx_graph_occurrences_file_span",
-            "idx_graph_coverage_path",
-            "idx_graph_entity_exports_owner",
-            "idx_graph_relation_dependencies_owner",
-            "sqlite_autoindex_graph_resolution_keys_1",
-        ] {
+        for count in [1, 2, RESOLUTION_PATHS_PER_QUERY] {
+            let sql = format!(
+                "EXPLAIN QUERY PLAN {}",
+                affected_source_footprint_sql(count)
+            );
+            let mut values = vec![Value::Blob(fixture.graph.project.as_bytes().to_vec())];
+            values.extend(paths.iter().take(count).cloned().map(Value::Text));
+            values.push(Value::Integer(101));
+            let mut statement = store.connection.prepare(&sql)?;
+            let details = statement
+                .query_map(params_from_iter(values.iter()), |row| {
+                    row.get::<_, String>(3)
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            for index in [
+                "sqlite_autoindex_source_parse_metadata_1",
+                "idx_symbols_path",
+                "idx_symbol_relations_path",
+                "idx_graph_entities_path",
+                "idx_graph_entities_manifest_path",
+                "idx_graph_relations_source_kind",
+                "idx_graph_occurrences_file_span",
+                "idx_graph_coverage_path",
+                "idx_graph_entity_exports_owner",
+                "idx_graph_relation_dependencies_owner",
+                "sqlite_autoindex_graph_resolution_keys_1",
+            ] {
+                require(
+                    details
+                        .iter()
+                        .any(|detail| detail.starts_with("SEARCH ") && detail.contains(index)),
+                    &format!("affected footprint missed {index}; plan was {details:?}"),
+                )?;
+            }
+            for index in [
+                "idx_graph_entity_exports_owner",
+                "idx_graph_relation_dependencies_owner",
+            ] {
+                // Both the owner row and its canonical witness must use the full
+                // lookup prefix. Merely naming the covering index also admits scans.
+                let lookups = details
+                    .iter()
+                    .filter(|detail| detail.contains(index))
+                    .filter(|detail| {
+                        detail.starts_with("SEARCH ")
+                            && detail.contains("project_instance_id=? AND owner_path=?")
+                    })
+                    .count();
+                require_eq(
+                    &lookups,
+                    &2,
+                    &format!(
+                        "expected two project/path searches for {index} with {count} paths; plan was {details:?}"
+                    ),
+                )?;
+            }
             require(
-                details.iter().any(|detail| detail.contains(index)),
-                &format!("affected footprint missed {index}; plan was {details:?}"),
+                details.iter().all(|detail| {
+                    !(detail.starts_with("SCAN ")
+                        && (detail.contains(" USING ") || detail.starts_with("SCAN graph_")))
+                }),
+                &format!("affected footprint scanned indexed storage: {details:?}"),
             )?;
         }
-        require(
-            details.iter().all(|detail| !detail.contains("SCAN graph_")),
-            &format!("affected footprint scanned graph storage: {details:?}"),
-        )?;
         Ok(())
     }
 

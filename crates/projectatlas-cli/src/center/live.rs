@@ -1,0 +1,1064 @@
+//! One leased checkout observer publishes the latest bounded snapshot to all tabs.
+
+use super::{Checkout, architecture, graph, http, wrong_checkout};
+use crate::{
+    CliError,
+    runtime::{IndexRefreshReason, VerifiedReadStamp, standalone_index_work_control},
+};
+use serde_json::{Value, json};
+use std::{
+    io,
+    net::TcpStream,
+    num::NonZeroU32,
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+/// Last accepted read and the time of its final checkout check.
+struct Frame {
+    /// Epoch accepted by the shared runtime.
+    stamp: VerifiedReadStamp,
+    /// Monotonic receipt time.
+    confirmed: Instant,
+    /// Only actual revision transitions open a short fast-observation window.
+    burst_until: Option<Instant>,
+    /// Shared graph and purpose revision.
+    revision: String,
+    /// Immutable map reused across activity updates.
+    catalog: Arc<Value>,
+    /// Only shared assignment projections.
+    assignments: Value,
+    /// Change token for the graph and shared assignments.
+    id: String,
+}
+
+/// A browser heartbeat renews all admitted checkout subscriptions.
+#[derive(Default)]
+pub(super) struct Publication {
+    /// Deadline renewed by an active tab.
+    lease: Mutex<Option<Instant>>,
+    /// Last complete publication.
+    latest: Mutex<Option<Arc<Frame>>>,
+    /// Public reason for suspended updates.
+    failure: Mutex<Option<&'static str>>,
+}
+
+/// Verify through the ordinary source runtime, never a subprocess or browser writer.
+fn refresh(
+    checkout: &Checkout,
+    expires: Instant,
+    previous: Option<&Frame>,
+    workers: usize,
+) -> Result<Frame, CliError> {
+    let control = standalone_index_work_control()
+        .with_worker_ceiling(workers)
+        .with_timeout_ceiling(
+            expires
+                .saturating_duration_since(Instant::now())
+                .min(Duration::from_secs(30)),
+        );
+    checkout.verify_route()?;
+    let read = checkout.observations.with_bound_read(
+        &checkout.db,
+        &checkout.root,
+        checkout.config.as_deref(),
+        &control,
+        crate::runtime::BoundRepair {
+            verify: &|store| {
+                checkout.verify_route()?;
+                checkout.verify_store(store)
+            },
+            commit: &|commit| checkout.with_registration(commit),
+        },
+        |store, stamp| {
+            checkout.verify_store(store)?;
+            if stamp.project_instance_id != checkout.project {
+                return Err(wrong_checkout());
+            }
+            let revision = graph::snapshot_id(store, checkout)?;
+            let catalog = if let Some(old) = previous.filter(|f| f.revision == revision) {
+                Arc::clone(&old.catalog)
+            } else {
+                Arc::new(architecture::resolve(store, &control)?)
+            };
+            let (rows, truncated) = store
+                .memory_assignment_projections(0, NonZeroU32::new(32).unwrap_or(NonZeroU32::MIN))?;
+            let assignments = json!({"rows":rows,"truncated":truncated});
+            let id = blake3::hash(&serde_json::to_vec(&(&revision, &assignments))?)
+                .to_hex()
+                .to_string();
+            Ok((revision, catalog, assignments, id))
+        },
+    )?;
+    checkout.verify_route()?;
+    let (revision, catalog, assignments, id) = read.value;
+    let confirmed = Instant::now();
+    Ok(Frame {
+        stamp: read.stamp,
+        confirmed,
+        burst_until: None,
+        revision,
+        catalog,
+        assignments,
+        id,
+    })
+}
+
+/// Keep the fast path only for closely spaced publications. An unchanged
+/// confirmation must never prolong the window, even after a commit hint.
+fn burst_deadline(changed: bool, prior: Option<Instant>, now: Instant) -> Option<Instant> {
+    if changed {
+        Some(now + Duration::from_millis(300))
+    } else {
+        prior.filter(|until| *until > now)
+    }
+}
+
+/// Check hints more frequently after a revision change without accelerating
+/// full verification, extending freshness or adding another observer.
+fn hint_interval(until: Option<Instant>, quiet: Duration) -> Duration {
+    if until.is_some_and(|end| Instant::now() < end) {
+        Duration::from_millis(15)
+    } else {
+        quiet
+    }
+}
+
+/// A quiet checkout needs a periodic identity and source check. Wake it
+/// earlier on external commits, including Memory Atlas assignment changes.
+/// Never hold an index snapshot or use the hint as proof of freshness.
+struct CommitWatch {
+    /// One connection for comparing the pager counter across observations.
+    store: crate::AtlasStore,
+    /// Last counter sampled *before* a verified read.
+    hint: i64,
+}
+
+impl CommitWatch {
+    /// The normal verifier remains authoritative even if polling fails.
+    fn open(checkout: &Checkout) -> Result<Self, CliError> {
+        let store = checkout.store()?;
+        store.finish_index_read_snapshot()?;
+        let hint = store.external_commit_hint()?;
+        Ok(Self { store, hint })
+    }
+
+    /// Check for replacement before using a retained file handle.
+    fn changed(&mut self, checkout: &Checkout) -> Result<bool, CliError> {
+        if !checkout.identity.matches_path(&checkout.db) {
+            return Err(wrong_checkout());
+        }
+        let hint = self.store.external_commit_hint()?;
+        Ok(std::mem::replace(&mut self.hint, hint) != hint)
+    }
+}
+
+/// (Checkouts per admission group, source workers per active checkout).
+/// Reserve capacity for requests and the host where possible. On small
+/// machines stagger competing refreshes and disable parallel scans.
+pub(super) fn observer_budget(available: usize, count: usize) -> (usize, usize) {
+    let reserved = (available / 3).clamp(1, 4);
+    let budget = available.saturating_sub(reserved).max(1);
+    (
+        count.div_ceil(budget).max(1),
+        (budget / count.max(1)).clamp(1, 6),
+    )
+}
+
+/// Per-checkout state stays on the owning thread, including the SQLite handle.
+struct Observer<'a> {
+    /// Immutable authorization and shared publication.
+    checkout: &'a Checkout,
+    /// Reusable evidence from the last successful verification.
+    previous: Option<Arc<Frame>>,
+    /// Session-wide origin for periodic checks, independent of verification latency.
+    cadence: Instant,
+    /// Next periodic verification or retry.
+    next: Instant,
+    /// External change hint without a retained transaction.
+    watch: Option<CommitWatch>,
+    /// Consecutive failures subject to backoff.
+    retries: u32,
+}
+
+/// Collapse bursts while retaining invalidation visibility through the registry.
+pub(super) fn observe(
+    checkout: &Checkout,
+    cadence: Instant,
+    expires: Instant,
+    workers: usize,
+    admission: &Mutex<()>,
+) {
+    let mut observer = Observer::new(checkout, cadence);
+    loop {
+        let until_due = observer.next.saturating_duration_since(Instant::now());
+        let poll = hint_interval(
+            observer
+                .previous
+                .as_ref()
+                .and_then(|frame| frame.burst_until),
+            Duration::from_millis(70),
+        );
+        thread::sleep(if until_due.is_zero() {
+            poll
+        } else {
+            poll.min(until_due)
+        });
+        if Instant::now() >= expires {
+            return;
+        }
+        observer.tick(
+            admission,
+            |prior, limit| refresh(checkout, expires, prior, limit),
+            workers,
+        );
+    }
+}
+
+/// Schedule quiet checkouts on the same clock, so a tab can renew every
+/// checkout with one response. Skip missed periods without delaying a peer.
+/// A completion just before the boundary gets at least one poll of rest.
+fn quiet_deadline(cadence: Instant, now: Instant) -> Instant {
+    // Keep at least 500 ms of the two-second lifetime for verification,
+    // including the admission wait when several checkouts share a core.
+    const PERIOD: Duration = Duration::from_millis(1480);
+    let elapsed = now.saturating_duration_since(cadence);
+    let phase = elapsed.as_nanos() % PERIOD.as_nanos();
+    let remaining = PERIOD.saturating_sub(Duration::from_nanos(
+        u64::try_from(phase).unwrap_or_default(),
+    ));
+    now + remaining.max(Duration::from_millis(70))
+}
+
+/// A save can race the publication fence. Recheck once after a successful
+/// frame. A second refusal has no previous frame and follows normal backoff.
+fn retry_delay(
+    previous: bool,
+    reason: Option<IndexRefreshReason>,
+    retries: &mut u32,
+) -> (&'static str, u64) {
+    if previous && reason == Some(IndexRefreshReason::SourceChanged) {
+        return ("Reconciling", 100);
+    }
+    *retries = (*retries + 1).min(5);
+    ("Refresh required", 750 << *retries)
+}
+
+impl<'a> Observer<'a> {
+    /// Create an independent observer for one checkout.
+    fn new(checkout: &'a Checkout, cadence: Instant) -> Self {
+        Self {
+            cadence,
+            checkout,
+            previous: None,
+            next: Instant::now(),
+            watch: None,
+            retries: 0,
+        }
+    }
+
+    /// Check subscriptions before any database work. A busy peer can defer
+    /// a refresh briefly but cannot hold a sibling behind a slow read.
+    fn tick(
+        &mut self,
+        admission: &Mutex<()>,
+        verify: impl FnOnce(Option<&Frame>, usize) -> Result<Frame, CliError>,
+        workers: usize,
+    ) {
+        let checkout = self.checkout;
+        let live = &checkout.live;
+        let subscribed = live
+            .lease
+            .lock()
+            .is_ok_and(|lease| lease.is_some_and(|end| end > Instant::now()));
+        if !subscribed {
+            if self.previous.is_none() && self.watch.is_none() && self.retries == 0 {
+                return;
+            }
+            self.watch = None;
+            self.next = Instant::now();
+            self.retries = 0;
+            self.previous = None;
+            if let Ok(mut frame) = live.latest.lock() {
+                *frame = None;
+            }
+            checkout.observations.release_idle_observers();
+            return;
+        }
+        let changed = match self.watch.as_mut().map(|w| w.changed(checkout)) {
+            Some(Ok(changed)) => changed,
+            Some(Err(_)) => {
+                self.watch = None;
+                true
+            }
+            None => false,
+        };
+        if !changed
+            && Instant::now() < self.next
+            && self
+                .previous
+                .as_ref()
+                .is_none_or(|f| checkout.observations.still_observed(&f.stamp))
+        {
+            return;
+        }
+        if self.watch.is_none() {
+            self.watch = CommitWatch::open(checkout).ok();
+        }
+        let permit = admission.try_lock().ok().or_else(|| {
+            for _ in 0..5 {
+                thread::sleep(Duration::from_millis(20));
+                if let Ok(guard) = admission.try_lock() {
+                    return Some(guard);
+                }
+            }
+            None
+        });
+        // Only a group owner may use parallel source workers. A stalled
+        // checkout cannot monopolize a core's admission group indefinitely.
+        let result = verify(
+            self.previous.as_deref(),
+            if permit.is_some() { workers } else { 1 },
+        );
+        drop(permit);
+        let (failure, delay) = match result {
+            Ok(mut frame) => {
+                // A failed verification discards reusable evidence. The last
+                // publication still supplies timing history for a retry.
+                if let Ok(mut slot) = live.latest.lock() {
+                    frame.burst_until = slot.as_ref().and_then(|old| {
+                        burst_deadline(
+                            old.revision != frame.revision,
+                            old.burst_until,
+                            frame.confirmed,
+                        )
+                    });
+                    self.previous = Some(Arc::new(frame));
+                    slot.clone_from(&self.previous);
+                } else {
+                    self.previous = None;
+                }
+                self.retries = 0;
+                (None, 300)
+            }
+            Err(error) => {
+                let reason = match &error {
+                    CliError::RefreshRequired(report) => Some(report.reason),
+                    _ => None,
+                };
+                let (status, delay) =
+                    retry_delay(self.previous.take().is_some(), reason, &mut self.retries);
+                let message = match error {
+                    CliError::RefreshRequired(_) => status,
+                    CliError::InvalidInput(ref message) if message == "wrong_checkout" => {
+                        "Checkout changed"
+                    }
+                    _ => "Verification unavailable",
+                };
+                (Some(message), delay)
+            }
+        };
+        if let Ok(mut state) = live.failure.lock() {
+            *state = failure;
+        }
+        let now = Instant::now();
+        self.next = if failure.is_none() && self.watch.is_some() {
+            quiet_deadline(self.cadence, now)
+        } else {
+            now + Duration::from_millis(delay)
+        };
+    }
+}
+
+/// Include a compact focus for every checkout, even when the browser has
+/// never opened its diagram. Ambiguous nodes cannot bind a live target.
+fn activity_view<'a>(catalog: &'a Value, item: &Value) -> Option<&'a str> {
+    let event = &item["event"];
+    if item["stale"] != false || event["status"] != "active" {
+        return None;
+    }
+    let file = event["file"].as_str()?;
+    catalog["model"]["views"]
+        .as_array()?
+        .iter()
+        .find_map(|view| {
+            let mut found = view["elements"].as_array()?.iter().filter(|node| {
+                node["binding"]["line"].is_u64()
+                    && node["source"]["resource"].is_null()
+                    && node["source"]["path"] == file
+                    && node["source"]["symbol"] == event["symbol"]
+                    && (event["symbol"].is_null() || node["binding"]["unique"] == true)
+            });
+            found.next()?;
+            if found.next().is_some() {
+                return None;
+            }
+            view["id"].as_str()
+        })
+}
+
+/// A missed confirmation never leaves a live marker over historical evidence.
+fn summary(checkout: &Checkout, known: &Value, selected: bool) -> Value {
+    let live = &checkout.live;
+    if let Ok(mut lease) = live.lease.lock() {
+        *lease = Some(Instant::now() + Duration::from_secs(3));
+    }
+    let frame = live.latest.lock().ok().and_then(|f| f.clone());
+    let failure = live.failure.lock().ok().and_then(|state| *state);
+    let mut output = json!({"alias":checkout.alias(),"status":failure.unwrap_or("Reconciling")});
+    if let Some(frame) = frame.filter(|f| {
+        failure.is_none()
+            && f.confirmed.elapsed() < Duration::from_secs(2)
+            && checkout.observations.still_observed(&f.stamp)
+    }) {
+        output["status"] = json!("Current");
+        output["age"] = json!(frame.confirmed.elapsed().as_millis());
+        output["id"] = json!(frame.id);
+        output["revision"] = json!(frame.revision);
+        let (version, mut activity) = checkout.agents.project(Some(&frame.assignments));
+        output["activityId"] = json!(version);
+        if known["activityId"] != version || known["id"] != frame.id {
+            if let Some(items) = activity.as_array_mut() {
+                for item in items {
+                    item["view"] = json!(activity_view(&frame.catalog, item));
+                }
+            }
+            output["activity"] = activity;
+        }
+        if known["id"] != frame.id {
+            output["assignments"] = frame.assignments.clone();
+        }
+        if selected && known["catalog"] != frame.revision {
+            output["catalog"] = (*frame.catalog).clone();
+        }
+    }
+    output
+}
+
+/// Keep the selected map in the first response. Only the changing checkout
+/// projections need additional reads. No continuation holds a database handle.
+const PAGE_ROWS: usize = 8;
+/// Hard bound on the UTF-8 envelope, including every checkout.
+const MAX_RESPONSE: usize = 256 * 1024;
+
+/// Encode the common compact delta directly. If several valid agent reports
+/// exceed the envelope, keep the exact version keys and defer the bulky data.
+fn workspace_body(rows: Vec<Value>, held_ms: u128, graph_only: bool) -> String {
+    let mut envelope = json!({"heldMs":held_ms,"graphOnly":graph_only});
+    envelope["checkouts"] = Value::Array(rows);
+    let body = envelope.to_string();
+    if body.len() <= MAX_RESPONSE {
+        return body;
+    }
+    if let Some(rows) = envelope["checkouts"].as_array_mut() {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            let assignments = row.remove("assignments");
+            let activity = row.remove("activity");
+            if activity.is_some() || assignments.is_some() {
+                let count = assignments
+                    .as_ref()
+                    .and_then(|a| a["rows"].as_array())
+                    .map_or(0, Vec::len);
+                row.insert("pages".into(), json!(count.div_ceil(PAGE_ROWS).max(1)));
+                row.insert("includeAssignments".into(), json!(assignments.is_some()));
+            }
+        }
+    }
+    envelope.to_string()
+}
+
+/// Return one part of a single current publication. Recheck both the graph
+/// and assignment digest and the independent activity token on every read.
+pub(super) fn page(
+    stream: &mut TcpStream,
+    checkout: &Checkout,
+    input: &Value,
+    deadline: Instant,
+) -> io::Result<()> {
+    let part = input["page"].as_u64().and_then(|n| usize::try_from(n).ok());
+    let Some(part) = part.filter(|n| *n < 32 / PAGE_ROWS) else {
+        return http::reply(stream, "400 Bad Request", "text/plain", "Invalid page");
+    };
+    let mut row = summary(checkout, &Value::Null, false);
+    if row["status"] != "Current"
+        || row["id"] != input["id"]
+        || row["activityId"] != input["activityId"]
+    {
+        return http::reply(stream, "409 Conflict", "text/plain", "Workspace changed");
+    }
+    let mut payload = json!({"page":part, "id":row["id"], "activityId":row["activityId"]});
+    if part == 0 {
+        payload["activity"] = row["activity"].take();
+    }
+    if input["includeAssignments"] == true {
+        let start = part * PAGE_ROWS;
+        let mut assignments = row["assignments"].take();
+        if let Some(rows) = assignments["rows"].as_array_mut() {
+            if start != 0 && start >= rows.len() {
+                return http::reply(stream, "400 Bad Request", "text/plain", "Invalid page");
+            }
+            rows.truncate(start + PAGE_ROWS);
+            rows.drain(..start);
+        }
+        payload["assignments"] = assignments;
+    } else if part != 0 {
+        return http::reply(stream, "400 Bad Request", "text/plain", "Invalid page");
+    }
+    let body = payload.to_string();
+    if body.len() > MAX_RESPONSE || Instant::now() >= deadline {
+        return http::reply(
+            stream,
+            "503 Service Unavailable",
+            "text/plain",
+            "Snapshot limit",
+        );
+    }
+    http::reply(stream, "200 OK", "application/json", &body)
+}
+
+/// One admitted browser request, with no live database snapshot or actor credentials.
+pub(super) struct Heartbeat {
+    /// Browser connection, closed after this response.
+    stream: TcpStream,
+    /// Last observed IDs, selected scope and bounded wait preference.
+    input: Value,
+    /// Includes receiving the request and writing the response.
+    deadline: Instant,
+}
+
+impl Heartbeat {
+    /// Bind one complete request to its response.
+    pub(super) fn new(stream: TcpStream, input: Value, deadline: Instant) -> Self {
+        Self {
+            stream,
+            input,
+            deadline,
+        }
+    }
+
+    /// Keep initial, recovery and legacy reads immediate.
+    pub(super) fn can_wait(&self) -> bool {
+        self.input["waitMs"].as_u64().is_some_and(|ms| ms > 0)
+    }
+
+    /// Wake on queued edits even before a new publication is available.
+    fn wait_interval(&self, checkouts: &[Checkout]) -> Option<Duration> {
+        let mut interval = Duration::from_millis(85);
+        let unchanged = checkouts.iter().enumerate().all(|(index, c)| {
+            let known = &self.input["known"][index];
+            let Some(frame) = c.live.latest.lock().ok().and_then(|f| f.clone()) else {
+                return false;
+            };
+            interval = hint_interval(frame.burst_until, interval);
+            known["id"] == frame.id
+                && (self.input["slot"].as_u64().unwrap_or_default() != index as u64
+                    || known["catalog"] == frame.revision)
+                && frame.confirmed.elapsed() < Duration::from_secs(2)
+                && c.live.failure.lock().is_ok_and(|failure| failure.is_none())
+                && c.observations.still_observed(&frame.stamp)
+                && known["activityId"] == c.agents.project(None).0
+        });
+        unchanged.then_some(interval)
+    }
+
+    /// Bound a quiet wait within the caller's remaining freshness window.
+    pub(super) fn respond(self, checkouts: &[Checkout], expires: Instant) -> io::Result<()> {
+        let start = Instant::now();
+        let wait = self.input["waitMs"].as_u64().unwrap_or_default().min(1600);
+        let end = (start + Duration::from_millis(wait)).min(self.deadline);
+        while Instant::now() < end
+            && let Some(interval) = self.wait_interval(checkouts)
+        {
+            let remaining = end.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            self.stream
+                .set_read_timeout(Some(remaining.min(interval)))?;
+            match self.stream.peek(&mut [0u8; 1]) {
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
+                _ => return Ok(()),
+            }
+        }
+        self.reply(checkouts, false, expires, start.elapsed().as_millis())
+    }
+
+    /// Recheck the latest publication after waiting. Hold no locks over I/O.
+    pub(super) fn reply(
+        self,
+        checkouts: &[Checkout],
+        graph_only: bool,
+        expires: Instant,
+        held_ms: u128,
+    ) -> io::Result<()> {
+        let Self {
+            mut stream,
+            input,
+            deadline,
+        } = self;
+        let stream = &mut stream;
+        let slot = input["slot"].as_u64().unwrap_or_default();
+        let rows: Vec<_> = if graph_only {
+            vec![]
+        } else {
+            checkouts
+                .iter()
+                .enumerate()
+                .map(|(index, c)| {
+                    summary(
+                        c,
+                        &input["known"][index],
+                        Some(index) == usize::try_from(slot).ok(),
+                    )
+                })
+                .collect()
+        };
+        let body = workspace_body(rows, held_ms, graph_only);
+        if Instant::now() >= expires {
+            return Ok(());
+        }
+        if body.len() > MAX_RESPONSE || Instant::now() >= deadline {
+            return http::reply(
+                stream,
+                "503 Service Unavailable",
+                "text/plain",
+                "Snapshot limit",
+            );
+        }
+        http::reply(stream, "200 OK", "application/json", &body)
+    }
+}
+
+/// Resolve a requested publication against its exact current assignment, or
+/// read scoped telemetry independently of the source observer.
+pub(super) fn detail(
+    stream: &mut TcpStream,
+    checkout: &Checkout,
+    input: &Value,
+    deadline: Instant,
+    expires: Instant,
+    handoff_key: &[u8; 32],
+) -> io::Result<()> {
+    use projectatlas_service::{TokenReport, TokenReportRequest, load_token_report};
+    let Some(result) = http::while_connected(
+        stream,
+        deadline,
+        expires,
+        |control| -> Result<String, CliError> {
+            let store = checkout.store()?;
+            if !store.has_active_read_snapshot() {
+                store.begin_index_read_snapshot()?;
+            }
+            let data =
+                store.with_navigation_read_control(control, || -> Result<Value, CliError> {
+                    if input["op"] == "tokens" {
+                        let repository = input["repository"] == true;
+                        if repository && checkout.registration.is_some() {
+                            return Err(wrong_checkout());
+                        }
+                        if let Some(range) = input.get("range") {
+                            let window = range
+                                .as_str()
+                                .and_then(crate::CoreTokenTrendWindow::parse)
+                                .ok_or_else(wrong_checkout)?;
+                            let request = if repository {
+                                TokenReportRequest::RepositoryTrends { window }
+                            } else {
+                                TokenReportRequest::Trends {
+                                    caller_label: None,
+                                    window,
+                                }
+                            };
+                            let TokenReport::Trends(mut report) =
+                                load_token_report(&store, request)?
+                            else {
+                                return Err(wrong_checkout());
+                            };
+                            // Show the latest retained periods under the same wire budget as the map.
+                            let omitted = report.periods.len().saturating_sub(12);
+                            report.periods.drain(..omitted);
+                            return Ok(json!({"trend":report, "omitted":omitted}));
+                        }
+                        let request = if repository {
+                            TokenReportRequest::RepositoryOverview {
+                                benchmark_results: None,
+                            }
+                        } else {
+                            TokenReportRequest::Overview {
+                                caller_label: None,
+                                benchmark_results: None,
+                            }
+                        };
+                        let TokenReport::Overview(report) = load_token_report(&store, request)?
+                        else {
+                            return Err(wrong_checkout());
+                        };
+                        return Ok(serde_json::to_value(report)?);
+                    }
+                    let target = serde_json::from_value(input["target"].clone())?;
+                    let assignment = serde_json::from_value(input["revision"].clone())?;
+                    let revision = store.memory_handoff_revision(&target, assignment)?;
+                    // Keep the database-wide sequence out of the browser. Confirm
+                    // unchanged content without decoding the publication again.
+                    let binding = serde_json::to_vec(&(&target, assignment, revision))?;
+                    let stamp = blake3::keyed_hash(handoff_key, &binding).to_hex().to_string();
+                    if input["known"] == stamp {
+                        return Ok(json!({"stamp":stamp}));
+                    }
+                    let handoff = store.memory_handoff_projection(&target)?;
+                    if handoff.as_ref().map(|h| (h.assignment_revision, h.revision))
+                        != revision.map(|id| (assignment,id)) {
+                        return Err(wrong_checkout());
+                    }
+                    let public = handoff.map(|h| json!({
+                        "published_at":h.published_at, "attribution":h.attribution, "handoff":h.handoff
+                    }));
+                    Ok(json!({"stamp":stamp,"handoff":public}))
+                })?;
+            store.finish_index_read_snapshot()?;
+            checkout.verify_route()?;
+            Ok(data.to_string())
+        },
+    )?
+    else {
+        return Ok(());
+    };
+    if Instant::now() >= expires {
+        return Ok(());
+    }
+    match result {
+        Ok(body) if body.len() <= 256 * 1024 && Instant::now() < deadline => {
+            http::reply(stream, "200 OK", "application/json", &body)
+        }
+        _ => http::reply(
+            stream,
+            "409 Conflict",
+            "text/plain",
+            "Detail unavailable. Refresh this checkout.",
+        ),
+    }
+}
+
+/// Confirm the exact diagram target under assignment and publication exclusion.
+pub(super) fn verified_target(
+    checkout: &Checkout,
+    revision: &str,
+    view: &str,
+    element: &str,
+) -> bool {
+    let Some(frame) = checkout
+        .live
+        .latest
+        .lock()
+        .ok()
+        .and_then(|frame| frame.clone())
+    else {
+        return false;
+    };
+    checkout
+        .live
+        .failure
+        .lock()
+        .is_ok_and(|failure| failure.is_none())
+        && frame.revision == revision
+        && frame.confirmed.elapsed() < Duration::from_secs(2)
+        && frame.catalog["model"]["views"]
+            .as_array()
+            .is_some_and(|views| {
+                views.iter().any(|v| {
+                    v["id"] == view
+                        && v["elements"].as_array().is_some_and(|items| {
+                            items
+                                .iter()
+                                .any(|e| e["id"] == element && e["binding"]["line"].is_u64())
+                        })
+                })
+            })
+        && checkout.observations.still_observed(&frame.stamp)
+}
+
+/// Infrastructure source access is limited to the exact mapped declaration in
+/// this checkout. Never admit a general configuration or state-file selector.
+pub(super) fn declaration_end(
+    checkout: &Checkout,
+    revision: &str,
+    path: &str,
+    resource: &str,
+    line: usize,
+) -> Option<usize> {
+    let frame = checkout.live.latest.lock().ok()?.clone()?;
+    if frame.revision != revision || !checkout.observations.still_observed(&frame.stamp) {
+        return None;
+    }
+    let element = frame.catalog["model"]["views"]
+        .as_array()?
+        .iter()
+        .filter(|v| v["kind"] == "platform")
+        .flat_map(|v| v["elements"].as_array().into_iter().flatten())
+        .find(|e| {
+            e["source"]["path"] == path
+                && e["binding"]["resource"] == resource
+                && e["binding"]["line"] == line
+        })?;
+    usize::try_from(element["binding"]["end"].as_u64()?)
+        .ok()
+        .filter(|end| *end >= line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Checkout, CliError, Duration, IndexRefreshReason, Instant, Mutex, Observer, Value,
+        observer_budget, refresh, retry_delay, summary,
+    };
+    use crate::runtime;
+    use std::{error::Error, fs, io};
+
+    #[test]
+    fn only_a_new_revision_extends_fast_observation() {
+        let now = Instant::now();
+        let first = super::burst_deadline(true, None, now);
+        assert_eq!(super::burst_deadline(false, None, now), None);
+        assert_eq!(
+            super::burst_deadline(false, first, now + Duration::from_millis(200)),
+            first
+        );
+        let end = now + Duration::from_millis(300);
+        assert_eq!(first, Some(end));
+        assert_eq!(super::burst_deadline(false, first, end), None);
+        assert_eq!(
+            super::burst_deadline(true, first, end),
+            Some(end + Duration::from_millis(300))
+        );
+    }
+
+    #[test]
+    fn quiet_checks_do_not_drift_or_catch_up_after_a_slow_read() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        for period in 0..100 {
+            let base = period * 1480;
+            for offset in [10, 32, 500, 1410] {
+                assert_eq!(
+                    super::quiet_deadline(start, at(base + offset)),
+                    at(base + 1480)
+                );
+            }
+            assert_eq!(
+                super::quiet_deadline(start, at(base + 1470)),
+                at(base + 1540)
+            );
+        }
+        for offset in 0..1480 {
+            let confirmed = at(offset);
+            let next = super::quiet_deadline(start, confirmed);
+            assert!(next >= confirmed + Duration::from_millis(70));
+            // Include the maximum peer delay plus a slow, unchanged read.
+            let renewed = next + Duration::from_millis(100 + 400);
+            assert!(renewed < confirmed + Duration::from_secs(2));
+        }
+    }
+
+    #[test]
+    fn parallel_scan_capacity_is_shared_even_on_one_core() {
+        for available in 1usize..=32 {
+            for count in 1usize..=4 {
+                let (size, workers) = observer_budget(available, count);
+                assert!((1..=6).contains(&workers));
+                assert!(count.div_ceil(size) * workers <= available.saturating_sub(1).max(1));
+            }
+        }
+        assert_eq!(observer_budget(1, 4), (4, 1));
+        assert_eq!(observer_budget(16, 2), (1, 6));
+    }
+
+    #[test]
+    fn only_a_racing_save_gets_one_prompt_recheck() {
+        use IndexRefreshReason::{
+            DependencyClosureLimit, PathsChanged, PolicyDrift, SourceChanged,
+        };
+        let mut retries = 0;
+        assert_eq!(
+            retry_delay(true, Some(SourceChanged), &mut retries),
+            ("Reconciling", 100)
+        );
+        assert_eq!(retries, 0);
+        for delay in [1500, 3000, 6000, 12000, 24000, 24000] {
+            assert_eq!(
+                retry_delay(false, Some(SourceChanged), &mut retries),
+                ("Refresh required", delay)
+            );
+        }
+        for reason in [DependencyClosureLimit, PathsChanged, PolicyDrift] {
+            assert_eq!(
+                retry_delay(true, Some(reason), &mut 0),
+                ("Refresh required", 1500)
+            );
+        }
+    }
+
+    /// Propagate fixture failures alongside the violated invariant.
+    fn require(ok: bool, message: &str) -> io::Result<()> {
+        if ok {
+            Ok(())
+        } else {
+            Err(io::Error::other(message))
+        }
+    }
+
+    /// Use the real store and current-read route with a deterministic refusal
+    /// at the boundary between the verifier and the browser publication.
+    #[test]
+    fn observer_withholds_failed_frame_and_recovers_while_peer_is_busy()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        fs::create_dir(root.join(".projectatlas"))?;
+        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+        let db = root.join(crate::DEFAULT_DB_PATH);
+        let mut store = runtime::open_atlas_store_for_project(&db, &root)?;
+        let plan = runtime::ScanRuntimePlan::for_path(None, &root, None)?;
+        runtime::run_scan_pipeline(
+            &mut store,
+            &plan,
+            &runtime::SymbolBuildOptions::new(runtime::MAX_SYMBOL_FILE_BYTES, Some(1), None),
+        )?;
+        let checkout = Checkout {
+            project: store
+                .project_instance_id()?
+                .ok_or_else(super::wrong_checkout)?,
+            identity: store
+                .database_file_identity()
+                .ok_or_else(super::wrong_checkout)?,
+            root,
+            db,
+            config: None,
+            registration: None,
+            observations: crate::SourceObservationRegistry::default(),
+            agents: crate::center::host::Agents::default(),
+            inbox: crate::center::host::Inbox::default(),
+            live: super::Publication::default(),
+        };
+        drop(store);
+        let expires = Instant::now() + Duration::from_secs(20);
+        let mut observer = Observer::new(&checkout, Instant::now());
+        let admission = Mutex::new(());
+        let read = || summary(&checkout, &Value::Null, true);
+        let verify =
+            |prior: Option<&super::Frame>, workers| refresh(&checkout, expires, prior, workers);
+        read();
+        observer.tick(&admission, verify, 1);
+        let original = read();
+        require(
+            original["status"] == "Current",
+            "initial publication unavailable",
+        )?;
+        let refuse = |reason| {
+            Err(CliError::RefreshRequired(Box::new(
+                runtime::IndexRefreshRequired {
+                    project_root: None,
+                    worktree: None,
+                    status: runtime::IndexReadStatus::RefreshRequired,
+                    reason,
+                    scope: runtime::IndexRefreshScope::Full,
+                    changed: 1,
+                    added: 0,
+                    removed: 0,
+                    modified: 1,
+                    sample_paths: vec!["source.rs".into()],
+                },
+            )))
+        };
+        observer.next = Instant::now();
+        observer.tick(
+            &admission,
+            |_, _| refuse(IndexRefreshReason::SourceChanged),
+            1,
+        );
+        let pending = read();
+        require(pending["status"] == "Reconciling", "missed retry")?;
+        require(
+            pending["id"].is_null() && pending["catalog"].is_null(),
+            "stale mapping presented as current",
+        )?;
+        require(
+            checkout
+                .live
+                .latest
+                .lock()
+                .is_ok_and(|f| f.as_ref().is_some_and(|last| last.id == original["id"])),
+            "previous publication lost",
+        )?;
+        require(
+            observer.next <= Instant::now() + Duration::from_millis(100),
+            "late retry",
+        )?;
+        fs::write(checkout.root.join("source.rs"), "fn updated() {}\n")?;
+        let peer = admission
+            .lock()
+            .map_err(|_poisoned| io::Error::other("peer lock"))?;
+        observer.next = Instant::now();
+        observer.tick(
+            &admission,
+            |prior, limit| {
+                if prior.is_some() || limit != 1 {
+                    return Err(super::wrong_checkout());
+                }
+                verify(prior, limit)
+            },
+            6,
+        );
+        drop(peer);
+        let updated = read();
+        require(updated["status"] == "Current", "retry unavailable")?;
+        require(
+            updated["revision"] != original["revision"],
+            "retry missed edit",
+        )?;
+        let recovered = observer
+            .previous
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing retry frame"))?;
+        let deadline = recovered.confirmed + Duration::from_millis(300);
+        require(
+            recovered.burst_until == Some(deadline),
+            "retry missed fast window",
+        )?;
+        observer.next = Instant::now();
+        observer.tick(&admission, verify, 1);
+        require(
+            observer.previous.as_ref().is_some_and(|frame| {
+                frame.burst_until == (frame.confirmed < deadline).then_some(deadline)
+            }),
+            "unchanged confirmation extended fast window",
+        )?;
+        for status in ["Reconciling", "Refresh required"] {
+            observer.next = Instant::now();
+            observer.tick(
+                &admission,
+                |_, _| refuse(IndexRefreshReason::SourceChanged),
+                1,
+            );
+            require(read()["status"] == status, "incorrect repeated refusal")?;
+        }
+        observer.next = Instant::now();
+        observer.tick(&admission, verify, 1);
+        require(read()["status"] == "Current", "did not recover")?;
+        observer.next = Instant::now();
+        observer.tick(
+            &admission,
+            |_, _| refuse(IndexRefreshReason::PolicyDrift),
+            1,
+        );
+        require(
+            read()["status"] == "Refresh required",
+            "policy drift retried",
+        )?;
+        Ok(())
+    }
+}

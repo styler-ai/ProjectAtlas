@@ -77,7 +77,7 @@ async function check() {
     cli("init");
     const purpose = "Start the reader for <em>drafts</em> & notes";
     cli("purpose","set","index.ts",purpose);
-    service = startLocal(executable, ["center"], options);
+    service = startLocal(executable, ["center", "--graph-only"], options);
     service.stderr.pipe(process.stderr);
     const url=await service.link(10000);
     browser = await chromium.launch();

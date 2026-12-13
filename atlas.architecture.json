@@ -1,0 +1,394 @@
+{
+  "version": 1,
+  "root_view": "projectatlas",
+  "views": [
+    {
+      "id": "projectatlas",
+      "kind": "system",
+      "title": "ProjectAtlas system",
+      "elements": [
+        {
+          "id": "agent",
+          "label": "Coding agent",
+          "source": {
+            "path": "docs/agent-integration.md"
+          }
+        },
+        {
+          "id": "cli",
+          "label": "Atlas CLI",
+          "source": {
+            "path": "crates/projectatlas-cli/src/main.rs"
+          }
+        },
+        {
+          "id": "mcp-reader",
+          "label": "Local MCP reader",
+          "opens_view": "file-summary-flow",
+          "source": {
+            "path": "crates/projectatlas-cli/src/mcp.rs",
+            "symbol": "ProjectAtlasMcpServer"
+          }
+        },
+        {
+          "id": "checkout",
+          "label": "Selected checkout and local index",
+          "source": {
+            "path": "crates/projectatlas-db/src/lib.rs",
+            "symbol": "AtlasStore"
+          }
+        },
+        {
+          "id": "platform",
+          "label": "Local platform",
+          "opens_view": "deployment-platform"
+        },
+        {
+          "id": "center",
+          "label": "Steering Center",
+          "source": {
+            "path": "crates/projectatlas-cli/src/center/mod.rs",
+            "symbol": "Checkout"
+          }
+        },
+        {
+          "id": "observe",
+          "label": "Source observation",
+          "source": {
+            "path": "crates/projectatlas-cli/src/runtime/source_observation.rs",
+            "symbol": "SourceObservationRegistry"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "agent",
+          "to": "cli",
+          "label": "runs"
+        },
+        {
+          "from": "agent",
+          "to": "mcp-reader",
+          "label": "requests"
+        },
+        {
+          "from": "cli",
+          "to": "checkout",
+          "label": "reads"
+        },
+        {
+          "from": "mcp-reader",
+          "to": "checkout",
+          "label": "reads"
+        },
+        {
+          "from": "checkout",
+          "to": "platform",
+          "kind": "authored-link",
+          "label": "platform"
+        },
+        {
+          "from": "cli",
+          "to": "center",
+          "label": "serves"
+        },
+        {
+          "from": "center",
+          "to": "observe",
+          "label": "tracks"
+        },
+        {
+          "from": "observe",
+          "to": "checkout",
+          "label": "checks"
+        }
+      ],
+      "explanation": {
+        "purpose": "Trace how an agent reaches evidence in a checkout.",
+        "responsibility": "The CLI, MCP server and Center select an exact project. The checkout owns its SQLite graph, purposes and assignment revisions.",
+        "decision": "One observer per admitted checkout serves all Center tabs. A saved change invalidates the displayed mapping until the runtime verifies the next publication.",
+        "specification": "openspec/changes/architecture-steering-center/specs/architecture-steering-center/spec.md",
+        "github": {
+          "repository": "styler-ai/ProjectAtlas",
+          "commit": "82ff225d360ad43ab1beed5e8f21e814bb5557a6"
+        }
+      }
+    },
+    {
+      "id": "file-summary-flow",
+      "kind": "flow",
+      "title": "File summary flow",
+      "elements": [
+        {
+          "id": "request",
+          "label": "File summary request",
+          "source": {
+            "path": "crates/projectatlas-cli/src/mcp.rs",
+            "symbol": "atlas_file_summary_response"
+          }
+        },
+        {
+          "id": "resolve",
+          "label": "Resolve checkout and file",
+          "source": {
+            "path": "crates/projectatlas-cli/src/runtime/source_observation.rs",
+            "symbol": "SourceObservationRegistry"
+          }
+        },
+        {
+          "id": "ready",
+          "kind": "decision",
+          "label": "Target admitted and index current?"
+        },
+        {
+          "id": "build",
+          "label": "Build file summary",
+          "opens_view": "file-summary-sequence",
+          "source": {
+            "path": "crates/projectatlas-service/src/lib.rs",
+            "symbol": "build_file_summary"
+          }
+        },
+        {
+          "id": "refusal",
+          "label": "Report refusal and recovery"
+        },
+        {
+          "id": "reply",
+          "label": "Return TOON response"
+        }
+      ],
+      "edges": [
+        {
+          "from": "request",
+          "to": "resolve"
+        },
+        {
+          "from": "resolve",
+          "to": "ready"
+        },
+        {
+          "from": "ready",
+          "to": "build",
+          "label": "Yes"
+        },
+        {
+          "from": "ready",
+          "to": "refusal",
+          "label": "No"
+        },
+        {
+          "from": "build",
+          "to": "reply"
+        }
+      ],
+      "explanation": {
+        "purpose": "Follow a file summary request through admission and recovery.",
+        "responsibility": "The runtime resolves the checkout and verifies source freshness before the summary service reads the file.",
+        "decision": "A refusal keeps the recovery action visible. An obsolete graph cannot answer for a new checkout.",
+        "specification": "openspec/changes/advance-rust-repository-intelligence/specs/graph-retrieval-and-analysis/spec.md",
+        "github": {
+          "repository": "styler-ai/ProjectAtlas",
+          "commit": "82ff225d360ad43ab1beed5e8f21e814bb5557a6"
+        }
+      }
+    },
+    {
+      "id": "file-summary-sequence",
+      "kind": "sequence",
+      "title": "File summary sequence",
+      "elements": [
+        {
+          "id": "agent",
+          "label": "Agent",
+          "source": {
+            "path": "docs/agent-integration.md"
+          }
+        },
+        {
+          "id": "reader",
+          "label": "Local MCP reader",
+          "source": {
+            "path": "crates/projectatlas-cli/src/mcp.rs",
+            "symbol": "ProjectAtlasMcpServer"
+          }
+        },
+        {
+          "id": "summary",
+          "label": "Summary service",
+          "source": {
+            "path": "crates/projectatlas-service/src/lib.rs",
+            "symbol": "build_file_summary"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "agent",
+          "to": "reader",
+          "label": "Request a file summary for the selected checkout"
+        },
+        {
+          "from": "reader",
+          "to": "reader",
+          "label": "Resolve the target and read current source"
+        },
+        {
+          "from": "reader",
+          "to": "summary",
+          "label": "Build the selected file summary"
+        },
+        {
+          "from": "summary",
+          "to": "reader",
+          "kind": "return",
+          "label": "Return FileSummaryReport",
+          "opens_view": "file-summary-types"
+        },
+        {
+          "from": "reader",
+          "to": "agent",
+          "kind": "return",
+          "label": "Return TOON response"
+        }
+      ],
+      "explanation": {
+        "purpose": "See how an agent receives a bounded file summary.",
+        "responsibility": "The MCP reader binds the request to a project and delegates evidence collection to the service.",
+        "decision": "Return compact navigation evidence first. Exact source stays available through a separate request.",
+        "specification": "openspec/changes/advance-rust-repository-intelligence/specs/graph-retrieval-and-analysis/spec.md",
+        "github": {
+          "repository": "styler-ai/ProjectAtlas",
+          "commit": "82ff225d360ad43ab1beed5e8f21e814bb5557a6"
+        }
+      }
+    },
+    {
+      "id": "file-summary-types",
+      "kind": "class",
+      "title": "File summary types",
+      "elements": [
+        {
+          "id": "mcp-server",
+          "label": "ProjectAtlasMcpServer",
+          "methods": [
+            "atlas_file_summary_response()"
+          ],
+          "source": {
+            "path": "crates/projectatlas-cli/src/mcp.rs",
+            "symbol": "ProjectAtlasMcpServer"
+          }
+        },
+        {
+          "id": "file-summary-report",
+          "label": "FileSummaryReport",
+          "fields": [
+            "file_path: String",
+            "source_status: String",
+            "symbol_count: usize"
+          ],
+          "source": {
+            "path": "crates/projectatlas-service/src/lib.rs",
+            "symbol": "FileSummaryReport",
+            "kind": "struct"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "mcp-server",
+          "to": "file-summary-report",
+          "kind": "dependency",
+          "label": "renders"
+        }
+      ],
+      "explanation": {
+        "purpose": "Identify the types on either side of the summary boundary.",
+        "responsibility": "ProjectAtlasMcpServer adapts the request. FileSummaryReport carries the evidence returned by the service.",
+        "decision": "Keeping report construction in the service lets CLI and MCP share one interpretation of the graph.",
+        "specification": "openspec/changes/advance-rust-repository-intelligence/specs/graph-retrieval-and-analysis/spec.md",
+        "github": {
+          "repository": "styler-ai/ProjectAtlas",
+          "commit": "82ff225d360ad43ab1beed5e8f21e814bb5557a6"
+        }
+      }
+    },
+    {
+      "id": "deployment-platform",
+      "title": "Local platform",
+      "kind": "platform",
+      "elements": [
+        {
+          "id": "cli",
+          "label": "Native CLI",
+          "source": {
+            "path": "crates/projectatlas-cli/src/main.rs"
+          }
+        },
+        {
+          "id": "http",
+          "label": "Loopback server",
+          "source": {
+            "path": "crates/projectatlas-cli/src/center/http.rs",
+            "symbol": "serve"
+          }
+        },
+        {
+          "id": "viewer",
+          "label": "Browser",
+          "source": {
+            "path": "crates/projectatlas-cli/src/center/workspace.js"
+          }
+        },
+        {
+          "id": "index",
+          "label": "Checkout SQLite",
+          "source": {
+            "path": "crates/projectatlas-db/src/lib.rs",
+            "symbol": "AtlasStore"
+          }
+        },
+        {
+          "id": "watch",
+          "label": "Native watcher",
+          "source": {
+            "path": "crates/projectatlas-cli/src/runtime/source_observation.rs",
+            "symbol": "SourceObservationRegistry"
+          }
+        }
+      ],
+      "edges": [
+        {
+          "from": "cli",
+          "to": "http",
+          "label": "serves"
+        },
+        {
+          "from": "http",
+          "to": "viewer",
+          "label": "renders"
+        },
+        {
+          "from": "http",
+          "to": "watch",
+          "label": "observes"
+        },
+        {
+          "from": "watch",
+          "to": "index",
+          "label": "checks"
+        }
+      ],
+      "explanation": {
+        "purpose": "Locate the browser, loopback listener and retained local data.",
+        "responsibility": "The foreground process serves packaged assets and checks the checkout. The browser requests bounded projections.",
+        "decision": "A leased observer releases its watch after the last tab leaves. Derived views can be discarded without losing authored architecture.",
+        "specification": "openspec/changes/architecture-steering-center/specs/architecture-steering-center/spec.md",
+        "github": {
+          "repository": "styler-ai/ProjectAtlas",
+          "commit": "82ff225d360ad43ab1beed5e8f21e814bb5557a6"
+        }
+      }
+    }
+  ]
+}

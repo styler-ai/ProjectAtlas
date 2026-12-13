@@ -27,7 +27,7 @@
 | `atlas memory update` | Write one explicit revision-conditional reflection when meaningful context changes. |
 | `atlas memory validate` | Verify authored Memory Atlas integrity and retained accounting. |
 | `atlas memory compact` | Preview eligible cleanup. Apply explicitly with the preview's token while its state and policy are current. |
-| `atlas center` | Open an opt-in browser session for the current checkout. Keep the printed loopback link private. Use CLI or MCP for agent navigation. |
+| `atlas center` | Open the local Architecture Steering Center for the current checkout. Include registered siblings with repeated `--worktree <alias>` or select the read-only browser with `--graph-only`. Live activity requires a cooperating host using `--host-stdin`. Keep the printed link and host credentials private. |
 | `atlas token` | Report local or control-plus-worktree token estimates when asked; `--view tui` is the human terminal dashboard. |
 | `atlas config --print` | Inspect effective scan and ignore policy before changing selection. |
 | `atlas ignore list` | Inspect Atlas-only stricter exclusions; `ignore add/remove` changes them, `ignore init-gitignore` creates a missing Git ignore file only when needed. |

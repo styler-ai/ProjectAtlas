@@ -4,6 +4,8 @@ const canvas = byId("canvas"), inspector = byId("inspector");
 const token = location.hash.slice(1);
 history.replaceState(null, "", "/");
 const trail = [];
+let slot = 0, renderedRevision, sourceRevision, loadingGraph = false;
+let openMap, graphContext, graphRetry, pendingRevision;
 let historyRevision, projectPath, current, active, asList = false, drawing;
 function element(tag, text, cls) {
   const item = document.createElement(tag);
@@ -32,7 +34,18 @@ function options(anchor, snapshot, direction = "outbound", relation = null) {
 function find() {
   return {op:"find", query:byId("query").value.trim(), selection:byId("selection").value};
 }
+function suspendGraph(reason) {
+  for (const item of [canvas,inspector,byId("options"),byId("more"),byId("list")]) item.inert = true;
+  byId("back").disabled = true;
+  state(reason,true);
+}
+function cancelRead() {
+  active?.abort();
+  loadingGraph = false;
+  pendingRevision = null;
+}
 function reset() {
+  for (const item of [canvas,inspector,byId("options"),byId("more"),byId("list")]) item.inert = false;
   drawing?.disconnect();
   byId("preview").textContent = "";
   byId("list").hidden = true;
@@ -43,28 +56,48 @@ function reset() {
   byId("scope").textContent = "Local checkout";
   byId("more").onclick = null;
 }
-async function load(request, remember = true) {
+async function load(request, remember = true, automatic = false) {
+  const checkout = slot, revision = graphContext?.();
+  const valid = () => checkout===slot && (!graphContext || revision && graphContext()===revision);
+  if (!valid()) {
+    suspendGraph("Historical · waiting for checkout verification");
+    return;
+  }
+  if (!automatic) graphRetry = null;
+  pendingRevision = revision;
+  const x = canvas.scrollLeft, y = canvas.scrollTop;
+  const draft = byId("query").value;
+  loadingGraph = true;
   active?.abort();
   const controller = active = new AbortController();
   const reading = request.op === "slice";
-  if (!reading) reset();
-  state("Checking saved files and index…");
+  if (automatic) suspendGraph("Historical · checking the new publication…");
+  else {
+    if (!reading) reset();
+    state("Checking saved files and index…");
+  }
   try {
     const response = await fetch("/api", {
       method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
-      body:JSON.stringify(request), signal:controller.signal, cache:"no-store"
+      body:JSON.stringify({...request,slot}), signal:controller.signal, cache:"no-store"
     });
     if (!response.ok) {
       const error = new Error(await response.text());
-      if (response.status===409 && controller===active && !controller.signal.aborted) {
+      if (!automatic && response.status===409 && controller===active && !controller.signal.aborted && valid()) {
         trail.length = 0;
         historyRevision = current = null;
       }
       throw error;
     }
     const data = await response.json();
-    if (controller !== active) return;
+    if (controller !== active || controller.signal.aborted) return;
+    if (!valid() || graphContext && data.snapshot!==revision) {
+      renderedRevision = null;
+      suspendGraph("Historical · publication changed during the read");
+      return;
+    }
     if (reading) {
+      sourceRevision = data.snapshot;
       const slice = data.slice;
       byId("filename").textContent = request.anchor.file+" · lines "+slice.start_line+"–"+slice.end_line+" of "+slice.line_count;
       byId("source").querySelector("pre").textContent = slice.content;
@@ -72,6 +105,8 @@ async function load(request, remember = true) {
       state("Verified source · snapshot "+data.snapshot.slice(0,8));
       return;
     }
+    if (automatic) reset();
+    graphRetry = null;
     if (historyRevision && historyRevision!==data.snapshot) {
       trail.length = 0;
       current = null;
@@ -82,26 +117,41 @@ async function load(request, remember = true) {
       if (trail.length > 12) trail.shift();
     }
     current = request;
+    renderedRevision = data.snapshot;
     byId("selection").value = request.selection;
-    if (data.analysis) communities(data.analysis);
-    else if (data.graph) graph(data.graph);
+    if (data.analysis) { showCheckout(data); communities(data.analysis); }
+    else if (data.graph) { showCheckout(data); graph(data.graph); }
     else files(data);
+    if (automatic) {
+      canvas.scrollTo(x, y);
+      byId("query").value = draft;
+      return;
+    }
     canvas.scrollTop = 0;
     if (remember || trail.length || request.op === "graph") canvas.focus({preventScroll:true});
   } catch (error) {
-    if (controller !== active) return;
+    if (controller !== active || controller.signal.aborted) return;
+    if (automatic || !valid()) {
+      const delay = Math.min(8000, (graphRetry?.delay || 200) * 2);
+      graphRetry = {revision,delay,after:performance.now()+delay};
+      renderedRevision = null;
+      suspendGraph("Historical · retrying verification. Find a file to change the selection.");
+      return;
+    }
     reset();
     state(error instanceof TypeError ? "Connection lost. Reopen the local Center session." : error.message, true);
     canvas.append(button("Find current files", () => load(find(), false)));
     canvas.firstChild.focus();
   } finally {
-    if (controller === active) byId("back").disabled = !trail.length;
+    if (controller === active) {
+      loadingGraph = false;
+      pendingRevision = null;
+      byId("back").disabled = canvas.inert || !trail.length;
+    }
   }
 }
 function files(data) {
-  projectPath = data.project_path;
-  byId("checkout").textContent = (data.checkout || "Checkout")+" · "+data.project.slice(0,12);
-  byId("checkout").title = data.project;
+  showCheckout(data);
   byId("query").value = current.query;
   state("Choose a file to explore its local connections.");
   inspector.append(element("h2","Start with a file"),
@@ -137,6 +187,7 @@ function inspect(node) {
     button("Explore connections", () => load({...options(anchor,current.snapshot),selection:"both"})),
     button("Find communities", () => load({...options(anchor,current.snapshot),depth:2,communities:true})),
     button("Documentation backlinks", () => load({...options({kind:"file",file:anchor.file},current.snapshot,"inbound","documents"),selection:"both"})));
+  if(openMap) inspector.append(button("Map dependencies",()=>openMap(anchor)));
   const coverage = element("details","");
   coverage.append(element("summary","Coverage and provenance"));
   for (const c of node.coverage || []) {
@@ -274,9 +325,8 @@ byId("options").onsubmit = e => {
   load({...options(anchor,current.snapshot,byId("direction").value,byId("relation").value || null),depth:Number(byId("depth").value)});
 };
 byId("back").onclick = () => { if (trail.length) load(trail.pop(),false); };
-byId("refresh").onclick = () => load(current || find(),false);
-if (token) load(find(),false);
-else state("Open the full session link printed by atlas center.",true);
+byId("refresh").onclick = () => load(graphContext && current?.op==="graph" && graphContext()!==current.snapshot ? {...current,snapshot:graphContext(),cursor:undefined} : current || find(),false);
+if (!token) state("Open the full session link printed by atlas center.",true);
 
 // Keep a single card for each stable graph identity. Draw connectors after layout
 // so long paths, font scaling and narrower windows cannot displace their ends.
@@ -366,4 +416,10 @@ function neighborhood(page) {
   drawing.observe(panel);
   draw();
   byId("preview").textContent = "Select a node or connection for evidence. Dashed links reference documentation.";
+}
+
+function showCheckout(data) {
+  projectPath = data.project_path;
+  byId("checkout").textContent = (data.checkout || "Checkout")+" · "+data.project.slice(0,12);
+  byId("checkout").title = data.project;
 }

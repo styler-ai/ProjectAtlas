@@ -1,9 +1,10 @@
 //! Single-use HTTP connections. Only the embedded shell is publicly readable on loopback.
 
-use super::{Checkout, graph};
+use super::{Checkout, graph, live};
 use crate::{CliError, runtime::standalone_index_work_control};
 use std::io::{self, Read, Write};
-use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpStream};
+use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,39 +23,146 @@ struct Session {
     host: String,
     /// Per-session bearer value, kept out of requests for static assets.
     authorization: String,
+    /// Optional parent authority from an inherited pipe. Never sent to a browser.
+    parent: Option<String>,
+    /// Separate operator permission required for architect direction.
+    steering: String,
+    /// Independent, session-local key for opaque public handoff identities.
+    handoff_key: [u8; 32],
     /// Absolute monotonic shutdown deadline.
     expires: Instant,
 }
 
+/// Serialize only the readiness wait and nonblocking accept. Workers release
+/// the lock before reading any client data. Always try accept before waiting
+/// so a burst is drained even on edge-triggered platforms.
+struct Listener {
+    /// Registered loopback socket.
+    socket: mio::net::TcpListener,
+    /// Shared readiness wait, never a request queue.
+    poll: mio::Poll,
+    /// One registered source.
+    events: mio::Events,
+}
+
+impl Listener {
+    /// Bind one system-assigned port and subscribe before printing the URL.
+    fn bind() -> io::Result<Self> {
+        let mut socket = mio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0).into())?;
+        let poll = mio::Poll::new()?;
+        poll.registry()
+            .register(&mut socket, mio::Token(0), mio::Interest::READABLE)?;
+        Ok(Self {
+            socket,
+            poll,
+            events: mio::Events::with_capacity(1),
+        })
+    }
+
+    /// Do not admit queued clients after the absolute session deadline.
+    fn accept(&mut self, expires: Instant) -> io::Result<Option<TcpStream>> {
+        while Instant::now() < expires {
+            match self.socket.accept() {
+                Ok((stream, _)) => return Ok(Some(stream.into())),
+                Err(e)
+                    if e.kind() == io::ErrorKind::Interrupted
+                        || e.kind() == io::ErrorKind::ConnectionAborted =>
+                {
+                    continue;
+                }
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+                Err(error) => return Err(error),
+            }
+            let remaining = expires.saturating_duration_since(Instant::now());
+            if let Err(error) = self.poll.poll(&mut self.events, Some(remaining))
+                && error.kind() != io::ErrorKind::Interrupted
+            {
+                return Err(error);
+            }
+        }
+        Ok(None)
+    }
+}
+
 /// A fixed pair of workers shares a listener. No per-tab accept queue or detached worker.
-pub(super) fn serve(checkout: &Checkout) -> io::Result<()> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-    listener.set_nonblocking(true)?;
-    let host = listener.local_addr()?.to_string();
+pub(super) fn serve(checkouts: &[Checkout], graph_only: bool, host_stdin: bool) -> io::Result<()> {
+    let listener = Listener::bind()?;
+    let host = listener.socket.local_addr()?.to_string();
+    let listener = Mutex::new(listener);
     let mut random = [0u8; 32];
     getrandom::fill(&mut random)
         .map_err(|_error| io::Error::other("Session randomness unavailable"))?;
     let secret = blake3::Hash::from_bytes(random).to_hex();
+    getrandom::fill(&mut random)
+        .map_err(|_error| io::Error::other("Session randomness unavailable"))?;
+    let mut handoff_key = [0; 32];
+    getrandom::fill(&mut handoff_key)
+        .map_err(|_error| io::Error::other("Session randomness unavailable"))?;
     let session = Session {
+        handoff_key,
+        steering: blake3::Hash::from_bytes(random).to_hex().to_string(),
         host,
+        parent: if host_stdin {
+            let mut key = [0u8; 32];
+            io::stdin().read_exact(&mut key)?;
+            Some(format!("Bearer {}", blake3::Hash::from_bytes(key).to_hex()))
+        } else {
+            None
+        },
         authorization: format!("Bearer {secret}"),
         expires: Instant::now() + LIFETIME,
     };
     writeln!(io::stdout(), "http://{}/#{secret}", session.host)?;
     io::stdout().flush()?;
     thread::scope(|scope| {
-        for _ in 0..2 {
-            scope.spawn(|| {
-                while Instant::now() < session.expires {
-                    match listener.accept() {
-                        Ok((mut stream, _)) => {
-                            drop(handle(&mut stream, &session, checkout));
-                        }
-                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                            thread::sleep(Duration::from_millis(15));
-                        }
-                        Err(_) => break,
+        if !graph_only {
+            let available = thread::available_parallelism().map_or(1, usize::from);
+            let (size, workers) = live::observer_budget(available, checkouts.len());
+            let cadence = Instant::now();
+            for group in checkouts.chunks(size) {
+                let expires = session.expires;
+                let admission = std::sync::Arc::new(std::sync::Mutex::new(()));
+                for checkout in group {
+                    let admission = std::sync::Arc::clone(&admission);
+                    scope.spawn(move || {
+                        live::observe(checkout, cadence, expires, workers, &admission);
+                    });
+                }
+            }
+        }
+        // Long polls never occupy the two request workers. Each rendezvous
+        // channel admits one socket to an idle waiter and queues nothing.
+        let mut waiters = Vec::new();
+        if !graph_only {
+            for _ in 0..2 {
+                let (tx, rx) = std::sync::mpsc::sync_channel::<live::Heartbeat>(0);
+                waiters.push(tx);
+                let expires = session.expires;
+                scope.spawn(move || {
+                    while let Ok(heartbeat) = rx.recv() {
+                        drop(heartbeat.respond(checkouts, expires));
                     }
+                });
+            }
+        }
+        for _ in 0..2 {
+            let waiters = waiters.clone();
+            let listener = &listener;
+            let session = &session;
+            scope.spawn(move || {
+                loop {
+                    let stream = listener
+                        .lock()
+                        .ok()
+                        .and_then(|mut incoming| incoming.accept(session.expires).ok().flatten());
+                    let Some(mut stream) = stream else { break };
+                    drop(handle(
+                        &mut stream,
+                        session,
+                        checkouts,
+                        graph_only,
+                        &waiters,
+                    ));
                 }
             });
         }
@@ -81,7 +189,12 @@ fn authorized(request: &httparse::Request<'_, '_>, session: &Session) -> bool {
 }
 
 /// Send a single non-cacheable response without any repository-supplied headers.
-fn reply(stream: &mut TcpStream, status: &str, mime: &str, body: &str) -> io::Result<()> {
+pub(super) fn reply(
+    stream: &mut TcpStream,
+    status: &str,
+    mime: &str,
+    body: &str,
+) -> io::Result<()> {
     write!(
         stream,
         "HTTP/1.1 {status}\r\nContent-Type: {mime}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'\r\n\r\n",
@@ -91,13 +204,19 @@ fn reply(stream: &mut TcpStream, status: &str, mime: &str, body: &str) -> io::Re
 }
 
 /// Read a bounded HTTP/1.1 request and close the connection on any framing error.
-fn handle(stream: &mut TcpStream, session: &Session, checkout: &Checkout) -> io::Result<()> {
+fn handle(
+    stream: &mut TcpStream,
+    session: &Session,
+    checkouts: &[Checkout],
+    graph_only: bool,
+    waiters: &[std::sync::mpsc::SyncSender<live::Heartbeat>],
+) -> io::Result<()> {
     let deadline = (Instant::now() + TIMEOUT).min(session.expires);
     stream.set_nonblocking(false)?;
     stream.set_write_timeout(Some(TIMEOUT))?;
     let mut data = [0u8; HEAD];
     let mut used = 0;
-    let (offset, length) = loop {
+    let (offset, length, actor) = loop {
         if used == HEAD || Instant::now() >= deadline {
             return Ok(());
         }
@@ -123,6 +242,7 @@ fn handle(stream: &mut TcpStream, session: &Session, checkout: &Checkout) -> io:
         {
             return reply(stream, "403 Forbidden", "text/plain", "Invalid session");
         }
+        let mut actor = None;
         match (request.method, request.path) {
             (Some("GET"), Some("/")) => {
                 return reply(stream, "200 OK", "text/html", include_str!("index.html"));
@@ -135,8 +255,35 @@ fn handle(stream: &mut TcpStream, session: &Session, checkout: &Checkout) -> io:
                     include_str!("center.js"),
                 );
             }
+            (Some("GET"), Some("/workspace.js")) => {
+                return reply(
+                    stream,
+                    "200 OK",
+                    "text/javascript",
+                    include_str!("workspace.js"),
+                );
+            }
+            (Some("GET"), Some("/workspace.css")) => {
+                return reply(stream, "200 OK", "text/css", include_str!("workspace.css"));
+            }
             (Some("GET"), Some("/center.css")) => {
                 return reply(stream, "200 OK", "text/css", include_str!("center.css"));
+            }
+            (Some("POST"), Some("/host"))
+                if session.parent.is_some()
+                    && !request.headers.iter().any(|h| {
+                        h.name.eq_ignore_ascii_case("Origin")
+                            || h.name.eq_ignore_ascii_case("Sec-Fetch-Site")
+                    })
+                    && header(&request, "Content-Type") == Some(b"application/json") =>
+            {
+                let Some(value) = header(&request, "Authorization")
+                    .and_then(|v| std::str::from_utf8(v).ok())
+                    .filter(|v| v.len() == 71)
+                else {
+                    return Ok(());
+                };
+                actor = Some(value.to_string());
             }
             (Some("POST"), Some("/api")) if authorized(&request, session) => {}
             _ => return reply(stream, "403 Forbidden", "text/plain", "Invalid session"),
@@ -148,7 +295,7 @@ fn handle(stream: &mut TcpStream, session: &Session, checkout: &Checkout) -> io:
         if !(1..=BODY).contains(&length) || used - offset > length {
             return reply(stream, "400 Bad Request", "text/plain", "Invalid length");
         }
-        break (offset, length);
+        break (offset, length, actor);
     };
     let mut body = vec![0u8; length];
     let mut read = used - offset;
@@ -161,14 +308,98 @@ fn handle(stream: &mut TcpStream, session: &Session, checkout: &Checkout) -> io:
         }
         read += n;
     }
-    let Ok(request) = serde_json::from_slice(&body) else {
+    let Ok(mut input) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return reply(stream, "400 Bad Request", "text/plain", "Invalid request");
+    };
+    let Some(fields) = input.as_object_mut() else {
+        return Ok(());
+    };
+    let slot = fields.get("slot").map_or(Some(0), |n| {
+        n.as_u64().and_then(|n| usize::try_from(n).ok())
+    });
+    let Some(checkout) = slot.and_then(|n| checkouts.get(n)) else {
+        return Ok(());
+    };
+    if let Some(bearer) = actor {
+        fields.remove("slot");
+        if session.parent.as_ref() == Some(&bearer)
+            && fields.get("op").is_some_and(|op| op == "steering")
+        {
+            return reply(
+                stream,
+                "200 OK",
+                "application/json",
+                &serde_json::json!({"key":session.steering}).to_string(),
+            );
+        }
+        return super::host::respond(
+            stream,
+            checkout,
+            &input,
+            &bearer,
+            session.parent.as_ref() == Some(&bearer),
+            deadline,
+        );
+    }
+    if fields.get("op").is_some_and(|op| op == "direction") && session.parent.is_some() {
+        let authorized = fields
+            .remove("key")
+            .is_some_and(|key| key == session.steering);
+        fields.remove("slot");
+        fields.remove("op");
+        if !authorized {
+            return reply(
+                stream,
+                "403 Forbidden",
+                "text/plain",
+                "Steering permission required",
+            );
+        }
+        return super::host::steer(stream, checkout, input, deadline);
+    }
+    if !graph_only && fields.get("op").and_then(serde_json::Value::as_str) == Some("workspacePage")
+    {
+        return live::page(stream, checkout, &input, deadline);
+    }
+    if fields.get("op").and_then(serde_json::Value::as_str) == Some("workspace") {
+        let mut heartbeat = live::Heartbeat::new(stream.try_clone()?, input, deadline);
+        if heartbeat.can_wait() {
+            for waiter in waiters {
+                heartbeat = match waiter.try_send(heartbeat) {
+                    Ok(()) => return Ok(()),
+                    Err(
+                        std::sync::mpsc::TrySendError::Full(returned)
+                        | std::sync::mpsc::TrySendError::Disconnected(returned),
+                    ) => returned,
+                };
+            }
+        }
+        return heartbeat.reply(checkouts, graph_only, session.expires, 0);
+    }
+    if !graph_only
+        && matches!(
+            fields.get("op").and_then(serde_json::Value::as_str),
+            Some("tokens" | "handoff")
+        )
+    {
+        return live::detail(
+            stream,
+            checkout,
+            &input,
+            deadline,
+            session.expires,
+            &session.handoff_key,
+        );
+    }
+    fields.remove("slot");
+    let Ok(request) = serde_json::from_value(input) else {
         return reply(stream, "400 Bad Request", "text/plain", "Invalid selector");
     };
     respond(stream, checkout, &request, deadline, session.expires)
 }
 
 /// Join the bounded reader before reusing this worker, including on disconnect.
-fn while_connected<T: Send>(
+pub(super) fn while_connected<T: Send>(
     stream: &mut TcpStream,
     deadline: Instant,
     expires: Instant,
@@ -223,7 +454,10 @@ fn respond(
     expires: Instant,
 ) -> io::Result<()> {
     let result = while_connected(stream, deadline, expires, |control| {
-        graph::read(checkout, request, control)
+        checkout.verify_route()?;
+        let graph = graph::read(checkout, request, control)?;
+        checkout.verify_route()?;
+        Ok(graph)
     })?;
     let Some(result) = result else {
         return Ok(());
@@ -270,16 +504,46 @@ fn respond(
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, Instant, Ipv4Addr, TcpListener, TcpStream, io, thread, while_connected};
+    use super::{Duration, Instant, Ipv4Addr, TcpStream, io, thread, while_connected};
     use rusqlite::Connection;
     use std::error::Error;
     use std::io::Read;
+    use std::net::TcpListener;
+
+    #[test]
+    fn idle_listener_expires_and_drains_a_burst() -> Result<(), Box<dyn Error>> {
+        let mut listener = super::Listener::bind()?;
+        let addr = listener.socket.local_addr()?;
+        let start = Instant::now();
+        let deadline = start + Duration::from_millis(40);
+        if listener.accept(deadline)?.is_some() || Instant::now() < deadline {
+            return Err(io::Error::other("idle accept returned early").into());
+        }
+        let one = TcpStream::connect(addr)?;
+        let two = TcpStream::connect(addr)?;
+        if listener.accept(deadline)?.is_some() {
+            return Err(io::Error::other("expired session accepted queued connection").into());
+        }
+        let expires = Instant::now() + Duration::from_secs(2);
+        for client in [one, two] {
+            let accepted = listener
+                .accept(expires)?
+                .ok_or_else(|| io::Error::other("missed queued client"))?;
+            if accepted.peer_addr()? != client.local_addr()? {
+                return Err(io::Error::other("unexpected connection order").into());
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn expired_session_refuses_previously_valid_request() -> Result<(), Box<dyn Error>> {
         let mut session = super::Session {
+            handoff_key: [0; 32],
             host: "127.0.0.1:8080".into(),
             authorization: "Bearer test-only".into(),
+            parent: None,
+            steering: String::new(),
             expires: Instant::now() + Duration::from_secs(30),
         };
         let mut headers = [httparse::EMPTY_HEADER; 8];

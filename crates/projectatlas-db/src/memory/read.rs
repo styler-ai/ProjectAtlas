@@ -13,7 +13,7 @@ use projectatlas_core::memory::{
     MemoryAssignmentSnapshot, MemoryBudgetLimits, MemoryCheckpointSnapshot, MemoryContractError,
     MemoryHandoffProjection, MemoryKey, MemoryRevision,
 };
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::num::NonZeroU32;
 
 /// Private progress for an admitted agent, with independent scope stamps and project sequence.
@@ -55,6 +55,39 @@ const LIVE_HANDOFF: &str = "
       AND h.assignment_revision = a.assignment_revision";
 
 impl AtlasStore {
+    /// Hold writer exclusion across one short, session-local delivery decision.
+    ///
+    /// The caller must acquire the control registration first when applicable.
+    /// No message, credential, checkpoint or assignment text is read or written.
+    ///
+    /// # Errors
+    ///
+    /// Refuses a replaced project, inactive or revised assignment, or a busy store.
+    pub fn with_active_assignment<T>(
+        &self,
+        target: &MemoryAssignmentSelector,
+        revision: MemoryRevision,
+        action: impl FnOnce() -> T,
+    ) -> DbResult<T> {
+        require_exact_target(
+            self.validated_project_instance_id
+                .ok_or(DbError::ProjectInstanceIdentityMissing)?,
+            target,
+        )?;
+        self.require_mutation_scope()?;
+        self.connection.busy_timeout(std::time::Duration::ZERO)?;
+        let result=self.with_validated_write(|connection|{
+            let active:bool=connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM memory_atlas_assignments
+                 WHERE agent_instance=?1 AND assignment_key=?2 AND assignment_revision=?3 AND status='active')",
+                params![target.agent_instance.as_str(),target.assignment.as_str(),revision.as_i64()],|row|row.get(0))?;
+            if !active {return Err(MemoryContractError::ScopeNotAdmitted.into());}
+            Ok(action())
+        });
+        self.connection.busy_timeout(crate::SQLITE_BUSY_TIMEOUT)?;
+        result
+    }
+
     /// Read private terms and progress for one already authorized lifecycle.
     ///
     /// # Errors
@@ -122,6 +155,44 @@ impl AtlasStore {
                 });
             }
             Ok((assignments, false))
+        })
+    }
+
+    /// Confirm only the public revision for one exact, active assignment.
+    ///
+    /// An admitted lane without a publication returns `None`. This intentionally
+    /// reads neither private checkpoint progress nor the handoff payload.
+    ///
+    /// # Errors
+    ///
+    /// Rejects a missing, inactive, revised or incorrectly bound assignment.
+    pub fn memory_handoff_revision(
+        &self,
+        target: &MemoryAssignmentSelector,
+        assignment_revision: MemoryRevision,
+    ) -> DbResult<Option<MemoryRevision>> {
+        self.with_memory_snapshot(|connection, project_instance| {
+            require_exact_target(project_instance, target)?;
+            let revision = connection
+                .prepare_cached(
+                    "SELECT h.revision FROM memory_atlas_assignments AS a
+                 LEFT JOIN memory_atlas_handoffs AS h
+                   ON h.agent_instance = a.agent_instance AND h.assignment_key = a.assignment_key
+                   AND h.assignment_revision = a.assignment_revision
+                 WHERE a.agent_instance = ?1 AND a.assignment_key = ?2
+                   AND a.assignment_revision = ?3 AND a.status = 'active'",
+                )?
+                .query_row(
+                    params![
+                        target.agent_instance.as_str(),
+                        target.assignment.as_str(),
+                        assignment_revision.as_i64()
+                    ],
+                    |row| row.get::<_, Option<i64>>(0),
+                )
+                .optional()?
+                .ok_or(MemoryContractError::ScopeNotAdmitted)?;
+            Ok(revision.map(MemoryRevision::try_from).transpose()?)
         })
     }
 
