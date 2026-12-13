@@ -1,6 +1,7 @@
 //! Purpose: Provide the `ProjectAtlas` 3 command-line adapter.
 
 mod atlas_map;
+mod center;
 #[cfg(feature = "derived-snapshot")]
 mod derived_snapshot_archive;
 mod document_failure;
@@ -1367,6 +1368,8 @@ enum Command {
         #[arg(long)]
         strict_untracked: bool,
     },
+    /// Serve the local Code & Docs Graph for this checkout in a browser.
+    Center,
     /// Print estimated token savings for recorded funnel usage.
     Token {
         /// Optional caller-visible compatibility-label filter.
@@ -3167,6 +3170,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                 std::process::exit(report.exit_code);
             }
         }
+        Command::Center => center::serve(cli)?,
         Command::Token {
             session,
             view,
@@ -5898,6 +5902,7 @@ fn cli_command_name(command: &Command) -> &'static str {
         Command::HealthCheck { .. } => "health-check",
         Command::Health { .. } => "health",
         Command::Lint { .. } => "lint",
+        Command::Center => "center",
         Command::Token { .. } => "token",
         Command::Parity { .. } => "parity",
         Command::StripLegacyPurpose { .. } => "strip-legacy-purpose",

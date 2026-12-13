@@ -75,6 +75,8 @@ enum SourceRepairPolicy {
     Incremental,
     /// Refresh no-op admission requires an already current publication.
     RequireCurrent,
+    /// Reuse a verified read epoch but never publish a repair from the viewer.
+    ObserveCurrent,
 }
 
 /// Read admission either proves current state or transfers exact discovery to refresh.
@@ -116,7 +118,7 @@ impl SourceRepairPolicy {
                 control,
             )
             .map(SourceReadAdmission::Current),
-            Self::RequireCurrent => {
+            Self::RequireCurrent | Self::ObserveCurrent => {
                 #[cfg(test)]
                 let store_timing = ReadStage::StoreOpen.start();
                 let store =
@@ -1424,6 +1426,32 @@ impl SourceObservationRegistry {
             config,
             control,
             SourceRepairPolicy::Incremental,
+            query,
+        )
+        .and_then(SourceReadAdmission::require_current)
+    }
+
+    /// Reuse the ordinary navigation epoch for read-only graph views.
+    ///
+    /// An observed edit requires reconciliation by the refresh owner. Unlike
+    /// one-shot refresh admission this operation never declares a verified no-op.
+    pub(crate) fn with_observed_current_read<T, F>(
+        &self,
+        database: &Path,
+        root: &Path,
+        config: Option<&Path>,
+        control: &IndexWorkControl,
+        query: F,
+    ) -> Result<VerifiedReadOutcome<T>, CliError>
+    where
+        F: FnMut(&AtlasStore, VerifiedReadStamp) -> Result<T, CliError>,
+    {
+        self.with_read_policy(
+            database,
+            root,
+            config,
+            control,
+            SourceRepairPolicy::ObserveCurrent,
             query,
         )
         .and_then(SourceReadAdmission::require_current)

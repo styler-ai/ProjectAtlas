@@ -423,8 +423,8 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.head }}
 
-      - name: Select Node for Windows npm cache proof
-        if: runner.os == 'Windows' && hashFiles('packaging/npm/cache-windows.test.mjs') != '' && (fromJSON(needs.plan.outputs.plan).mode == 'full' || contains(needs.plan.outputs.plan, '"packaging/npm/'))
+      - name: Select Node for installed browser and Windows npm cache checks
+        if: contains(matrix.contracts, 'plugin') || (runner.os == 'Windows' && hashFiles('packaging/npm/cache-windows.test.mjs') != '' && (fromJSON(needs.plan.outputs.plan).mode == 'full' || contains(needs.plan.outputs.plan, '"packaging/npm/')))
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22.21.0'
@@ -915,9 +915,21 @@ jobs:
             cargo test --locked -p projectatlas-cli real_non_utf8_worktree_lifecycle_routes_alias_and_preserves_native_identities -- --nocapture
           fi
 
+      - name: Prepare locked Chromium checks for the installed Center
+        if: contains(matrix.contracts, 'plugin')
+        timeout-minutes: 5
+        working-directory: docs/design/architecture-steering
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run install-browser
+          node check_process.cjs
+
       - name: Plugin installer E2E
         if: contains(matrix.contracts, 'plugin')
         timeout-minutes: 10
+        env:
+          PROJECTATLAS_TEST_CENTER_BROWSER: "1"
         run: cargo test --locked -p projectatlas-cli plugin_installer_writes_real_harness_configs --test e2e_delivery
 
       - name: Bundled plugin hook readiness E2E

@@ -1,0 +1,10 @@
+{
+  "name": "projectatlas-center-checks",
+  "private": true,
+  "scripts": {
+    "install-browser": "playwright install chromium --only-shell"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

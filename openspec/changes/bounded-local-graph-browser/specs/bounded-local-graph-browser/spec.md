@@ -8,6 +8,11 @@ The browser SHALL open a bounded neighborhood for one explicit checkout and gene
 - **THEN** the browser shows the focused neighborhood, inbound and outbound links, omitted boundaries and matching CLI and MCP evidence
 - **AND** unresolved references, unavailable community membership and proven absence of documentation candidates remain distinguishable
 
+#### Scenario: The architect asks for communities
+- **WHEN** a file or symbol anchors a two-hop community request
+- **THEN** the browser uses the existing bounded architecture analysis on the same verified snapshot and presents complete converged groups as candidates
+- **AND** selecting a local member opens its exact graph, while inconclusive findings explain unavailable membership without treating the inspected nodes as a group
+
 #### Scenario: A page no longer belongs to the displayed generation
 - **WHEN** the selected checkout or publication changes during navigation
 - **THEN** the browser invalidates old continuations, reports stale or wrong-root state and verifies the requested focus before displaying current evidence

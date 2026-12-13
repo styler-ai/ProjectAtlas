@@ -1310,6 +1310,7 @@
       "health-check",
       "health",
       "lint",
+      "center",
       "token",
       "parity",
       "strip-legacy-purpose",

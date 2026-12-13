@@ -2,6 +2,16 @@
 
 Open Overview to see every admitted agent and subagent, their current task, state, and open-task count. Click an agent to open its task and assignment details. Follow a verified task or work focus into Architecture, then explore related source and documentation in the Code & Docs Graph. Token Savings is a separate view. The selected worktree and agent carry across navigation.
 
+## Explore a local graph
+
+Run `atlas center` from the exact indexed checkout. Open the full printed link in a browser on the same machine and keep it private. The link authorizes access to local project evidence. The session ends after an hour or when you stop the foreground process. To reconnect, open the printed link again.
+
+Search for a path or purpose, select a result and choose a direction and depth. Select an edge to inspect its evidence and occurrence. Select a symbol to open its declaration. Use **Documentation backlinks** to find authored links to a file. Choose **List view** for a linear reading order. An empty page with a continuation can still have later matches.
+
+Select **Find communities** on a file or symbol to see candidate groups from the current two-hop neighborhood. A group describes the admitted relationships in this checkout. It does not establish architectural ownership. Incomplete evidence or a failure to converge leaves membership unavailable. Choose a member to inspect its graph, then use **Back** to return to the analysis.
+
+The graph shares the runtime’s source observer and reads one verified publication at a time. A changed publication invalidates any retained cursor. If the read-only browser reports pending files, run `atlas watch --once` in the same checkout and select the file again. A new checkout identity requires a new session. See the [performance protocol](design/architecture-steering/performance.md) for the frozen acceptance limits.
+
 ## Workspace design references
 
 These workspace views show sample data from the clickable local design prototype. The independent screenshots describe layout and interaction intent. Packaged verification uses live task, source, telemetry, and steering evidence.

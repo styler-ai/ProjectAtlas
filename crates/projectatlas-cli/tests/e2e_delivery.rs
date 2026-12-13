@@ -120,6 +120,7 @@ const TEST_POSIX_USER_BIN_DIR: &str = ".local/bin";
 const TEST_ATLAS_FORWARDER_FILE_NAME: &str = "atlas";
 
 const SRC_DIR_NAME: &str = "src";
+const CENTER_CALL_FIXTURE: &str = "pub fn indexed() {\n    helper();\n}\n\nfn helper() {}\n";
 const PROJECT_LOCAL_FIXTURE_DIR: &str = ".tmp";
 const POSIX_INSTALLER_SCRIPT: &str = "plugins/projectatlas/scripts/install-runtime.sh";
 const RELEASE_README_TEMPLATE: &str = "packaging/release-readme.md";
@@ -640,6 +641,7 @@ struct McpToolContractCase {
 
 #[derive(Clone, Copy)]
 enum CliContractOutput {
+    Center,
     JsonObject,
     JsonArray,
     Mcp,
@@ -7390,11 +7392,8 @@ fn plugin_installer_writes_real_harness_configs() -> Result<(), Box<dyn Error>> 
     let claude_config = read_json_file(&atlas_dir.join("projectatlas.claude.mcp.json"))?;
     let opencode_config = read_json_file(&atlas_dir.join("projectatlas.opencode.json"))?;
 
-    require_same_executable(
-        json_string_at(&codex_config, &["mcpServers", "projectatlas", "command"])?,
-        &runtime,
-        "codex",
-    )?;
+    let installed = json_string_at(&codex_config, &["mcpServers", "projectatlas", "command"])?;
+    require_same_executable(installed, &runtime, "codex")?;
     require_json_string(
         &codex_config,
         &["mcpServers", "projectatlas", "args", "0"],
@@ -7447,6 +7446,41 @@ fn plugin_installer_writes_real_harness_configs() -> Result<(), Box<dyn Error>> 
         &repo,
         "opencode cwd",
     )?;
+
+    // Exercise the runtime and checkout selected by the installer on each native platform.
+    let checkout = Path::new(codex_cwd);
+    let executable = Path::new(installed);
+    fs::create_dir_all(checkout.join(SRC_DIR_NAME))?;
+    fs::write(
+        checkout.join(SRC_DIR_NAME).join("lib.rs"),
+        CENTER_CALL_FIXTURE,
+    )?;
+    let initialized = run_mcp_contract_json(executable, checkout, &["init".to_string()])?;
+    require_json_bool(&initialized, &["ok"], true)?;
+    let configured_db = Path::new(json_string_at(
+        &codex_config,
+        &["mcpServers", "projectatlas", "args", "3"],
+    )?);
+    require(
+        configured_db.is_absolute()
+            && configured_db.canonicalize()? == atlas_dir.join("projectatlas.db").canonicalize()?,
+        "installer selected a different Center database",
+    )?;
+    run_center_contract(executable, checkout, configured_db)?;
+    if std::env::var_os("PROJECTATLAS_TEST_CENTER_BROWSER").as_deref() == Some(OsStr::new("1")) {
+        let suite = workspace_root.join("docs/design/architecture-steering");
+        for script in ["check_graph.cjs", "check_fanout.cjs"] {
+            let status = StdCommand::new("node")
+                .arg(suite.join(script))
+                .arg(executable)
+                .current_dir(&workspace_root)
+                .status()?;
+            require(
+                status.success(),
+                format!("installed Center failed {script}"),
+            )?;
+        }
+    }
 
     Ok(())
 }
@@ -21198,10 +21232,7 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
     let repo = temp.path().join("cli-contract");
     fs::create_dir(&repo)?;
     fs::create_dir(repo.join(SRC_DIR_NAME))?;
-    fs::write(
-        repo.join(SRC_DIR_NAME).join("lib.rs"),
-        "pub fn indexed() {\n    helper();\n}\n\nfn helper() {}\n",
-    )?;
+    fs::write(repo.join(SRC_DIR_NAME).join("lib.rs"), CENTER_CALL_FIXTURE)?;
     fs::write(
         repo.join(SRC_DIR_NAME).join(DUPLICATE_RS_FILE_NAME),
         "pub fn duplicate_contract() {}\n",
@@ -21518,6 +21549,13 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
                 "low".to_string(),
             ],
             output: CliContractOutput::JsonObject,
+            effect: McpSqliteEffect::None,
+            expected_exit_code: 0,
+        },
+        CliContractCase {
+            name: "center",
+            arguments: vec!["center".to_string()],
+            output: CliContractOutput::Center,
             effect: McpSqliteEffect::None,
             expected_exit_code: 0,
         },
@@ -23845,12 +23883,120 @@ fn run_mcp_contract_json(
 }
 
 /// Run one packaged CLI command and enforce its stream and typed-output contract.
+fn run_center_contract(
+    executable: &Path,
+    cwd: &Path,
+    database: &Path,
+) -> Result<Value, Box<dyn Error>> {
+    let mut child = StdCommand::new(executable)
+        .current_dir(cwd)
+        .env("PROJECTATLAS_NO_TELEMETRY", "1")
+        .args(["--require-version", env!("CARGO_PKG_VERSION"), "--db"])
+        .arg(database)
+        .arg("center")
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let result = (|| -> Result<Value, Box<dyn Error>> {
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| io::Error::other("missing Center stdout"))?;
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let reader = std::thread::spawn(move || {
+            let mut line = String::new();
+            BufReader::new(stdout).take(512).read_line(&mut line)?;
+            drop(send.send(line));
+            Ok::<_, io::Error>(())
+        });
+        let link = receive.recv_timeout(Duration::from_secs(15))?;
+        reader
+            .join()
+            .map_err(|_panic| io::Error::other("Center link reader failed"))??;
+        let (host, credential) = link
+            .trim()
+            .strip_prefix("http://")
+            .and_then(|url| url.split_once("/#"))
+            .ok_or_else(|| io::Error::other("missing Center link"))?;
+        let address: std::net::SocketAddr = host.parse()?;
+        if !address.ip().is_loopback()
+            || credential.len() != 64
+            || !credential.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(io::Error::other("invalid Center session").into());
+        }
+        let post = |body: Value| -> Result<Value, Box<dyn Error>> {
+            let timeout = Duration::from_secs(5);
+            let mut stream = std::net::TcpStream::connect_timeout(&address, timeout)?;
+            stream.set_read_timeout(Some(timeout))?;
+            stream.set_write_timeout(Some(timeout))?;
+            let payload = serde_json::to_string(&body)?;
+            write!(
+                stream,
+                "POST /api HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\nAuthorization: Bearer {credential}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{payload}",
+                payload.len()
+            )?;
+            let mut response = String::new();
+            stream.take(270_000).read_to_string(&mut response)?;
+            let (headers, body) = response
+                .split_once("\r\n\r\n")
+                .ok_or_else(|| io::Error::other("missing Center response"))?;
+            if !headers.starts_with("HTTP/1.1 200 ") || body.len() > 256 * 1024 {
+                return Err(io::Error::other("Center read failed or exceeded budget").into());
+            }
+            Ok(serde_json::from_str(body)?)
+        };
+        let found = post(json!({"op":"find","query":"src/lib.rs","selection":"both"}))?;
+        require(
+            !json_string_at(&found, &["snapshot"])?.is_empty()
+                && found["files"]
+                    .as_array()
+                    .is_some_and(|files| files.iter().any(|file| file["path"] == "src/lib.rs")),
+            "Center search omitted the selected file or snapshot",
+        )?;
+        let page = post(
+            json!({"op":"graph","snapshot":found["snapshot"],"anchor":{"kind":"file","file":"src/lib.rs"},"direction":"outbound","selection":"both","depth":1}),
+        )?;
+        if page["graph"]["anchor"]["entity"]["selector"]["path"] != "src/lib.rs"
+            || page["snapshot"] != found["snapshot"]
+        {
+            return Err(io::Error::other("Center changed its selected anchor or snapshot").into());
+        }
+        let calls = post(json!({
+            "op":"graph", "snapshot":found["snapshot"],
+            "anchor":{"kind":"symbol","file":"src/lib.rs","name":"indexed"},
+            "direction":"outbound", "selection":"both", "depth":1
+        }))?;
+        let row = &calls["graph"]["rows"][0];
+        let source = &row["source"]["entity"]["selector"]["symbol"];
+        let target = &row["target"]["entity"]["selector"]["symbol"];
+        require(
+            calls["snapshot"] == found["snapshot"]
+                && source["file"] == "src/lib.rs"
+                && source["name"] == "indexed"
+                && row["relation"]["kind"]["value"] == "calls"
+                && row["relation"]["resolution"]["status"] == "resolved"
+                && target["file"] == "src/lib.rs"
+                && target["name"] == "helper",
+            "Center did not resolve indexed to helper on the selected snapshot",
+        )?;
+        Ok(page)
+    })();
+    let stopped = child.kill();
+    child.wait()?;
+    let page = result?;
+    stopped?;
+    Ok(page)
+}
+
 fn run_packaged_cli_contract_case(
     executable: &Path,
     cwd: &Path,
     database: &Path,
     case: &CliContractCase,
 ) -> Result<Option<Value>, Box<dyn Error>> {
+    if matches!(case.output, CliContractOutput::Center) {
+        return run_center_contract(executable, cwd, database).map(Some);
+    }
     if matches!(case.output, CliContractOutput::Mcp) {
         let stdout = run_mcp_contract_inventory(executable, cwd, database)?;
         let response = mcp_response(&stdout, 2)?;
@@ -23908,7 +24054,7 @@ fn run_packaged_cli_contract_case(
             let expected_shape = match case.output {
                 CliContractOutput::JsonObject => decoded.is_object(),
                 CliContractOutput::JsonArray => decoded.is_array(),
-                CliContractOutput::Mcp => false,
+                CliContractOutput::Center | CliContractOutput::Mcp => false,
             };
             if !expected_shape {
                 return Err(io::Error::other(format!(
@@ -23920,7 +24066,9 @@ fn run_packaged_cli_contract_case(
             assert_cli_contract_payload(case.name, &decoded)?;
             Ok(Some(decoded))
         }
-        CliContractOutput::Mcp => unreachable!("MCP output returned above"),
+        CliContractOutput::Center | CliContractOutput::Mcp => {
+            unreachable!("session output returned above")
+        }
     }
 }
 
