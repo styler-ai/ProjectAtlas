@@ -71,3 +71,9 @@ On this Linux host, three paired optimized CLI runs in fresh disposable director
 The main benefit is avoiding the duplicate extraction. Unchanged refresh and search times stayed close in this sample. The 8 MiB scratch bound means a large mixed batch may still parse some documents twice. Standalone symbol builds still read the original bytes. Warm search uses stored evidence. Exact current-byte navigation can still incur an independent parse.
 
 The ProjectAtlas checkout applied the derivation upgrade to 1158 text rows and parsed 926 files. A second watch reported zero indexed texts and zero parsed files. A separate CLI comparison used real DOCX packages containing plain text or a live page-number field. Both the former dual-extraction executable and the reuse executable produced matching symbols, summaries and checked coverage after initialization and after a standalone symbol rebuild. Only the live field reported an unevaluated-field gap. The unit test separately exercises partial projection with constructed facts.
+
+## Native verification
+
+[Protected CI](https://github.com/styler-ai/ProjectAtlas/actions/runs/49157324035) passed for the implementation merged in [the parser PR](https://github.com/styler-ai/ProjectAtlas/pull/825). Linux, Windows, Intel macOS and Apple Silicon each passed the fixed PDF parser and document resource steps. Those jobs exercise parser accounting, document extraction, CLI and MCP navigation, partial coverage and resource limits. The numbered 300–1500 row series and timings above are Linux experiments.
+
+The implementation and merged trees matched. The one-time derivation refresh can still require substantial temporary storage on populated graphs. Verify the separate graph publication repair and the final integrated installers before release.
