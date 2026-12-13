@@ -159,3 +159,26 @@ The local pre-push suite at `93328de0` exercised the unchanged owners. These che
 | Reopen and predecessor selection | `closed_resolution_states_survive_sqlite_publication_and_reopen`, `schema_twentyone_upgrade_discards_unreconstructable_rejection_identity_and_reopens` and `supported_predecessor_recovery_preserves_explicit_database_selection` |
 
 Full CI runs the exact classified navigation test on Linux, Windows and both macOS architectures. Narrow navigation jobs retain it as well. A successful compilation alone cannot establish that the real links resolved.
+
+### Upgrade, endpoint changes and read bounds
+
+On Linux the published v0.5.1 executable (SHA-256 `b9975ef187de4e1473ad36bc82810f2989a47e55ee1eed593d37da21e1a4e607`) indexed both specifications and the four target files from `8c74dfd5` in a disposable checkout. The five document links resolved in both directions. The CLI approved distinct purposes for the documentation graph specification and relation service. Opening that database with the staged RC1 executable above reported the schema 23 to 24 migration and directed the operator to `projectatlas init`. Following that recovery retained the project identity, both approved purposes and all five bidirectional CLI links. A new MCP process returned the relation service pair in both directions. Decoding the TOON rows confirmed both exact paths, approved agent purposes and the inbound documented_by view at graph generation 2 and purpose revision 5.
+
+The same checkout then exercised a source edit, deletion, restoration, ignore and unignore. After each step, the incremental outbound target set matched a full scan. Moving the specification replaced its inbound path and matched a full scan. Restoring it recovered all five links. Reopening the CLI and MCP again retained the project identity, purposes and relation service pair at graph generation 16 and purpose revision 5.
+
+The passing local suite at `8c74dfd5` provides separate controls for each boundary.
+
+| Boundary | Executed evidence |
+| --- | --- |
+| Derived graph convergence and cancellation | `incremental_refreshes_converge_with_clean_scan_results` compares graph state through fixture changes and checks preservation and retry after a deadline. |
+| Purpose hydration and SQL growth | `detailed_relation_storage_statements_are_indexed_and_batch_bounded` traces one owner, one full chunk and two chunks. `cursor_hydration_is_ordered_bounded_and_fail_closed` checks ordered cursor hydration. |
+| Service and rendering | `detailed_relations_are_node_simple_ranked_and_purpose_aware` checks purpose revision invalidation, bounded traversal and expiry before rendering. `confidence_and_output_limits_fail_bounded` and `detailed_relation_cli_bounds_the_exact_json_envelope` check service and encoded adapter limits. |
+| Paging and classification | `detailed_relation_pages_preserve_extended_inbound_symbol_and_parallel_behavior` and `classified_relations_preserve_legacy_defaults_and_stop_cross_class_frontiers` cover paging and class filtering. |
+
+### Native proof and architecture reconciliation
+
+[PR #816](https://github.com/styler-ai/ProjectAtlas/pull/816) merged as `0ae61f5d` with the tested tree from `8c74dfd5`. The native specification-link step passed on [Linux](https://github.com/styler-ai/ProjectAtlas/actions/runs/49115173925/job/151083878263), [Windows](https://github.com/styler-ai/ProjectAtlas/actions/runs/49115173925/job/151083878221), [Intel macOS](https://github.com/styler-ai/ProjectAtlas/actions/runs/49115173925/job/151083878174) and [Apple Silicon](https://github.com/styler-ai/ProjectAtlas/actions/runs/49115173925/job/151083878287). The [metadata check](https://github.com/styler-ai/ProjectAtlas/actions/runs/49121668808) also passed. The PR records the independent assessment of the separate CodeQL annotation on workflow checkout.
+
+The [navigation view](../../../docs/projectatlas-3-architecture.md#classified-documentation-and-worktree-navigation) now separates a checkout's published graph from its independently revised purposes. Review found obsolete schema labels in the existing diagrams. The database ownership, physical graph, document projection and worktree views were rendered and reviewed together. Historical migration numbers remain in the schema inventory. These checks cover source traceability. The combined RC1 installation and viewer checks remain with the release owner.
+
+Task 3.2 follows the checklist order in the [workflow](../../../docs/workflow.md). First resolve implementation findings and verify the affected behavior and documentation. Then record the five independent acceptance decisions in order on the issue. The acceptance PR must pass its own checks before merge and native closure.

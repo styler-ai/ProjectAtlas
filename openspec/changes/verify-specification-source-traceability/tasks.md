@@ -13,8 +13,8 @@
 
 ## 3. Prove and accept the complete traceability workflow
 
-- [ ] 3.1 Pass causal parser, real SQLite, service, adapter and installed/worktree proofs for actual repository pairs, bidirectional/file-first links, purpose edits, lifecycle/coverage, continuations, full/incremental convergence, upgrade, fault/concurrency and supported native platform/resource boundaries.
-- [ ] 3.2 Resolve all review findings, pass required affected Rust/OpenSpec/IssueOps/documentation/installed gates, reconcile the completed issue with source and architecture, then complete the ordered independent acceptance reviews before normal merge and verified native closure.
+- [x] 3.1 Pass causal parser, real SQLite, service, adapter and installed/worktree proofs for actual repository pairs, bidirectional/file-first links, purpose edits, lifecycle/coverage, continuations, full/incremental convergence, upgrade, fault/concurrency and supported native platform/resource boundaries.
+- [x] 3.2 Resolve all review findings, pass required affected Rust/OpenSpec/IssueOps/documentation/installed gates, reconcile the completed issue with source and architecture, then complete the ordered independent acceptance reviews before normal merge and verified native closure.
 
 ## Required verification routes
 

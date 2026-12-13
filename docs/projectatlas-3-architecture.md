@@ -418,10 +418,10 @@ flowchart TB
             direction TB
             AuthoredBoundary[Authored-state boundary]
             Identity[Project identity and database metadata]
-            Purposes[Reviewed purposes and lifecycle]
+            Purposes[Reviewed purposes<br/>independent purpose revision]
             Health[Health resolutions]
             Telemetry[Bounded usage telemetry and aggregates]
-            Memory[Future bounded Memory Atlas<br/>independent context revision]
+            Memory[Bounded Memory Atlas<br/>independent context revision]
             AuthoredBoundary --- Identity
             AuthoredBoundary --- Purposes
             AuthoredBoundary --- Health
@@ -437,8 +437,6 @@ flowchart TB
     Publish -. preserves .-> AuthoredBoundary
     Query -->|one complete generation snapshot| DerivedBoundary
     Query -->|identity and current purpose projection| AuthoredBoundary
-    classDef future stroke-dasharray: 5 5
-    class Memory future
 ```
 
 Source and database authority are intentionally different. SQLite does not
@@ -469,17 +467,16 @@ to the active project. Explicit federation likewise takes bounded read-only
 snapshots of participating projects' existing databases for one call and never
 creates a federated or shared authority.
 
-The future Memory Atlas belongs to the same project database because it shares
-project identity, backup, migration, and local/offline constraints, but it does
-not share structural generation ownership. #314 will define capped authored
-records and an independent context revision. Graph publication cannot mutate
-that revision; a memory update cannot bless or advance structural data.
+Memory Atlas shares the project database, identity, backup and migration
+path. Its bounded records have an independent context revision. A graph
+publication preserves that revision. Updating memory cannot advance or
+verify a graph generation.
 
 ### Normalized Graph Physical Model
 
 ```mermaid
 ---
-title: Current schema-22 graph tables inside the same single projectatlas.db
+title: Normalized graph tables in projectatlas.db
 ---
 erDiagram
     PROJECT_IDENTITY {
@@ -589,8 +586,8 @@ erDiagram
     RESOLUTION_KEY ||--o{ RELATION_DEPENDENCY : identifies
 ```
 
-The diagram shows the current schema-22 normalized hot relationship model, not
-every compatibility or telemetry table. Schema 22 retains the
+The diagram shows the normalized graph tables used for relationship queries.
+The current schema retains the
 `graph_resolution_keys` authority plus `graph_entity_exports` and
 `graph_relation_dependencies` owner bindings. The registry permits only one
 canonical collision witness for a project/domain/digest identity, even when the
@@ -908,7 +905,7 @@ are added.
 
 | CLI route | MCP route | Physical database and source access | Freshness and generation contract | Transaction, bounds, telemetry, and target owner |
 | --- | --- | --- | --- | --- |
-| `init` | `atlas_init` | Create/validate project-local config and the one project database; unless `no_scan`, scan current local source, import controlled purpose inputs, and derive text, summaries, symbols, and graph projections. | The selected source tree and effective ignore/config policy are authoritative. Initialization binds project identity and publishes one active complete generation when scanning runs. | Discovery/extraction is admitted under existing entry, byte, parser-output, worker, deadline, and cancellation limits; prepared mutations publish in one short parent-owned transaction. It writes no separate authoritative product database. Introduced in schema 11 and preserved in schema 22, bounded telemetry, passive checkpoint state, reusable-page state, and ownership-validated private graph staging remain part of the current contract. |
+| `init` | `atlas_init` | Create/validate project-local config and the one project database; unless `no_scan`, scan current local source, import controlled purpose inputs, and derive text, summaries, symbols, and graph projections. | The selected source tree and effective ignore/config policy are authoritative. Initialization binds project identity and publishes one active complete generation when scanning runs. | Discovery/extraction is admitted under existing entry, byte, parser-output, worker, deadline, and cancellation limits; prepared mutations publish in one short parent-owned transaction. It writes no separate authoritative product database. Introduced in schema 11 and preserved in the current schema, bounded telemetry, passive checkpoint state, reusable-page state, and ownership-validated private graph staging remain part of the current contract. |
 | `scan` | `atlas_scan` | Read/hash/parse current included source off-writer, stage bounded typed batches, and replace the complete derived projection in the same database. | Revalidate source, configuration, purpose inputs, and base generation before publication. Readers keep the last complete generation until commit. | One short `BEGIN IMMEDIATE` publication owns all prepared mutations and one generation advance; failure/cancellation rolls back. Background MCP execution changes task delivery, not database ownership. No navigation telemetry is appended. |
 | `symbols build` | `atlas_symbols_build` | Read selected indexed source off-writer and rebuild compatible symbol plus normalized graph projections in the same database. | Revalidate the source and publication contract; preserve the last complete generation on failure. | Bounded parser workers, source bytes, retained parser output, deadline, and cancellation feed one publication transaction. No navigation telemetry is appended. |
 | `watch` and `watch --once` | `atlas_watch_once` | Observe or poll current local source, derive one changed-path batch off-writer, and publish affected text/symbol/graph rows in the same database; a correctness-required event may request a full scan. | Each successful batch revalidates source/policy/base generation and advances exactly once. Failed batches remain eligible for retry and expose no partial generation. | Each batch has bounded path/source/parser/worker/deadline/cancellation controls and one short publication transaction. The long-lived verified observation epoch is current. Database maintenance is bounded, content-free, and never introduces an abandoned spill authority. |
@@ -1243,7 +1240,7 @@ sequenceDiagram
 The current normal production profile is bundled SQLite on a supported local
 filesystem, `foreign_keys=ON`, WAL, `synchronous=FULL`, and a bounded busy
 timeout. `FULL` is selected because the same database owns reviewed purposes,
-project identity, health resolutions, and future Memory Atlas records as well as
+project identity, health resolutions, and Memory Atlas records as well as
 rebuildable projections. One batched commit per publication keeps the extra sync
 cost small enough to measure rather than weakening authored durability by
 default. If task 7.4 disproves that choice, a split durability class requires an
@@ -1275,7 +1272,7 @@ it rejects an existing non-directory lookup parent before that query, so refusin
 an invalid managed path does not open and close a regular-file parent.
 
 SQLite auto-checkpoint remains the engine baseline for structural publication.
-Introduced in schema 11 and preserved by schema 22, the telemetry lifecycle
+Introduced in schema 11 and preserved by the current schema, the telemetry lifecycle
 additionally counts committed telemetry writes and, after 1,024
 writes by default, attempts one `PASSIVE` checkpoint only after the event
 transaction has committed. Busy or failed checkpoint state is recorded for
@@ -1486,7 +1483,7 @@ flowchart TB
     Lookalike[Foreign, linked, or lookalike state] --> Retain
 ```
 
-The current schema 22 implements this bounded lifecycle in the one authoritative database.
+The current schema implements this bounded lifecycle in the one authoritative database.
 The normal read path never performs an unbounded purge, blocking truncate
 checkpoint, blind `VACUUM`, or destructive rebuild. Telemetry compaction
 preserves supported all-time totals and declared trend windows; retained,
@@ -1496,7 +1493,7 @@ above. Restart cleanup removes only an ownership-validated direct stage after
 closing its validating connection, preserves arbitrary foreign, linked, and
 lookalike state, and retains incomplete or uncertain creation fail-closed.
 Derived cleanup never deletes project identity, reviewed purposes, health
-resolutions, or future separately capped Memory Atlas records.
+resolutions, or separately capped Memory Atlas records.
 
 #### Derived Graph Snapshot Export And Import
 
@@ -1662,15 +1659,15 @@ The durable responsibilities and access paths are:
 
 | Responsibility | Principal physical state | Authority and primary access | Current/target state |
 | --- | --- | --- | --- |
-| Compatibility and publication | `metadata`, `project_identity` | Durable schema/root/contract identity; read-only preflight, migration, root transition, and active-generation lookup. | Schema 22 is current and retains one append-only migration owner. |
-| Local structure | `nodes`, `summaries`, `file_texts`, `file_text_fts`, `source_parse_metadata`, `file_content_classifications` | Rebuildable exact path/parent/kind, authoritative persisted text, a trigger-free rebuildable FTS5 trigram candidate projection keyed by `file_texts.rowid`, summary, hash, source-parse provenance, independently persisted fact-graph parser provenance, and one closed classification per current file. | Parser-provenance separation introduced in schema 13 remains authoritative in schema 22; parser/provider discovery uses `(source_parser, path)` and `(fact_parser, path)` indexes without duplicating provenance into coverage rows. Schema 17 added indexed classification/path ownership. FTS mutation, revision publication, and backfill share the authoritative text transaction; revision drift disables acceleration and never replaces exact fallback semantics. |
-| Purpose | `purposes` joined to `nodes` plus an authored-purpose revision | Generated/suggested versus agent/approved lifecycle; accepted path-owned responsibility remains authored across derived changes and is projected by exact owning path or nearest applicable folder. | Schema 22 preserves the schema-17 accepted-purpose contract without hash-driven invalidation; bounded projection and cursor revision binding are current. |
-| Compatible code facts | `symbols`, `symbol_relations` | Rebuildable file-level symbols, exact current-source selectors, and relation calls. | Schema 17 introduced optional heading byte/column selectors; schema 22 preserves those rows and their co-publication with normalized graph facts. |
+| Compatibility and publication | `metadata`, `project_identity` | Durable schema/root/contract identity; read-only preflight, migration, root transition, and active-generation lookup. | The [SQLite schema inventory](../crates/projectatlas-db/src/schema.rs) identifies schema 24 as current and owns the ordered migrations. |
+| Local structure | `nodes`, `summaries`, `file_texts`, `file_text_fts`, `source_parse_metadata`, `file_content_classifications` | Rebuildable exact path/parent/kind, authoritative persisted text, a trigger-free rebuildable FTS5 trigram candidate projection keyed by `file_texts.rowid`, summary, hash, source-parse provenance, independently persisted fact-graph parser provenance, and one closed classification per current file. | Schema 13 separated parser provenance. The runtime discovers parsers and providers using `(source_parser, path)` and `(fact_parser, path)` indexes without duplicating provenance into coverage rows. Schema 17 added indexed classification/path ownership. FTS mutation, revision publication, and backfill share the authoritative text transaction; revision drift disables acceleration and never replaces exact fallback semantics. |
+| Purpose | `purposes` joined to `nodes` plus an authored-purpose revision | Generated/suggested versus agent/approved lifecycle; accepted path-owned responsibility remains authored across derived changes and is projected by exact owning path or nearest applicable folder. | The current schema preserves the schema-17 accepted-purpose contract without hash-driven invalidation; bounded projection and cursor revision binding are current. |
+| Compatible code facts | `symbols`, `symbol_relations` | Rebuildable file-level symbols, exact current-source selectors, and relation calls. | Schema 17 introduced optional heading byte/column selectors; the current schema preserves those rows and their co-publication with normalized graph facts. |
 | Normalized graph | `graph_entities`, `graph_relations`, `graph_relation_occurrences`, `graph_coverage`, `graph_identity_rejections`, `graph_resolution_keys`, `graph_entity_exports`, `graph_relation_dependencies`, `document_unresolved_reason` | Rebuildable stable identity, source/target adjacency, occurrences, coverage, generation-owned bounded identity rejection details (typed reason, field, parser, path, and span), dependency-key closure, and one coarse compatible coverage reason. | Schema 22 preserves the schema-20 graph model and schema-21 rejection table while adding the private non-negative `fact_index` to durable rejection uniqueness and path-index ordering. The 20→21 migration creates generation-atomic typed rejection provenance; 21→22 atomically rebuilds that table, drops unreconstructable schema-21 rejection rows, recreates its constraints/index, and conditionally invalidates the derived publication when such rows existed. Authored/native state survives, and a schema-21 publication with no rejection rows remains current. Neither migration stores rejected raw identity values; rollback retains the complete predecessor for deterministic retry. |
 | Health resolution | `health_resolutions` | Authored exact finding disposition. | Current and preserved across derived publication. |
-| Usage measurement | `usage_instances`, `usage_bucket_dimensions`, `usage_instance_baselines`, `usage_labels`, exact global/instance/day aggregate tables, bounded `usage_events`, retention state, and label/instance tombstones | Internal runtime lifecycle, active modeled-baseline witnesses, exact durable totals/trends, recent optional detail, and content-free maintenance truth. Source rows are project-scoped; indexes own label/state/age and raw instance/time access. | Introduced by schema 11 and preserved by schema 22; every detail dimension is bounded independently, supported totals remain exact after pruning, and retained/partial/expired/unavailable detail is reported without a second database. |
-| Worktree coordination | `usage_aggregate_revisions`, `worktree_registrations`, `worktree_usage_aggregates`, `usage_instance_worktree_origins` | Bounded active/retired alias identity, exact routed origins, monotonic synchronized lifetime/daily aggregates, and repository-total attribution in the explicitly selected control atlas. | Schema 18 adds the indexed local-control model and schema 22 preserves it; each worktree graph remains private and independently writable. |
-| Future Memory Atlas | #314-owned tables | Separately capped authored context and independent context revision. | Conceptual boundary only; #308 does not prebuild its schema. |
+| Usage measurement | `usage_instances`, `usage_bucket_dimensions`, `usage_instance_baselines`, `usage_labels`, exact global/instance/day aggregate tables, bounded `usage_events`, retention state, and label/instance tombstones | Internal runtime lifecycle, active modeled-baseline witnesses, exact durable totals/trends, recent optional detail, and content-free maintenance truth. Source rows are project-scoped; indexes own label/state/age and raw instance/time access. | Introduced by schema 11 and preserved by the current schema; every detail dimension is bounded independently, supported totals remain exact after pruning, and retained/partial/expired/unavailable detail is reported without a second database. |
+| Worktree coordination | `usage_aggregate_revisions`, `worktree_registrations`, `worktree_usage_aggregates`, `usage_instance_worktree_origins` | Bounded active/retired alias identity, exact routed origins, monotonic synchronized lifetime/daily aggregates, and repository-total attribution in the explicitly selected control atlas. | Schema 18 introduced local control. Schema 23 added lossless native worktree identities. Each checkout owns its writable graph. |
+| Memory Atlas | [Memory tables](../crates/projectatlas-db/src/memory.rs) for state, facts, assignments, checkpoints and handoffs | Each checkout owns its authored context and independently revised assignments. | Schema 24 added bounded Memory Atlas records. A graph refresh preserves them. |
 
 Legacy symbol rows and normalized graph rows are compatible co-published
 projections from one typed extraction result. Neither projection is the source
@@ -1922,7 +1919,7 @@ flowchart TB
     Resolved --> Generation
     Ambiguous --> Generation
     Unresolved --> Generation
-    Contract[Projection contract fingerprint v3] --> Generation
+    Contract[Index derivation fingerprint] --> Generation
     Generation --> Outbound[File-outbound documents traversal]
     Generation --> Inbound[Target-inbound documented_by view]
     Generation --> Coverage[Coverage discovery<br/>SQLite progress cancellation and 2s ceiling]
@@ -1936,39 +1933,44 @@ references become relations. Ordinary prose, similarity, topic overlap, and
 unproven implementation claims create no edges. Complete extraction with no
 supported candidates remains graph-visible as trusted `no_candidates` coverage;
 an admitted candidate that cannot resolve remains a typed relation with its
-exact unresolved reason. Schema 22 stores the trusted zero state through its
-existing constrained complete-zero row. RC1's older projection fingerprint
-forces one typed full refresh before stale heading-owned rows can be served;
-authored purpose and project identity remain intact.
+exact unresolved reason. The graph stores trusted zero coverage in a constrained
+complete-zero row. The [runtime](../crates/projectatlas-cli/src/runtime.rs)
+checks the derivation fingerprint before serving a publication. An incompatible
+projection requires a full refresh, preserving project identity and authored
+purposes.
 
 ### Classified Documentation And Worktree Navigation
 
 ```mermaid
 flowchart TB
-    Agent[Agent in explicitly selected control checkout] -->|worktree alias per call| Resolver[Immutable MCP target resolver]
-    Git[Bounded reciprocal Git metadata] --> Revalidate[Selection plus prewrite root, lifecycle, and local atlas identity revalidation]
-    Revalidate --> Registry[Worktree list and lifecycle-bound registration]
-    Resolver -->|active-row CAS for a moved root| Registry
+    Agent[Agent in the control checkout] -->|alias per call| Resolver[Bind the request to one checkout]
+    Git[Reciprocal Git metadata] --> Verify[Verify root, lifecycle and atlas identity]
+    Verify --> Registry[Register or revalidate the worktree]
+    Resolver -->|compare and swap active row on move| Registry
     Registry --> Control
-    Resolver -->|read registry or select main| Control[(Control schema-22 atlas and registry)]
-    Resolver -->|issue alias| DbB[(Private ignored schema-22 target atlas)]
-    Control -->|safe reusable baseline| Candidate[Private hydration candidate]
-    Candidate --> Reconcile[Reconcile exact branch and dirty bytes]
-    Reconcile --> DbB
-    SavedA[Current and dirty control bytes] --> BuildA[Classify, parse, resolve, and refresh control]
-    BuildA --> Control
-    SavedB[Current and dirty target bytes] --> BuildB[Classify, parse, resolve, and refresh target]
-    BuildB --> DbB
-    Control --> NavigateA[Classified navigation in control]
-    DbB --> NavigateB[Classified navigation in B]
-    NavigateA --> SliceA[Exact source or heading slice in control]
-    NavigateB --> SliceB[Exact source or heading slice B]
-    Control -. never one shared writable graph .- DbB
+    Resolver -->|main or registry lookup| Control[(Control atlas and registry)]
+    Resolver -->|registered alias| Target[(Private worktree atlas)]
+    Control -->|compatible baseline| Seed[Prepare a private candidate]
+    Seed --> Reconcile[Reconcile branch and local edits]
+    Reconcile --> Target
+    SavedA[Saved control files] --> RefreshA[Refresh control graph]
+    RefreshA --> Control
+    SavedB[Saved worktree files] --> RefreshB[Refresh worktree graph]
+    RefreshB --> Target
+    Control --> NavigateA[Read control graph and purpose revision]
+    Target --> NavigateB[Read worktree graph and purpose revision]
+    NavigateA --> SliceA[Exact control source or heading]
+    NavigateB --> SliceB[Exact worktree source or heading]
 ```
 
-The selected worktree's active schema-22 generation owns classifications,
-headings, exact selectors, canonical document relations, completeness,
-provenance, purposes, and typed unresolved evidence. A valid released database
+Each checkout owns a separate SQLite database. Its active graph generation
+owns classifications, headings, selectors, document relations, completeness,
+provenance and typed unresolved evidence. Approved purposes belong to their
+paths and carry an independent revision. Navigation joins those purposes to
+the selected graph in one read snapshot. A purpose edit invalidates an older
+continuation even when the graph generation stays the same.
+
+A valid released database
 migrates in place. An absent registered target may hydrate reusable graph,
 source, summary, and purpose state from a compatible complete control atlas,
 but initialization clears control identity, telemetry, tasks, and transient
@@ -1977,8 +1979,8 @@ unsuitable source falls back visibly to ordinary local initialization.
 
 Each scan or watcher refresh republishes current saved bytes into that exact
 worktree's private atlas. Requests capture the exact root, database, and
-project identity, registration identity, alias, and generation for their
-lifetime. Classification, heading, relation, purpose, unresolved evidence, and
+project identity, registration identity, alias, graph generation and purpose
+revision for their lifetime. Classification, heading, relation, purpose, unresolved evidence, and
 next-call state therefore cannot leak between sibling worktrees, even when one
 MCP process interleaves short-alias calls. Explicit `worktrees` federation is
 bounded, read-only, fully labelled, and call-local; it never persists or merges
