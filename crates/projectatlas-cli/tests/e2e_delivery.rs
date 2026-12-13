@@ -3416,6 +3416,16 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
     let pr_state = fs::read_to_string(workflows.join("pr-state.yml"))?;
     let planner = fs::read_to_string(github.join("scripts").join("affected-ci-proof.py"))?;
     let docs_workflow = fs::read_to_string(workflows.join(DOCS_WORKFLOW_FILE_NAME))?;
+    let upload_docs = workflow_job_step(&docs_workflow, "deploy", "Upload Pages artifact")?;
+    let deploy_docs = workflow_job_step(&docs_workflow, "deploy", "Deploy Pages")?;
+    let attempt_name = Some("github-pages-${{ github.run_attempt }}");
+    if upload_docs["with"]["name"].as_str() != attempt_name
+        || deploy_docs["with"]["artifact_name"].as_str() != attempt_name
+    {
+        return Err(
+            io::Error::other("Pages upload and deployment must select the same attempt").into(),
+        );
+    }
     let auto_release_workflow = fs::read_to_string(workflows.join("03-auto-release.yml"))?;
     let optional_parser_workflow = fs::read_to_string(workflows.join("optional-parser-pack.yml"))?;
     let release = fs::read_to_string(workflows.join("release.yml"))?;

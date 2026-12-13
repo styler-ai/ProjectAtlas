@@ -18,6 +18,10 @@ Issue #493 SHALL be the sole native parent of every other accepted `v0.6.0-00` i
 ### Requirement: Release acceptance freezes exact complete inputs
 #493 SHALL freeze one exact revision/artifact set only after every child issue, mapped task, required test/document/diagram, dependency, and actionable review finding is complete.
 
+#### Scenario: Retry a documentation deployment
+- **WHEN** a Pages job uploads a new documentation archive after an earlier attempt already uploaded one in the same workflow run
+- **THEN** deployment SHALL select only the current attempt's archive without deleting earlier evidence
+
 #### Scenario: Incomplete child or review
 - **WHEN** any child, task, required proof, or actionable review remains open
 - **THEN** candidate acceptance and publication are blocked

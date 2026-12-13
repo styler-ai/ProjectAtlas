@@ -20,3 +20,7 @@
 For local development and tests, keep Cargo debug information and incremental compilation disabled. Check available disk and temporary space before large runs and retain separate worktree outputs for release evidence.
 
 Work in a scoped `.worktrees/` checkout with its own ProjectAtlas database. Use the live tracker and OpenSpec for current authority. The primary agent implements and applies fixes. GPT-6.1 Terra at high provides read-only code and visual review. Use Sol at xhigh when the architecture needs a second opinion.
+
+## Documentation deployment
+
+The [main documentation run](https://github.com/styler-ai/ProjectAtlas/actions/runs/49155357303) timed out while syncing Pages. Its retry retained two artifacts with the same name. [Fresh dispatch](https://github.com/styler-ai/ProjectAtlas/actions/runs/49157263855) isolates recovery for the old workflow. For #493, upload and deployment now share an attempt-specific artifact name. Three simulated attempts selected only their own uploads. Linux workflow and inventory tests passed. Verify the revised workflow on main before release.
