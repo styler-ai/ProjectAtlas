@@ -44,9 +44,10 @@ pub use legacy_relations::{
 };
 pub use project_identity::{ProjectRootTransition, ProjectRootTransitionResult};
 pub use repository_graph::{
-    MAX_REPOSITORY_GRAPH_FRONTIER, RepositoryAffectedSourceFootprint, RepositoryCoverageQuery,
-    RepositoryCoverageRow, RepositoryDocumentTextGap, RepositoryGraphAdjacencyContinuation,
-    RepositoryGraphAdjacencyPage, RepositoryGraphAdjacencyReadPage, RepositoryGraphAdjacencyRow,
+    FullGraphReplacement, MAX_REPOSITORY_GRAPH_FRONTIER, RepositoryAffectedSourceFootprint,
+    RepositoryCoverageQuery, RepositoryCoverageRow, RepositoryDocumentTextGap,
+    RepositoryGraphAdjacencyContinuation, RepositoryGraphAdjacencyPage,
+    RepositoryGraphAdjacencyReadPage, RepositoryGraphAdjacencyRow,
     RepositoryGraphClassifiedRelationRow, RepositoryGraphDirection, RepositoryGraphPage,
     RepositoryGraphReadBatch, RepositoryGraphReadBudget, RepositoryGraphReadPage,
     RepositoryGraphReadPages, RepositoryGraphReadWork, RepositoryGraphRelationQuery,

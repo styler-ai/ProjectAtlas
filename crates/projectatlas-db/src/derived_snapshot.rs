@@ -8,7 +8,6 @@ use crate::{
     MAX_FILE_CONTENT_CLASSIFICATION_PATHS, load_index_publication,
 };
 use blake3::Hasher;
-use projectatlas_core::IndexGeneration;
 use projectatlas_core::graph::{
     CanonicalResolutionKey, Completeness, ConfidenceClass, CoverageRecord, CoverageScope,
     CoverageState, DocumentTargetUnresolvedReason, EntityResolutionKey, EntitySelector,
@@ -17,6 +16,7 @@ use projectatlas_core::graph::{
     RelationDependencyKey, RelationOccurrence, RelationResolution, RepositoryFilePath, SourceSpan,
 };
 use projectatlas_core::language::ContentClassification;
+use projectatlas_core::{IndexGeneration, IndexWorkControl, IndexWorkStage};
 use rusqlite::Connection;
 use rusqlite::backup::Backup;
 use serde::{Deserialize, Serialize};
@@ -298,6 +298,7 @@ impl AtlasStore {
     pub(crate) fn import_worktree_hydration_snapshot(
         &mut self,
         snapshot: &DerivedGraphSnapshot,
+        control: &IndexWorkControl,
     ) -> DbResult<DerivedGraphSnapshotImport> {
         snapshot.validate()?;
         if self.index_publication()?.is_some()
@@ -311,7 +312,14 @@ impl AtlasStore {
         let project = self
             .project_instance_id()?
             .ok_or(DbError::ProjectInstanceIdentityMissing)?;
-        self.publish_snapshot(snapshot, project, IndexGeneration::ZERO, false, || Ok(()))
+        self.publish_snapshot(
+            snapshot,
+            project,
+            IndexGeneration::ZERO,
+            false,
+            Some(control),
+            || Ok(()),
+        )
     }
 
     /// Publish a validated graph snapshot through the full or projection contract.
@@ -321,6 +329,7 @@ impl AtlasStore {
         project: ProjectInstanceId,
         base_generation: IndexGeneration,
         projection: bool,
+        control: Option<&IndexWorkControl>,
         before_publication: impl FnOnce() -> DbResult<()>,
     ) -> DbResult<DerivedGraphSnapshotImport> {
         let next_generation = base_generation
@@ -348,18 +357,32 @@ impl AtlasStore {
             .file_classifications
             .chunks(MAX_FILE_CONTENT_CLASSIFICATION_PATHS)
         {
+            if let Some(control) = control {
+                control.check(IndexWorkStage::Publication)?;
+            }
             guard.upsert_file_content_classification_batch(rows)?;
         }
-        guard.replace_repository_graph_with_resolution_keys(
+        let mut guard = guard.publish_full_graph(
             project,
-            &graph.entities,
-            &graph.relations,
-            &graph.occurrences,
-            &graph.coverage,
-            &graph.entity_exports,
-            &graph.relation_dependencies,
+            repository_graph::FullGraphReplacement::InMemory {
+                entities: &graph.entities,
+                relations: &graph.relations,
+                occurrences: &graph.occurrences,
+                coverage: &graph.coverage,
+                entity_exports: &graph.entity_exports,
+                relation_dependencies: &graph.relation_dependencies,
+            },
+            control,
         )?;
-        guard.set_document_unresolved_reasons(&graph.document_unresolved_reasons)?;
+        if let Some(control) = control {
+            guard.set_document_unresolved_reasons_controlled(
+                &graph.document_unresolved_reasons,
+                control,
+            )?;
+            control.check(IndexWorkStage::Publication)?;
+        } else {
+            guard.set_document_unresolved_reasons(&graph.document_unresolved_reasons)?;
+        }
         guard.complete()?;
         Ok(DerivedGraphSnapshotImport {
             previous_generation: base_generation,
@@ -418,6 +441,7 @@ impl AtlasStore {
             project,
             publication.generation,
             true,
+            None,
             before_publication,
         )
     }
@@ -1674,6 +1698,56 @@ mod tests {
             "DELETE FROM metadata WHERE key = 'snapshot.deleted.secret'",
             [],
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn hydration_snapshot_cancellation_during_rebuild_keeps_candidate_unpublished()
+    -> Result<(), Box<dyn Error>> {
+        use projectatlas_core::{IndexWorkControl, IndexWorkStage};
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+        let source_root = tempfile::tempdir()?;
+        let destination_root = tempfile::tempdir()?;
+        let mut source = open_store(source_root.path())?;
+        let mut destination = open_store(destination_root.path())?;
+        publish_fixture(&mut source, "same-content", true)?;
+        let snapshot = source.export_derived_graph_snapshot()?;
+        let nodes = source
+            .load_nodes()?
+            .into_iter()
+            .map(|row| row.node)
+            .collect::<Vec<_>>();
+        destination.upsert_scan_nodes(&nodes)?;
+        let cancellation = projectatlas_core::IndexCancellation::new();
+        let control = IndexWorkControl::new(cancellation.clone(), None);
+        destination
+            .connection
+            .authorizer(Some(move |context: AuthContext<'_>| {
+                if matches!(context.action, AuthAction::CreateIndex { .. }) {
+                    cancellation.cancel();
+                }
+                Authorization::Allow
+            }))?;
+        let result = destination.import_worktree_hydration_snapshot(&snapshot, &control);
+        if !matches!(
+            result,
+            Err(DbError::IndexWork(
+                projectatlas_core::IndexWorkFailure::Cancelled {
+                    stage: IndexWorkStage::Publication,
+                }
+            ))
+        ) || destination.index_publication()?.is_some()
+        {
+            return Err("interrupted snapshot must leave the candidate unpublished".into());
+        }
+        destination
+            .connection
+            .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+        let retry = IndexWorkControl::new(projectatlas_core::IndexCancellation::new(), None);
+        let report = destination.import_worktree_hydration_snapshot(&snapshot, &retry)?;
+        if report.published_generation != IndexGeneration::new(1) {
+            return Err("hydration retry must publish the initial generation".into());
+        }
         Ok(())
     }
 
