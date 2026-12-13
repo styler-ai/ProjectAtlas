@@ -68,3 +68,9 @@ At `5fbe9fe8`, both camera modes and live workspace passed on Windows. The [rout
 At `74f62019`, the [installed Center checks](https://github.com/styler-ai/ProjectAtlas/actions/runs/49310369914) passed on Windows, Linux, Intel macOS and Apple Silicon. The Windows log confirms the native database test, abrupt exit, both camera runs, live recovery, two tabs, 64 agents and sibling retirement. Terra High reviewed the corrections. The optional CodeQL summary remains red on the reviewed operator-controlled launches documented in [the PR](https://github.com/styler-ai/ProjectAtlas/pull/832). Keep 4.1 and 4.2 open for the final combined package walkthrough and review.
 
 [The live Center](https://github.com/styler-ai/ProjectAtlas/pull/832) merged at `2118e4e0` with the tested tree. All four native jobs passed again on `01a92760`. The Memory Atlas integration retains the Windows database checks and camera fixes. Verify recovery with the combined installed package before closing either issue.
+
+[Memory Atlas recovery](https://github.com/styler-ai/ProjectAtlas/pull/833) merged at `7d49c769` after the [four native jobs](https://github.com/styler-ai/ProjectAtlas/actions/runs/49357760204) and CodeQL passed. Verify the final combined package with real parent and child sessions.
+
+## Agent startup
+
+[#820](https://github.com/styler-ai/ProjectAtlas/issues/820) keeps the Center and recovery guidance within the [startup budgets](../openspec/changes/reduce-agent-startup-context/design.md#candidate-verification). The integrated skill and guide use 35,663 normalized bytes. The Linux package route and inventory checks passed. Verify the installed files on the native matrix. Keep the 18-pair evaluation frozen.
