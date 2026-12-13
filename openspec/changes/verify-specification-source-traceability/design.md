@@ -143,3 +143,19 @@ The documentation graph and file traversal specifications described behavior wit
 The packaged navigation test uses unchanged copies of the two specifications and the relation service. It checks a resolved source call, both document backlinks, exact authored spans, distinct endpoint purposes and purpose-bound cursor invalidation through the existing adapters. Follow the returned continuation even on an empty filtered page. A work limit can stop traversal before the first matching edge.
 
 On Linux, the staged runtime resolved all five new links in both directions in the full checkout. Two linked checkouts with copies of the six files reproduced the same links. Editing, removing, restoring and ignoring a specification changed the inbound set only in the selected checkout. Renaming the target removed the binding. Restoration recovered it. Incremental and full reads agreed on the inbound set after each specification transition and target restoration. Purpose approvals were verified through the local API and remain private to that checkout. Other installations may report unavailable purposes.
+
+### Verification boundaries
+
+On Linux the staged native RC1 runtime with SHA-256 `12c51d1faee77993591a24f60f0af980842d4fda918a1c2f9d0e3f8c2517dc88` also passed `classified_document_navigation_agrees_across_cli_and_mcp` through the test harness's executable override. The portable fixture checks the two links to the relation service. The full-checkout and linked-checkout runs above check all five links. The linked inbound counts across edit, restore, target restoration, removal, restoration, ignore and unignore were 1, 2, 2, 1, 2, 1, 2 across the recorded comparisons. The installed release rehearsal under the parent remains separate.
+
+The local pre-push suite at `93328de0` exercised the unchanged owners. These checks complement the repository-specific assertions.
+
+| Boundary | Passing checks |
+| --- | --- |
+| Headings and occurrences | `document_rows_resolve_exact_files_and_headings_with_typed_absence` and `document_rows_use_file_identity_and_deduplicate_across_headings` |
+| Partial coverage and changing targets | `partial_markdown_limit_persists_without_losing_complete_publication` and `observed_mcp_reconciles_document_only_target_changes` |
+| Concurrent changes and cancellation | `publication_revalidation_rejects_source_policy_and_import_drift`, `full_stage_admits_siblings_and_reopens_typed_rejections_with_cancel_retry` and `scan_and_watch_preserve_atomic_publication_across_roots` |
+| Real SQLite and bounded reads | `document_relations_require_closed_reasons_and_reuse_indexed_inbound_reads` and `high_fanout_document_refresh_has_bounded_sql_and_changed_rows` |
+| Reopen and predecessor selection | `closed_resolution_states_survive_sqlite_publication_and_reopen`, `schema_twentyone_upgrade_discards_unreconstructable_rejection_identity_and_reopens` and `supported_predecessor_recovery_preserves_explicit_database_selection` |
+
+Full CI runs the exact classified navigation test on Linux, Windows and both macOS architectures. Narrow navigation jobs retain it as well. A successful compilation alone cannot establish that the real links resolved.

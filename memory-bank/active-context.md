@@ -18,3 +18,5 @@
 For local development and tests, keep Cargo debug information and incremental compilation disabled. Check available disk and temporary space before large runs and retain separate worktree outputs for release evidence.
 
 Work in a scoped `.worktrees/` checkout with its own ProjectAtlas database. Use the live tracker and OpenSpec for current authority. The primary agent implements and applies fixes. GPT-6.1 Terra at high provides read-only code and visual review. Use Sol at xhigh when the architecture needs a second opinion.
+
+PR #816 at 93328de0 selected full CI but the navigation contract alone ran the source-link test only on Linux. Terra identified the platform gap. The follow-up requires exactly one passing classified navigation test per full native job. The Linux staged RC1 executable passed this same test through the harness override. See the [verification boundaries](../openspec/changes/verify-specification-source-traceability/design.md#verification-boundaries). Hosted proof on the revised head and final acceptance remain open.
