@@ -81,3 +81,7 @@ CLI and MCP relation tools SHALL return equivalent file-anchored documentation r
 #### Scenario: Mandatory packaged release proof
 - **WHEN** the RC2 candidate runs in hosted mandatory CI
 - **THEN** one packaged full scan and generated MCP startup prove file-outbound, source-inbound, unresolved, and no-candidate behavior before release publication
+
+#### Scenario: Inbound file references preserve endpoint purposes
+- **WHEN** the [repository graph store](../../../../../crates/projectatlas-db/src/repository_graph.rs) supplies bounded adjacency for file-owned references
+- **THEN** the [relation service](../../../../../crates/projectatlas-service/src/relations.rs) exposes inbound documentation as `documented_by` and hydrates each endpoint from its own purpose owner.

@@ -98,3 +98,8 @@ Full and incremental publication SHALL produce equivalent classification, headin
 #### Scenario: Failure retains prior generation
 - **WHEN** parsing, resolution, database write, cancellation, or crash interrupts affected-closure publication
 - **THEN** readers keep the prior complete generation and recovery cannot mix old headings with new relations
+
+#### Scenario: An admitted Markdown reference survives publication
+- **WHEN** the [Markdown extractor](../../../../../crates/projectatlas-symbols/src/markdown.rs) records a static candidate and its span
+- **AND** the [graph publisher](../../../../../crates/projectatlas-cli/src/runtime/graph_projection.rs) resolves its target in the selected checkout
+- **THEN** the [relation service](../../../../../crates/projectatlas-service/src/relations.rs) exposes the canonical fact in either direction and projects the endpoint purposes.

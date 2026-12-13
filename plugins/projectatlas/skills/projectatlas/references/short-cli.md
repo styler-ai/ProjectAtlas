@@ -42,4 +42,6 @@
 | `atlas strip-legacy-purpose` | Preview legacy `.purpose` cleanup first; apply only after migration has been verified. |
 | `atlas reset-index` | Preview derived-index/cache removal first; apply only with explicit authority and preservation of authored state. |
 
+For source dependencies plus specifications, use the [two directional requests](../SKILL.md#classified-documentation-navigation). The inbound request uses `--relation documents --content-selection both` to include document evidence.
+
 MCP remains the right route for registered alias inventory/add/remove, safe control-atlas hydration of an uninitialized registered worktree, concurrent per-call `worktree` selection, compact `atlas_session_brief` and typed continuations, or labelled cross-worktree `atlas_symbol_relations(worktrees: [...])`. The CLI has no equivalent of those control-catalog and federated calls. From a single target worktree, ordinary `atlas` commands operate on that worktree's own private index.

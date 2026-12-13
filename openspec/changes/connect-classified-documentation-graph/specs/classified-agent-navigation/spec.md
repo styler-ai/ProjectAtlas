@@ -73,7 +73,7 @@ When callers omit content selection and do not request document relations, exist
 - **THEN** cursor identity includes the behavior-relevant selection and rejects reuse under a different selection
 
 ### Requirement: Shipped guidance teaches the classified funnel
-The v0.4.5-rc1 version-matched ProjectAtlas skill and public user documentation SHALL teach agents to choose source, documentation, or both; use classified files/search before exact summaries; follow explicit `documents`/`documented_by`; inspect trust and unresolved reasons; bind shared-host calls with registered `worktree` aliases while retaining legacy `project_path` guidance; use labelled federation only when explicitly requested; and end at exact current source slices before making implementation claims.
+The v0.4.5-rc1 version-matched ProjectAtlas skill and public docs SHALL teach source, documentation and both selections, classified files/search before summaries, explicit `documents`/`documented_by`, trust and unresolved reasons, registered shared-host `worktree` aliases and legacy `project_path`, labelled federation only on request, and exact current source slices before implementation claims.
 
 #### Scenario: Ordinary task needs source only
 - **WHEN** an agent is implementing code with no documentation question

@@ -3,13 +3,13 @@
 ## 1. Specify and activate the v0.6.0 RC1 scope
 
 - [x] 1.1 Finalize the #751 proposal, design, normative traceability requirements, existing architecture views and exact issue/task mapping; pass strict OpenSpec, owner-scoped IssueOps and independent specification review without adding this issue to RC1 admission.
-- [ ] 1.2 Reconcile the accepted main baseline, OpenSpec ownership and native RC1 graph for #751 as the source-link prerequisite for #466 and #767 before implementation.
+- [x] 1.2 Reconcile the accepted main baseline, OpenSpec ownership and native RC1 graph for #751 as the source-link prerequisite for #466 and #767 before implementation.
 
 ## 2. Verify and repair the existing owners
 
-- [ ] 2.1 Inventory reviewed actual specification/source pairs and current parser, resolution, graph, purpose, service and adapter contracts; reproduce and classify missing authoring, unsupported/stale/partial evidence and any confirmed defect without inferring ownership from prose or names.
-- [ ] 2.2 Repair confirmed reference, extraction, normalization, canonical file ownership, reverse traversal or refresh/upgrade defects at their shared owners; preserve exact provenance, deduplication, typed unresolved states, root isolation and prior-publication recovery, covering analogous supported variants.
-- [ ] 2.3 Verify and correct authoritative endpoint purposes and the existing bounded source-dependency/specification navigation recipe across CLI JSON, TOON and MCP; preserve approval/revision semantics and legacy defaults, and reconcile graph-specific source/spec/architecture/skill guidance.
+- [x] 2.1 Inventory reviewed actual specification/source pairs and current parser, resolution, graph, purpose, service and adapter contracts; reproduce and classify missing authoring, unsupported/stale/partial evidence and any confirmed defect without inferring ownership from prose or names.
+- [x] 2.2 Repair confirmed reference, extraction, normalization, canonical file ownership, reverse traversal or refresh/upgrade defects at their shared owners; preserve exact provenance, deduplication, typed unresolved states, root isolation and prior-publication recovery, covering analogous supported variants.
+- [x] 2.3 Verify and correct authoritative endpoint purposes and the existing bounded source-dependency/specification navigation recipe across CLI JSON, TOON and MCP; preserve approval/revision semantics and legacy defaults, and reconcile graph-specific source/spec/architecture/skill guidance.
 
 ## 3. Prove and accept the complete traceability workflow
 
