@@ -194,7 +194,7 @@ pub(super) fn parse_symbol_jobs_controlled(
     jobs: &[SymbolParseJob],
     options: &SymbolBuildOptions,
     control: &IndexWorkControl,
-    verified_text: &std::collections::HashMap<&str, &projectatlas_db::IndexedFileText>,
+    verified_text: &std::collections::HashMap<&str, super::VerifiedText<'_>>,
 ) -> Result<Vec<SymbolParseOutcome>, CliError> {
     if matches!(
         project_selection,
@@ -342,7 +342,7 @@ fn parse_built_in_jobs(
     jobs: &[&SymbolParseJob],
     options: &SymbolBuildOptions,
     control: &IndexWorkControl,
-    verified_text: &std::collections::HashMap<&str, &projectatlas_db::IndexedFileText>,
+    verified_text: &std::collections::HashMap<&str, super::VerifiedText<'_>>,
 ) -> Result<Vec<SymbolParseOutcome>, CliError> {
     let mut outcomes = Vec::with_capacity(jobs.len());
     for batch in jobs.chunks(BUILT_IN_PARSE_BATCH_SIZE) {
