@@ -2556,7 +2556,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                 } else {
                     if query.is_some() {
                         return Err(CliError::Service(ServiceError::InvalidInput(
-                            "detailed symbol relations use exact --symbol selectors, not --query"
+                            "use an exact --symbol selector instead of --query for anchored relations"
                                 .to_string(),
                         )));
                     }
@@ -2601,7 +2601,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                             })?,
                         None => {
                             return Err(CliError::Service(ServiceError::InvalidInput(
-                                "detailed symbol relations require --file".to_string(),
+                                "relation analysis requires --file even with --vcs. Select an exact path with atlas files <query> --limit 3".to_string(),
                             )));
                         }
                     };
@@ -2614,7 +2614,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                     } else if let Some(symbol) = symbol {
                         if symbol.is_empty() {
                             return Err(CliError::Service(ServiceError::InvalidInput(
-                                "detailed relation symbol must not be empty".to_string(),
+                                "relation symbol must not be empty".to_string(),
                             )));
                         }
                         RelationAnchor::Symbol {

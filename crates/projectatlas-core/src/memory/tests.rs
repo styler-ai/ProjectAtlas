@@ -455,6 +455,7 @@ fn a_minimum_recovery_budget_fits_its_complete_metadata_envelope()
         outcome: MemoryReadOutcome::SharedContext { facts: Vec::new() },
         skill_routes: Vec::new(),
         navigation: Vec::new(),
+        discovery: None,
         warnings: vec![
             MemoryWarning::Empty,
             MemoryWarning::Pressure,

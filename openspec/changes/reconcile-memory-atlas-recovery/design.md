@@ -86,3 +86,21 @@ The Linux RC1 preview returned an empty warning and no navigation on an initiali
 On Linux the staged RC1 executable (SHA-256 `12c51d1faee77993591a24f60f0af980842d4fda918a1c2f9d0e3f8c2517dc88`) ran 21 source-verified JSON CLI reads alternating between a parent and two children, then 21 conditional checkpoint replacements on one child. End-to-end median and nearest-rank p95 were 33.22 and 43.81 ms for reads and 42.11 and 45.15 ms for writes. Reads preserved database bytes and authored sequence seven with telemetry disabled. Writes ended at sequence 28. These small-fixture observations include process startup and concurrent development work. They establish a baseline only.
 
 The [baseline observations](baseline.md) retain the sample order, fixture identity, commands and database digest.
+
+## Recovery checks
+
+An empty verified read now offers indexed guide candidates and a bounded discovery action. No guidance becomes authoritative through discovery. The native Linux CLI and MCP test covers stale and ignored guides, wrong node kinds, task ranking, retained assignment evidence and suggestion limits. The parent and two child fixture retained its private next actions and authored sequence through rename and restoration.
+
+Previously two reviewed routes for Rust with distinct capability identifiers merged as current. Preserve scope-specific capability identities and report a conflict on the visible page. Unavailability takes precedence over staleness. Linux CLI JSON, MCP memory and compact session recovery decoded from TOON agreed for conflicting, absent in either order, both absent and unavailable cases. This compares authored identities only. Current host availability still requires registry verification.
+
+### Recovery into the Center
+
+A source-verified recovery read resolves the catalog against the same checkout and generation as its file and declaration evidence. It reuses the Center resolver and the bounded declaration batch. Memory stores neither rendered diagrams nor copies of graph edges. A name match alone cannot confirm a declaration. Missing, stale, ambiguous and mismatched references withhold the link. A constrained response reports omitted architecture evidence and retains the continuation.
+
+The Linux CLI, MCP and compact brief test exercised mapping, ambiguity, invalid catalog, signature mismatch, stale evidence and recovery. In a separate parent and two-child fixture, the reader reference selected the reader element in the read-flow view and its specification. Detailed relations exposed the storage import, test caller and specification backlink. Rename and restoration changed the source evidence while the authored sequence stayed at seven. Under a 2,048-byte limit, JSON used 1,884 bytes and TOON used 1,986 bytes with explicit output limits. These are development results. Installed cross-platform verification remains open.
+
+### Impact navigation and retention checks
+
+The impact request without a file incorrectly reported a detailed-view error through the common anchor validation path. CLI and MCP now identify the analysis requirement and suggest bounded file discovery. Entrypoint profiles retain their explicit-anchor alternative. The Linux native CLI on a Git fixture with the Atlas directory ignored reported one changed path for the anchored working-tree query. The stdio MCP check confirmed impact guidance with and without working-tree selection, entrypoint and detailed guidance, and successful file-anchored analysis. The CLI navigation tests and MCP adapter test passed. The guidance changes no traversal semantics.
+
+A Linux CLI fixture confirmed a volatile checkpoint disappeared from recovery when it expired. A conditional decision replacement retained predecessor provenance and removed the old summary. A cleanup preview taken before replacement was refused at revision two. Repeating eligible cleanup left the sequence at two. Conditional removal of the replacement and validation agreed on sequence three. Database tests also exercise rollback, pressure, cleanup at preview time and stale writes. Missing source evidence alone never authorized retirement.

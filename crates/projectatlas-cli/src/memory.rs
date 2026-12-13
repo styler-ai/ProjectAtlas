@@ -226,7 +226,7 @@ impl<'target> MemoryTarget<'target> {
                         .map_or(MemorySourceState::RefreshRequired, |entry| {
                             MemorySourceState::Fresh(entry.generation)
                         });
-                    return Ok(recover_memory(
+                    let mut page = recover_memory(
                         &exact.store,
                         request,
                         &MemoryReadAuthority::LocalOperator,
@@ -234,20 +234,21 @@ impl<'target> MemoryTarget<'target> {
                         source,
                         output,
                         now()?,
-                    )?);
-                }
-                Err(CliError::RefreshRequired(_) | CliError::VerificationIncomplete(_)) => {
-                    let store = self.open_read()?;
-                    return Ok(recover_memory(
-                        &store,
-                        request,
-                        &MemoryReadAuthority::LocalOperator,
-                        limits,
-                        MemorySourceState::RefreshRequired,
+                    )?;
+                    match crate::center::guide_memory(
+                        &exact.store,
+                        &control,
+                        &mut page,
+                        limits.recovery_bytes,
                         output,
-                        now()?,
-                    )?);
+                    ) {
+                        Ok(()) => return Ok(page),
+                        // A save raced the catalog read. Never retain the old binding.
+                        Err(CliError::RefreshRequired(_)) => {}
+                        Err(error) => return Err(error),
+                    }
                 }
+                Err(CliError::RefreshRequired(_) | CliError::VerificationIncomplete(_)) => {}
                 Err(error) => return Err(error),
             }
         }
@@ -257,7 +258,11 @@ impl<'target> MemoryTarget<'target> {
             request,
             &MemoryReadAuthority::LocalOperator,
             limits,
-            MemorySourceState::Unverified,
+            if request.source {
+                MemorySourceState::RefreshRequired
+            } else {
+                MemorySourceState::Unverified
+            },
             output,
             now()?,
         )?)

@@ -95,6 +95,8 @@ flowchart TB
 
 Recovery joins the project goal, product and technical context, patterns and governing links to the requested worktree assignment and checkpoint. The packaged skill directs read-only recovery, explicit reflection, and purpose maintenance when responsibility changes. A sibling worktree can supply a read-only summary explicitly published from its own database, with its worktree, assignment ID, and revision. The Architecture Steering Center can show this summary in the agent inspector. An architecture highlight requires separate activity evidence tied to the current source and assignment. [Architecture Steering Center #767](https://github.com/styler-ai/ProjectAtlas/issues/767)
 
+When reviewed context is empty, the service uses the same read snapshot for bounded, exact guide lookups on a verified generation. The CLI, MCP memory tool and optional brief expose those paths as discovery candidates alongside a scoped task or overview route. The host still determines which instructions apply. Neither discovery nor recovery writes to the authored store.
+
 ## Conditional reflection, transaction, and recovery state
 
 ```mermaid

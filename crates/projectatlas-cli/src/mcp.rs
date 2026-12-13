@@ -503,15 +503,19 @@ const MCP_SYMBOL_RELATION_RESOLUTION_DEFAULT: &str = "any";
 const MCP_ERROR_SYMBOL_RELATION_VIEW: &str = "unsupported symbol relation view";
 /// MCP validation error for legacy query fields in detailed requests.
 const MCP_ERROR_DETAILED_RELATION_QUERY: &str =
-    "detailed symbol relations use exact symbol selectors, not query";
+    "use an exact symbol selector instead of query for anchored relations";
 /// Unsupported graph controls on the complete compatibility-array route.
 const MCP_ERROR_LEGACY_RELATION_CONTROLS: &str = "graph selectors, federation, traversal and continuation controls require view detailed or analysis";
 /// Missing compatibility admission after view selection.
 const MCP_ERROR_LEGACY_RELATION_BUDGET: &str = "legacy relation budget was not admitted";
+/// Missing file for graph analysis, including Git impact.
+const MCP_ERROR_ANALYSIS_FILE: &str = "relation analysis requires file even with vcs. Select an exact path with atlas_files (limit 3)";
+/// Entrypoint profiles can supply a file through their first anchor.
+const MCP_ERROR_ENTRYPOINT_FILE: &str = "entrypoint analysis requires entrypoints or file";
 /// Exact-file narrowing guidance for detailed relation requests.
 const MCP_ERROR_DETAILED_RELATION_FILE: &str = "detailed relations require an exact file anchor; discover candidates with atlas_files (limit 3), then call atlas_symbol_relations with file and optional symbol";
 /// MCP validation error for an empty detailed symbol anchor.
-const MCP_ERROR_DETAILED_RELATION_SYMBOL: &str = "detailed relation symbol must not be empty";
+const MCP_ERROR_DETAILED_RELATION_SYMBOL: &str = "relation symbol must not be empty";
 /// MCP validation error for symbol disambiguators without a symbol.
 const MCP_ERROR_DETAILED_RELATION_DISAMBIGUATOR: &str = "symbol disambiguators require symbol";
 /// MCP validation error for a relation limit outside the service range.
@@ -9759,9 +9763,9 @@ impl ProjectAtlasMcpServer {
                 .and_then(|worktrees| worktrees.first())
                 .map(String::as_str)
                 .or(params.worktree.as_deref());
-            let profile_file = if analysis
-                && params.analysis_mode.as_deref() == Some(MCP_RELATION_ANALYSIS_MODE_ENTRYPOINT)
-            {
+            let entrypoint = analysis
+                && params.analysis_mode.as_deref() == Some(MCP_RELATION_ANALYSIS_MODE_ENTRYPOINT);
+            let profile_file = if entrypoint {
                 params
                     .entrypoints
                     .as_ref()
@@ -9781,6 +9785,13 @@ impl ProjectAtlasMcpServer {
             } else {
                 None
             };
+            let missing_file = if entrypoint {
+                MCP_ERROR_ENTRYPOINT_FILE
+            } else if analysis {
+                MCP_ERROR_ANALYSIS_FILE
+            } else {
+                MCP_ERROR_DETAILED_RELATION_FILE
+            };
             let (state, file, routed_project) = self.state_and_optional_file_key(
                 params.project_path.as_deref(),
                 selected_worktree,
@@ -9794,9 +9805,7 @@ impl ProjectAtlasMcpServer {
                     )));
                 }
                 let file = file.as_deref().ok_or_else(|| {
-                    CliError::Service(ServiceError::InvalidInput(
-                        MCP_ERROR_DETAILED_RELATION_FILE.to_string(),
-                    ))
+                    CliError::Service(ServiceError::InvalidInput(missing_file.to_string()))
                 })?;
                 let control =
                     index_work_control(&SymbolBuildOptions::new(MAX_SYMBOL_FILE_BYTES, None, None))
@@ -9867,9 +9876,7 @@ impl ProjectAtlasMcpServer {
                         .transpose()?;
                     if detailed {
                         let file = file.as_deref().ok_or_else(|| {
-                            CliError::Service(ServiceError::InvalidInput(
-                                MCP_ERROR_DETAILED_RELATION_FILE.to_string(),
-                            ))
+                            CliError::Service(ServiceError::InvalidInput(missing_file.to_string()))
                         })?;
                         return Self::detailed_symbol_relations_response(
                             &state,
@@ -12902,6 +12909,37 @@ mod tests {
             misplaced.contains("analysis controls require view=analysis"),
             "MCP detailed relation view accepted analysis-only controls",
         )?;
+
+        for (mode, vcs, expected) in [
+            ("impact", None, "relation analysis requires file"),
+            (
+                "impact",
+                Some("working_tree"),
+                "relation analysis requires file",
+            ),
+            (
+                "entrypoint",
+                None,
+                "entrypoint analysis requires entrypoints or file",
+            ),
+        ] {
+            let response = server.atlas_symbol_relations_response(
+                &AtlasSymbolRelationsParams {
+                    project_path: Some(project_path.to_string()),
+                    nearest_project: Some(false),
+                    view: Some("analysis".to_string()),
+                    analysis_mode: Some(mode.to_string()),
+                    vcs: vcs.map(str::to_owned),
+                    ..AtlasSymbolRelationsParams::default()
+                },
+                None,
+            );
+            require(
+                response.contains(expected)
+                    && (mode != "impact" || response.contains("atlas_files (limit 3)")),
+                "wrong analysis anchor guidance",
+            )?;
+        }
 
         let missing_trace_target = server.atlas_symbol_relations_response(
             &AtlasSymbolRelationsParams {

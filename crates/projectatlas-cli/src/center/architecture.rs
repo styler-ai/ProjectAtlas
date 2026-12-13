@@ -5,7 +5,7 @@ mod platform;
 use crate::{
     AtlasStore, CliError, IndexWorkControl, read_indexed_file_content, validated_indexed_file_key,
 };
-use projectatlas_db::SymbolBatchReadBudget;
+use projectatlas_db::{SymbolBatchRead, SymbolBatchReadBudget};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, path::Path};
@@ -193,6 +193,16 @@ impl Catalog {
 /// Read only indexed catalog bytes. Missing or invalid authoring leaves agent
 /// and graph navigation available without silently substituting demo content.
 pub(super) fn resolve(store: &AtlasStore, control: &IndexWorkControl) -> Result<Value, CliError> {
+    resolve_with_declarations(store, control, &mut SymbolBatchRead::default())
+}
+
+/// Keep the same bounded declaration batch available for graph identity
+/// reconciliation. The browser only consumes the serialized mapping.
+pub(super) fn resolve_with_declarations(
+    store: &AtlasStore,
+    control: &IndexWorkControl,
+    batch: &mut SymbolBatchRead,
+) -> Result<Value, CliError> {
     let Some(node) = store.load_node_by_path(CATALOG)? else {
         return Ok(json!({"status":"No indexed catalog"}));
     };
@@ -246,7 +256,7 @@ pub(super) fn resolve(store: &AtlasStore, control: &IndexWorkControl) -> Result<
         .filter(|s| s.symbol.is_some())
         .map(|s| s.path.clone())
         .collect();
-    let batch = store.load_symbols_for_paths_bounded(
+    *batch = store.load_symbols_for_paths_bounded(
         &symbols,
         SymbolBatchReadBudget::new(64, 4096, 4 * 1024 * 1024)?,
         Some(control),
