@@ -20020,6 +20020,11 @@
     },
     {
       "workflow": ".github/workflows/ci.yml",
+      "line": 785,
+      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation classified_document_navigation_agrees_across_cli_and_mcp -- --exact --include-ignored --nocapture | tee \"$log\""
+    },
+    {
+      "workflow": ".github/workflows/ci.yml",
       "line": 728,
       "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation csharp_symbol_identity_boundary_preserves_full_and_incremental_publication -- --exact --include-ignored --nocapture"
     },
@@ -20042,11 +20047,6 @@
       "workflow": ".github/workflows/ci.yml",
       "line": 732,
       "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance lint_formats_share_typed_cli_and_mcp_report -- --exact --include-ignored --nocapture"
-    },
-    {
-      "workflow": ".github/workflows/ci.yml",
-      "line": 733,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation classified_document_navigation_agrees_across_cli_and_mcp -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
