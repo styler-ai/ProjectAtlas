@@ -424,7 +424,8 @@
             802,
             808,
             818,
-            819
+            819,
+            824
           ]
         },
         "563": {
@@ -464,6 +465,9 @@
           "blocked_by": []
         },
         "819": {
+          "blocked_by": []
+        },
+        "824": {
           "blocked_by": []
         }
       }
@@ -1142,6 +1146,17 @@
           "issue": 818,
           "first_task": "1.1",
           "last_task": "3.3"
+        }
+      ]
+    },
+    "refresh-rc1-dependabot-inputs": {
+      "contract": "checklist-v1",
+      "primary_issue": 824,
+      "owners": [
+        {
+          "issue": 824,
+          "first_task": "1.1",
+          "last_task": "2.2"
         }
       ]
     },
