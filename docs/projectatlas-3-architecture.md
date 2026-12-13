@@ -1162,6 +1162,23 @@ flowchart TB
     style Transient stroke-dasharray: 5 5
 ```
 
+During the build step, the native PDF runtime assigns one execution allowance
+per input. It scales at 4096 units per byte, with a minimum of one billion
+and a maximum of three billion. The interpreter yields in 10000-unit chunks
+or enough for a larger indivisible instruction. Allocation, validation,
+rendering and output share the same balance. Resumption keeps the guest
+state, checks cancellation and respects the existing ten-second execution
+deadline. Exhaustion before structural admission preserves the previous
+generation. After admission, fuel exhaustion publishes an explicit coverage
+gap without partial PDF text. The next unchanged refresh reuses that result.
+
+Within one full or incremental batch, symbol jobs can use the text stage's
+verified PDF or DOCX facts when the source hash, path and format match.
+Temporary facts use up to 8 MiB while assembling the batch. They count
+against symbol staging space and are released before graph staging.
+Under memory pressure or without matching facts, the parser reads the
+original document again. Final source validation still precedes publication.
+
 For background MCP work, admission owns the deadline and cancellation token
 before configuration content is read. Failed work never exposes partial rows
 or advances the active generation, and successful no-change work leaves the

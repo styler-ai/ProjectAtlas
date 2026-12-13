@@ -272,7 +272,7 @@ const NORMAL_READ_REFRESH_MAX_BYTES: u64 = 8 * 1024 * 1024;
 /// Maximum current source bytes one navigation read may allocate and inspect.
 const MAX_INDEXED_NAVIGATION_SOURCE_BYTES: u64 = 16 * 1024 * 1024;
 /// Explicit version of the built-in derived-index projection contract.
-const INDEX_DERIVATION_CONTRACT_VERSION: &str = "30";
+const INDEX_DERIVATION_CONTRACT_VERSION: &str = "31";
 
 /// Closed state returned when an index-backed read cannot proceed safely.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -3541,7 +3541,7 @@ fn stage_full_index_publication_from_source(
         .filter(|node| node.kind == NodeKind::File)
         .map(|node| node.path.clone())
         .collect::<Vec<_>>();
-    let text = stage_text_index_for_changed_paths_controlled(
+    let mut text = stage_text_index_for_changed_paths_controlled(
         &plan.root,
         &nodes,
         plan.text_options,
@@ -3557,7 +3557,7 @@ fn stage_full_index_publication_from_source(
                 &content_classifications,
             ))
             .saturating_add(staged_purpose_bytes(purpose_import.as_ref()));
-    let symbol_limits = symbol_limits_with_remaining_staging_bytes(retained_before_symbols)?;
+    let symbol_limits = document_symbol_limits(&mut text.rows, retained_before_symbols)?;
     let mut symbols = stage_symbols_for_nodes_with_limits(
         store,
         &plan.root,
@@ -3572,6 +3572,7 @@ fn stage_full_index_publication_from_source(
         control,
         symbol_limits,
     )?;
+    release_document_facts(&mut text.rows);
     let scan_policy = RootScanPolicy::discover(&plan.root, &plan.scan_options, control)
         .map_err(|source| source_inspection_error(&plan.root, source))?;
     let graph = graph_projection::stage_full_repository_graph_with_limit(
@@ -3739,6 +3740,32 @@ fn staged_string_bytes(values: &[String]) -> u64 {
 fn staged_publication_identity_bytes(root: &Path, contract_fingerprint: &str) -> u64 {
     (root.as_os_str().as_encoded_bytes().len() as u64)
         .saturating_add(contract_fingerprint.len() as u64)
+}
+
+/// Charge temporary facts while they coexist with staged symbol output. When
+/// nearly full, prefer the existing source reader to retaining another copy.
+fn document_symbol_limits(
+    rows: &mut [TextIndexRow],
+    retained: u64,
+) -> Result<SymbolPublicationLimits, CliError> {
+    let mut limits = symbol_limits_with_remaining_staging_bytes(retained)?;
+    if limits.output_bytes <= DOCUMENT_REUSE_BYTES as u64 {
+        release_document_facts(rows);
+    } else {
+        for facts in rows.iter().filter_map(|row| row.document.as_ref()) {
+            limits.output_bytes = limits
+                .output_bytes
+                .saturating_sub(facts.retained_bytes() as u64);
+        }
+    }
+    Ok(limits)
+}
+
+/// Drop scratch before the graph and publication phases use their own allowance.
+fn release_document_facts(rows: &mut [TextIndexRow]) {
+    for row in rows {
+        row.document = None;
+    }
 }
 
 /// Restrict parser output to the remaining aggregate publication-staging budget.
@@ -5486,6 +5513,16 @@ impl TextIndexOptions {
     }
 }
 
+/// Reuse only within this batch and the aggregate publication budget.
+/// A full scratch allowance falls back to ordinary bounded symbol extraction.
+const DOCUMENT_REUSE_BYTES: usize = 8 * 1024 * 1024;
+
+/// Text paired with the original extraction, when retained by this exact row.
+type VerifiedText<'a> = (
+    &'a IndexedFileText,
+    Option<&'a projectatlas_symbols::DocumentFacts>,
+);
+
 /// Outcome of considering one file for persisted text search.
 #[derive(Clone, Debug)]
 pub(crate) struct TextIndexRow {
@@ -5493,6 +5530,8 @@ pub(crate) struct TextIndexRow {
     path: String,
     /// Persistable text row when the file is search-indexed.
     text: Option<IndexedFileText>,
+    /// Exact parser evidence for the original document bytes, never persisted here.
+    document: Option<Box<projectatlas_symbols::DocumentFacts>>,
     /// Indexing outcome for reporting.
     reason: TextIndexSkipReason,
 }
@@ -7185,7 +7224,11 @@ fn stage_symbols_for_nodes_with_limits(
     if !jobs.is_empty() {
         let verified_text = staged_text
             .iter()
-            .filter_map(|row| row.text.as_ref().map(|text| (row.path.as_str(), text)))
+            .filter_map(|row| {
+                row.text
+                    .as_ref()
+                    .map(|text| (row.path.as_str(), (text, row.document.as_deref())))
+            })
             .collect::<HashMap<_, _>>();
         let pool = ThreadPoolBuilder::new()
             .num_threads(report.max_workers)
@@ -7289,7 +7332,7 @@ fn parse_symbol_job_batches_controlled(
     jobs: &[SymbolParseJob],
     options: &SymbolBuildOptions,
     control: &IndexWorkControl,
-    verified_text: &HashMap<&str, &IndexedFileText>,
+    verified_text: &HashMap<&str, VerifiedText<'_>>,
 ) -> Result<Vec<SymbolParseOutcome>, CliError> {
     let mut outcomes = Vec::with_capacity(jobs.len());
     for batch in jobs.chunks(SYMBOL_PARSE_BATCH_SIZE) {
@@ -7349,7 +7392,7 @@ fn parse_symbol_jobs_controlled(
     jobs: &[SymbolParseJob],
     options: &SymbolBuildOptions,
     control: &IndexWorkControl,
-    verified_text: &HashMap<&str, &IndexedFileText>,
+    verified_text: &HashMap<&str, VerifiedText<'_>>,
 ) -> Result<Vec<SymbolParseOutcome>, CliError> {
     control.check(IndexWorkStage::SymbolParsing)?;
     Ok(pool.install(|| {
@@ -7456,18 +7499,27 @@ fn parse_symbol_job_with_staged_text_controlled(
     job: &SymbolParseJob,
     options: &SymbolBuildOptions,
     control: &IndexWorkControl,
-    verified_text: Option<&IndexedFileText>,
+    verified_text: Option<VerifiedText<'_>>,
 ) -> SymbolParseOutcome {
     if let Err(failure) = control.check(IndexWorkStage::SymbolParsing) {
         return SymbolParseOutcome::IndexWork(failure);
     }
-    if document_format_for_path(&job.path, job.language.as_deref()).is_none()
-        && let Some(text) = verified_text
+    if let Some((text, document)) = verified_text
         && text.path == job.path
         && text.content_hash.as_deref() == Some(job.expected_content_hash.as_str())
-        && text.content.len() as u64 <= options.max_bytes
     {
-        return parse_admitted_symbol_job(job, &text.content, None, options, control);
+        match (
+            document_format_for_path(&job.path, job.language.as_deref()),
+            document,
+        ) {
+            (Some(format), Some(facts)) if format == facts.format => {
+                return project_document_job(job, facts);
+            }
+            (None, None) if text.content.len() as u64 <= options.max_bytes => {
+                return parse_admitted_symbol_job(job, &text.content, None, options, control);
+            }
+            _ => {}
+        }
     }
     parse_symbol_job_controlled(job, options, control)
 }
@@ -7587,7 +7639,15 @@ fn parse_document_symbol_job(
             ));
         }
     };
-    let summary = document_summary_from_facts(&facts);
+    project_document_job(job, &facts)
+}
+
+/// Build summary, graph and coverage from a single verified extraction.
+fn project_document_job(
+    job: &SymbolParseJob,
+    facts: &projectatlas_symbols::DocumentFacts,
+) -> SymbolParseOutcome {
+    let summary = document_summary_from_facts(facts);
     let graph = facts.symbol_graph(&job.path, job.language.as_deref());
     let purpose_suggestion = job
         .purpose_needs_suggestion
@@ -9673,7 +9733,7 @@ fn attempt_incremental_refresh_controlled(
     let previous_hashes = indexed_file_hashes_for_paths(store, &changed_paths)?;
     let mut text_paths = changed_paths.iter().cloned().collect::<Vec<_>>();
     text_paths.sort();
-    let text =
+    let mut text =
         stage_text_index_for_changed_paths_controlled(root, &nodes, plan.text_options, control)?;
     let content_classifications = stage_file_content_classifications(&nodes, &text.rows);
     let protected_purpose_paths = protected_purpose_paths(&nodes, None);
@@ -9692,7 +9752,7 @@ fn attempt_incremental_refresh_controlled(
         .saturating_add(staged_file_content_classification_bytes(
             &content_classifications,
         ));
-    let symbol_limits = symbol_limits_with_remaining_staging_bytes(retained_before_symbols)?;
+    let symbol_limits = document_symbol_limits(&mut text.rows, retained_before_symbols)?;
     let mut symbols = stage_symbols_for_nodes_with_limits(
         store,
         root,
@@ -9707,6 +9767,7 @@ fn attempt_incremental_refresh_controlled(
         control,
         symbol_limits,
     )?;
+    release_document_facts(&mut text.rows);
     let graph = graph_projection::stage_incremental_repository_graph_with_limit(
         store,
         root,
@@ -10288,6 +10349,7 @@ fn indexed_file_texts_for_nodes_with_limit(
     control: &IndexWorkControl,
 ) -> Result<Vec<TextIndexRow>, CliError> {
     let mut rows = Vec::new();
+    let mut reuse_left = DOCUMENT_REUSE_BYTES;
     let mut staged_bytes = 0_u64;
     for node in nodes.iter().filter(|node| node.kind == NodeKind::File) {
         control.check(IndexWorkStage::TextIndex)?;
@@ -10303,6 +10365,7 @@ fn indexed_file_texts_for_nodes_with_limit(
             .is_some_and(|size_bytes| size_bytes > max_bytes)
         {
             rows.push(TextIndexRow {
+                document: None,
                 path: node.path.clone(),
                 text: None,
                 reason: TextIndexSkipReason::TooLarge,
@@ -10363,13 +10426,27 @@ fn indexed_file_texts_for_nodes_with_limit(
         if node.content_hash.as_deref() != Some(current_hash.as_str()) {
             return Err(source_changed_during_derivation(root, &node.path));
         }
+        let mut document = None;
         let content = if is_document {
-            extract_document_text_controlled(&bytes, &node.path, node.language.as_deref(), control)
-                .map_err(|error| document_navigation_error(&node.path, error))?
-                .text
+            let facts = extract_document_text_controlled(
+                &bytes,
+                &node.path,
+                node.language.as_deref(),
+                control,
+            )
+            .map_err(|error| document_navigation_error(&node.path, error))?;
+            if let Some(remaining) = reuse_left.checked_sub(facts.retained_bytes()) {
+                reuse_left = remaining;
+                let content = facts.text.clone();
+                document = Some(Box::new(facts));
+                content
+            } else {
+                facts.text
+            }
         } else {
             let Ok(content) = String::from_utf8(bytes) else {
                 rows.push(TextIndexRow {
+                    document: None,
                     path: node.path.clone(),
                     text: None,
                     reason: TextIndexSkipReason::BinaryOrNonUtf8,
@@ -10390,6 +10467,7 @@ fn indexed_file_texts_for_nodes_with_limit(
         }
         staged_bytes = next_staged_bytes;
         rows.push(TextIndexRow {
+            document,
             path: node.path.clone(),
             reason: TextIndexSkipReason::Indexed,
             text: Some(IndexedFileText {
@@ -11933,11 +12011,13 @@ mod tests {
         ];
         let rows = vec![
             TextIndexRow {
+                document: None,
                 path: "docs/guide.md".to_string(),
                 text: None,
                 reason: TextIndexSkipReason::BinaryOrNonUtf8,
             },
             TextIndexRow {
+                document: None,
                 path: "notes".to_string(),
                 text: Some(IndexedFileText {
                     path: "notes".to_string(),
@@ -11949,6 +12029,7 @@ mod tests {
                 reason: TextIndexSkipReason::Indexed,
             },
             TextIndexRow {
+                document: None,
                 path: "blob".to_string(),
                 text: None,
                 reason: TextIndexSkipReason::BinaryOrNonUtf8,
@@ -13099,9 +13180,12 @@ mod tests {
                 return Err(io::Error::other("original source did not parse").into());
             };
             fs::remove_file(&native_path)?;
-            let SymbolParseOutcome::Parsed(actual) =
-                parse_symbol_job_with_staged_text_controlled(&job, &options, &control, Some(text))
-            else {
+            let SymbolParseOutcome::Parsed(actual) = parse_symbol_job_with_staged_text_controlled(
+                &job,
+                &options,
+                &control,
+                Some((text, None)),
+            ) else {
                 return Err(
                     io::Error::other("verified text was reopened instead of borrowed").into(),
                 );
@@ -13128,7 +13212,7 @@ mod tests {
                         &job,
                         &smaller,
                         &control,
-                        Some(text)
+                        Some((text, None))
                     ),
                     SymbolParseOutcome::Io { .. }
                 ),
@@ -13143,7 +13227,7 @@ mod tests {
                         &job,
                         &options,
                         &control,
-                        Some(&mismatched)
+                        Some((&mismatched, None))
                     ),
                     SymbolParseOutcome::Io { .. }
                 ),
@@ -13161,7 +13245,7 @@ mod tests {
                         &document,
                         &options,
                         &control,
-                        Some(&mismatched)
+                        Some((&mismatched, None))
                     ),
                     SymbolParseOutcome::Io { .. }
                 ),
@@ -18513,7 +18597,7 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
         let control = standalone_index_work_control();
         for known_size in [true, false] {
             nodes[1].size_bytes = known_size.then_some(pdf.len() as u64);
-            let rows = indexed_file_texts_for_nodes_with_limit(
+            let mut rows = indexed_file_texts_for_nodes_with_limit(
                 temp.path(),
                 &nodes,
                 TextIndexOptions::new(64),
@@ -18527,6 +18611,28 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
                     io::Error::other("document input consumed retained-text capacity").into(),
                 );
             }
+            let scratch = rows[1]
+                .document
+                .as_ref()
+                .ok_or_else(|| io::Error::other("missing document evidence"))?
+                .retained_bytes() as u64;
+            let limits = document_symbol_limits(&mut rows, 128)?;
+            require_eq(
+                &limits.output_bytes,
+                &(MAX_PUBLICATION_STAGING_BYTES - 128 - scratch),
+                "symbol phase reserves retained facts",
+            )?;
+            let tight = document_symbol_limits(&mut rows, MAX_PUBLICATION_STAGING_BYTES - 15)?;
+            require_eq(
+                &tight.output_bytes,
+                &15,
+                "tight staging drops optional evidence",
+            )?;
+            require_eq(
+                &rows[1].document.is_none(),
+                &true,
+                "released document scratch",
+            )?;
             if !matches!(
                 indexed_file_texts_for_nodes_with_limit(
                     temp.path(),
@@ -18630,24 +18736,55 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
             &Some("Runtime PDF"),
             "document text content",
         )?;
-        let SymbolParseOutcome::Parsed(parsed) = parse_symbol_job(
-            &SymbolParseJob {
-                path: node.path,
-                native_path: path,
-                expected_content_hash: node.content_hash.unwrap_or_default(),
-                language: node.language,
-                fallback_summary: None,
-                purpose_needs_suggestion: false,
-            },
-            &SymbolBuildOptions::new(
-                projectatlas_symbols::MAX_DOCUMENT_OUTPUT_BYTES as u64,
-                Some(1),
-                None,
-            ),
-            Instant::now(),
-        ) else {
+        let mut job = SymbolParseJob {
+            path: node.path,
+            native_path: path.clone(),
+            expected_content_hash: node.content_hash.unwrap_or_default(),
+            language: node.language,
+            fallback_summary: None,
+            purpose_needs_suggestion: true,
+        };
+        let options = SymbolBuildOptions::new(
+            projectatlas_symbols::MAX_DOCUMENT_OUTPUT_BYTES as u64,
+            Some(1),
+            None,
+        );
+        let control = standalone_index_work_control();
+        let SymbolParseOutcome::Parsed(parsed) = parse_symbol_job(&job, &options, Instant::now())
+        else {
             return Err(io::Error::other("document symbol job did not parse").into());
         };
+        let text = rows[0]
+            .text
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no text"))?;
+        let verified = Some((text, rows[0].document.as_deref()));
+        fs::remove_file(path)?;
+        let SymbolParseOutcome::Parsed(reused) =
+            parse_symbol_job_with_staged_text_controlled(&job, &options, &control, verified)
+        else {
+            return Err(io::Error::other("document was reopened despite matching evidence").into());
+        };
+        require_eq(
+            &serde_json::to_value(&reused.graph)?,
+            &serde_json::to_value(&parsed.graph)?,
+            "document graph reuse",
+        )?;
+        require_eq(&reused.summary, &parsed.summary, "document summary reuse")?;
+        require_eq(
+            &reused.purpose_suggestion,
+            &parsed.purpose_suggestion,
+            "document purpose reuse",
+        )?;
+        job.expected_content_hash = "stale".into();
+        require_eq(
+            &matches!(
+                parse_symbol_job_with_staged_text_controlled(&job, &options, &control, verified),
+                SymbolParseOutcome::Io { .. }
+            ),
+            &true,
+            "different document bytes require independent extraction",
+        )?;
         require_eq(&parsed.graph.symbols.len(), &1, "document symbol count")?;
         require_eq(
             &parsed.graph.symbols[0]
@@ -18683,16 +18820,65 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
             },
             provenance: projectatlas_symbols::DocumentParserProvenance::QuickXml,
         };
-        let mut parsed = SymbolParseSuccess {
-            path: "guide.docx".to_owned(),
-            graph: facts.symbol_graph("guide.docx", None),
-            markdown_facts: None,
-            source_semantics: None,
-            source_parser: ParserKind::Structural,
-            summary: "Hello".to_owned(),
-            summary_is_structural: true,
-            purpose_suggestion: None,
+        let temp = tempfile::tempdir()?;
+        let path = "guide.docx";
+        let job = SymbolParseJob {
+            path: path.into(),
+            native_path: temp.path().join(path),
+            expected_content_hash: "verified".into(),
+            language: None,
+            fallback_summary: None,
+            purpose_needs_suggestion: false,
         };
+        let text = IndexedFileText {
+            path: path.into(),
+            content: facts.text.clone(),
+            content_hash: Some(job.expected_content_hash.clone()),
+            byte_count: facts.text.len(),
+            line_count: 1,
+        };
+        let options = SymbolBuildOptions::new(1024, Some(1), None);
+        let mut wrong = facts.clone();
+        wrong.format = projectatlas_symbols::DocumentFormat::Pdf;
+        let parse = |control: &IndexWorkControl, evidence| {
+            parse_symbol_job_with_staged_text_controlled(
+                &job,
+                &options,
+                control,
+                Some((&text, evidence)),
+            )
+        };
+        let control = standalone_index_work_control();
+        let SymbolParseOutcome::Parsed(mut parsed) = parse(&control, Some(&facts)) else {
+            return Err(io::Error::other("partial DOCX evidence was not reused").into());
+        };
+        require_eq(
+            &serde_json::to_value(&parsed.graph)?,
+            &serde_json::to_value(facts.symbol_graph(path, None))?,
+            "partial DOCX reuse preserves exact coverage",
+        )?;
+        require_eq(
+            &parsed.graph.symbols.len(),
+            &2,
+            "one block and one coverage marker",
+        )?;
+        let cancel = IndexCancellation::new();
+        cancel.cancel();
+        require_eq(
+            &matches!(
+                parse(&IndexWorkControl::new(cancel, None), Some(&facts)),
+                SymbolParseOutcome::IndexWork(IndexWorkFailure::Cancelled { .. })
+            ),
+            &true,
+            "document reuse honors cancellation",
+        )?;
+        for missing in [None, Some(&wrong)] {
+            require_eq(
+                &matches!(parse(&control, missing), SymbolParseOutcome::Io { .. }),
+                &true,
+                "missing or wrong-format evidence requires original source",
+            )?;
+        }
         let with_marker = symbol_parse_output_bytes(&parsed);
         require_eq(
             &graph_projection::navigable_symbol_count(&parsed.graph),
