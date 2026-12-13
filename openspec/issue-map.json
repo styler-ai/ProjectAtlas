@@ -422,7 +422,8 @@
             796,
             798,
             802,
-            808
+            808,
+            818
           ]
         },
         "563": {
@@ -456,6 +457,9 @@
           "blocked_by": []
         },
         "808": {
+          "blocked_by": []
+        },
+        "818": {
           "blocked_by": []
         }
       }
@@ -1123,6 +1127,17 @@
           "issue": 466,
           "first_task": "1.1",
           "last_task": "3.2"
+        }
+      ]
+    },
+    "reconcile-memory-atlas-recovery": {
+      "contract": "checklist-v1",
+      "primary_issue": 818,
+      "owners": [
+        {
+          "issue": 818,
+          "first_task": "1.1",
+          "last_task": "3.3"
         }
       ]
     },

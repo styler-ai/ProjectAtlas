@@ -1,6 +1,6 @@
 # Project memory-bank
 
-This is development continuity for contributors and coding agents. It is separate from the planned Memory Atlas product feature for 0.6.0.
+This directory holds versioned development guidance. [Memory Atlas](../docs/agent-integration.md#worktree-memory-and-scoped-reflection) stores scoped decisions and agent checkpoints in each checkout. Link to the owning guidance instead of copying it into a checkpoint.
 
 Read [active-context.md](active-context.md) at startup and after compaction. Keep it concise and current: accepted scope, design choices, verified results, and remaining work. The live tracker, OpenSpec, current source, and test results remain authoritative. Never mark tasks complete based on memory alone.
 
