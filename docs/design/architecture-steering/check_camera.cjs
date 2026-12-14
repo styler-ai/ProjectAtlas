@@ -7,6 +7,24 @@ const {tmpdir}=require("node:os");
 const {join,resolve}=require("node:path");
 const assert=require("node:assert/strict");
 
+// Selecting a node can wrap the toolbar. ResizeObserver fits the changed
+// pane after layout, so a synchronous box can still describe the previous
+// scale. Require the actual node geometry to settle before aiming the wheel.
+async function settledBox(node) {
+  return node.evaluate(async item=>{
+    let last,stable=0;
+    for(let i=0;i<20;i++){
+      await new Promise(requestAnimationFrame);
+      const {x,y,width,height}=item.getBoundingClientRect();
+      if(last && last.x===x && last.y===y && last.width===width && last.height===height) {
+        if(++stable===2 && item.isConnected && width>0 && height>0) return last;
+      } else stable=0;
+      last={x,y,width,height};
+    }
+    throw Error("Diagram did not settle before wheel input");
+  });
+}
+
 async function check(gutters){
   const exe=resolve(process.argv[2]);
   const cwd=mkdtempSync(join(tmpdir(),"atlas-camera-"));
@@ -57,7 +75,7 @@ async function check(gutters){
       await node.click();
       const label=await node.locator("strong").innerText();
       assert.ok((await page.locator(".location").innerText()).includes(label.replace(" ↗","")));
-      const before=await node.boundingBox();
+      const before=await settledBox(node);
       const x=before.x+before.width/2,y=before.y+before.height/2;
       await page.mouse.move(x,y);
       await page.mouse.wheel(0,-230);
