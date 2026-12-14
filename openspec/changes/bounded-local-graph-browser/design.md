@@ -49,3 +49,7 @@ In the Linux installer workflow, Chromium ranked the approved purpose, opened a 
 ## Session verification
 
 The packaged Linux graph and fan-out checks covered keyboard navigation, safe label rendering, external and missing targets, stale publication and explicit limits. The session controls verified expiry, cancellation, SQLite checkpoint progress and subsequent worker reuse. The separate integrated #767 preview supplied checkout-switch coverage. Chromium compared graph and source identity for the same relative path across feature, main and feature again. Switching cleared previous history and a delayed source response did not replace the new selection. Repeat the combined check on the installed release matrix.
+
+## Acceptance checks
+
+The [local browser sequence](../../../docs/projectatlas-3-architecture.md#local-browser-session) connects the HTTP adapter to the observed checkout and existing graph service. The MCP sequence remains specific to agent requests. The [measurements](../../../docs/design/architecture-steering/performance.md#graph-cancellation-and-retention) cover both fixture sizes and separate the preliminary read deadline from completed runs. The combined live workspace and final release installers have separate gates.

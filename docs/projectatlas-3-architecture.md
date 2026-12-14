@@ -626,6 +626,39 @@ Index ownership follows accepted queries rather than columns in isolation:
 
 ### Bounded Graph Read With Purpose Projection
 
+#### Local browser session
+
+The Code & Docs Graph reads through the native Center process. It uses the
+same traversal and evidence as the agent adapters. The HTTP session owns
+request lifetime and the browser owns selection and layout.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant Browser as Code and Docs Graph
+    participant Session as Center loopback session
+    participant Read as Observed checkout read
+    participant Query as Graph query service
+    User->>Browser: Select file, symbol or connection
+    Browser->>Session: Request bounded neighborhood
+    Session->>Read: Verify checkout and capture current snapshot
+    Read->>Read: Bind project, generation and purpose revision
+    alt Request superseded during the read
+        Browser--xSession: Disconnect
+        Session->>Read: Cancel pending work
+        Session->>Session: Join reader before worker reuse
+    else Current selection
+        Read->>Query: Exact anchor and remaining budget
+        Query-->>Read: Bounded relations, evidence and limits
+        Read-->>Session: Checked projection and revision
+        Session-->>Browser: Renderable page or typed limit
+        Browser->>Browser: Ignore superseded results and reset history on revision change
+    else Checkout or publication changed
+        Read-->>Session: Identity or freshness failure
+        Session-->>Browser: Discard stale navigation and show recovery
+    end
+```
+
 #### Indexed snapshot read
 
 ```mermaid
@@ -1052,6 +1085,11 @@ continuation. A stale or invalid participant returns an alias-labelled blocker
 and no partial rows; federation never repairs a sibling database.
 
 ### MCP Read Communication Sequence
+
+The MCP adapter serves agent requests. The [local browser session](#local-browser-session)
+enters through a separate loopback adapter. Both use the same observed
+checkout and bounded graph read contracts. The browser does not call MCP.
+
 
 ```mermaid
 sequenceDiagram
