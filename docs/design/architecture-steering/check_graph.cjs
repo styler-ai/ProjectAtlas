@@ -137,6 +137,28 @@ async function check() {
     await button(/design.md · 3/).click();
     await page.getByRole("dialog").getByText(/Entry point/).waitFor();
     await button("Close").click();
+    // The graph can scroll horizontally. The form, inspector and page must
+    // still fit a narrow window, including at a reduced CSS viewport on zoom.
+    const original=page.viewportSize();
+    for(const width of [420,768]){
+      await page.setViewportSize({width,height:800});
+      const edge=page.locator(".map .bridge").first();
+      await edge.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      const bounds=await edge.evaluate(node=>{
+        const text=document.createRange();
+        text.setStart(node.firstChild,0);
+        text.setEnd(node.firstChild,"documents".length);
+        const box=node.getBoundingClientRect();
+        const canvas=document.querySelector("#canvas").getBoundingClientRect();
+        return {overflow:document.documentElement.scrollWidth-innerWidth,
+          visible:box.left>=canvas.left && box.right<=canvas.right,lines:text.getClientRects().length,
+          keyboard:node.matches(":focus-visible") && getComputedStyle(node).outlineStyle==="solid"};
+      });
+      assert.deepEqual(bounds,{overflow:0,visible:true,lines:1,keyboard:true});
+    }
+    await page.setViewportSize(original);
     if (process.argv[3]) await page.screenshot({path:process.argv[3]});
     writeFileSync(join(cwd,"design.md"),"# Reader\n");
     await button("Refresh").click();

@@ -27,3 +27,8 @@ The packaged browser SHALL restrict service to a short-lived loopback session wi
 #### Scenario: Work is limited or incomplete
 - **WHEN** the request is cancelled, exceeds a depth, byte, time, node or edge limit, or the index is missing
 - **THEN** the browser identifies the applicable limit or recovery state, releases superseded work and distinguishes partial results from an empty complete graph
+
+#### Scenario: An architect uses a narrow window
+- **WHEN** a graph exceeds the available width
+- **THEN** the graph can scroll within its canvas while search, filters and the inspector fit the page
+- **AND** keyboard navigation reveals the focused connection with a visible focus indicator

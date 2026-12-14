@@ -44,8 +44,8 @@ dialog{padding:0;width:min(90vw,1050px);max-height:85vh}
 dialog::backdrop{background:#061313ba}
 pre{margin:0;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.65 ui-monospace,monospace}
 [hidden]{display:none!important}
-@media(max-width:930px){.workspace{grid-template-columns:1fr}#canvas{max-height:58vh;min-height:260px;padding:12px}aside{min-height:0}}
-@media(max-width:560px){.row{grid-template-columns:1fr}.edge{margin:0 12px}.heading button:first-of-type{margin-left:0}header{font-size:13px}h1{width:100%}#scope{margin-left:0}main{margin:16px auto}}
+@media(max-width:930px){.workspace{grid-template-columns:minmax(0,1fr)}#canvas{max-height:58vh;min-height:260px;padding:12px}aside{min-height:0}}
+@media(max-width:560px){.row{grid-template-columns:1fr}.row .edge{margin:0 12px}.heading button:first-of-type{margin-left:0}header{font-size:13px}h1{width:100%}#scope{margin-left:0}main{margin:16px auto}}
 #checkout{color:var(--mint);overflow-wrap:anywhere}
 .map{position:relative;display:flex;align-items:stretch;justify-content:center;min-height:360px;min-width:fit-content;gap:12px}
 .map svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
@@ -54,7 +54,7 @@ pre{margin:0;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/
 .map .selected{stroke-width:2.8;stroke:var(--mint)}
 .map>div{display:flex;flex-direction:column;justify-content:center;gap:22px;position:relative;padding:16px 0}
 .nodes{flex:1 0 145px;max-width:230px}
-.links{flex:1 0 110px;max-width:210px}
+.links{flex:1 0 122px;min-width:122px;max-width:210px}
 .map .edge{align-self:center;background:#152a2a;border:1px solid #47726b;border-radius:20px;padding:4px 12px}
 .map .bridge{border-style:dashed;border-color:var(--gold)}
 .map .focus{box-shadow:0 0 0 4px #75e8be1f;font-weight:700}
@@ -65,3 +65,11 @@ footer button+button{margin-left:0}
 .map.previewing path:not(.selected){opacity:.38}
 .map.previewing button:not(.related){background:#152829;border-color:#47605d;color:#c7dad6}
 .map.previewing button:not(.related) small{color:#9ab7b4}
+@media(max-width:560px){
+  #selection{width:100%}
+  .map{gap:6px}
+  .map .nodes{flex-basis:100px}
+  .map .node{padding:8px 5px}
+  .map .node small{font-size:12px}
+  .map .edge{padding-inline:7px}
+}

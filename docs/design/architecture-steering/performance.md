@@ -60,3 +60,7 @@ Use a 1280 × 800 Chromium tab with reduced motion. After initial results, repea
 | Large graph | 98.13 / 113.10 | 1.26 / 6.65 | 6,025 |
 
 From navigation through the final graph, the Linux native process used 0.65 CPU seconds in 4.28 seconds on the small fixture and 10.97 in 15.36 on the large fixture. Peak native RSS was 32,032 and 66,280 KiB, respectively. Sampled renderer heap increased by at most 4,061,804 and 3,551,060 bytes over the blank tab. Main database size and modification time remained unchanged. This check excludes installed platform acceptance and the sustained live workspace workload.
+
+## Graph viewport and keyboard verification
+
+On Linux Chromium, the documentation graph at a 420 CSS pixel viewport previously overflowed the page by 47 pixels and split the relation name. A single grid track retained the graph’s intrinsic minimum width. The revised layout keeps scrolling inside the graph and reserves space for the relation. With reduced motion, both the documentation graph and 201-import fixture had zero page overflow at 420, 768, 1024 and 1440 pixels. The installed browser check moves keyboard focus away and back at 420 and 768 pixels and verifies the visible outline and single-line relation name. Terra High reviewed all eight captures. These are Linux observations.
