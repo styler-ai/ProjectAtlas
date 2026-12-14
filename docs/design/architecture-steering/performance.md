@@ -64,3 +64,27 @@ From navigation through the final graph, the Linux native process used 0.65 CPU 
 ## Graph viewport and keyboard verification
 
 On Linux Chromium, the documentation graph at a 420 CSS pixel viewport previously overflowed the page by 47 pixels and split the relation name. A single grid track retained the graph’s intrinsic minimum width. The revised layout keeps scrolling inside the graph and reserves space for the relation. With reduced motion, both the documentation graph and 201-import fixture had zero page overflow at 420, 768, 1024 and 1440 pixels. The installed browser check moves keyboard focus away and back at 420 and 768 pixels and verifies the visible outline and single-line relation name. Terra High reviewed all eight captures. These are Linux observations.
+
+## Graph cancellation and retention
+
+The [native checks](https://github.com/styler-ai/ProjectAtlas/actions/runs/49208566040) at `e54d86f5` passed the installer and Chromium workflows on Linux, Windows, Intel macOS and Apple Silicon. The following measurements use the optimized Linux executable with SHA-256 `212312569ebeb75327ebb4ed73f9c337aa91d7812c02e020a1e5dd73085f67c3`. They cover the graph browser independently of the combined live workspace.
+
+Repeat the 20 search and 20 neighborhood interactions above on each fixture. One preliminary large search returned HTTP 408 at the read limit. A separate cancellation setup missed its initial result within the 7.5-second locator wait. Neither supplied a complete series. The following complete runs used a warmed machine and include the first measured search in each new browser session. Keep the two startup failures separate from these distributions. They preclude a claim of reliable cold-start latency.
+
+| Fixture and action | Click to paint p95 / max (ms) | Layout p95 / max (ms) | Maximum response bytes |
+| --- | ---: | ---: | ---: |
+| Small search | 108.74 / 122.59 | 0.82 / 0.93 | 2,601 |
+| Small neighborhood | 97.93 / 98.10 | 1.25 / 5.29 | 6,039 |
+| Large search | 473.86 / 637.00 | 1.30 / 1.30 | 18,624 |
+| Large neighborhood | 97.99 / 98.03 | 1.19 / 5.57 | 6,039 |
+
+Native CPU was 0.68 seconds over 4.39 seconds on the small fixture and 9.08 over 12.85 on the large fixture. Peak native RSS was 32,260 and 65,284 KiB respectively.
+
+For the cancellation control, start a new viewer, perform one search and graph cycle, wait 400 ms and sample the native process. Submit the same search in Chromium. Sample Linux process threads and database-related file descriptors at approximately 1 ms intervals. Require both counts to exceed the idle baseline before requesting browser cancellation. Measure from requesting abort through observing both counts back at baseline. Require an aborted fetch and a successful new search and neighborhood each time. Repeat 20 times per fixture, then sample again after one idle second. Collect Chromium garbage before measuring each retained JavaScript heap endpoint.
+
+| Fixture | Aborted and recovered | Release p95 / max (ms) | Native RSS before / after (KiB) | Retained JS heap change (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| Small | 20/20 | 6.07 / 6.86 | 23,636 / 23,936 | +272,796 |
+| Large | 20/20 | 7.16 / 8.99 | 44,376 / 44,384 | +246,460 |
+
+Both native processes returned to four threads, four database-related descriptors and eleven total descriptors. Database and WAL sizes and modification times were unchanged. These observations measure worker and handle release including browser automation overhead. They cannot establish exactly which SQLite statement was active. The separate cancellation test holds a known read snapshot and verifies WAL checkpoint progress and worker reuse after disconnect and deadline. This short run cannot establish long-term memory behavior.
