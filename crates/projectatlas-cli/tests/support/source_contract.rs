@@ -3,7 +3,7 @@
 pub(super) const CLI_E2E_SOURCE_SHA256: &[(&str, &str)] = &[
     (
         "crates/projectatlas-cli/tests/e2e_delivery.rs",
-        "3484b470fa6ed00e840731fe2044b105df5e8302ec66fdc02e5e002e2ea0ac04",
+        "4ed38de68af191cda0573bd0d16f3cf23e1766fc605838a47a823d02b36e9c97",
     ),
     (
         "crates/projectatlas-cli/tests/e2e_lifecycle.rs",

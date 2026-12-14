@@ -140,6 +140,7 @@ Commit identity is provenance, not a general test invalidation key. After a comm
 ## Documentation site
 
 - `04-Docs` builds the public landing page with agent-integration, worktree-continuity, and architecture entry points, Rust API docs, plus the generated Language & Ecosystem Support page from the same catalog identity as `docs/language-support.md`, then deploys `target/doc` to GitHub Pages.
+- Each Pages deployment selects the documentation archive uploaded by its own run attempt. A retry can leave earlier artifacts in the same run. For a run that predates attempt-specific names, dispatch a fresh workflow on current main if multiple archives prevent a retry.
 - GitHub Pages should be configured for GitHub Actions deployment.
 
 ## Branching
