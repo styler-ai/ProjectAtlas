@@ -7,7 +7,7 @@ const {tmpdir}=require("node:os");
 const {join,resolve}=require("node:path");
 const assert=require("node:assert/strict");
 
-async function check(){
+async function check(gutters){
   const exe=resolve(process.argv[2]);
   const cwd=mkdtempSync(join(tmpdir(),"atlas-camera-"));
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
@@ -17,12 +17,15 @@ async function check(){
     execFileSync(exe,["init"],opts);
     server=startLocal(exe,["center"],opts);
     const url=await server.link(6000);
-    browser=await chromium.launch();
+    browser=await chromium.launch(gutters?{ignoreDefaultArgs:["--hide-scrollbars"]}:{});
     const page=await browser.newPage({reducedMotion:"reduce",viewport:{width:1280,height:800}});
     page.setDefaultTimeout(5000);
     const errors=[];
     page.on("pageerror",e=>errors.push(e.message));
     await page.goto(url);
+    if(gutters) await page.evaluate(()=>{
+      document.styleSheets[0].insertRule("#viewport::-webkit-scrollbar{width:17px;height:17px}");
+    });
     const btn=name=>page.getByRole("button",{name,exact:true});
     await btn("Architecture").click();
     const pane=page.locator("#viewport"), node=page.locator(".entity").first();
@@ -39,7 +42,8 @@ async function check(){
       await page.setViewportSize({width:420,height:800});
       await page.waitForFunction(()=>parseInt(document.querySelector(".magnification").textContent,10)>=65 && document.documentElement.scrollWidth<=innerWidth);
       await page.evaluate(()=>window.scrollTo(0,0));
-      assert.ok((await btn("Fit").boundingBox()).y<760,name);
+      const fit=await btn("Fit").boundingBox();
+      assert.ok(fit.y<760 && fit.y+fit.height<=800,name+" Fit outside narrow screen at "+fit.y);
       await page.setViewportSize({width:1280,height:800});
       await page.waitForFunction(()=>document.querySelector("#viewport").scrollWidth<=document.querySelector("#viewport").clientWidth+1);
       await page.setViewportSize({width:420,height:800});
@@ -58,17 +62,46 @@ async function check(){
       await page.mouse.move(x,y);
       await page.mouse.wheel(0,-230);
       await page.locator("#viewport.manual").waitFor();
-      const after=await node.boundingBox(), rect=await pane.boundingBox();
-      assert.ok(after.width>before.width*1.3,name);
-      assert.ok(Math.abs(after.x+after.width/2-x)<3 && Math.abs(after.y+after.height/2-y)<3,name);
-      await page.mouse.move(rect.x+12,rect.y+12);
+      const after=await node.boundingBox();
+      assert.ok(after.width>before.width*1.3,name+" wheel did not enlarge node");
+      const dx=after.x+after.width/2-x,dy=after.y+after.height/2-y;
+      assert.ok(Math.abs(dx)<3 && Math.abs(dy)<3,name+" zoom drift "+dx+","+dy);
+      // A fixed corner can land on a participant after zoom. Only the
+      // background accepts a drag. Keep the entire gesture inside the pane.
+      const start=await pane.evaluate((p,classic)=>{
+        if(classic && p.offsetWidth-p.clientWidth!==17) return null;
+        const rect=p.getBoundingClientRect();
+        for(let top=12;top<p.clientHeight-40;top+=24){
+          for(let left=12;left<p.clientWidth-70;left+=24){
+            const x=rect.x+left,y=rect.y+top;
+            const target=document.elementFromPoint(x,y);
+            if(target && p.contains(target) && !target.closest("button")) return {x,y};
+          }
+        }
+        return null;
+      },gutters);
+      assert.ok(start,name+" missing background or scrollbar geometry");
+      await page.mouse.move(start.x,start.y);
       await page.mouse.down();
-      await page.mouse.move(rect.x+67,rect.y+38,{steps:5});
+      await page.mouse.move(start.x+55,start.y+26,{steps:5});
       await page.mouse.up();
       const moved=await node.boundingBox();
-      assert.ok(Math.abs(moved.x-after.x-55)<3 && Math.abs(moved.y-after.y-26)<3,name);
+      assert.ok(Math.abs(moved.x-after.x-55)<3 && Math.abs(moved.y-after.y-26)<3,name+" pan "+(moved.x-after.x)+","+(moved.y-after.y));
       assert.equal(await node.getAttribute("aria-pressed"),"true");
       assert.ok(await pane.locator("path.traced").count());
+      // A second zoom starts with scrollbars already present. Returning
+      // starts from a newly mounted pane with no manual margins yet.
+      await btn("+").click();
+      const position=()=>node.evaluate(item=>{
+        const box=item.getBoundingClientRect(),frame=item.closest("#viewport").getBoundingClientRect();
+        return [box.x-frame.x,box.y-frame.y,box.width];
+      });
+      const saved=await position();
+      assert.ok(saved[2]>after.width*1.15,name+" second zoom");
+      await btn(name==="Flow"?"System":"Flow").click();
+      await btn("← Back").click();
+      const restored=await position();
+      assert.ok(saved.every((v,i)=>Math.abs(v-restored[i])<2),name+" Back moved node "+saved+" to "+restored);
       await pane.press("0");
       for(const [width,height] of [[640,400],[1920,1080],[960,540],[1280,800]]){
         await page.setViewportSize({width,height});
@@ -96,4 +129,4 @@ async function check(){
     rmSync(cwd,{recursive:true,force:true});
   }
 }
-check().catch(error=>{console.error(error.message.slice(0,600));process.exitCode=1;});
+check(false).then(()=>check(true)).catch(error=>{console.error(error.message.slice(0,600));process.exitCode=1;});

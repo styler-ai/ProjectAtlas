@@ -60,3 +60,5 @@ The Linux installer check reproduced an intermittent handoff test failure. A sou
 The first Windows installer on [the live Center PR](https://github.com/styler-ai/ProjectAtlas/pull/832) refused startup before issuing a link. The [session identity correction](../openspec/changes/architecture-steering-center/design.md#windows-session-identity) passed Windows-target database Clippy and the Linux peer-write and copy control. Viewer rows are reopened pending native verification. Keep the integrated release walkthrough separate.
 
 Windows passed the native database identity test and opened the graph at `6d2ec497`. Abrupt browser exit left a busy profile during deletion. The cleanup regression passed three Linux trials. Recheck the full Windows installer.
+
+Windows passed profile cleanup and reached Sequence. The [camera correction](../openspec/changes/architecture-steering-center/design.md#camera-position-across-layout-changes) passed Linux checks with two scrollbar modes. Terra High reviewed narrow and zoomed captures and the additional two-zoom Back regression. Verify the complete hosted installer.

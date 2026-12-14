@@ -25,7 +25,12 @@ if (token) {
     const pane = byId("viewport");
     if (pane && viewKey && pane.classList.contains("overview")) positions.set(viewKey,"overview");
     else if (pane && viewKey && !pane.classList.contains("manual")) positions.delete(viewKey);
-    else if (pane && viewKey) positions.set(viewKey,[pane.scrollLeft,pane.scrollTop,Number(pane.firstChild.style.zoom || 1)]);
+    else if (pane && viewKey) {
+      // Scroll offsets refer to the margins at the time of the last gesture.
+      // A fresh pane may have different gutters or a different toolbar height.
+      const {zoom,margin}=pane.firstChild.style;
+      positions.set(viewKey,{left:pane.scrollLeft,top:pane.scrollTop,scale:Number(zoom || 1),margin});
+    }
     if (positions.size>64) positions.delete(positions.keys().next().value);
   }
   function changeScope(next) {
@@ -805,12 +810,14 @@ if (token) {
       setScale(z);
       pane.scrollTo(0,0);
     }
-    function place(z,x,y) {
+    function place(z,x,y,margin) {
+      // Use the same dimensions as zoom's anchor calculation. Switching to
+      // manual scale can add non-overlay scrollbars on either axis.
+      const [cx,cy]=center();
       pane.classList.remove("overview");
       pane.classList.add("manual");
       setScale(z);
-      const [cx,cy]=center();
-      map.style.margin=cy/z+"px "+cx/z+"px";
+      map.style.margin=margin ?? (cy/z+"px "+cx/z+"px");
       pane.scrollTo(x,y);
     }
     function zoom(value,point=center()) {
@@ -866,7 +873,7 @@ if (token) {
     };
     pane.onlostpointercapture=()=>{drag=null;pane.classList.remove("dragging");};
     if(saved==="overview") overview();
-    else if(saved) place(saved[2],saved[0],saved[1]);
+    else if(saved) place(saved.scale,saved.left,saved.top,saved.margin);
     else fit();
     const observer=new ResizeObserver(()=>{
       if(!pane.clientWidth || !pane.clientHeight || pane.classList.contains("manual")) return;

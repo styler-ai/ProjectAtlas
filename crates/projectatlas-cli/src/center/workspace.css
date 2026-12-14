@@ -135,6 +135,6 @@ dialog.finder{width:min(700px,94vw);padding:20px}
   #tools{gap:5px;margin-bottom:8px}
   #tools .action{padding:5px 8px;font-size:13px}
   .choice{padding-inline:7px}
-  #viewport{height:clamp(280px,calc(100dvh - 380px),560px)}
+  #viewport{height:clamp(280px,calc(100dvh - 438px),560px)}
   #surface footer{padding:6px;gap:4px;flex-wrap:wrap;font-size:12px}
 }
