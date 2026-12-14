@@ -57,7 +57,11 @@ nav strong:before{content:"◫";color:var(--mint);margin-right:9px}
 .entity.activity{border-color:var(--gold);box-shadow:0 0 0 3px #efc58624}
 .entity.activity small:last-child{color:var(--gold)}
 .agentRow[aria-pressed=true]{background:#2c4945;box-shadow:inset 4px 0 var(--mint)}
-#details summary{cursor:pointer;padding:7px 0}
+#details summary{cursor:pointer;padding:8px 6px;border-radius:4px}
+#details summary:focus-visible{outline-offset:0}
+#details details[open]>summary{margin-bottom:8px;background:#233e3d}
+#details details>small{display:block;color:var(--sub)}
+.metric strong.negative{color:var(--gold)}
 #details time{color:var(--mint)}
 dialog.direction{width:min(490px,90vw);padding:22px}
 .direction textarea,.direction input{font:inherit;width:100%;margin:12px 0;padding:10px;border:1px solid #61827b;border-radius:6px;color:var(--ink);background:#142828}

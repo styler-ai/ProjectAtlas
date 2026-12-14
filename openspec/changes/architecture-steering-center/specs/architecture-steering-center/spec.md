@@ -42,6 +42,11 @@ The workspace SHALL render a readable, interactive representation of admitted ar
 - **AND** Fit resumes automatic sizing, keyboard controls remain available and a manual camera survives routine activity updates
 - **AND** hover or keyboard focus traces connections, while the selected location remains identifiable in the path and diagram independently of agent activity
 
+#### Scenario: An agent update arrives during source inspection
+- **WHEN** a source read is pending and another agent updates activity
+- **THEN** the result remains available for the same selected element, checkout and confirmed revision
+- **AND** a change of followed target, checkout or revision discards the previous response
+
 #### Scenario: An architect switches diagrams within Architecture
 - **WHEN** an architect selects System, Flow, Sequence, UML, or Platform from the Architecture switcher, or follows a link from the system view
 - **THEN** the browser opens the selected diagram at its last viewport and preserves the exact checkout, agent and any verified equivalent selection
@@ -96,6 +101,8 @@ The Overview SHALL show admitted agents with their current host task, open-task 
 - **THEN** the inspector opens the current task and open tasks with their source, status, and age
 - **AND** permitted links open the parent assignment, issue, shared checkpoint, or exact verified architecture location
 - **AND** the viewer distinguishes a host-confirmed idle state from stale or unavailable task data
+- **AND** an issue link uses the explicitly assigned owner, repository and number, while an unqualified issue shows its number and missing authority
+- **AND** opening an OpenSpec task identifies its change, task number, checkout and checklist without inferring completion
 
 #### Scenario: Agents work on different parts of the architecture
 - **WHEN** admitted agents report work, or an authorized source reports a worktree change
@@ -165,6 +172,7 @@ The dedicated view SHALL show estimated tokens saved over the selected scope and
 - **WHEN** the architect switches from the selected worktree to repository totals or opens the estimated total
 - **THEN** the report shows the selected range and separates observed compression from modeled navigation, retaining the current estimate policy and coverage
 - **AND** the displayed totals reconcile with the matching ProjectAtlas report without counting a registered worktree twice
+- **AND** the breakdown identifies the reported savings category and retains its baseline, confidence and signed estimate
 
 #### Scenario: Token evidence is partial or unavailable
 - **WHEN** retained aggregates omit detail or the host lacks exact agent attribution

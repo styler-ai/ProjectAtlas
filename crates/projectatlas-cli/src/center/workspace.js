@@ -47,7 +47,7 @@ if (token) {
     following=false;
     stack = [];
   }
-  async function show(next) {
+  async function show(next,refresh=false) {
     remember();
     page = next;
     if(next!==0 || agent!==handoffKey) handoffKey=undefined;
@@ -60,7 +60,9 @@ if (token) {
     if(finder && (next!==1 || dependency || finder.view!==viewId || finder.slot!==slot || finder.digest!==here()?.catalog?.digest)) finder.dialog.close();
     clearTimeout(tokenTimer);
     resumeTokens=undefined;
-    cancelRead();
+    // A passive agent update does not supersede a requested source slice.
+    // User navigation and loss of the exact snapshot still cancel it.
+    if(!refresh || !live() || pendingRevision!==here().revision) cancelRead();
     detailController?.abort();
     ticket++;
     byId("graphShell").hidden = page!==2;
@@ -130,7 +132,7 @@ if (token) {
         expired=true;
       }
     }
-    if (expired) {health(); reconcileGraph(); if (page<2) show(page);}
+    if (expired) {health(); reconcileGraph(); if (page<2) show(page,true);}
   }
   // Stage oversized deltas by checkout. Never attach a partial agent list
   // to a current diagram, even if a different tab advances the assignment.
@@ -192,7 +194,7 @@ if (token) {
             invalidated=true;
           }
         }
-        if(invalidated) {health();reconcileGraph();if(page<2) show(page);}
+        if(invalidated) {health();reconcileGraph();if(page<2) show(page,true);}
         await completeWorkspace(result,control);
         if(generation!==change) return;
       }
@@ -215,7 +217,7 @@ if (token) {
       if(performance.now()<fastUntil) delay=pending?16:10;
       else if(pending) delay=55;
       if (!initialized) setup();
-      else if (redraw && page<2) show(page);
+      else if (redraw && page<2) show(page,true);
       health();
       reconcileGraph();
       const now=performance.now();
@@ -275,6 +277,46 @@ if (token) {
       if(targets.length===1) return {view:view.id,node:targets[0].id};
     }
   }
+  function githubLink(label,path) {
+    const link=element("a",label);
+    link.href="https://github.com/"+path;
+    link.target="_blank";
+    link.rel="noopener noreferrer";
+    return link;
+  }
+  function reference(ref) {
+    if(ref.kind==="issue") {
+      const {repository,number}=ref.issue;
+      if(!repository) return element("p","#"+number+" · Repository unavailable");
+      const repo=repository.owner+"/"+repository.name;
+      return githubLink(repo+"#"+number,repo+"/issues/"+number);
+    }
+    if(ref.kind==="open_spec_task" || ref.kind==="open_spec") {
+      const entry=element("details","");
+      entry.append(element("summary",ref.task?"OpenSpec task "+ref.task:"OpenSpec change"));
+      put(entry,"Change",ref.change);
+      put(entry,"Checkout",here().alias);
+      put(entry,"Checklist","openspec/changes/"+ref.change+"/tasks.md");
+      return entry;
+    }
+    return element("p",ref.path || JSON.stringify(ref));
+  }
+  function taskOrigin({a,status}) {
+    const time=element("time","");
+    time.dataset.at=a.at;
+    const origin=element("small",(a.event.observed?"Host observation":"Self-report")+" · "+status+" · ");
+    origin.append(time);
+    return origin;
+  }
+  function taskDetail(task,selected,current) {
+    const {row,a}=selected;
+    const entry=element("details","");
+    entry.append(element("summary",task),taskOrigin(selected));
+    if(!current) entry.append(element("p","Pending · "+row.target.assignment));
+    if(current && a.event.file)
+      put(entry,"Reported location",a.event.file+(a.event.symbol?" · "+a.event.symbol:""));
+    return entry;
+  }
   function overview() {
     tools.append(element("p","Shared assignments · "+scopes.length+" checkout"+(scopes.length===1?"":"s")));
     const rows=assignments();
@@ -310,24 +352,19 @@ if (token) {
     else put(details,"Parent",row.parent?.agent_instance || "Unavailable");
     const {a,status}=selected;
     if(a){
-      put(details,"Current task",a.event.current || (status==="idle"?"No active task":"Unavailable"));
-      const time=element("time","");
-      time.dataset.at=a.at;
-      const origin=element("small",(a.event.observed?"Host observation":"Self-report")+" · "+status+" · ");
-      origin.append(time);
-      details.append(origin);
+      details.append(element("h3","Current task"));
+      if(a.event.current) details.append(taskDetail(a.event.current,selected,true));
+      else details.append(element("p",status==="idle"?"No active task":"Unavailable"),taskOrigin(selected));
       const target=locate(selected);
       if(target) details.append(button("Show in architecture ↗",()=>{viewId=target.view;focus=target.node;show(1);}));
       else put(details,"Mapping",a.event.file?"No current exact mapping":"No location reported");
       details.append(element("h3","Open tasks · "+a.event.open.length));
-      for(const task of a.event.open) {
-        const entry=element("details","");
-        entry.append(element("summary",task),element("p","Pending · "+row.target.assignment));
-        details.append(entry);
-      }
+      for(const task of a.event.open) details.append(taskDetail(task,selected,false));
     } else put(details,"Host activity","No current task or open task list reported.");
-    if(row.initiative) put(details,"Issue or task",JSON.stringify(row.initiative));
-    put(details,"Shared scope",row.scope.map(r=>r.path || JSON.stringify(r)).join(", ") || "No explicit scope");
+    if(row.initiative) details.append(element("h3","Issue or task"),reference(row.initiative));
+    details.append(element("h3","Shared scope"));
+    if(row.scope.length) details.append(...row.scope.map(reference));
+    else details.append(element("p","No explicit scope"));
     if(!live()) return;
     showHandoff(row);
   }
@@ -484,13 +521,13 @@ if (token) {
             put(details,"Attribution","Unavailable by agent");
             details.append(element("pre",JSON.stringify(entry.buckets,null,2)));
           },"metric");
-          b.append(element("strong",entry.estimated_saved.toLocaleString()));
+          b.append(element("strong",entry.estimated_saved.toLocaleString(),entry.estimated_saved<0?"negative":""));
           surface.append(b);
         }
         return;
       }
       for(const [key,name,explain] of [
-        ["average_tokens_avoided","Average tokens avoided","Uses 50% of the deduplicated folder baseline and the full Atlas payload."],
+        ["average_tokens_avoided","Average tokens avoided","Combines observed compression with a share of deduplicated navigation savings."],
         ["measured_tokens_saved","Measured savings","Observed compression from replacing source reads."],
         ["average_modeled_tokens_avoided","Modeled savings","Estimated navigation narrowing."],
         ["maximum_tokens_avoided","Maximum avoided","Assumes reading all files in folder scope."],
@@ -498,16 +535,30 @@ if (token) {
         const b=button(name,()=>{
           details.replaceChildren(element("h2",name),element("p",explain));
           put(details,"Estimator",r.estimator);
-          put(details,"Policy",JSON.stringify(r.average_policy));
-          put(details,"Retained detail",JSON.stringify(r.detail_availability));
+          const policy=r.average_policy;
+          put(details,"Policy",policy.directory_walk_baseline_percent+"% of folder baseline · "+
+            policy.atlas_payload_percent+"% of Atlas payload");
+          put(details,"Evidence",policy.evidence);
+          put(details,"Retained detail",r.detail_availability);
           put(details,"Attribution","Unavailable by agent");
         },"metric");
-        b.append(element("strong",r[key]?.toLocaleString()??"Unavailable"));
+        b.append(element("strong",r[key]?.toLocaleString()??"Unavailable",r[key]<0?"negative":""));
         surface.append(b);
       }
-      for(const bucket of r.buckets) surface.append(button(bucket.operation || bucket.kind || "Breakdown",()=>{
-        details.replaceChildren(element("h2","Operation breakdown"),element("pre",JSON.stringify(bucket,null,2)));
-      }));
+      for(const bucket of r.buckets) {
+        const label=bucket.token_savings_bucket.replaceAll("_"," ");
+        const name=label.charAt(0).toUpperCase()+label.slice(1);
+        surface.append(button(name+" · "+bucket.calls+(bucket.calls===1?" call":" calls"),()=>{
+          details.replaceChildren(element("h2",name));
+          put(details,"Estimated savings",bucket.estimated_saved.toLocaleString());
+          if(bucket.estimated_saved<0) details.append(element("p","The Atlas response used more tokens than the estimated baseline."));
+          put(details,"Baseline",bucket.baseline_kind.replaceAll("_"," "));
+          put(details,"Confidence",bucket.confidence);
+          const raw=element("details","");
+          raw.append(element("summary","Report fields"),element("pre",JSON.stringify(bucket,null,2)));
+          details.append(raw);
+        }));
+      }
     }
   }
   function direction(selected,s,view,row){
@@ -901,7 +952,11 @@ if (token) {
     const selected=people.find(item=>item.key===agent);
     const target=locate(selected);
     if(following && target || pendingAgent && pendingAgent===agent && live()) {
-      if(target) {viewId=target.view;focus=target.node;}
+      if(target) {
+        if(target.view!==viewId || target.node!==focus) cancelRead();
+        viewId=target.view;
+        focus=target.node;
+      }
       pendingAgent=null;
     }
     const view=lookup(viewId || model.root_view);
@@ -963,11 +1018,8 @@ if (token) {
         }
         if(info.github) {
           const {repository,commit}=info.github;
-          const link=element("a","GitHub reference · "+repository+" @ "+short(commit));
-          link.href="https://github.com/"+repository+"/commit/"+commit;
-          link.target="_blank";
-          link.rel="noopener noreferrer";
-          details.append(link);
+          details.append(githubLink("GitHub reference · "+repository+" @ "+short(commit),
+            repository+"/commit/"+commit));
         }
       } else details.append(element("p","Select a component or relationship to inspect evidence."));
       put(details,"Catalog revision",short(catalog.digest));

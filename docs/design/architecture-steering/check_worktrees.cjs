@@ -108,6 +108,7 @@ async function capacity(browser,server,local,roots,lanes){
       }).observe(document,{subtree:true,childList:true});
     });
     let delayed,priorId,completed,advanced;
+    let interrupted=false;
     // Keep every retry of the slow checkout pending until the peer actually
     // renders. A single delayed request can miss a concurrent peer refresh.
     let resume;
@@ -129,8 +130,12 @@ async function capacity(browser,server,local,roots,lanes){
       // Gate the confirmation itself. A slow write during the peer's
       // 320 ms page budget can otherwise let confirmation race ahead of
       // the observer, when the original publication is still legitimate.
-      if(!slow && req.op==="workspace" && req.waitMs===undefined && priorId &&
-          req.known[0].id===priorId && req.known[1].id && !completed){
+      if(!slow && req.op==="workspace" && req.waitMs===undefined && !completed){
+        // A partial first load can legitimately recover inline, skipping
+        // the two-staged-publication race entirely. Retry the fixture until
+        // the confirmation actually carries both completed page sets.
+        if(!priorId || req.known[0].id!==priorId || !req.known[1].id)
+          return route.abort();
         completed=replaceEarlier();
         for(let attempt=0;attempt<30;attempt++){
           const [row]=(await full()).checkouts;
@@ -139,6 +144,11 @@ async function capacity(browser,server,local,roots,lanes){
         }
       }
       if(req.op!=="workspacePage") return route.continue();
+      // Force one missed peer page to exercise that precondition.
+      if(!slow && req.slot===1 && !interrupted){
+        interrupted=true;
+        return route.abort();
+      }
       if(blocked && req.slot===0){
         delayed=true;
         await pending;
@@ -163,7 +173,8 @@ async function capacity(browser,server,local,roots,lanes){
       assert.ok(delayed);
       assert.deepEqual(seen[0],{count:32,old:false,peerOnly:true});
     }else{
-      assert.ok(priorId && advanced && completed.status==="changed");
+      assert.ok(interrupted && priorId && advanced && completed?.status==="changed",
+        JSON.stringify({interrupted,firstStaged:!!priorId,advanced:!!advanced,replaced:!!completed}));
       assert.ok(!seen.some(({old})=>old));
       await all.filter({has:tab.getByText("actor-0-3",{exact:true})}).filter({hasText:"Unavailable"}).waitFor();
     }
@@ -217,6 +228,17 @@ async function check(){
     assert.ok(selector?.startsWith("wt-"));
     assert.match(await tool("atlas_worktree_add",{worktree:selector,alias:"feature"}),/status: registered/);
     await tool("atlas_init",{worktree:"feature"});
+    // Capture the control-only report before the sibling contributes.
+    const env={...opts.env};
+    delete env.PROJECTATLAS_NO_TELEMETRY;
+    const record=dir=>execFileSync(exe,["summary","source.ts"],{cwd:dir,env});
+    record(cwd);
+    const mainReport=local(cwd,["token"]);
+    record(other);
+    record(other);
+    const siblingReport=local(other,["token"]);
+    assert.equal(mainReport.calls,1);
+    assert.equal(siblingReport.calls,2);
     const lanes=[];
     for(const dir of [cwd,other]){
       const project=local(dir,["memory","status"]).project_instance;
@@ -379,12 +401,57 @@ async function check(){
     await choose();
     await verify("Unresolved symbol");
     await capacity(browser,server,local,[cwd,other],lanes);
+    const button=name=>page.getByRole("button",{name,exact:true});
+    const metric=name=>page.locator(".metric").filter({hasText:name});
+    const verifyNumber=async(row,value)=>assert.equal(await row.locator("strong").evaluate(
+      (node,expected)=>node.textContent===expected.toLocaleString(),value),true);
+    const compare=async(label,report)=>{
+      await page.getByRole("heading",{name:label,exact:true}).waitFor();
+      for(const [name,key] of [["Calls","calls"],["Average tokens avoided","average_tokens_avoided"],
+        ["Measured savings","measured_tokens_saved"],["Modeled savings","average_modeled_tokens_avoided"],
+        ["Maximum avoided","maximum_tokens_avoided"]])
+        await verifyNumber(metric(name),report[key]);
+      await metric("Average tokens avoided").click();
+      const details=page.locator("#details");
+      await details.getByText(report.estimator,{exact:true}).waitFor();
+      await details.getByText(report.detail_availability,{exact:true}).waitFor();
+      const policy=report.average_policy;
+      await details.getByText(policy.directory_walk_baseline_percent+"% of folder baseline · "+
+        policy.atlas_payload_percent+"% of Atlas payload",{exact:true}).waitFor();
+      const bucket=report.buckets[0];
+      const labelText=bucket.token_savings_bucket.replaceAll("_"," ");
+      await button(labelText.charAt(0).toUpperCase()+labelText.slice(1)+" · "+bucket.calls+(bucket.calls===1?" call":" calls")).click();
+      await details.getByText("Report fields",{exact:true}).click();
+      assert.equal(JSON.parse(await details.locator("pre").textContent()).estimated_saved,bucket.estimated_saved);
+    };
+    await button("Token Savings").click();
+    await compare("feature · local events",siblingReport);
+    assert.equal(await button("Repository · last sync").count(),0);
+    await button("Architecture").click();
     assert.match(await tool("atlas_worktree_remove",{worktree:"feature"}),/status: retired/);
     await page.locator("#health").filter({hasText:"Checkout changed"}).waitFor();
     write(other,"export function select(){}\n");
     await picker.selectOption("main");
     await choose();
     await verify("Verified declaration");
+    const combined=local(cwd,["token"]);
+    assert.equal(combined.calls,mainReport.calls+siblingReport.calls);
+    assert.equal(combined.measured_tokens_saved,mainReport.measured_tokens_saved+siblingReport.measured_tokens_saved);
+    await button("Token Savings").click();
+    await compare("main · local events",mainReport);
+    await button("Repository · last sync").click();
+    await compare("Retained repository totals",combined);
+    const trend=local(cwd,["token","--trend","day"]);
+    await page.getByLabel("Time range").selectOption("day");
+    await page.getByText("Estimated savings by day · "+trend.estimator+" · "+trend.detail_availability,{exact:true}).waitFor();
+    assert.ok(trend.periods.length);
+    for(const period of trend.periods){
+      const row=metric(period.period+" · "+period.calls+" calls");
+      await verifyNumber(row,period.estimated_saved);
+      await row.click();
+      await page.locator("#details").getByText(trend.estimate_scope,{exact:true}).waitFor();
+    }
+    console.log("Verified exact checkout metrics and retained repository totals, policy, breakdown and daily trend");
     console.log("Verified private checkout mapping, shared display names, alias retirement and continued control navigation");
   } finally {
     await browser?.close();

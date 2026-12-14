@@ -75,3 +75,13 @@ Ship the viewer as an opt-in command. Existing repositories can use the separate
 ## Open Questions
 
 None.
+
+## Linux interaction checks
+
+The installed workspace check follows one verified declaration through System, Flow, Sequence and UML. Selection and activity use distinct keys in each view. Platform deliberately reuses the same label and key for a different declaration. It remains unselected and unhighlighted. Back restores both selection and the changed Flow and System cameras.
+
+An activity repaint previously cancelled an unrelated source request. Preserving every request at the same revision instead allowed the previous declaration to open after Follow changed targets. Chromium holds a decoded response across each update. The first must open and the second must stay closed. The separate checkout test also holds a result across worktree selection.
+
+The Overview fixture opens current and pending tasks with the keyboard, checks idle and self-reported activity and verifies qualified, unqualified and OpenSpec references. The token comparison records one control event and two sibling events. Chromium reconciles both local scopes, all five repository metrics after retirement, the policy, retained detail, category and daily trend with CLI reports. The paging fixture forces a lost peer page, then requires two complete staged identities before changing an assignment during confirmation.
+
+The Linux installer passed all ten browser workflows and the abrupt driver-loss check. Terra High reviewed the interaction changes and inspected the Overview and Token Savings captures. The release matrix and final host walkthrough remain open.

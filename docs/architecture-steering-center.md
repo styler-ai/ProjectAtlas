@@ -2,6 +2,10 @@
 
 Open Overview to see every admitted agent and subagent, their current task, state, and open-task count. Click an agent to open its task and assignment details. Follow a verified task or work focus into Architecture, then explore related source and documentation in the Code & Docs Graph. Token Savings is a separate view. The selected worktree and agent carry across navigation.
 
+Expand a task in Overview to see who reported it and when. A reported location describes the host or agent’s claim. **Show in architecture** requires a verified match. A GitHub issue opens in a new tab only when its assignment identifies the owner and repository. For an OpenSpec task, expand its number to find the change, checkout and checklist path. Confirm its current status in that checkout.
+
+In Token Savings, choose **Exact checkout** for local events. On the control checkout, **Repository · last sync** also includes synchronized totals from active and retired worktrees. Open a metric to inspect the estimate policy and coverage. Open a category for its baseline and confidence. A negative estimate means the Atlas response cost more tokens than the baseline. Provider charges are unavailable.
+
 ## Start a session
 
 Run `atlas center` in an indexed checkout and open the full printed link locally. Keep the link private. The URL fragment grants access to local evidence and is removed from the address bar on load. Reopen the original link after a reload. Stop the foreground process to end the session early. It expires after one hour.

@@ -22,6 +22,16 @@ async function check() {
   model.views.push({id:"flow",title:"Reader flow",kind:"flow",elements:[
     {...model.views[0].elements[0],id:"call",label:"Read a file"}],edges:[]});
   model.views[0].elements.push({id:"next",label:"Next",source:{path:"next.ts",symbol:"next",kind:"function"}});
+  // Reuse the same label and key for a different declaration. Only a
+  // verified source match may transfer selection or live agent activity.
+  const [reader,next]=model.views[0].elements;
+  const unrelated={...next,id:"type",label:"Reader"};
+  model.views.push(
+    {id:"sequence",title:"Reader sequence",kind:"sequence",elements:[
+      unrelated,{...reader,id:"receiver",label:"Receive read"}],edges:[]},
+    {id:"types",title:"Reader types",kind:"class",elements:[
+      {...next,id:"receiver"},{...reader,id:"type",label:"Reader"}],edges:[]},
+    {id:"platform",title:"Deployment",kind:"platform",elements:[unrelated],edges:[]});
   const catalog=()=>write("atlas.architecture.json",JSON.stringify(model));
   const initial="export function read() { return 'ready'; }\n";
   let browser,server;
@@ -34,14 +44,20 @@ async function check() {
     const state=cli(["memory","status"]);
     const target={project_instance:state.project_instance,agent_instance:"storage-worker",assignment:"1-storage-review"};
     const assignment=update({scope:"assignment",target,expected_revision:"0",change:{action:"admit",
-      terms:{outcome:"Review",completion:"Done",constraints:"private-canary",scope:[{kind:"file",path:"reader.ts"}]}}});
+      terms:{outcome:"Review",completion:"Done",
+        initiative:{kind:"issue",issue:{number:42,repository:{owner:"example",name:"reader"}}},
+        constraints:"private-canary",scope:[{kind:"file",path:"reader.ts"}]}}});
     update({scope:"checkpoint",target,expected_revision:"0",assignment_revision:assignment.revision,
       change:{action:"replace",checkpoint:{progress:"private-canary",next_action:"Return"},
         handoff:{summary:"Shared checkpoint"}}});
     const lead={...target,agent_instance:"lead",assignment:"3-lead"};
     const parent=update({scope:"assignment",target:lead,expected_revision:"0",change:{action:"admit",
-      terms:{outcome:"Manage",completion:"Done"}}});
+      terms:{outcome:"Manage",completion:"Done",initiative:{kind:"issue",issue:{number:43}}}}});
     assert.equal(parent.status,"changed");
+    const planner={...target,agent_instance:"planner",assignment:"4-spec"};
+    const plan=update({scope:"assignment",target:planner,expected_revision:"0",change:{action:"admit",
+      terms:{outcome:"Plan",completion:"Reviewed",initiative:{kind:"open_spec_task",change:"read-files",task:"2.3"}}}});
+    assert.equal(plan.status,"changed");
     const database=join(cwd,".projectatlas","projectatlas.db");
     const backup=join(cwd,".projectatlas","before.db");
     copyFileSync(database,backup);
@@ -59,6 +75,8 @@ async function check() {
     }
     const worker=await send(admin,{op:"admit",target,revision:assignment.revision});
     const manager=await send(admin,{op:"admit",target:lead,revision:parent.revision});
+    const idle=await send(admin,{op:"admit",target:planner,revision:plan.revision});
+    await send(admin,{op:"activity",session:idle.session,event:{sequence:1,status:"idle",open:[]}});
     const activity=(who,sequence,current)=>({op:"activity",session:who.session,event:{sequence,
       status:"active",current,open:["Review source","Publish results"],file:"reader.ts",symbol:"read"}});
     await send(worker.recipient,activity(manager,1,"Impersonation"),403);
@@ -81,7 +99,30 @@ async function check() {
       });
       await page.goto(url);
       const button=name=>page.getByRole("button",{name,exact:true});
-      await page.locator("button.agentRow").filter({hasText:"storage-worker"}).click();
+      const choose=name=>page.locator("button.agentRow").filter({hasText:name}).click();
+      const inspector=page.locator("#details");
+      await choose("planner");
+      await inspector.getByText("No active task",{exact:true}).waitFor();
+      await inspector.getByText(/Host observation · idle/).waitFor();
+      await inspector.locator("summary").filter({hasText:"OpenSpec task 2.3"}).click();
+      await inspector.getByText("read-files",{exact:true}).waitFor();
+      await choose("lead");
+      await inspector.getByText(/#43.*repository unavailable/i).waitFor();
+      assert.equal(await inspector.locator("a").count(),0);
+      await choose("storage-worker");
+      const issue=inspector.getByRole("link",{name:"example/reader#42"});
+      assert.equal(await issue.getAttribute("href"),"https://github.com/example/reader/issues/42");
+      assert.equal(await issue.getAttribute("rel"),"noopener noreferrer");
+      for(const task of ["Check the reader","Review source"]){
+        const summary=inspector.locator("summary").filter({hasText:task});
+        await summary.focus();
+        await page.keyboard.press("Enter");
+        const panel=inspector.locator("details[open]").filter({hasText:task});
+        await panel.getByText(/Self-report · active/).waitFor();
+        await panel.locator("time").filter({hasText:/s ago/}).waitFor();
+        if(task==="Check the reader") await panel.getByText("reader.ts · read",{exact:true}).waitFor();
+        await summary.click();
+      }
       if (!opened) {
         opened=true;
         await button("Show published handoff").click();
@@ -153,6 +194,23 @@ async function check() {
     }
     await tabs[1].locator('.entity[data-key=next][aria-pressed=true]').waitFor();
     assert.equal(await tabs[0].locator(".entity[data-key=reader]").getAttribute("aria-pressed"),"true");
+    async function holdSource(page){
+      await page.evaluate(()=>{
+        const read=Response.prototype.json;
+        Response.prototype.json=async function(){
+          const data=await read.call(this);
+          if(data.slice?.content){
+            Response.prototype.json=read;
+            await new Promise(resolve=>{window.releaseSlice=resolve;});
+          }
+          return data;
+        };
+      });
+      await page.getByText(/^Inspect source/).click();
+      await page.waitForFunction(()=>typeof window.releaseSlice==="function");
+    }
+    // When Follow moves to another target, the old result must stay closed.
+    await holdSource(tabs[1]);
     await tabs[0].getByRole("button",{name:"Find in diagram"}).click();
     const search=tabs[0].getByLabel("Search diagram");
     await search.fill("reader.ts");
@@ -160,6 +218,12 @@ async function check() {
     await Promise.all(tabs.map(page=>page.locator("#tools").filter({hasText:"Check the updated task"}).waitFor()));
     for(const tab of tabs) await tab.locator(".entity.activity[data-key=reader]").filter({hasText:"2 active"}).waitFor();
     await tabs[1].locator('.entity[data-key=reader][aria-pressed=true]').waitFor();
+    await tabs[1].evaluate(async()=>{
+      window.releaseSlice();
+      delete window.releaseSlice;
+      await new Promise(requestAnimationFrame);
+    });
+    assert.equal(await tabs[1].locator("#source[open]").count(),0,"old slice followed the agent");
     assert.equal(await search.inputValue(),"reader.ts");
     await search.press("Escape");
     await search.waitFor({state:"hidden"});
@@ -169,10 +233,40 @@ async function check() {
     await page.locator("#tools").filter({hasText:"Review results"}).waitFor();
     await page.locator(".lane").filter({hasText:"storage-worker"}).click();
     await button("Follow agent").click();
+    const camera=()=>page.locator("#viewport").evaluate(pane=>
+      [pane.scrollLeft,pane.scrollTop,pane.firstChild.style.zoom]);
+    const lane=page.locator('.lane[aria-pressed=true]');
+    const checkBoundary=async(key,label)=>{
+      await page.locator('.entity.activity[aria-pressed=true][data-key="'+key+'"]')
+        .filter({hasText:"2 active · storage-worker"}).waitFor();
+      assert.equal(await page.locator(".entity.activity").count(),1);
+      assert.equal(await page.locator("#details h2").textContent(),label);
+      await page.locator("#details").getByText("reader.ts · read",{exact:true}).waitFor();
+      await lane.filter({hasText:"storage-worker"}).filter({hasText:"main · Current"}).waitFor();
+    };
+    await checkBoundary("reader","Reader");
+    const systemCamera=await camera();
     await button("Flow").click();
-    await page.locator("#details h2").filter({hasText:"Read a file"}).waitFor();
-    await button("← Back").click();
-    await page.locator("#details h2").filter({hasText:"Reader"}).waitFor();
+    await checkBoundary("call","Read a file");
+    const fitted=await camera();
+    await button("+").click();
+    const flowCamera=await camera();
+    assert.ok(Number(flowCamera[2])>Number(fitted[2]));
+    await button("Sequence").click();
+    await checkBoundary("receiver","Receive read");
+    await button("UML").click();
+    await checkBoundary("type","Reader");
+    await button("Platform").click();
+    await page.locator("#details h2").filter({hasText:"Deployment"}).waitFor();
+    assert.equal(await page.locator(".entity[data-key=type]").count(),1);
+    assert.equal(await page.locator(".entity.activity,.entity[aria-pressed=true]").count(),0);
+    for(const [key,label] of [["type","Reader"],["receiver","Receive read"],
+                              ["call","Read a file"],["reader","Reader"]]){
+      await button("← Back").click();
+      await checkBoundary(key,label);
+      if(key==="call") assert.deepEqual(await camera(),flowCamera);
+    }
+    assert.deepEqual(await camera(),systemCamera);
     await button("About this view").click();
     await page.getByText("Share the observer",{exact:true}).waitFor();
     assert.equal(await page.locator("#details a").getAttribute("href"),"https://github.com/example/reader/commit/"+"a".repeat(40));
@@ -251,7 +345,12 @@ async function check() {
     catalog();
     await Promise.all(tabs.map(page=>page.locator(".entity").filter({hasText:"Restored"}).waitFor()));
     assert.equal(await tabs[0].locator(".diagram").evaluate(node=>node.style.zoom),zoom);
-    await tabs[0].getByText(/^Inspect source/).click();
+    // An unrelated agent can report while a verified slice is in flight.
+    // Hold the real result across the passive redraw on this same revision.
+    await holdSource(page);
+    await send(admin,activity(manager,2,"Check related work"));
+    await page.locator(".lane").filter({hasText:"Check related work"}).waitFor();
+    await page.evaluate(()=>{window.releaseSlice();delete window.releaseSlice;});
     await tabs[0].getByRole("dialog").getByText(/function read/).waitFor();
     await tabs[0].keyboard.press("Escape");
     await tabs[0].getByText("Open code and docs ↗").click();
@@ -289,7 +388,7 @@ async function check() {
     await page.locator(".node[title='next.ts']").waitFor();
     await button("Map dependencies").click();
     await page.locator(".targets .dependency").filter({hasText:"next.ts"}).click();
-    await send(admin,activity(manager,2,"Review source map"));
+    await send(admin,activity(manager,3,"Review source map"));
     await page.locator(".lane").filter({hasText:"Review source map"}).waitFor();
     assert.equal(await page.locator("#details h2").textContent(),"next.ts");
     await button("Open code and docs ↗").click();
@@ -376,7 +475,7 @@ async function check() {
       await tabs[1].getByText("Historical · pending verification").waitFor();
     }
     assert.deepEqual(errors,[]);
-    console.log("Verified two live tabs, privacy, explicit handoff, remapping, zoom, exact source, graph and scoped telemetry");
+    console.log("Verified two live tabs, cross-view identity and viewport restoration, privacy, explicit handoff, remapping, zoom, exact source, graph and scoped telemetry");
   } finally {
     await browser?.close();
     await server?.close();
