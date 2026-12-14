@@ -45,3 +45,7 @@ The graph uses local assets, a one-hour foreground lifetime, one canonical loopb
 ## Neighborhood verification
 
 In the Linux installer workflow, Chromium ranked the approved purpose, opened a community from the verified two-hop service analysis and returned from a selected member. A Fortran import with two providers retained both ambiguity and partial coverage across the inspector, JSON CLI and MCP running from another root. Inconclusive membership gave no navigable group. On the 201-import fixture the second nonempty page matched the browser’s CLI and MCP selectors. Two pages supplied 48 distinct links before the explicit terminal limit. An intervening publication invalidated continuation history. These checks cover graph navigation. They do not establish combined workspace or platform acceptance.
+
+## Session verification
+
+The packaged Linux graph and fan-out checks covered keyboard navigation, safe label rendering, external and missing targets, stale publication and explicit limits. The session controls verified expiry, cancellation, SQLite checkpoint progress and subsequent worker reuse. The separate integrated #767 preview supplied checkout-switch coverage. Chromium compared graph and source identity for the same relative path across feature, main and feature again. Switching cleared previous history and a delayed source response did not replace the new selection. Repeat the combined check on the installed release matrix.
