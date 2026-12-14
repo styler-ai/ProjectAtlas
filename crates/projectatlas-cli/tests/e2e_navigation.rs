@@ -98,6 +98,7 @@ const EXTERNAL_DATABASE_FILE_NAME: &str = "external.db";
 const PROJECT_DATABASE_PATH: &str = ".projectatlas/projectatlas.db";
 
 const SRC_DIR_NAME: &str = "src";
+const ARCHITECTURE_CATALOG_FILE: &str = "atlas.architecture.json";
 
 const TESTS_DIR_NAME: &str = "tests";
 
@@ -2622,7 +2623,7 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
             .env("PROJECTATLAS_NO_TELEMETRY", "1");
         Ok(command)
     };
-    let catalog = primary.join("atlas.architecture.json");
+    let catalog = primary.join(ARCHITECTURE_CATALOG_FILE);
     let mut model = json!({"version":1,"root_view":"reader","views":[{
         "id":"reader","kind":"flow","title":"Read","edges":[],
         "explanation":{"purpose":"Display","responsibility":"Read","specification":"SPEC.md"},
@@ -2638,7 +2639,7 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         "ignored-guide-canary",
     )?;
     fs::write(sibling.join("README.md"), "project overview")?;
-    fs::create_dir(sibling.join("atlas.architecture.json"))?;
+    fs::create_dir(sibling.join(ARCHITECTURE_CATALOG_FILE))?;
     for root in [&primary, &sibling] {
         command(root)?.arg("scan").assert().success();
     }
@@ -2841,7 +2842,7 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
     fs::create_dir(&tight)?;
     fs::write(tight.join("reader.ts"), "export function read(){}\n")?;
     fs::write(
-        tight.join("atlas.architecture.json"),
+        tight.join(ARCHITECTURE_CATALOG_FILE),
         serde_json::to_vec(&json!({
             "version":1,"root_view":"b".repeat(80),"views":[{
             "id":"b".repeat(80),"kind":"system","title":"Task","elements":[{
@@ -3100,7 +3101,7 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         "Verified next project goal",
     )?;
     // Four direct anchors must leave room for governing guidance and task ranking.
-    fs::create_dir(absent.join("src"))?;
+    fs::create_dir(absent.join(SRC_DIR_NAME))?;
     for name in [
         "AGENTS.md",
         "src/AGENTS.md",
@@ -3149,9 +3150,10 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
     {
         return Err(io::Error::other("recovery hid guide truncation").into());
     }
-    fs::remove_file(absent.join("src/main.rs"))?;
-    fs::create_dir(absent.join("src/main.rs"))?;
-    fs::write(absent.join("src/main.rs/moved.rs"), "fixture")?;
+    let replaced = absent.join("src/main.rs");
+    fs::remove_file(&replaced)?;
+    fs::create_dir(&replaced)?;
+    fs::write(replaced.join("moved.rs"), "fixture")?;
     let dirty = read_agent()?;
     if dirty.get("discovery").is_some() || dirty.to_string().contains("indexed_candidate") {
         return Err(io::Error::other("dirty checkout offered a fresh route").into());
