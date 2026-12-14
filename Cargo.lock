@@ -2488,6 +2488,7 @@ dependencies = [
  "ed25519-dalek",
  "exacl",
  "getrandom 0.4.4",
+ "httparse",
  "jsonc-parser",
  "landlock",
  "libloading",

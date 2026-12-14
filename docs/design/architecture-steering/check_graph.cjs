@@ -1,0 +1,236 @@
+const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
+// Exercise the packaged browser with a private checkout and real graph publication.
+const { chromium } = require("playwright");
+const { execFileSync } = require("node:child_process");
+const { mkdtempSync, writeFileSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join, resolve } = require("node:path");
+const { once } = require("node:events");
+const assert = require("node:assert/strict");
+
+// Start the MCP process on a different indexed root to verify per-call selection.
+async function mcpEvidence(executable, options, args) {
+  const other = mkdtempSync(join(tmpdir(),"atlas-control-"));
+  const control = {...options, cwd:other};
+  let host;
+  try {
+    writeFileSync(join(other,"control.ts"),"export const control = true;\n");
+    execFileSync(executable,["init"],control);
+    host = startLocal(executable,["mcp"],control);
+    const lines = require("node:readline").createInterface({input:host.stdout});
+    const send = request => host.stdin.write(JSON.stringify({jsonrpc:"2.0",...request})+"\n");
+    async function call(id,method,params) {
+      const response = once(lines,"line",{signal:AbortSignal.timeout(10000)});
+      send({id,method,params});
+      const [line] = await response;
+      const frame = JSON.parse(line);
+      assert.equal(frame.id,id);
+      assert.ok(frame.result && !frame.result.isError);
+      return frame.result;
+    }
+    await call(1,"initialize",{protocolVersion:"2024-11-05",capabilities:{},clientInfo:{name:"center-check",version:"1"}});
+    send({method:"notifications/initialized"});
+    const report = await call(2,"tools/call",{name:"atlas_symbol_relations",arguments:args});
+    const evidence = report.content.map(c=>c.text).join("\n");
+    return evidence;
+  } finally {
+    await host?.close();
+    rmSync(other,{recursive:true,force:true});
+  }
+}
+
+module.exports = {mcpEvidence};
+
+async function verifyMcp(executable, options, args, expected) {
+    const evidence = await mcpEvidence(executable, options, args);
+    if (expected) {
+      // The fixture has one relation. Check whole TOON fields so canonical
+      // identities containing the same words cannot satisfy the assertion.
+      const fields = evidence.split("\n").map(line=>line.trim());
+      for (const [key,value] of Object.entries(expected)) {
+        assert.ok(fields.includes(key+": "+value), "Missing MCP field "+key);
+      }
+    } else {
+      assert.ok(evidence.includes("design.md") && evidence.includes("documented_by"));
+    }
+}
+
+async function check() {
+  const executable = resolve(process.argv[2]);
+  const cwd = mkdtempSync(join(tmpdir(), "atlas-browser-"));
+  const options = { cwd, env: {...process.env, PROJECTATLAS_NO_TELEMETRY:"1"} };
+  const cli = (...args) => JSON.parse(execFileSync(executable, ["--format","json",...args], options));
+  let browser, service, page;
+  try {
+    writeFileSync(join(cwd,"index.ts"),"import { work } from './read';\nexport function run() { work(); }\n");
+    writeFileSync(join(cwd,"read.ts"),"export function work() { return 'ready'; }\n");
+    writeFileSync(join(cwd,"design.md"),"# Reader\n\n[Entry point](index.ts)\n");
+    writeFileSync(join(cwd,"missing.md"),"# Links\n[a](absent.rs)\n[b](../out.rs)\n[c](ignored.rs)\n");
+    writeFileSync(join(cwd,".gitignore"),"ignored.rs\n");
+    writeFileSync(join(cwd,"ignored.rs"),"");
+    writeFileSync(join(cwd,"external.ts"),'import { readFile } from "node:fs";\nimport { work } from "./read";\n');
+    // Two providers match an explicit non-intrinsic import. The consumer's
+    // expression also prevents complete coverage. Preserve both facts.
+    writeFileSync(join(cwd,"consumer.F90"),"program Consumer\n  use, NON_INTRINSIC :: ISO_C_BINDING, only: fixture_value\n  print *, abs(-1)\nend program Consumer\n");
+    writeFileSync(join(cwd,"repository.f90"),"module iso_c_binding\n  integer, parameter :: fixture_value = abs(-1)\nend module iso_c_binding\n");
+    writeFileSync(join(cwd,"duplicate.f90"),"MODULE ISO_C_BINDING\n  INTEGER, PARAMETER :: FIXTURE_VALUE = 1\nEND MODULE ISO_C_BINDING\n");
+    cli("init");
+    const purpose = "Start the reader for <em>drafts</em> & notes";
+    cli("purpose","set","index.ts",purpose);
+    service = startLocal(executable, ["center"], options);
+    service.stderr.pipe(process.stderr);
+    const url=await service.link(10000);
+    browser = await chromium.launch();
+    page = await browser.newPage({viewport:{width:1440,height:900}});
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    page.on("pageerror", e => errors.push(e.message));
+    await page.goto(url);
+    assert.equal(new URL(page.url()).hash,"");
+    const button = name => page.getByRole("button",{name});
+    const search = page.getByLabel("File or purpose");
+    await button(/index.ts.*Start the reader/).waitFor();
+    await search.fill("Start the reader");
+    const ranking = page.waitForResponse(r=>r.url().endsWith("/api") &&
+      r.request().postDataJSON().query==="Start the reader");
+    await button(/^Find$/).click();
+    assert.equal((await (await ranking).json()).files[0].path,"index.ts");
+    await page.locator(".result").first().filter({hasText:"index.ts"}).waitFor();
+    await button(/index.ts.*Start the reader/).click();
+    const purposeText = page.getByRole("complementary").getByText(purpose,{exact:true});
+    await purposeText.waitFor();
+    assert.equal(await purposeText.locator("em").count(),0);
+    await button("Find communities").click();
+    await page.getByText("Community 1",{exact:true}).waitFor();
+    await page.getByText(/complete · converged/).waitFor();
+    if (process.argv[3]) await page.screenshot({path:process.argv[3]+".community.png"});
+    await page.locator(".result").filter({hasText:"read.ts"}).click();
+    await page.getByRole("complementary").getByRole("heading",{name:"read.ts"}).waitFor();
+    await button("← Back").first().click();
+    await page.getByText("Community 1",{exact:true}).waitFor();
+    await button("← Back").first().click();
+    await button("Find communities").waitFor();
+    await search.fill("");
+    await button(/^Find$/).click();
+    await button(/index.ts.*Start the reader/).click();
+    await button(/read.ts/).first().waitFor();
+    await page.getByLabel("Exact symbol").fill("run");
+    await button("Apply").click();
+    await button(/function.*work/).first().waitFor();
+    await button("Open declaration").click();
+    await page.getByRole("dialog").getByText(/function run/).waitFor();
+    await page.keyboard.press("Escape");
+    await button("Documentation backlinks").click();
+    await button(/design.md/).first().waitFor();
+    await button(/documents →/).click();
+    await page.getByText("CLI and MCP evidence").click();
+    const evidence = page.getByRole("complementary").locator("details").last().locator("pre");
+    const args = JSON.parse(await evidence.first().innerText());
+    assert.equal(args.shift(),"atlas");
+    const relation = cli(...args).symbol_relations;
+    assert.equal(relation.rows[0].source.entity.selector.path,"design.md");
+    assert.equal(relation.rows[0].inbound_view,"documented_by");
+    const mcp = JSON.parse(await evidence.nth(1).innerText());
+    assert.equal(mcp.direction,"inbound");
+    await verifyMcp(executable,options,mcp);
+    await page.getByText("CLI and MCP evidence").click();
+    await button(/design.md · 3/).click();
+    await page.getByRole("dialog").getByText(/Entry point/).waitFor();
+    await button("Close").click();
+    // The graph can scroll horizontally. The form, inspector and page must
+    // still fit a narrow window, including at a reduced CSS viewport on zoom.
+    const original=page.viewportSize();
+    for(const width of [420,768]){
+      await page.setViewportSize({width,height:800});
+      const edge=page.locator(".map .bridge").first();
+      await edge.focus();
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Shift+Tab");
+      const bounds=await edge.evaluate(node=>{
+        const text=document.createRange();
+        text.setStart(node.firstChild,0);
+        text.setEnd(node.firstChild,"documents".length);
+        const box=node.getBoundingClientRect();
+        const canvas=document.querySelector("#canvas").getBoundingClientRect();
+        return {overflow:document.documentElement.scrollWidth-innerWidth,
+          visible:box.left>=canvas.left && box.right<=canvas.right,lines:text.getClientRects().length,
+          keyboard:node.matches(":focus-visible") && getComputedStyle(node).outlineStyle==="solid"};
+      });
+      assert.deepEqual(bounds,{overflow:0,visible:true,lines:1,keyboard:true});
+    }
+    await page.setViewportSize(original);
+    if (process.argv[3]) await page.screenshot({path:process.argv[3]});
+    writeFileSync(join(cwd,"design.md"),"# Reader\n");
+    await button("Refresh").click();
+    await page.getByRole("status").getByText(/Saved files changed/).waitFor();
+    cli("watch","--once");
+    await button("Refresh").click();
+    assert.equal(await button("← Back").first().isDisabled(),true);
+    await button(/index.ts.*Start the reader/).waitFor();
+    await button(/consumer.F90/).click();
+    await page.getByLabel("Exact symbol").fill("Consumer");
+    await button("Apply").click();
+    const ambiguous = button(/imports →.*ambiguous/);
+    await ambiguous.waitFor();
+    await page.getByText("Coverage and provenance").click();
+    await page.getByRole("complementary").getByText(/partial.*parser does not prove/).waitFor();
+    await button("Find communities").click();
+    await page.getByText(/Membership unavailable/).waitFor();
+    assert.equal(await page.locator("#canvas .result").count(),0);
+    await button("← Back").first().click();
+    await ambiguous.click();
+    await page.getByText("2 candidates",{exact:true}).waitFor();
+    await page.getByText("Relation evidence",{exact:true}).click();
+    const shown = JSON.parse(await page.getByRole("complementary").locator("details").first().locator("pre").innerText());
+    assert.deepEqual(shown.resolution,{status:"ambiguous",reference:"ISO_C_BINDING",candidates:2});
+    await page.getByText("CLI and MCP evidence").click();
+    const [forwarder,...command] = JSON.parse(await evidence.first().innerText());
+    assert.equal(forwarder,"atlas");
+    const result = cli(...command).symbol_relations;
+    assert.equal(result.anchor.entity.selector.symbol.name,"Consumer");
+    assert.equal(result.anchor.coverage[0].state,"partial");
+    assert.equal(result.rows.length,1);
+    assert.deepEqual(result.rows[0].relation.resolution,shown.resolution);
+    const requested = JSON.parse(await evidence.nth(1).innerText());
+    assert.equal(requested.symbol,"Consumer");
+    await verifyMcp(executable,options,requested,{...shown.resolution,state:"partial"});
+    await button(/^Find$/).click();
+    await button(/missing.md/).waitFor();
+    await page.emulateMedia({reducedMotion:"reduce"});
+    await page.setViewportSize({width:640,height:540});
+    await button(/missing.md/).focus();
+    await page.keyboard.press("Enter");
+    await button(/absent.rs/).waitFor();
+    assert.equal(await page.locator(".map .focus").count(),1);
+    assert.equal(await page.locator("body").evaluate(node=>node.scrollWidth<=node.clientWidth),true);
+    for (const [file,reason] of [["absent.rs","missing"],["ignored.rs","ignored"],["../out.rs","outside_root"]]) {
+      await button(file).focus();
+      await page.keyboard.press("Enter");
+      await page.getByRole("complementary").getByText(reason,{exact:true}).waitFor();
+    }
+    await button("List view").click();
+    await button("Graph view").click();
+    await button("← Back").first().click();
+    await button(/missing.md/).waitFor();
+    await button(/external.ts/).click();
+    const external = button(/external · outside file navigation/);
+    await external.focus();
+    await page.locator(".map.previewing .related:focus").waitFor();
+    assert.equal(await page.locator(".map.previewing .node:not(.related)").count(),1);
+    await external.click();
+    await page.getByText("No local source selector").waitFor();
+    await button(/read.ts/).first().click();
+    await button("Open file").click();
+    await page.getByRole("dialog").getByText(/ready/).waitFor();
+    assert.deepEqual(errors,[]);
+    console.log("Verified local and external edges, symbols, backlinks, ambiguous imports, partial coverage, CLI and MCP evidence, stale revisions, keyboard and unresolved references");
+  } catch (error) {
+    if (page) console.error((await page.locator("body").innerText()).slice(0,800));
+    throw error;
+  } finally {
+    await browser?.close();
+    await service?.close();
+    rmSync(cwd,{recursive:true,force:true});
+  }
+}
+if (require.main === module) check().catch(error => {console.error(error.message.replace(/#[a-f0-9]{64}/g,"#…")); process.exitCode = 1;});

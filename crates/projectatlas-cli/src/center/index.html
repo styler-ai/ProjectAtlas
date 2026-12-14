@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code &amp; Docs Graph · ProjectAtlas</title>
+<link rel="stylesheet" href="/center.css">
+<script src="/center.js" defer></script>
+<header><strong><span aria-hidden="true">⌘</span> ProjectAtlas</strong><span>Steering Center</span><span id="checkout"></span><span id="scope">Local checkout</span></header>
+<main>
+<div class="heading"><h1>Code &amp; Docs Graph</h1><button id="back" disabled>← Back</button><button id="refresh">Refresh</button></div>
+<p role="status" id="status">Connecting to this checkout…</p>
+<div class="workspace">
+<section aria-label="Local graph">
+<form id="search">
+<select aria-label="Content" id="selection"><option value="both">Code + docs</option><option value="source">Code</option><option value="documentation">Docs</option></select>
+<input type="search" aria-label="File or purpose" placeholder="Find a file or purpose" maxlength="256" id="query">
+<button>Find</button>
+</form>
+<form id="options" hidden>
+<input id="symbol" aria-label="Exact symbol" placeholder="Exact symbol" maxlength="256">
+<select aria-label="Direction" id="direction"><option value="outbound">Outbound</option><option value="inbound">Backlinks</option></select>
+<select aria-label="Relation" id="relation"><option value="">All relations</option><option value="documents">Documentation links</option><option value="imports">Imports</option><option value="calls">Calls</option></select>
+<select aria-label="Depth" id="depth"><option value="1">1 hop</option><option value="2">2 hops</option></select>
+<button>Apply</button>
+</form>
+<div id="canvas" tabindex="-1" aria-label="Graph results"></div>
+<div id="preview" aria-live="polite"></div>
+<footer><span id="summary"></span><button hidden id="list">List view</button><button id="more" hidden>Next page →</button></footer>
+</section>
+<aside aria-label="Evidence" id="inspector"></aside>
+</div>
+<dialog id="source"><form method="dialog"><strong id="filename"></strong><button>Close</button></form><pre></pre></dialog>
+</main>
+</html>

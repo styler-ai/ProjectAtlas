@@ -17,6 +17,10 @@ ProjectAtlas already owns a typed, freshness-checked repository graph and a focu
 - `bounded-local-graph-browser`: focused repository graph inspection in a standard browser.
 - `browser-to-exact-evidence`: safe repository-relative selectors that route back to existing summary, relation, and slice commands.
 
+## Impact
+
+The installed CLI serves the packaged browser assets. The existing graph service remains responsible for traversal, evidence and coverage. Browser checks use a locked Chromium test dependency. Users need only their installed Atlas executable and a local browser. Existing CLI and MCP selectors and database schemas remain compatible.
+
 ## Architecture Diagrams
 
 - [Bounded graph read with purpose projection](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/projectatlas-3-architecture.md#user-content-bounded-graph-read-with-purpose-projection)

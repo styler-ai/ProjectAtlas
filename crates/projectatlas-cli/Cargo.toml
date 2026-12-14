@@ -45,6 +45,7 @@ cli-core = [
     "dep:clap",
     "dep:cssparser",
     "dep:getrandom",
+    "dep:httparse",
     "dep:jsonc-parser",
     "dep:notify",
     "dep:projectatlas-db",
@@ -101,6 +102,7 @@ optional-parser-worker = [
 
 [dependencies]
 getrandom = { workspace = true, optional = true }
+httparse = { workspace = true, optional = true }
 projectatlas-core.workspace = true
 projectatlas-db = { workspace = true, optional = true }
 projectatlas-fs = { workspace = true, optional = true }

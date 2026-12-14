@@ -4920,6 +4920,32 @@ impl AtlasStore {
         Ok(nodes)
     }
 
+    /// Share a cancellation budget across the statements of one navigation read.
+    ///
+    /// The caller retains snapshot ownership. Use this for composite reads without
+    /// a progress guard of their own, such as ranking and classification. Graph
+    /// traversal already installs its own statement controls.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error on cancellation, deadline, overlapping progress handlers
+    /// or a failure of the supplied operation.
+    pub fn with_navigation_read_control<T, E>(
+        &self,
+        control: &IndexWorkControl,
+        read: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        E: From<DbError>,
+    {
+        let stage = IndexWorkStage::TextIndex;
+        let guard = SqliteReadProgressGuard::new(&self.connection, Some(control), stage)?;
+        let result = read();
+        drop(guard);
+        control.check(stage).map_err(DbError::from)?;
+        result
+    }
+
     /// Load a bounded ranked node list directly from `SQLite`.
     ///
     /// This is the hot path for agent orientation commands. It keeps large
@@ -13270,6 +13296,34 @@ mod tests {
         )?;
         require_eq(&query()?, &1, "query after progress cleanup")?;
         transaction.rollback()?;
+        Ok(())
+    }
+
+    #[test]
+    fn navigation_read_control_interrupts_ranking_and_preserves_snapshot()
+    -> Result<(), Box<dyn Error>> {
+        let store = AtlasStore::in_memory()?;
+        store.begin_index_read_snapshot()?;
+        let control = IndexWorkControl::new(projectatlas_core::IndexCancellation::new(), None);
+        let result =
+            store.with_navigation_read_control(&control, || {
+                control.cancel();
+                store.connection.query_row(
+                "WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<100000)
+                 SELECT sum(i) FROM n", [], |row| row.get::<_, i64>(0),
+            ).map_err(DbError::from)
+            });
+        require(
+            matches!(result, Err(DbError::IndexWork(_))),
+            "cancelled navigation must fail",
+        )?;
+        require(store.has_active_read_snapshot(), "read snapshot was lost")?;
+        let retry = IndexWorkControl::new(projectatlas_core::IndexCancellation::new(), None);
+        let rows = store.with_navigation_read_control(&retry, || {
+            store.load_ranked_nodes("", NodeKind::File, None, 1, 0)
+        })?;
+        require(rows.is_empty(), "unexpected files after cancellation")?;
+        store.finish_index_read_snapshot()?;
         Ok(())
     }
 

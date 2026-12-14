@@ -2,6 +2,29 @@
   "fixture_version": 1,
   "repository": "styler-ai/ProjectAtlas",
   "base_revision": "f96e484c4bea1dcff1b777a2d3d2ee7e0b8db471",
+  "acceptance_limits": {
+    "protocol": "performance.md",
+    "workload": {
+      "worktrees": 2, "agents_per_worktree": 4, "tabs": 2,
+      "loaded_seconds": 300, "idle_seconds": 60,
+      "task_changes_per_second": 1, "burst_agents": 8, "burst_interval_seconds": 15,
+      "spaced_publications": 20, "save_burst": 10, "save_interval_ms": 100,
+      "fanout_targets": 201, "bindings_to_same_target": 100
+    },
+    "p95_ms": {
+      "small": {"open": 1500, "pending": 250, "highlight": 500, "verified": 750, "redraw": 250, "recovery": 1500},
+      "large": {"open": 3000, "pending": 250, "highlight": 750, "verified": 3000, "redraw": 400, "recovery": 3000},
+      "layout": 50
+    },
+    "unconfirmed_max_ms": 2000, "request_max_ms": 2000, "cancel_max_ms": 250,
+    "nodes": 50, "edges": 100, "hops": 2, "encoded_bytes": 262144,
+    "selector_batch": 100, "pending_batches": 1, "active_requests_per_view": 1,
+    "idle_core_percent": 5, "extra_loaded_core_percent": 50,
+    "extra_native_rss_mib": 128, "extra_tab_heap_mib": 128, "retained_mib_per_checkout": 16,
+    "writer_p95_extra_percent": 10, "writer_p95_allowance_ms": 10,
+    "extra_db_mib": 1, "extra_wal_mib": 4,
+    "inbox_rows": 128, "inbox_kib": 256, "inbox_writer_max_ms": 50
+  },
   "root_view": "landscape",
   "views": [
     {
