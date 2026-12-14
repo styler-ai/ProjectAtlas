@@ -29,10 +29,10 @@ pub use request::{
     MemoryUpdate, decode_memory_request,
 };
 pub use response::{
-    MemoryAssignmentProjection, MemoryAssignmentSnapshot, MemoryCheckpointSnapshot,
-    MemoryEffectiveSkill, MemoryHandoffProjection, MemoryNavigation, MemoryNavigationState,
-    MemoryReadOutcome, MemoryRecoveryPage, MemorySkillApplicability, MemoryUpdateOutcome,
-    MemoryWarning,
+    MemoryArchitecture, MemoryAssignmentProjection, MemoryAssignmentSnapshot,
+    MemoryCheckpointSnapshot, MemoryDiscovery, MemoryEffectiveSkill, MemoryHandoffProjection,
+    MemoryNavigation, MemoryNavigationState, MemoryReadOutcome, MemoryRecoveryPage,
+    MemorySkillApplicability, MemoryUpdateOutcome, MemoryWarning,
 };
 
 /// Maximum byte length of a stable memory key.

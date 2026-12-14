@@ -98,6 +98,7 @@ const EXTERNAL_DATABASE_FILE_NAME: &str = "external.db";
 const PROJECT_DATABASE_PATH: &str = ".projectatlas/projectatlas.db";
 
 const SRC_DIR_NAME: &str = "src";
+const ARCHITECTURE_CATALOG_FILE: &str = "atlas.architecture.json";
 
 const TESTS_DIR_NAME: &str = "tests";
 
@@ -712,6 +713,25 @@ fn detailed_relation_cli_bounds_the_exact_json_envelope() -> Result<(), Box<dyn 
         .failure()
         .stderr(predicate::str::contains(
             "analysis controls require --view analysis",
+        ));
+
+    Command::cargo_bin("projectatlas")?
+        .current_dir(&repo)
+        .env("PROJECTATLAS_NO_TELEMETRY", "1")
+        .args([
+            "symbols",
+            "relations",
+            "--view",
+            "analysis",
+            "--analysis-mode",
+            "impact",
+            "--vcs",
+            "working-tree",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains(
+            "relation analysis requires --file even with --vcs",
         ));
 
     Command::cargo_bin("projectatlas")?
@@ -2603,6 +2623,23 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
             .env("PROJECTATLAS_NO_TELEMETRY", "1");
         Ok(command)
     };
+    let catalog = primary.join(ARCHITECTURE_CATALOG_FILE);
+    let mut model = json!({"version":1,"root_view":"reader","views":[{
+        "id":"reader","kind":"flow","title":"Read","edges":[],
+        "explanation":{"purpose":"Display","responsibility":"Read","specification":"SPEC.md"},
+        "elements":[{"id":"reader-node","label":"Read","source":{"path":"lib.rs","symbol":"expired_declaration"}}]
+    }]});
+    fs::write(&catalog, serde_json::to_vec(&model)?)?;
+    fs::write(primary.join("SPEC.md"), "[Read](lib.rs)\n")?;
+    fs::write(sibling.join("AGENTS.md"), "private-guide-body-canary")?;
+    fs::write(sibling.join(".gitignore"), "/memory-bank/\n")?;
+    fs::create_dir(sibling.join("memory-bank"))?;
+    fs::write(
+        sibling.join("memory-bank/README.md"),
+        "ignored-guide-canary",
+    )?;
+    fs::write(sibling.join("README.md"), "project overview")?;
+    fs::create_dir(sibling.join(ARCHITECTURE_CATALOG_FILE))?;
     for root in [&primary, &sibling] {
         command(root)?.arg("scan").assert().success();
     }
@@ -2640,6 +2677,78 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
             })
             .ok_or_else(|| io::Error::other("fixture did not publish the qualified symbol"))?
     };
+    {
+        let store =
+            AtlasStore::open_read_only_for_project(&primary.join(PROJECT_DATABASE_PATH), &primary)?;
+        let mut batch = store.load_symbols_for_paths_bounded(
+            &["lib.rs".to_owned()],
+            projectatlas_db::SymbolBatchReadBudget::new(1, 128, 1024 * 1024)?,
+            None,
+        )?;
+        let control = projectatlas_core::IndexWorkControl::new(
+            projectatlas_core::IndexCancellation::new(),
+            None,
+        );
+        let reference = json!({"kind":"symbol","path":symbol.file,"name":symbol.name,
+             "symbol_kind":symbol.kind,"parent":symbol.parent,"signature":symbol.signature});
+        for (field, value) in [
+            ("parent", json!("other")),
+            ("signature", json!("other()")),
+            ("symbol_kind", json!("class")),
+        ] {
+            let mut other = reference.clone();
+            other[field] = value;
+            if projectatlas_service::memory::memory_declaration_matches(
+                &store,
+                &batch,
+                &serde_json::from_value(other)?,
+                &control,
+            )? {
+                return Err(
+                    io::Error::other("diagram accepted a mismatched canonical selector").into(),
+                );
+            }
+        }
+        let reference = serde_json::from_value(reference)?;
+        let matches = |rows, work| {
+            projectatlas_service::memory::memory_declaration_matches(&store, rows, &reference, work)
+        };
+        let mut exhausted = batch.clone();
+        exhausted.work.decoded_bytes = projectatlas_db::MAX_SYMBOL_BATCH_DECODED_BYTES;
+        if !matches!(
+            matches(&exhausted, &control),
+            Err(projectatlas_service::ServiceError::ResourceLimit { .. })
+        ) {
+            return Err(io::Error::other("qualification exceeded its allocation bound").into());
+        }
+        let cancelled = projectatlas_core::IndexWorkControl::new(
+            projectatlas_core::IndexCancellation::new(),
+            None,
+        );
+        cancelled.cancel();
+        let expired = projectatlas_core::IndexWorkControl::new(
+            projectatlas_core::IndexCancellation::new(),
+            Some(std::time::Duration::ZERO),
+        );
+        for work in [&cancelled, &expired] {
+            if !matches!(
+                matches(&batch, work),
+                Err(projectatlas_service::ServiceError::Db(
+                    projectatlas_db::DbError::IndexWork(_)
+                ))
+            ) {
+                return Err(
+                    io::Error::other("qualification lost work cancellation or expiry").into(),
+                );
+            }
+        }
+        batch.truncated = true;
+        if projectatlas_service::memory::memory_declaration_matches(
+            &store, &batch, &reference, &control,
+        )? {
+            return Err(io::Error::other("partial declaration batch proved a binding").into());
+        }
+    }
     let authored = "Verified technical context for the selected worktree";
     let write = json!({"scope":"shared_context", "expected_revision":"0", "upsert":[
         {"key":"workspace", "summary":authored, "review":"reviewed",
@@ -2672,8 +2781,52 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
     require_json_string(&expected, &["sequence"], "1")?;
     require_json_usize(&expected, &["returned"], 1)?;
     let source = json_memory(&primary, &["read", "--source"])?;
+    let diagram = &source["navigation"][0]["architecture"];
+    require_json_string(diagram, &["status"], "mapped")?;
+    require_json_string(diagram, &["view"], "reader")?;
+    require_json_string(diagram, &["element"], "reader-node")?;
+    require_json_string(diagram, &["specification"], "SPEC.md")?;
+    if expected["navigation"][0].get("architecture").is_some() {
+        return Err(io::Error::other("unverified recovery acquired a diagram binding").into());
+    }
     require_json_string(&source, &["navigation", "0", "state"], "current_symbol")?;
     require_json_usize(&json_memory(&sibling, &["read"])?, &["returned"], 0)?;
+    let empty = json_memory(&sibling, &["read", "--source"])?;
+    require_json_string(&empty, &["sequence"], "0")?;
+    require_json_string(&empty, &["warnings", "0"], "empty")?;
+    require_json_usize(&empty, &["returned"], 0)?;
+    require_json_array_len(&empty, &["navigation"], 2)?;
+    require_json_string(&empty, &["navigation", "0", "state"], "indexed_candidate")?;
+    require_json_string(&empty, &["navigation", "0", "path"], "AGENTS.md")?;
+    require_json_string(&empty, &["navigation", "1", "path"], "README.md")?;
+    require_json_string(
+        &empty,
+        &["navigation", "1", "next_call", "capability"],
+        "summary",
+    )?;
+    let unverified = json_memory(&sibling, &["read"])?;
+    require_json_string(&unverified, &["discovery", "capability"], "overview")?;
+    if unverified.get("navigation").is_some() {
+        return Err(io::Error::other("unverified read discovered guide paths").into());
+    }
+    let discover =
+        json!({"scope":{"view":"shared_context"},"source":true,"query":"expired declaration"});
+    let task_read = |root: &Path| -> Result<Value, Box<dyn Error>> {
+        let reply = command(root)?
+            .args(["--format", "json", "memory", "read", "--input", "-"])
+            .write_stdin(discover.to_string())
+            .assert()
+            .success();
+        Ok(serde_json::from_slice(&reply.get_output().stdout)?)
+    };
+    let task = task_read(&sibling)?;
+    require_json_string(&task, &["discovery", "capability"], "next")?;
+    require_json_string(&task, &["discovery", "query"], "expired declaration")?;
+    let populated = task_read(&primary)?;
+    require_json_usize(&populated, &["returned"], 1)?;
+    if populated.get("discovery").is_some() {
+        return Err(io::Error::other("ranking query suppressed reviewed context").into());
+    }
     let preview = json_memory(&primary, &["compact"])?;
     let token = preview["preview_token"]
         .as_str()
@@ -2683,6 +2836,59 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
     require_json_string(&json_memory(&primary, &["validate"])?, &["sequence"], "1")?;
 
     let plain = json!({"compact":true, "project_path":primary});
+    // Keep an exact cursor and an explicit omission even when the diagram
+    // route would exceed the minimum recovery budget in either encoding.
+    let tight = fixture.path().join("tight");
+    fs::create_dir(&tight)?;
+    fs::write(tight.join("reader.ts"), "export function read(){}\n")?;
+    fs::write(
+        tight.join(ARCHITECTURE_CATALOG_FILE),
+        serde_json::to_vec(&json!({
+            "version":1,"root_view":"b".repeat(80),"views":[{
+            "id":"b".repeat(80),"kind":"system","title":"Task","elements":[{
+            "id":"a".repeat(80),"label":"Task","source":{"path":"reader.ts"}}],"edges":[]}]
+        }))?,
+    )?;
+    command(&tight)?.arg("init").assert().success();
+    fs::write(
+        tight.join(".projectatlas/config.toml"),
+        "[memory_atlas]\nrecovery_bytes=2048\nrecovery_rows=1\n",
+    )?;
+    command(&tight)?
+        .args(["watch", "--once"])
+        .assert()
+        .success();
+    let fact = |key: &str| {
+        json!({"key":key,"summary":"X".repeat(605),"review":"reviewed",
+        "lifecycle":{"state":"current"},"body":{"kind":"technical_context"},
+        "references":[{"kind":"file","path":"reader.ts"}]})
+    };
+    command(&tight)?.args(["memory","update","--input","-"]).write_stdin(json!({
+        "scope":"shared_context","expected_revision":"0","upsert":[fact("first"),fact("second")]
+    }).to_string()).assert().success();
+    let small_page = json_memory(&tight, &["read", "--source"])?;
+    require_json_string(
+        &small_page,
+        &["navigation", "0", "architecture", "status"],
+        "output_limit",
+    )?;
+    let cursor = small_page["next_cursor"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("lost bounded cursor"))?;
+    let second = command(&tight)?
+        .args(["--format", "json", "memory", "read", "--input", "-"])
+        .write_stdin(
+            json!({"scope":{"view":"shared_context"},"source":true,"cursor":cursor}).to_string(),
+        )
+        .assert()
+        .success();
+    let next: Value = serde_json::from_slice(&second.get_output().stdout)?;
+    if next["outcome"] == small_page["outcome"]
+        || !next["next_cursor"].is_null()
+        || second.get_output().stdout.len() > 2048
+    {
+        return Err(io::Error::other("diagram budget changed continuation behavior").into());
+    }
     let recovery = json!({
         "compact":true, "project_path":primary, "recovery":{"scope":{"view":"shared_context"}},
     });
@@ -2701,8 +2907,12 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         call(3, "atlas_session_brief", plain),
         call(4, "atlas_session_brief", recovery),
+        call(10,"atlas_memory",json!({"project_path":primary,"request":{"scope":{"view":"shared_context"},"source":true}})),
+        call(11,"atlas_session_brief",json!({"project_path":primary,"compact":true,"recovery":{"scope":{"view":"shared_context"},"source":true}})),
+        call(12,"atlas_memory",json!({"project_path":tight,"request":{"scope":{"view":"shared_context"},"source":true}})),
         call(5, "atlas_memory", json!({"project_path":primary})),
-        call(6, "atlas_memory", json!({"project_path":sibling})),
+        call(6, "atlas_memory", json!({"project_path":sibling,"request":discover})),
+        call(9, "atlas_session_brief", json!({"project_path":sibling,"compact":true,"recovery":discover})),
         call(7, "atlas_memory_update", json!({"project_path":sibling,"request":write})),
         call(8, "atlas_memory_update", json!({
             "project_path":sibling, "request":{"scope":"bad","secret":"invalid-memory-input-canary"},
@@ -2738,7 +2948,38 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         )
         .into());
     }
+    let bounded = mcp_tool_text(&stdout, 12)?;
+    let small: Value = toon_format::decode_default(&bounded)?;
+    require_json_string(
+        &small,
+        &["navigation", "0", "architecture", "status"],
+        "output_limit",
+    )?;
+    if small["next_cursor"].as_str().is_none() || bounded.len() > 2048 {
+        return Err(io::Error::other("MCP lost cursor or exceeded recovery budget").into());
+    }
+    let mapped: Value = toon_format::decode_default(&mcp_tool_text(&stdout, 10)?)?;
+    if !json_values_equivalent(&source["navigation"], &mapped["navigation"])
+        || !mcp_tool_text(&stdout, 11)?.contains("reader-node")
+    {
+        return Err(io::Error::other("verified CLI and MCP architecture recovery differ").into());
+    }
     let from_mcp: Value = toon_format::decode_default(&mcp_tool_text(&stdout, 5)?)?;
+    for id in [6, 9] {
+        let reply = mcp_tool_text(&stdout, id)?;
+        if !reply.contains("expired declaration")
+            || !reply.contains("indexed_candidate")
+            || !reply.contains("AGENTS.md")
+            || !reply.contains("README.md")
+            || reply.contains("memory-bank/")
+            || reply.contains("guide-body-canary")
+            || reply.contains(authored)
+        {
+            return Err(
+                io::Error::other("empty recovery lost guidance provenance or isolation").into(),
+            );
+        }
+    }
     let ordinary_brief = mcp_tool_text(&stdout, 3)?;
     let recovery_brief = mcp_tool_text(&stdout, 4)?;
     if !json_values_equivalent(&expected["outcome"], &from_mcp["outcome"])
@@ -2758,6 +2999,35 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
     }
     require_json_string(&json_memory(&sibling, &["status"])?, &["sequence"], "1")?;
 
+    let original = fs::read(&catalog)?;
+    let mut duplicate = model["views"][0]["elements"][0].clone();
+    duplicate["id"] = json!("other");
+    model["views"][0]["elements"]
+        .as_array_mut()
+        .ok_or_else(|| io::Error::other("missing fixture elements"))?
+        .push(duplicate);
+    for (bytes, status) in [
+        (serde_json::to_vec(&model)?, "ambiguous"),
+        (b"{}".to_vec(), "unavailable"),
+        (original, "mapped"),
+    ] {
+        fs::write(&catalog, bytes)?;
+        let pending = json_memory(&primary, &["read", "--source"])?;
+        if pending["navigation"][0].get("architecture").is_some() {
+            return Err(io::Error::other("dirty catalog retained the previous binding").into());
+        }
+        command(&primary)?
+            .args(["watch", "--once"])
+            .assert()
+            .success();
+        let recovered = json_memory(&primary, &["read", "--source"])?;
+        require_json_string(
+            &recovered,
+            &["navigation", "0", "architecture", "status"],
+            status,
+        )?;
+        require_json_string(&recovered, &["sequence"], "1")?;
+    }
     fs::write(primary.join("lib.rs"), "pub fn ready() -> bool { false }\n")?;
     let stale = json_memory(&primary, &["read", "--source"])?;
     require_json_string(&stale, &["sequence"], "1")?;
@@ -2830,6 +3100,72 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         &["outcome", "facts", "0", "fact", "summary"],
         "Verified next project goal",
     )?;
+    // Four direct anchors must leave room for governing guidance and task ranking.
+    fs::create_dir(absent.join(SRC_DIR_NAME))?;
+    for name in [
+        "AGENTS.md",
+        "src/AGENTS.md",
+        "src/main.rs",
+        "b.rs",
+        "c.rs",
+        "d.rs",
+    ] {
+        fs::write(absent.join(name), "fixture")?;
+    }
+    command(&absent)?.arg("scan").assert().success();
+    let target = json!({
+        "project_instance": json_memory(&absent, &["status"])?["project_instance"],
+        "agent_instance":"reader", "assignment":"1-reader"
+    });
+    let scope =
+        ["src/main.rs", "b.rs", "c.rs", "d.rs"].map(|path| json!({"kind":"file","path":path}));
+    let admission = json!({
+        "scope":"assignment","target":target,"expected_revision":"0",
+        "change":{"action":"admit","terms":{"outcome":"Review reader","completion":"Report findings","scope":scope}}
+    });
+    command(&absent)?
+        .args(["memory", "update", "--input", "-"])
+        .write_stdin(admission.to_string())
+        .assert()
+        .success();
+    let read_agent = || -> Result<Value, Box<dyn Error>> {
+        let request = json!({"scope":{"view":"agent","target":target},"source":true});
+        let reply = command(&absent)?
+            .args(["--format", "json", "memory", "read", "--input", "-"])
+            .write_stdin(request.to_string())
+            .assert()
+            .success();
+        Ok(serde_json::from_slice(&reply.get_output().stdout)?)
+    };
+    let agent = read_agent()?;
+    require_json_string(&agent, &["sequence"], "1")?;
+    require_json_array_len(&agent, &["navigation"], 3)?;
+    require_json_string(&agent, &["navigation", "0", "path"], "AGENTS.md")?;
+    require_json_string(&agent, &["navigation", "1", "path"], "src/AGENTS.md")?;
+    require_json_string(&agent, &["navigation", "2", "path"], "src/main.rs")?;
+    require_json_string(&agent, &["discovery", "query"], "Review reader")?;
+    if !agent["warnings"]
+        .as_array()
+        .is_some_and(|warnings| warnings.contains(&json!("navigation_limit")))
+    {
+        return Err(io::Error::other("recovery hid guide truncation").into());
+    }
+    let replaced = absent.join("src/main.rs");
+    fs::remove_file(&replaced)?;
+    fs::create_dir(&replaced)?;
+    fs::write(replaced.join("moved.rs"), "fixture")?;
+    let dirty = read_agent()?;
+    if dirty.get("discovery").is_some() || dirty.to_string().contains("indexed_candidate") {
+        return Err(io::Error::other("dirty checkout offered a fresh route").into());
+    }
+    command(&absent)?
+        .args(["watch", "--once"])
+        .assert()
+        .success();
+    let replaced = read_agent()?;
+    require_json_string(&replaced, &["sequence"], "1")?;
+    require_json_string(&replaced, &["navigation", "1", "state"], "missing_path")?;
+
     Ok(())
 }
 

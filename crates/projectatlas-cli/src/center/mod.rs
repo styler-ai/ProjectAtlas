@@ -5,6 +5,9 @@ mod graph;
 mod host;
 mod http;
 mod live;
+mod recovery;
+
+pub(crate) use recovery::guide_memory;
 
 use crate::{Cli, CliError, open_index_for_current_read};
 use projectatlas_core::graph::ProjectInstanceId;

@@ -97,6 +97,27 @@ Memory Atlas keeps a brief SQLite record of the project goal, product context, a
 
 Use the exact worktree selected at the CLI or pass an MCP `worktree` alias or `project_path`. The read tool accepts an optional typed `request` object. For example, `atlas_memory` accepts `{"worktree":"issue-314","request":{"scope":{"view":"status"}}}`. An existing `atlas_session_brief` can request `{"compact":true,"recovery":{"scope":{"view":"shared_context"}}}`. Use `source: true` in a memory read when you want a verified structural generation. A stale generation can still return authored memory and identifies the need to verify the source separately. Recovery stays read-only.
 
+An empty recovery means no reviewed context qualified for this scope. The assignment and checkpoint remain available independently. Follow `discovery.capability` with `atlas next` and its query or `atlas overview` in the selected checkout. A supplied task query ranks eligible facts and never filters away governing context. List and exact-record requests keep their existing behavior.
+
+Use `atlas memory read --source` or the same scoped request with `"source":true` to verify structural pointers. An empty recovery can then suggest indexed project guides, including root and nearby `AGENTS.md` files. An `indexed_candidate` identifies only an indexed file. Check host instructions for applicability before using it. The four suggestion slots include the discovery route. On `navigation_limit`, use the original assignment scope to check further paths. A stale source warning withholds discovered guides until the checkout is verified again. No discovered document is imported into authored memory.
+
+A verified file or symbol can also return `navigation[].architecture`. For `mapped`, open the named view and element in [the Center](architecture-steering-center.md#navigate-a-diagram) or locate those IDs in the indexed catalog. The first unambiguous view in authored order is the starting point. `other_views` counts additional verified views. The optional specification path confirms that a local file exists. Check its lifecycle and contents before relying on it. No explanation, diagram or code is copied into memory.
+
+For example, if the summary identifies a unique `read` declaration, anchor calls on the symbol. Follow file imports and documentation on the file itself.
+
+```bash
+atlas summary reader.ts
+atlas symbols relations --file reader.ts --symbol read --direction inbound --relation calls --content-selection source
+atlas symbols relations --file reader.ts --direction outbound --content-selection source
+atlas symbols relations --file reader.ts --direction inbound --relation documents --content-selection both
+```
+
+For a change review, run `atlas symbols relations --view analysis --analysis-mode impact --vcs working-tree --file reader.ts`. Choose an exact file even when including Git changes. Follow the returned selectors for the affected code.
+
+Check test callers and dependencies in their owning files. Treat lexical matches as candidates. If a binding is `ambiguous`, `unresolved` or `unavailable`, use the ordinary source route and verify the missing declaration or catalog before making an architectural claim. Narrow an `output_limit` read to one fact or follow the supplied cursor for further rows. A stale snapshot requires refresh. A prior source span still needs verification. Preserve the same root, generation and exact selectors when following links. Revisit the affected view after a material change and record only the changed decision, reason and references.
+
+Skill routes preserve each scope’s recorded capability. Verify current availability with the host registry. A `route_conflict` warning means different explicit capabilities apply to one selector. Resolve the conflict against project and issue authority. An absent capability is unknown.
+
 For shared recovery, pass `"initiative":{"kind":"issue","issue":{"number":314}}` to include that issue's reviewed context. Exact agent reads use the initiative from the assignment. A recovery session brief reports when ordinary structural discovery was omitted. Follow its navigation to inspect current paths and recheck unresolved symbols.
 
 At a milestone, decision, material blocker, issue change, or handoff, replace the relevant stable keys and explicitly retire obsolete guidance. Submit the observed scope revision with `atlas_memory_update` or `atlas memory update`. An agent checkpoint also carries the active assignment revision. Publish a handoff deliberately. The parent can read the shared handoff and promote verified evidence through a separate shared-context update. Several local agents may share one checkout: different lanes keep independent revisions, and a stale writer receives a conflict. An unavailable or unverified host route can use an explicit portable operator handoff. The raw local CLI and stdio MCP run under the existing operator trust boundary.

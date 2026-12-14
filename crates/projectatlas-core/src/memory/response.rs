@@ -86,6 +86,9 @@ pub struct MemoryHandoffProjection {
 pub struct MemorySkillApplicability {
     /// Project-goal or exact active initiative scope.
     pub scope: MemorySkillScope,
+    /// Accepted capability identity for this scope, when one was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capability: Option<MemoryLogicalRoute>,
     /// Reviewed explanation from that scope.
     pub rationale: MemoryText,
 }
@@ -110,6 +113,8 @@ pub struct MemoryEffectiveSkill {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryNavigationState {
+    /// An admitted path found by convention, without any policy or authority claim.
+    IndexedCandidate,
     /// Path is present in the selected fresh structural generation.
     CurrentPath,
     /// A fresh structural generation does not contain the referenced path.
@@ -126,18 +131,63 @@ pub enum MemoryNavigationState {
     Unverified,
 }
 
+/// One verified route into the selected checkout's authored architecture.
+/// The catalog remains the only owner of labels, topology and explanations.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MemoryArchitecture {
+    /// The service reserved room for a catalog result before sizing this page.
+    NotEvaluated,
+    /// Full bindings exceeded the output budget. Narrow the request.
+    OutputLimit,
+    /// The first unambiguous element in catalog order for this exact reference.
+    Mapped {
+        /// Stable view identifier within the selected publication.
+        view: String,
+        /// Stable element identifier within the view.
+        element: String,
+        /// Number of additional views with a unique verified match.
+        other_views: usize,
+        /// Indexed specification named by this view, if verified.
+        specification: Option<super::MemorySourcePath>,
+    },
+    /// No available, valid catalog in the verified checkout.
+    Unavailable,
+    /// No exact verified binding in the available catalog.
+    Unresolved,
+    /// Matching declarations or diagram elements were not unique.
+    Ambiguous,
+}
+
 /// Bounded bridge from a portable source reference into the existing navigation funnel.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemoryNavigation {
+    /// Optional diagram route when the source reference was verified and space permits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub architecture: Option<MemoryArchitecture>,
     /// Whether this path should be refreshed or reselected before use.
     pub state: MemoryNavigationState,
     /// Existing folder/files or file/summary continuation, when usable.
     pub next_call: Option<NavigationNextCall>,
-    /// Exact repository-relative path carried by the original reference.
+    /// Exact repository-relative path of the reference or discovery candidate.
     pub path: String,
-    /// Original portable source selector, including any symbol identity or exact span.
+    /// Portable selector, including any authored symbol identity or exact span.
     pub reference: MemoryReference,
+}
+
+/// Read-only discovery in the same selected checkout. No host instruction
+/// or reviewed relationship is inferred from this recommendation.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "capability", rename_all = "snake_case", deny_unknown_fields)]
+pub enum MemoryDiscovery {
+    /// Rank repository entry points for the supplied task.
+    Next {
+        /// Task text from the request or the current assignment.
+        query: MemoryText,
+    },
+    /// Start with the repository overview when no task was supplied.
+    Overview,
 }
 
 /// Actionable recovery conditions without private content.
@@ -146,10 +196,14 @@ pub struct MemoryNavigation {
 pub enum MemoryWarning {
     /// No qualifying reviewed facts were available.
     Empty,
+    /// More navigation candidates existed than the page can suggest.
+    NavigationLimit,
     /// Stored context is near or beyond one limit.
     Pressure,
     /// Source must be verified before trusting structural references.
     SourceRefreshRequired,
+    /// A selector has different explicit capability identities in applicable scopes.
+    RouteConflict,
     /// One required route is stale or unavailable in the trusted registry.
     RouteUnresolved,
     /// The assignment's latest checkpoint is unavailable or has expired.
@@ -218,6 +272,9 @@ pub struct MemoryRecoveryPage {
     /// Selected sparse source-navigation continuations with structural truth.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub navigation: Vec<MemoryNavigation>,
+    /// Task-oriented fallback when no reviewed context applies to the scope.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub discovery: Option<MemoryDiscovery>,
     /// Operational conditions and appropriate reader follow-ups.
     pub warnings: Vec<MemoryWarning>,
     /// Number of eligible rows returned on this page.

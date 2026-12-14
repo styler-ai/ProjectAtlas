@@ -24,6 +24,11 @@ ProjectAtlas SHALL compose a bounded brief on requested recovery using the exact
 - **AND** it is directed to compare architecture with current implementation and record only changed conclusions and references
 - **AND** each claimed link requires a validated catalog binding, reviewed reference or resolved relation in the verified checkout and generation, with bounded discovery or explicit uncertainty for missing or ambiguous bindings
 
+#### Scenario: An agent requests impact without an anchor
+- **WHEN** a CLI or MCP caller requests impact analysis without a file, including with working-tree evidence
+- **THEN** the response identifies the missing analysis file and gives a bounded discovery route
+- **AND** detailed navigation keeps its own recovery guidance and entrypoint analysis still accepts explicit entrypoint anchors
+
 ### Requirement: Memory remains current without losing durable decisions
 ProjectAtlas SHALL distinguish authoritative invalidation from uncertainty. Recovery SHALL exclude obsolete information from current guidance independently of physical cleanup.
 

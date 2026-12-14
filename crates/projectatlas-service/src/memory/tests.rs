@@ -368,8 +368,57 @@ fn selected_initiative_filters_all_shared_modes_and_merges_skill_routes()
         exact.returned == 0,
         "exact read crossed the admitted initiative",
     )?;
+    for (revision, override_id, expected_conflict) in [(1, "rust-v2", true), (2, "rust-v1", false)]
+    {
+        let mut routes = wire["upsert"]
+            .as_array()
+            .ok_or_else(|| io::Error::other("missing fixture routes"))?[..2]
+            .to_vec();
+        routes[0]["body"]["route"]["capability"] = json!("rust-v1");
+        routes[1]["body"]["route"]["capability"] = json!(override_id);
+        let change = json!({"scope":"shared_context", "expected_revision":revision.to_string(), "upsert":routes});
+        store.apply_memory_update(
+            decode_memory_request(&serde_json::to_vec(&change)?)?,
+            &MemoryWriteAuthority::LocalOperator,
+            limits,
+            101,
+        )?;
+        let merged = read(json!({"scope":{"view":"shared_context"}, "initiative":issue}))?;
+        let route = &merged.skill_routes[0];
+        let identities = route
+            .applicability
+            .iter()
+            .filter_map(|entry| {
+                entry
+                    .capability
+                    .as_ref()
+                    .map(projectatlas_core::memory::MemoryLogicalRoute::as_str)
+            })
+            .collect::<Vec<_>>();
+        require(
+            identities == ["rust-v1", override_id],
+            "lost scope-specific capability identities",
+        )?;
+        require(
+            merged
+                .warnings
+                .contains(&super::MemoryWarning::RouteConflict)
+                == expected_conflict
+                && merged
+                    .warnings
+                    .contains(&super::MemoryWarning::RouteUnresolved)
+                    == expected_conflict
+                && (route.resolution == super::MemoryRouteResolution::Stale) == expected_conflict,
+            "failed to identify or clear a route conflict",
+        )?;
+        let plain = read(json!({"scope":{"view":"shared_context"}}))?;
+        require(
+            plain.warnings.is_empty() && plain.skill_routes[0].applicability.len() == 1,
+            "other scope introduced a false conflict",
+        )?;
+    }
     let retire = json!({
-        "scope":"shared_context", "expected_revision":"1",
+        "scope":"shared_context", "expected_revision":"3",
         "remove":[{"kind":"skill_route","key":"active"}],
     });
     store.apply_memory_update(

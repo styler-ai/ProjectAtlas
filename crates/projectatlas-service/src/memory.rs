@@ -6,15 +6,16 @@ mod tests;
 
 use self::cursor::CursorState;
 use crate::{ServiceResult, with_index_read_snapshot};
-use projectatlas_core::IndexGeneration;
 use projectatlas_core::graph::{EntitySelector, GraphEntityKey, ProjectInstanceId, SymbolSelector};
 use projectatlas_core::memory::{
-    MemoryAgentInstance, MemoryAssignmentStatus, MemoryBudgetLimits, MemoryContractError,
-    MemoryEffectiveSkill, MemoryFactBody, MemoryInitiative, MemoryKind, MemoryNavigation,
-    MemoryNavigationState, MemoryPressureBand, MemoryRead, MemoryReadMode, MemoryReadOutcome,
-    MemoryReadScope, MemoryRecoveryPage, MemoryReference, MemoryRouteResolution,
-    MemorySkillApplicability, MemorySkillScope, MemoryWarning, StoredMemoryFact,
+    MemoryAgentInstance, MemoryArchitecture, MemoryAssignmentStatus, MemoryBudgetLimits,
+    MemoryContractError, MemoryDiscovery, MemoryEffectiveSkill, MemoryFactBody, MemoryInitiative,
+    MemoryKind, MemoryNavigation, MemoryNavigationState, MemoryPressureBand, MemoryRead,
+    MemoryReadMode, MemoryReadOutcome, MemoryReadScope, MemoryRecoveryPage, MemoryReference,
+    MemoryRouteResolution, MemorySkillApplicability, MemorySkillScope, MemoryWarning,
+    StoredMemoryFact,
 };
+use projectatlas_core::{IndexGeneration, NodeKind};
 use projectatlas_core::{NavigationNextCall, NavigationNextCapability};
 use projectatlas_db::{AtlasStore, DbError, MemoryFactPageSelection, MemoryStoreState};
 use serde::Serialize;
@@ -133,6 +134,45 @@ pub fn recover_memory(
         let mut page = begin_page(state, &cursor, limits, source, generation);
         let start = cursor.offset;
         let selected = select_page(store, request, &mut page, start, limit, now)?;
+        page.navigation = navigation(store, &page.outcome, page.project_instance, source)?;
+        if start == 0
+            && selected.selected == 0
+            && request.mode == MemoryReadMode::Recover
+            && request.identity.is_none()
+            && request.kind.is_none()
+            && matches!(
+                page.outcome,
+                MemoryReadOutcome::SharedContext { .. } | MemoryReadOutcome::Agent { .. }
+            )
+        {
+            if !page.warnings.contains(&MemoryWarning::Empty) {
+                page.warnings.push(MemoryWarning::Empty);
+            }
+            if source != MemorySourceState::RefreshRequired {
+                let task = request.query.as_ref().or_else(|| match &page.outcome {
+                    MemoryReadOutcome::Agent { assignment, .. }
+                        if assignment.status == MemoryAssignmentStatus::Active =>
+                    {
+                        Some(&assignment.terms.outcome)
+                    }
+                    _ => None,
+                });
+                page.discovery =
+                    Some(
+                        task.map_or(MemoryDiscovery::Overview, |query| MemoryDiscovery::Next {
+                            query: query.clone(),
+                        }),
+                    );
+                if matches!(source, MemorySourceState::Fresh(_)) {
+                    discover_guidance(store, &mut page.navigation)?;
+                }
+                // The task route and guide suggestions share the same four slots.
+                if page.navigation.len() >= NAVIGATION_LIMIT {
+                    page.navigation.truncate(NAVIGATION_LIMIT - 1);
+                    page.warnings.push(MemoryWarning::NavigationLimit);
+                }
+            }
+        }
         fit_page(
             store,
             &mut page,
@@ -140,7 +180,6 @@ pub fn recover_memory(
             start,
             &selected,
             limits,
-            source,
             output,
         )?;
         Ok(page)
@@ -208,6 +247,7 @@ fn begin_page(
         outcome: MemoryReadOutcome::Status,
         skill_routes: Vec::new(),
         navigation: Vec::new(),
+        discovery: None,
         warnings,
         returned: 0,
         omitted: None,
@@ -413,16 +453,33 @@ fn merge_routes(facts: Vec<StoredMemoryFact>) -> Vec<MemoryEffectiveSkill> {
         }
         entry.1.applicability.push(MemorySkillApplicability {
             scope: route.scope,
+            capability: route.capability,
             rationale: route.rationale,
         });
     }
     let mut routes: Vec<_> = merged.into_values().collect();
+    for (_, route) in &mut routes {
+        if route.resolution == MemoryRouteResolution::Current && conflicting_capabilities(route) {
+            route.resolution = MemoryRouteResolution::Stale;
+        }
+    }
     routes.sort_by(|left, right| {
         left.0
             .cmp(&right.0)
             .then(left.1.selector.cmp(&right.1.selector))
     });
     routes.into_iter().map(|(_, route)| route).collect()
+}
+
+/// An unspecified identity is not evidence that two capabilities differ.
+fn conflicting_capabilities(route: &MemoryEffectiveSkill) -> bool {
+    let mut identities = route
+        .applicability
+        .iter()
+        .filter_map(|scope| scope.capability.as_ref());
+    identities
+        .next()
+        .is_some_and(|first| identities.any(|other| other != first))
 }
 
 /// Maximum number of source continuations in one recovery page.
@@ -436,19 +493,27 @@ fn fit_page(
     start: u32,
     selection: &PageSelection,
     limits: MemoryBudgetLimits,
-    source: MemorySourceState,
     output: MemoryOutput,
 ) -> ServiceResult<()> {
-    page.navigation = navigation(store, &page.outcome, page.project_instance, source)?;
-    if page
-        .skill_routes
-        .iter()
-        .any(|route| route.resolution != MemoryRouteResolution::Current)
-    {
-        page.warnings.push(MemoryWarning::RouteUnresolved);
-    }
     let mut visible = selection.selected;
     loop {
+        // Only report conditions on this page, including after byte trimming.
+        page.warnings.retain(|warning| {
+            !matches!(
+                warning,
+                MemoryWarning::RouteConflict | MemoryWarning::RouteUnresolved
+            )
+        });
+        if page.skill_routes.iter().any(conflicting_capabilities) {
+            page.warnings.push(MemoryWarning::RouteConflict);
+        }
+        if page
+            .skill_routes
+            .iter()
+            .any(|route| route.resolution != MemoryRouteResolution::Current)
+        {
+            page.warnings.push(MemoryWarning::RouteUnresolved);
+        }
         page.returned = visible + mandatory_rows(&page.outcome);
         let next = start + visible;
         let more = selection.more || visible < selection.selected;
@@ -468,7 +533,10 @@ fn fit_page(
             page.warnings.push(MemoryWarning::OutputLimit);
         }
         if !page.navigation.is_empty() {
-            page.navigation.clear();
+            page.navigation.pop();
+            continue;
+        }
+        if page.discovery.take().is_some() {
             continue;
         }
         if remove_last_optional_row(page) {
@@ -560,7 +628,12 @@ fn navigation(
         let state = match source {
             MemorySourceState::RefreshRequired => MemoryNavigationState::RefreshRequired,
             MemorySourceState::Unverified => MemoryNavigationState::Unverified,
-            MemorySourceState::Fresh(_) if store.load_node_by_path(path)?.is_none() => {
+            MemorySourceState::Fresh(_)
+                if store.load_node_by_path(path)?.is_none_or(|indexed| {
+                    (indexed.node.kind == NodeKind::Folder)
+                        != matches!(reference, MemoryReference::Folder { .. })
+                }) =>
+            {
                 MemoryNavigationState::MissingPath
             }
             MemorySourceState::Fresh(generation) => {
@@ -579,7 +652,21 @@ fn navigation(
             capability,
             path: path.to_owned(),
         });
+        // Reserve a small explicit state before fitting the page, so an
+        // oversized catalog link never costs a continuation or silently vanishes.
+        let architecture = matches!(
+            (reference, state),
+            (
+                MemoryReference::File { .. },
+                MemoryNavigationState::CurrentPath
+            ) | (
+                MemoryReference::Symbol { .. },
+                MemoryNavigationState::CurrentSymbol
+            )
+        )
+        .then_some(MemoryArchitecture::NotEvaluated);
         output.push(MemoryNavigation {
+            architecture,
             state,
             next_call,
             path: path.to_owned(),
@@ -592,6 +679,153 @@ fn navigation(
     Ok(output)
 }
 
+/// Discover conventional guides only in a verified index. Never read or
+/// execute their contents. Keep the highest priority direct assignment anchor.
+fn discover_guidance(store: &AtlasStore, output: &mut Vec<MemoryNavigation>) -> ServiceResult<()> {
+    let mut candidates = vec!["AGENTS.md".to_owned()];
+    // Probe at most eight ancestors, nearest first, for one selected task.
+    if let Some(task) = output.iter().find(|row| {
+        matches!(
+            row.state,
+            MemoryNavigationState::CurrentPath
+                | MemoryNavigationState::CurrentSymbol
+                | MemoryNavigationState::SpanNeedsVerification
+                | MemoryNavigationState::UnresolvedSymbol
+        )
+    }) {
+        let path = task.path.as_str();
+        let folder = if matches!(task.reference, MemoryReference::Folder { .. }) {
+            Some(path)
+        } else {
+            path.rsplit_once('/').map(|(parent, _)| parent)
+        };
+        for parent in std::iter::successors(folder, |path| {
+            path.rsplit_once('/').map(|(parent, _)| parent)
+        })
+        .take(8)
+        {
+            if parent != "." {
+                candidates.push(format!("{parent}/AGENTS.md"));
+            }
+        }
+    }
+    candidates.extend(
+        [
+            "memory-bank/README.md",
+            "README.md",
+            "atlas.architecture.json",
+        ]
+        .map(str::to_owned),
+    );
+    let nodes = store.load_nodes_by_paths(&candidates)?;
+    let mut guides = Vec::new();
+    for path in candidates {
+        if !nodes.iter().any(|entry| {
+            entry.node.path == path
+                && entry.node.kind == NodeKind::File
+                && entry.node.content_hash.is_some()
+        }) {
+            continue;
+        }
+        if let Some(position) = output.iter().position(|row| row.path == path) {
+            guides.push(output.remove(position));
+            continue;
+        }
+        let Ok(file) = path.clone().try_into() else {
+            continue;
+        };
+        guides.push(MemoryNavigation {
+            architecture: None,
+            state: MemoryNavigationState::IndexedCandidate,
+            reference: MemoryReference::File {
+                path: file,
+                span: None,
+            },
+            next_call: Some(NavigationNextCall {
+                capability: NavigationNextCapability::Summary,
+                path: path.clone(),
+            }),
+            path,
+        });
+    }
+    if !output.is_empty() && guides.len() >= NAVIGATION_LIMIT - 1 {
+        guides.insert(NAVIGATION_LIMIT - 2, output.remove(0));
+    }
+    guides.append(output);
+    *output = guides;
+    Ok(())
+}
+
+/// Keep graph verification and architecture recovery on one portable identity.
+fn symbol_selector(reference: &MemoryReference) -> Option<SymbolSelector> {
+    let MemoryReference::Symbol {
+        path,
+        name,
+        symbol_kind,
+        parent,
+        signature,
+        ..
+    } = reference
+    else {
+        return None;
+    };
+    Some(SymbolSelector {
+        file: path.path().clone(),
+        name: name.clone(),
+        kind: *symbol_kind,
+        parent: parent.clone(),
+        signature: signature.clone(),
+    })
+}
+
+/// Confirm that an unambiguous diagram declaration is the exact symbol
+/// verified by memory recovery, including qualified scope and signature.
+/// Reuse the complete, path-ordered batch already read for the catalog.
+///
+/// # Errors
+///
+/// Propagates storage, work-limit and cancellation errors from qualification.
+pub fn memory_declaration_matches(
+    store: &AtlasStore,
+    batch: &projectatlas_db::SymbolBatchRead,
+    reference: &MemoryReference,
+    control: &projectatlas_core::IndexWorkControl,
+) -> ServiceResult<bool> {
+    let Some(selector) = symbol_selector(reference) else {
+        return Ok(false);
+    };
+    if batch.truncated || batch.reached_limit.is_some() {
+        return Ok(false);
+    }
+    let path = selector.file.as_str();
+    let Some(rows) = batch
+        .rows
+        .chunk_by(|a, b| a.path == b.path)
+        .find(|group| group.first().is_some_and(|row| row.path == path))
+    else {
+        return Ok(false);
+    };
+    let mut found = rows
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.name == selector.name.as_str());
+    let Some((ordinal, row)) = found.next() else {
+        return Ok(false);
+    };
+    if found.next().is_some() {
+        return Ok(false);
+    }
+    let parents = crate::DeclarationParents::load(
+        store,
+        path,
+        rows,
+        true,
+        projectatlas_db::MAX_SYMBOL_BATCH_DECODED_BYTES.saturating_sub(batch.work.decoded_bytes),
+        Some(control),
+    )?;
+    Ok(parents.is_some_and(|p| p.matches(ordinal, row, &selector)))
+}
+
 /// Reuse canonical graph selectors for identity; a prior source span always requires rechecking.
 fn verified_reference_state(
     store: &AtlasStore,
@@ -599,24 +833,8 @@ fn verified_reference_state(
     generation: IndexGeneration,
     reference: &MemoryReference,
 ) -> ServiceResult<MemoryNavigationState> {
-    if let MemoryReference::Symbol {
-        path,
-        name,
-        symbol_kind,
-        parent,
-        signature,
-        span,
-    } = reference
-    {
-        let selector = EntitySelector::Symbol {
-            symbol: SymbolSelector {
-                file: path.path().clone(),
-                name: name.clone(),
-                kind: *symbol_kind,
-                parent: parent.clone(),
-                signature: signature.clone(),
-            },
-        };
+    if let Some(symbol) = symbol_selector(reference) {
+        let selector = EntitySelector::Symbol { symbol };
         let key = GraphEntityKey::new(project, &selector);
         if store
             .repository_graph_entity(&key)?
@@ -624,11 +842,13 @@ fn verified_reference_state(
         {
             return Ok(MemoryNavigationState::UnresolvedSymbol);
         }
-        return Ok(if span.is_some() {
-            MemoryNavigationState::SpanNeedsVerification
-        } else {
-            MemoryNavigationState::CurrentSymbol
-        });
+        return Ok(
+            if matches!(reference, MemoryReference::Symbol { span: Some(_), .. }) {
+                MemoryNavigationState::SpanNeedsVerification
+            } else {
+                MemoryNavigationState::CurrentSymbol
+            },
+        );
     }
     if matches!(reference, MemoryReference::File { span: Some(_), .. }) {
         Ok(MemoryNavigationState::SpanNeedsVerification)
