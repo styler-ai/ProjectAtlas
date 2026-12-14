@@ -109,3 +109,9 @@ The [native camera rerun](https://github.com/styler-ai/ProjectAtlas/actions/runs
 Both camera modes and the live workspace passed on [Windows](https://github.com/styler-ai/ProjectAtlas/actions/runs/49294184965/job/151669232293). The routing check then failed to find a selector by looking for the local path inside serialized MCP text. A temporary directory containing a comma and quotation marks reproduced the failed assertion on Linux. The original Windows log does not show the path spelling.
 
 The fixture now requires two worktrees in an untruncated response and takes the returned selector for the sole active, available, unregistered linked row. After registration and initialization the same selector must carry the feature alias and the project ID read directly in the sibling, distinct from the control. Ordinary and escaped temporary roots both passed the full Linux routing check, including 64-agent paging, reassignment, telemetry and retirement.
+
+## Contention and source notifications
+
+A [Windows unit check](https://github.com/styler-ai/ProjectAtlas/actions/runs/49386929675/job/152000516059) rejected the frame in a brief registry-lock test. The fixture still received asynchronous notifications while expecting only a lock transition. Injecting a source notification with the registry locked reproduced the same error on Linux. The hosted log did not record the particular notification.
+
+The test now detaches native delivery before capturing the baseline. It exercises persistent and temporary contention, then queues an event through the normal ingress counter while the state lock is held. Clearing contention must still reject that frame. A subsequent negative observation must refuse without retry. Native watcher and installed refresh coverage remain independent. All 62 Linux source-observation tests and ten focused repetitions passed. Production admission is unchanged.

@@ -5285,6 +5285,15 @@ mod tests {
         let temp = tempfile::tempdir()?;
         let (database, source) = indexed_project(temp.path())?;
         let registry = SourceObservationRegistry::default();
+        // A late native notification legitimately invalidates a verified
+        // frame. Control ingress before capturing the lock-only baseline.
+        let binding = SourceBinding::new(&database, temp.path(), None)?;
+        drop(
+            registry
+                .entry(binding.clone(), &test_control())?
+                .ok_or("missing observer")?,
+        );
+        detach_native_delivery(&registry, &database, temp.path())?;
         let read = registry.with_verified_read(
             &database,
             temp.path(),
@@ -5307,11 +5316,8 @@ mod tests {
             "brief contention invalidated an unchanged frame",
         )?;
         let entry = registry
-            .entry(
-                SourceBinding::new(&database, temp.path(), None)?,
-                &test_control(),
-            )?
-            .ok_or_else(|| std::io::Error::other("missing observer"))?;
+            .entry(binding, &test_control())?
+            .ok_or("missing observer")?;
         let mut state = Some(
             entry
                 .state
@@ -5322,11 +5328,21 @@ mod tests {
             registry.observe_with_retry(&read.stamp, || state.take().is_some()),
             "brief state contention invalidated an unchanged frame",
         )?;
-        registry.inject_test_event(
-            &database,
-            temp.path(),
-            None,
+        // Queue a source event while holding the same lock. After the
+        // contention clears, the old stamp must still be rejected.
+        let mut state = Some(
+            entry
+                .state
+                .lock()
+                .map_err(|_poisoned| lock_error(temp.path(), "test state"))?,
+        );
+        entry.publish_test_event(
             Event::new(EventKind::Modify(notify::event::ModifyKind::Any)).add_path(source),
+        )?;
+        let current = registry.observe_with_retry(&read.stamp, || state.take().is_some());
+        require(
+            !current && state.is_none(),
+            "contention masked a queued change",
         )?;
         let mut retried = false;
         let current = registry.observe_with_retry(&read.stamp, || {
