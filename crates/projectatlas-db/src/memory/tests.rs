@@ -668,6 +668,26 @@ fn exact_agent_lanes_hold_independent_revisions_and_revoke_shared_progress()
         "handoff should preserve chosen contents and assignment revision",
     )?;
 
+    require(
+        store.memory_handoff_revision(&target_a, assignment_a)? == Some(published.revision)
+            && store
+                .memory_handoff_revision(&target_b, assignment_b)?
+                .is_none()
+            && matches!(
+                copies.memory_handoff_revision(&target_a, assignment_a),
+                Err(crate::DbError::MemoryContract(
+                    MemoryContractError::ScopeNotAdmitted
+                ))
+            ),
+        "published, unpublished and wrong-checkout lanes must remain distinct",
+    )?;
+    // A second connection can revise the assignment between the public
+    // stamp and payload reads. A reader must never combine those snapshots.
+    let reader = AtlasStore::open_read_only_for_project(&database, &root)?;
+    if !reader.has_active_read_snapshot() {
+        reader.begin_index_read_snapshot()?;
+    }
+    let before = reader.memory_handoff_revision(&target_a, assignment_a)?;
     let changed = store.apply_memory_update(
         assignment(
             &target_a,
@@ -685,6 +705,27 @@ fn exact_agent_lanes_hold_independent_revisions_and_revoke_shared_progress()
     else {
         return Err(io::Error::other("parent revision failed").into());
     };
+    require(
+        matches!(
+            store.memory_handoff_revision(&target_a, assignment_a),
+            Err(crate::DbError::MemoryContract(
+                MemoryContractError::ScopeNotAdmitted
+            ))
+        ) && store.memory_handoff_revision(&target_a, revised)?.is_none(),
+        "a prior assignment cannot confirm a new lane with no handoff",
+    )?;
+    require(
+        before == Some(published.revision)
+            && reader.memory_handoff_projection(&target_a)? == Some(published),
+        "a simultaneous revision changed an already captured publication",
+    )?;
+    reader.finish_index_read_snapshot()?;
+    require(
+        reader
+            .memory_handoff_revision(&target_a, revised)?
+            .is_none(),
+        "a fresh read retained the old publication",
+    )?;
     let current = store.memory_agent_snapshot(&target_a, 103)?;
     require(
         current.checkpoint.is_none() && store.memory_handoff_projection(&target_a)?.is_none(),
@@ -755,7 +796,14 @@ fn exact_agent_lanes_hold_independent_revisions_and_revoke_shared_progress()
         "terminal state missing",
     )?;
     require(
-        completed.checkpoint.is_none() && store.memory_handoff_projection(&target_a)?.is_none(),
+        completed.checkpoint.is_none()
+            && store.memory_handoff_projection(&target_a)?.is_none()
+            && matches!(
+                store.memory_handoff_revision(&target_a, terminal),
+                Err(crate::DbError::MemoryContract(
+                    MemoryContractError::ScopeNotAdmitted
+                ))
+            ),
         "completed lane must have no live checkpoint or publication",
     )?;
     let write = store.apply_memory_update(

@@ -310,6 +310,15 @@ def verify_windows_mcp_interrupts(native, projectatlas, cmd_shim, root, cwd, env
             assert status == host_status, (entry, status, host_status)
 
 
+def verify_center(native, root, consumer, env):
+    # Exercise the actual staged binary on each host. Keep SQLite on the
+    # private native fixture volume even when the runner uses tmpfs.
+    heartbeat = Path(__file__).resolve().parents[2] / "docs/design/architecture-steering/check_heartbeat.cjs"
+    receipt = run(["node", heartbeat], native, cwd=consumer,
+                  env={**env, "TEMP": str(root), "TMP": str(root), "TMPDIR": str(root)})
+    print(receipt.stdout.decode("utf-8").strip())
+
+
 def verify_consumer(tarball, archive, version, root, npm_cli=None):
     consumer = root / "consumer fixture"
     repository = root / "source fixture"
@@ -387,6 +396,8 @@ def verify_consumer(tarball, archive, version, root, npm_cli=None):
         verify_mcp(native_command, repository, env, version, source)
         verify_mcp(cmd_shim, repository, env, version, source)
         verify_windows_mcp_interrupts(native, projectatlas, cmd_shim, root, repository, env, version, source)
+
+    verify_center(native, root, consumer, env)
 
     run(npm, "uninstall", "projectatlas", "--ignore-scripts", cwd=consumer, env=env)
     assert native.is_file() and not list(shims.glob("atlas*")), native

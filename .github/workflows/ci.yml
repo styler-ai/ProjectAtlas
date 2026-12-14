@@ -560,6 +560,7 @@ jobs:
           set -euo pipefail
           cargo test --locked -p projectatlas-fs --lib --all-features
           cargo test --locked -p projectatlas-db --lib --all-features sqlite_profile::tests:: -- --nocapture
+          cargo test --locked -p projectatlas-db --lib --all-features database_file_identity::session_tests::session_pins_open_database_across_reopen_and_rejects_copy -- --exact --nocapture
           cargo test --locked -p projectatlas-db --lib --all-features tests::native_root_discovery_admits_one_snapshot_and_rechecks_schema -- --exact --nocapture
           if [[ "$RUNNER_OS" != "Windows" ]]; then
             cargo test --locked -p projectatlas-db --lib --all-features database_file_identity::tests:: -- --nocapture

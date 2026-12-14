@@ -118,6 +118,9 @@ pub struct RootScanMatcher<'a> {
     matcher: Option<IncrementalIgnore>,
     /// Validated children whose policy the native matcher is allowed to load.
     contexts: BTreeSet<PathBuf>,
+    /// Native lookups including ancestor admission, used to detect repeated work.
+    #[cfg(test)]
+    match_calls: usize,
     /// Estimated retained child inputs, native keys and wrapper bookkeeping.
     cached_input_bytes: u64,
     /// Root, ancestor and child context admissions, including reloads.
@@ -151,6 +154,8 @@ impl RootScanPolicy {
             seed: None,
             matcher: None,
             contexts: BTreeSet::new(),
+            #[cfg(test)]
+            match_calls: 0,
             cached_input_bytes: 0,
             directory_contexts: 0,
             policy_bytes: 0,
@@ -197,44 +202,42 @@ impl RootScanMatcher<'_> {
             return Ok(false);
         }
         self.load_seed(relative)?;
-        // A native match can load all ancestors. Admit them one at a time so
-        // no pruned directory's own input is inspected, let alone parsed.
-        let mut parents = relative
-            .ancestors()
-            .skip(1)
-            .filter(|path| !path.as_os_str().is_empty())
+        // A context is inserted only after its complete ancestor chain
+        // has passed native matching and input admission. Reuse that prefix
+        // only within this pass, while its matching native cache is retained.
+        let parents = || {
+            relative
+                .ancestors()
+                .skip(1)
+                .filter(|p| !p.as_os_str().is_empty())
+        };
+        let mut pending = parents()
+            .take_while(|parent| !self.contexts.contains(*parent))
             .collect::<Vec<_>>();
-        parents.reverse();
-        let new_contexts = parents
-            .iter()
-            .filter(|parent| !self.contexts.contains(**parent))
-            .count();
-        let new_key_bytes = parents
-            .iter()
-            .filter(|parent| !self.contexts.contains(**parent))
-            .fold(0_u64, |bytes, parent| {
-                bytes.saturating_add(self.context_key_bytes(parent))
-            });
-        if new_contexts != 0
-            && (self.contexts.len().saturating_add(new_contexts) > CACHED_CONTEXTS
+        let new_key_bytes = pending.iter().fold(0_u64, |bytes, parent| {
+            bytes.saturating_add(self.context_key_bytes(parent))
+        });
+        if !pending.is_empty()
+            && (self.contexts.len().saturating_add(pending.len()) > CACHED_CONTEXTS
                 || self.cached_input_bytes.saturating_add(new_key_bytes) > CACHED_INPUT_BYTES)
         {
             self.matcher = self.seed.clone();
             self.contexts.clear();
             self.cached_input_bytes = 0;
+            // Eviction also removed the previously shared prefix. Re-admit
+            // and charge it before a descendant can load its own rules.
+            pending = parents().collect();
         }
-        for parent in parents {
+        for parent in pending.into_iter().rev() {
             if self.matches(parent, true)? {
                 return Ok(true);
             }
-            if !self.contexts.contains(parent) {
-                let bytes = self.admit_directory(&self.policy.root.join(parent))?;
-                self.cached_input_bytes = self
-                    .cached_input_bytes
-                    .saturating_add(bytes)
-                    .saturating_add(self.context_key_bytes(parent));
-                self.contexts.insert(parent.to_path_buf());
-            }
+            let bytes = self.admit_directory(&self.policy.root.join(parent))?;
+            self.cached_input_bytes = self
+                .cached_input_bytes
+                .saturating_add(bytes)
+                .saturating_add(self.context_key_bytes(parent));
+            self.contexts.insert(parent.to_path_buf());
         }
         self.matches(
             relative,
@@ -320,6 +323,10 @@ impl RootScanMatcher<'_> {
             path: self.policy.root.clone(),
             source: io::Error::other("source policy matcher has no loaded root"),
         })?;
+        #[cfg(test)]
+        {
+            self.match_calls += 1;
+        }
         let matched = native_match(matcher, &self.policy.root, relative, is_dir)?;
         self.check()?;
         Ok(matched)
@@ -432,6 +439,62 @@ mod tests {
         require(
             !policy.excludes_path(Path::new("nested/hidden.md"))?,
             "single-path API lost fresh semantics",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn batch_policy_reuses_only_an_admitted_prefix_and_rechecks_after_eviction()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        fs::create_dir_all(root.join("a/b/c"))?;
+        fs::create_dir_all(root.join("a/b/d"))?;
+        fs::write(root.join("a/.ignore"), "private/\n")?;
+        fs::write(root.join("a/b/c/.ignore"), "hidden.md\n")?;
+        let control = IndexWorkControl::new(IndexCancellation::new(), None);
+        let policy = RootScanPolicy::discover(root, &ScanOptions::default(), &control)?;
+        let mut matcher = policy.batch_matcher(&control);
+        require(
+            matcher.excludes_path(Path::new("a/b/c/hidden.md"))?,
+            "child exclusion missed",
+        )?;
+        let initial = matcher.match_calls;
+        require(
+            !matcher.excludes_path(Path::new("a/b/c/visible.md"))?,
+            "new leaf was skipped",
+        )?;
+        require(
+            matcher.match_calls == initial + 1,
+            "shared prefix was matched again",
+        )?;
+        require(
+            !matcher.excludes_path(Path::new("a/b/d/other.md"))?,
+            "sibling was excluded",
+        )?;
+        require(
+            matcher.match_calls == initial + 3,
+            "new suffix did not get exactly one parent check",
+        )?;
+        require(
+            matcher.excludes_path(Path::new("a/private/item.md"))?,
+            "pruned branch admitted",
+        )?;
+        require(
+            !matcher.contexts.contains(Path::new("a/private")),
+            "pruned parent cached",
+        )?;
+        fs::write(root.join("a/.ignore"), "b/\n")?;
+        matcher.cached_input_bytes = CACHED_INPUT_BYTES;
+        let before = matcher.directory_contexts;
+        require(
+            matcher.excludes_path(Path::new("a/b/new/item.md"))?,
+            "evicted prefix skipped revised policy",
+        )?;
+        require(
+            matcher.directory_contexts == before + 1
+                && !matcher.contexts.contains(Path::new("a/b")),
+            "eviction did not re-admit only the visible prefix",
         )?;
         Ok(())
     }

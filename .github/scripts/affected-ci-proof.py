@@ -787,6 +787,14 @@ def plan_changes(
                 test_targets.add("e2e_delivery")
                 reasons.append("CLI E2E inventory requires its executable validator")
                 continue
+            # These inputs drive the installed Chromium suite, even on a docs-only diff.
+            if path.startswith("docs/design/architecture-steering/") and path.endswith(
+                (".cjs", ".js", ".mjs", ".json")
+            ):
+                test_targets.add("e2e_delivery")
+                add_platform(platforms, PLUGIN_PLATFORM_LABELS, "plugin")
+                reasons.append(f"installed Center browser contract owns {path}")
+                continue
             if owning_tests := EXECUTABLE_GUIDANCE_TEST_TARGETS.get(path):
                 packages.add("projectatlas-cli")
                 test_targets.update(owning_tests)
@@ -1655,7 +1663,22 @@ def self_test() -> None:
     )
     assert platform["test_targets"] == ["e2e_delivery", "installer_trust_boundaries"]
 
+    for asset in ("performance.md", "workspace-overview.png"):
+        center_doc = plan_changes(
+            base="a" * 40,
+            head="b" * 40,
+            event="pull_request",
+            changes=[Change("M", (f"docs/design/architecture-steering/{asset}",))],
+            graph=graph,
+        )
+        assert not center_doc["jobs"]["platform"], asset
+
     for plugin_change in (
+        "docs/design/architecture-steering/check_camera.cjs",
+        "docs/design/architecture-steering/check_process.cjs",
+        "docs/design/architecture-steering/browser-fixture.json",
+        "docs/design/architecture-steering/package.json",
+        "docs/design/architecture-steering/package-lock.json",
         *INSTALLER_SCRIPT_PATHS,
         "plugins/projectatlas/.codex-plugin/plugin.json",
         "crates/projectatlas-cli/tests/e2e_delivery.rs",
@@ -1668,6 +1691,8 @@ def self_test() -> None:
             graph=graph,
         )
         rows = plugin_proof["platform_matrix"]["include"]
+        assert "e2e_delivery" in plugin_proof["test_targets"], plugin_change
+        assert all("plugin" in row["contracts"] for row in rows), plugin_change
         assert [row["label"] for row in rows] == [
             "linux", "windows", "macos-x64", "macos-arm64"
         ], plugin_change

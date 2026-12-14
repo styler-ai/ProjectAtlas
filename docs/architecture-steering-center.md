@@ -2,15 +2,102 @@
 
 Open Overview to see every admitted agent and subagent, their current task, state, and open-task count. Click an agent to open its task and assignment details. Follow a verified task or work focus into Architecture, then explore related source and documentation in the Code & Docs Graph. Token Savings is a separate view. The selected worktree and agent carry across navigation.
 
+Expand a task in Overview to see who reported it and when. A reported location describes the host or agent’s claim. **Show in architecture** requires a verified match. A GitHub issue opens in a new tab only when its assignment identifies the owner and repository. For an OpenSpec task, expand its number to find the change, checkout and checklist path. Confirm its current status in that checkout.
+
+In Token Savings, choose **Exact checkout** for local events. On the control checkout, **Repository · last sync** also includes synchronized totals from active and retired worktrees. Open a metric to inspect the estimate policy and coverage. Open a category for its baseline and confidence. A negative estimate means the Atlas response cost more tokens than the baseline. Provider charges are unavailable.
+
+## Start a session
+
+Run `atlas center` in an indexed checkout and open the full printed link locally. Keep the link private. The URL fragment grants access to local evidence and is removed from the address bar on load. Reopen the original link after a reload. Stop the foreground process to end the session early. It expires after one hour.
+
+To view the Center beside a chat in the [ChatGPT desktop browser](https://learn.chatgpt.com/docs/browser#use-the-desktop-browser), choose **New tab** on the same computer, then paste the full link into the address bar. On Linux and Windows the shortcut is Ctrl+T. On macOS use Cmd+T. Keep the link out of chat messages. If the built-in browser is unavailable, use a local browser. Choose **Architecture** in the sidebar. Opening a tab does not connect an agent host.
+
+A visible window keeps updating even when you type in another window. A hidden tab pauses workspace and token refresh. It clears live highlights until the next confirmation after you return. An open direction dialog can still check an outstanding receipt. The host can keep delivering messages while the tab is hidden.
+
+- Use `atlas center --worktree feature` to include an existing, initialized alias. Repeat the flag for up to three siblings. The current checkout occupies slot zero. Siblings follow in argument order. The picker changes the displayed checkout without switching Git branches.
+- Use `atlas center --graph-only` for the read-only browser. Refresh saved changes with `atlas watch --once` in that checkout. Selecting another publication discards old cursors.
+- In the live workspace a browser heartbeat leases one native observer per checkout. A save invalidates live focus and the runtime performs its normal bounded incremental refresh. If a full refresh is required, use the runtime’s indicated recovery command from the affected checkout. Reopen the session if a checkout or its database was replaced.
+- A change to ignore rules can require full verification. The Center closes the open source and disables the historical graph. Run `atlas watch --once` in the affected checkout and follow any further recovery guidance it returns. The open search updates when Atlas verifies the new publication.
+- Each checkout shows up to 32 active assignments. Overview flags additional assignments. When the reports exceed one response, the Center fetches smaller pages automatically. A changed assignment discards that checkout’s partial list and retries while other checkouts stay available.
+- An empty Overview means the host has no visible assignments in this scope. Opening the viewer alone cannot reveal an agent’s conversation, current task or identity. Connect a cooperating host to receive explicit activity and direction.
+
+The checkout’s SQLite database owns the code graph, reviewed purposes, Memory Atlas assignments and token accounting. The renderer resolves a versioned catalog against the same publication, sharing a bounded in-memory projection across tabs. Unconfirmed data becomes historical within two seconds. The observer checks for other writers with a connection-local SQLite change counter between regular verification passes. It holds no read transaction between checks. Only the normal publisher repairs the index.
+
+## Navigate a diagram
+
+Roll the mouse wheel over a component to zoom around it. Drag the background to pan. Use **Fit** to see the entire diagram. In a narrow tab, a wide diagram opens at a readable scale and may extend beyond the pane. Widening the tab adjusts the scale automatically. After you pan or zoom, choose **Fit** to resume automatic fitting. Use **Find in diagram** to search components, file paths or connections. Press Enter to focus the first match and pause Follow. With the diagram focused, use + and − to zoom, the arrow keys to scroll and 0 to fit. Browser zoom shortcuts remain available.
+
+Hover or focus a component to trace its connections. Select it to keep its name in the path and its mint outline on the diagram. Gold marks active agents. Double-click a component marked ↗ to open its linked diagram, or use the corresponding button in Details. Back restores the prior selection and camera.
+
+The repository file supplies the design intent for the current branch. ProjectAtlas indexes it like other saved text. A new graph or purpose revision triggers a check of the catalog bytes against the indexed hash. Tabs reuse the resolved catalog until that revision changes. Moving an agent does not rewrite the catalog.
+
 ## Explore a local graph
 
-Run `atlas center` from the exact indexed checkout. Open the full printed link in a browser on the same machine and keep it private. The link authorizes access to local project evidence. The session ends after an hour or when you stop the foreground process. To reconnect, open the printed link again.
+Search for a path or purpose, select a result and choose a direction and depth. Select an edge to inspect its evidence and occurrence. Select a symbol to open its declaration. Use **Documentation backlinks** to find authored links to a file. Choose **List view** for a linear reading order. An empty page with a continuation can still have later matches. A node limit can end a partial traversal. Narrow the request or use **Back** to return to a previous page.
 
-Search for a path or purpose, select a result and choose a direction and depth. Select an edge to inspect its evidence and occurrence. Select a symbol to open its declaration. Use **Documentation backlinks** to find authored links to a file. Choose **List view** for a linear reading order. An empty page with a continuation can still have later matches.
+Choose **Map dependencies** for a source-derived architecture view. It uses a bounded outbound graph page, shows resolution and coverage, and rechecks the selected target after a publication. Without a catalog, Architecture offers indexed source files as starting points. **Open code and docs** follows the exact selected file or symbol.
 
 Select **Find communities** on a file or symbol to see candidate groups from the current two-hop neighborhood. A group describes the admitted relationships in this checkout. It does not establish architectural ownership. Incomplete evidence or a failure to converge leaves membership unavailable. Choose a member to inspect its graph, then use **Back** to return to the analysis.
 
-The graph shares the runtime’s source observer and reads one verified publication at a time. A changed publication invalidates any retained cursor. If the read-only browser reports pending files, run `atlas watch --once` in the same checkout and select the file again. A new checkout identity requires a new session. See the [performance protocol](design/architecture-steering/performance.md) for the frozen acceptance limits.
+## Author a diagram
+
+Commit [atlas.architecture.json](../atlas.architecture.json) at the checkout root. The current version is 1. Set `root_view` to an ID in `views`. Each view has an ID, title, kind, elements and directed edges. Supported kinds are `landscape`, `system`, `flow`, `sequence`, `class` and `platform`. Sequence messages follow edge order. Each element has an ID and label. Edges address local element IDs through `from` and `to`. Set `opens_view` to drill into another diagram. Optional `explanation` fields supply purpose, responsibility, a design decision, a local specification and a pinned GitHub reference. The reference describes the author’s chosen baseline. The checkout revision appears separately.
+
+Use a repository-relative `source.path` and, for declarations, a `symbol` and optional `kind`. A named declaration must resolve uniquely. Unqualified activity also requires a unique name in the indexed file. A missing or ambiguous binding remains visible without a live marker. Class members and authored connections describe intent. Use the source and graph inspector to verify behavior.
+
+The viewer admits at most 16 views, 50 elements and 100 edges per view, 100 selectors over 64 files, and a 128 KiB catalog. A source-derived map or graph page has at most 24 rows and the request has a 256 KiB output ceiling. See the [performance protocol](design/architecture-steering/performance.md) for acceptance workloads and the remaining measurements.
+
+For infrastructure, bind `source.resource` to the exact static address, such as `module.cluster`, `kubernetes_storage_class_v1.atlas`, `Deployment/architecture-demo/atlas` or `StorageClass/atlas-storage`. The current reader recognizes a limited literal subset of Terraform and Kubernetes YAML. It checks declared mounts, explicit storage classes and nonempty Service selectors against workloads in the same namespace. It leaves unsupported expressions, external modules and missing targets unresolved. It never runs providers, reads Terraform state or queries a live cluster. Runtime health is unavailable.
+
+## Connect a cooperating agent host
+
+The [Node adapter](../plugins/projectatlas/scripts/center-host.cjs) uses built-in modules. The caller supplies the absolute native executable and checkout, registers active Memory Atlas assignments through the existing [agent workflow](agent-integration.md), and passes each exact target and current revision to the parent. Use private host IPC for the returned binding. Keep the host key, steering key and recipient bindings out of logs, prompts, command arguments and repository files.
+
+```js
+import adapter from "./plugins/projectatlas/scripts/center-host.cjs";
+const {startCenter, recipient} = adapter;
+const center = await startCenter({executable, cwd, worktrees: ["feature"]});
+const lane = await center.admit(target, revision, 1);
+await lane.observe({
+  sequence: 1, status: "active", current: "Review the reader",
+  file: "reader.ts", symbol: "read", open: ["Verify the return value"]
+});
+```
+
+Open `center.url` in a trusted local browser. Give only the architect the value of `await center.steering()`. Send only `lane.binding` over the private channel to its assigned recipient. The child constructs `recipient(binding)` and can self-report with `report(event)`. Host observations and self-reports share a strictly increasing positive sequence number per admission. Report current work only while confirmed by the host or participant. Activity becomes stale after 15 seconds without confirmation. Use `idle` or `disconnected` without a current task when appropriate. New admissions rotate the recipient capability. Revise or end the assignment through Memory Atlas when ownership changes.
+
+A cooperating child calls `claim()` to retrieve a queued note, `receipt(note.id)` to confirm delivery and `acknowledge(note.id)` when the recipient explicitly acknowledges it. A failed request supplies no proof of delivery. Use **Check receipt** for an uncertain send. A repeated claim returns the same unacknowledged note. Each inbox holds at most 128 entries for five minutes in process memory. Closing the service discards pending directions. Call `await center.close()` when the parent finishes. A host without an inbox integration can use **Copy handoff**.
+
+![Local Linux review with the parent and child on different verified declarations after the child acknowledged the instruction](design/architecture-steering/local-host-review.png)
+
+In this Linux development run, the parent and a Terra High reviewer used separate processes and a one-use private pipe. The child claimed a note, confirmed receipt, acknowledged it explicitly and reported a second task. The browser displayed both transitions and the changed task. The fixture used the actual adapter source in an isolated checkout. Installed-platform acceptance is tracked separately.
+
+### Follow a published handoff
+
+In Overview, select an assignment and choose **Show published handoff**. Only this open detail subscribes to the agent’s public summary. Replacements and withdrawals update the panel independently of task or source changes. The panel hides unconfirmed text after a failed check, when the tab is hidden or when confirmation expires. Returning to the tab verifies the publication again. A new assignment requires a new selection. Choose **Hide published handoff** to stop checking.
+
+## Repeat the browser checks
+
+Use a native candidate, Node and a checkout containing the matching catalog and plugin. Install the locked Playwright dependency and Chromium shell in the test directory. Set `PROJECTATLAS_NATIVE` to the absolute path of the executable. Run these checks from the repository root in Bash.
+
+```bash
+set -e
+(
+  cd docs/design/architecture-steering
+  npm ci --ignore-scripts --no-audit --no-fund
+  npm run install-browser
+  node check_process.cjs
+)
+for check in camera density workspace worktrees recovery platform graph heartbeat handoff
+do
+  node "docs/design/architecture-steering/check_$check.cjs" "$PROJECTATLAS_NATIVE"
+done
+node docs/design/architecture-steering/check_fanout.cjs "$PROJECTATLAS_NATIVE" "" --graph-only
+```
+
+To test the installer path after that setup, run `PROJECTATLAS_TEST_CENTER_BROWSER=1 cargo test --locked -p projectatlas-cli plugin_installer_writes_real_harness_configs --test e2e_delivery`. The test selects the native executable from the generated host configuration and runs the same ten checks. Release rehearsal runs those checks from the packaged CLI contract against the digest-verified executable on each platform. The installer process supervisor gives each check three minutes and retires its process group or Windows job on exit. The staged npm check also exercises the local server with the materialized executable. These checks cover automated fixture actors. Verify live host delivery separately with a real parent and child.
+
+These checks create disposable checkouts. The camera test copies the real ProjectAtlas catalog and exercises its layout without depending on the working index. The workspace and worktree tests use small source fixtures to verify exact bindings, remapping and assignment isolation. Keep installed-runtime walkthroughs and resource measurements separate.
 
 ## Workspace design references
 
@@ -75,7 +162,7 @@ flowchart LR
 
 Keep a compact list beside the diagram. Each agent row shows its task, checkout, last confirmed activity and map status. Two agents at the same component share a marker with a count that opens both names, tasks and verification times. The selected agent remains identifiable on the canvas. Select an agent in a different checkout to see that checkout’s map. Only Follow moves the camera automatically. A background refresh never changes the selected agent.
 
-For example, a child is reviewing a file summary while the parent moves to another task. The child’s task can remain current even as a saved change makes its source link uncertain. Show **Change detected**, **Refreshing**, then **Verified** as evidence arrives. On failure show **Stale** with the last successful verification and reason. Show observed work counts only when the runtime supplies them. The inspector explains which source or catalog link changed. If the declaration disappears, keep the authored component visible and mark its binding missing. Do not follow a same-named declaration in a sibling checkout.
+For example, a child is reviewing a file summary while the parent moves to another task. The child’s task can remain current even as a saved change makes its source link uncertain. A **Reconciling** checkout keeps earlier evidence historical until a **Current** publication is available. The inspector identifies the selected source or catalog link. If the declaration disappears, keep the authored component visible and mark its binding missing. Do not follow a same-named declaration in a sibling checkout.
 
 ## Explicit steering delivery
 
@@ -114,7 +201,7 @@ sequenceDiagram
 
 ## Browser acceptance fixture
 
-The [structured browser fixture](design/architecture-steering/browser-fixture.json) records the view IDs, drill-down links and source selector the browser tests should load. Its data describes the test setup. The product catalog format will follow the accepted implementation. The diagrams below show the same views for design review.
+The [structured browser fixture](design/architecture-steering/browser-fixture.json) records the view IDs, drill-down links and source selector the browser tests should load. Its data describes the test setup. The [repository catalog](../atlas.architecture.json) shows the supported input format. The diagrams below show the same views for design review.
 
 Run the [native mapping check](design/architecture-steering/check_live_mapping.py) with a candidate executable and an existing local scratch directory. It creates two temporary Git worktrees at the same commit with different saved imports. It checks project identity, a changed dependency, an unchanged sibling, an identical save and a target rename and restoration without editing the importer. This covers the graph inputs only. The live browser checks below still require the installed viewer.
 

@@ -2086,6 +2086,20 @@ impl AtlasStore {
         self.read_only
     }
 
+    /// Return a connection-local hint that another connection committed.
+    ///
+    /// Compare only on the same connection outside a read transaction. This
+    /// value cannot establish project identity, publication or freshness.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the pager cannot report its current version.
+    pub fn external_commit_hint(&self) -> DbResult<i64> {
+        Ok(self
+            .connection
+            .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
     /// Return whether this store currently owns an open read snapshot.
     #[must_use]
     pub fn has_active_read_snapshot(&self) -> bool {

@@ -8,6 +8,12 @@ Give a software architect a focused view of the authored architecture, current a
 
 The workspace SHALL open the agent Overview and provide separate clickable destinations for Architecture, Code & Docs Graph, and Token Savings. It SHALL preserve the selected worktree and agent across views and restore prior canvas focus and viewport when returning.
 
+#### Scenario: The database is replaced during an interactive session
+- **WHEN** a selected control or sibling database is replaced with a copy carrying the same project identity
+- **THEN** the existing session rejects that database even at the original path
+- **AND** ordinary commits on the admitted file remain visible without reopening the Center
+- **AND** a new session can admit the replacement after verifying its checkout and file identity
+
 #### Scenario: An architect investigates a boundary
 - **WHEN** an architect opens an admitted project and follows an agent's current task or selects Architecture
 - **THEN** the authored architecture opens in its own canvas, and choosing a component, class or flow step opens its linked detailed view or source
@@ -35,6 +41,17 @@ The workspace SHALL render a readable, interactive representation of admitted ar
 - **WHEN** the architect zooms, pans, searches, filters or focuses a connected neighborhood
 - **THEN** the view shows useful labels at the current detail level, keeps the selected item findable and avoids moving the viewport on routine activity updates
 - **AND** keyboard controls and a navigable list provide access to the same items
+
+#### Scenario: An architect explores the diagram directly
+- **WHEN** the architect rolls the wheel over a diagram or drags the background
+- **THEN** zoom preserves the point under the pointer and panning moves the diagram
+- **AND** Fit resumes automatic sizing, keyboard controls remain available and a manual camera survives routine activity updates
+- **AND** hover or keyboard focus traces connections, while the selected location remains identifiable in the path and diagram independently of agent activity
+
+#### Scenario: An agent update arrives during source inspection
+- **WHEN** a source read is pending and another agent updates activity
+- **THEN** the result remains available for the same selected element, checkout and confirmed revision
+- **AND** a change of followed target, checkout or revision discards the previous response
 
 #### Scenario: An architect switches diagrams within Architecture
 - **WHEN** an architect selects System, Flow, Sequence, UML, or Platform from the Architecture switcher, or follows a link from the system view
@@ -90,6 +107,8 @@ The Overview SHALL show admitted agents with their current host task, open-task 
 - **THEN** the inspector opens the current task and open tasks with their source, status, and age
 - **AND** permitted links open the parent assignment, issue, shared checkpoint, or exact verified architecture location
 - **AND** the viewer distinguishes a host-confirmed idle state from stale or unavailable task data
+- **AND** an issue link uses the explicitly assigned owner, repository and number, while an unqualified issue shows its number and missing authority
+- **AND** opening an OpenSpec task identifies its change, task number, checkout and checklist without inferring completion
 
 #### Scenario: Agents work on different parts of the architecture
 - **WHEN** admitted agents report work, or an authorized source reports a worktree change
@@ -106,6 +125,12 @@ The Overview SHALL show admitted agents with their current host task, open-task 
 - **WHEN** an earlier source answer or activity event arrives after a worktree switch, reassignment, source publication or stream gap
 - **THEN** the viewer discards it unless its scope, revisions and request or stream position match the current subscription and verified snapshot
 - **AND** the viewer labels retained historical state and suspends the affected live highlight, Follow and target-dependent steering until source and assignment are verified
+
+#### Scenario: A private edit briefly interrupts checkout verification
+- **WHEN** an explicitly opened public handoff is unchanged and its checkout enters reconciliation
+- **THEN** the viewer hides its body and retains only the selected subscription and its unexpired public evidence
+- **AND** after checkout verification it confirms the same assignment and publication before restoring text, without downloading an unchanged body again
+- **AND** a reply from before reconciliation cannot clear or restore the resumed detail
 
 ### Requirement: The open workspace stays current and can follow an agent
 
@@ -153,6 +178,7 @@ The dedicated view SHALL show estimated tokens saved over the selected scope and
 - **WHEN** the architect switches from the selected worktree to repository totals or opens the estimated total
 - **THEN** the report shows the selected range and separates observed compression from modeled navigation, retaining the current estimate policy and coverage
 - **AND** the displayed totals reconcile with the matching ProjectAtlas report without counting a registered worktree twice
+- **AND** the breakdown identifies the reported savings category and retains its baseline, confidence and signed estimate
 
 #### Scenario: Token evidence is partial or unavailable
 - **WHEN** retained aggregates omit detail or the host lacks exact agent attribution
@@ -198,6 +224,19 @@ The viewer SHALL use explicit project admission, stable selector identities, bou
 - **WHEN** the last subscriber leaves a scope, the browser reconnects or its requested projection exceeds a supported limit
 - **THEN** updates stop when no longer needed, reconnect is bounded, and the interface describes any truncation or unavailable state
 - **AND** the last coherent view remains usable
+
+#### Scenario: A browser tab is hidden or frozen
+- **WHEN** a live tab becomes hidden
+- **THEN** it stops renewing its workspace lease and refreshing token estimates, marks retained mappings historical and clears active highlights
+- **AND** other visible tabs continue observing their own checkouts
+- **WHEN** the tab becomes visible again
+- **THEN** it requires a fresh workspace response before restoring current attribution and resumes the selected token range when applicable
+
+#### Scenario: Valid agent reports exceed a single workspace response
+- **WHEN** the current projections from multiple admitted checkouts exceed the response byte limit
+- **THEN** the browser can recover all admitted rows through bounded pages without increasing the response limit
+- **AND** an assignment, activity or source change during paging invalidates the affected continuation and the browser discards its partial result
+- **AND** other checkouts remain usable and private assignment fields stay private
 
 #### Scenario: The architect uses a second monitor
 - **WHEN** the installed product opens on standard and large desktop viewports and at increased browser zoom

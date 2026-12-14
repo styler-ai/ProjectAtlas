@@ -1,5 +1,8 @@
 //! Retained native database identity bound to the actual opened SQLite file.
 
+#[cfg(windows)]
+mod windows;
+
 use crate::AtlasStore;
 use rusqlite::Connection;
 #[cfg(unix)]
@@ -143,8 +146,9 @@ impl Drop for DatabaseConnection {
 
 /// A retained native file object captured from a verified opened database.
 ///
-/// The original SQLite-owned connection prevents native identity reuse while an
-/// observer retains this witness. Failed retirement invalidates its authority.
+/// Unix retains the SQLite-owned connection to prevent native identity reuse.
+/// Failed retirement invalidates its authority. Windows interactive sessions
+/// retain a separate shared file handle verified against SQLite's open file.
 /// Unsupported native/VFS identity produces no witness; callers must
 /// keep their conservative handling of namespace events in that case.
 #[derive(Clone, Debug)]
@@ -153,12 +157,23 @@ pub struct DatabaseFileIdentity {
     #[cfg(unix)]
     lease: Arc<Mutex<ConnectionLeaseState>>,
     /// Native device and inode on supported Unix filesystems.
+    #[cfg(not(windows))]
     key: (u64, u64),
+    /// Session-only file witness for Windows.
+    #[cfg(windows)]
+    witness: windows::Witness,
 }
 
 impl PartialEq for DatabaseFileIdentity {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key
+        #[cfg(not(windows))]
+        {
+            self.key == other.key
+        }
+        #[cfg(windows)]
+        {
+            self.witness.key == other.witness.key
+        }
     }
 }
 
@@ -178,7 +193,11 @@ impl DatabaseFileIdentity {
             lease.is_valid()
                 && fs::metadata(path).ok().as_ref().and_then(native_key) == Some(self.key)
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            self.witness.matches_path(path)
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             let _path = path;
             false
@@ -193,14 +212,39 @@ impl DatabaseFileIdentity {
 
     /// Bind the current namespace check to SQLite's own opened file descriptor.
     fn matches_connection(&self, connection: &Connection) -> bool {
-        opened_database_still_selected(connection)
-            && connection
-                .path()
-                .is_some_and(|path| self.matches_path(Path::new(path)))
+        #[cfg(windows)]
+        {
+            self.witness.matches_connection(connection)
+        }
+        #[cfg(not(windows))]
+        {
+            opened_database_still_selected(connection)
+                && connection
+                    .path()
+                    .is_some_and(|path| self.matches_path(Path::new(path)))
+        }
     }
 }
 
 impl AtlasStore {
+    /// Pin the current main database for a bounded interactive session.
+    ///
+    /// Windows sessions retain a shared file handle checked against SQLite's
+    /// full file ID. Background observers keep their existing conservative
+    /// namespace-event policy without holding an additional Windows handle.
+    #[must_use]
+    pub fn session_database_file_identity(&self) -> Option<DatabaseFileIdentity> {
+        #[cfg(windows)]
+        {
+            windows::Witness::capture(&self.connection)
+                .map(|witness| DatabaseFileIdentity { witness })
+        }
+        #[cfg(not(windows))]
+        {
+            self.database_file_identity()
+        }
+    }
+
     /// Capture optional native identity for the main file actually read by this store.
     ///
     /// Unknown, inaccessible, in-memory or unsupported VFS/native identities return
@@ -226,7 +270,7 @@ fn capture_database_file_identity(connection: &DatabaseConnection) -> Option<Dat
     }
     #[cfg(not(unix))]
     {
-        let _connection = connection;
+        let _ = connection;
         None
     }
 }
@@ -250,6 +294,7 @@ fn native_key(metadata: &Metadata) -> Option<(u64, u64)> {
 }
 
 /// Ask the owning VFS, rather than a separate path stat, about the opened file.
+#[cfg(not(windows))]
 fn opened_database_still_selected(connection: &Connection) -> bool {
     #[cfg(unix)]
     {
@@ -257,7 +302,7 @@ fn opened_database_still_selected(connection: &Connection) -> bool {
     }
     #[cfg(not(unix))]
     {
-        let _connection = connection;
+        let _ = connection;
         false
     }
 }
@@ -941,6 +986,90 @@ mod tests {
             || capture_database_file_identity(&replacement).is_some()
         {
             return Err("restored pathname certified the still-open replacement database".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod session_tests {
+    use crate::AtlasStore;
+    use std::{error::Error, fs};
+
+    /// Same project metadata is insufficient when the backing file changes.
+    #[test]
+    fn session_pins_open_database_across_reopen_and_rejects_copy() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        let path = root.join("original.db");
+        let copy = root.join("copy.db");
+        drop(AtlasStore::open_for_project(&path, &root)?);
+        fs::copy(&path, &copy)?;
+        let reader = AtlasStore::open_read_only_for_project(&path, &root)?;
+        let project = reader.project_instance_id()?.ok_or("missing project")?;
+        let pinned = reader
+            .session_database_file_identity()
+            .ok_or("missing session identity")?;
+        #[cfg(windows)]
+        if reader.database_file_identity().is_some() {
+            return Err("background observation unexpectedly retained a Windows file".into());
+        }
+        drop(reader);
+        let reopened = AtlasStore::open_existing_for_project(&path, &root)?;
+        let copied = AtlasStore::open_read_only_for_project(&copy, &root)?;
+        if copied.project_instance_id()? != Some(project)
+            || !pinned.matches_path(&path)
+            || !pinned.matches_store(&reopened)
+            || reopened.session_database_file_identity().as_ref() != Some(&pinned)
+            || pinned.matches_path(&copy)
+            || pinned.matches_store(&copied)
+        {
+            return Err("session did not distinguish original and copied database".into());
+        }
+        reopened.connection.execute(
+            "INSERT INTO metadata(key, value) VALUES ('session_test', 'committed')",
+            [],
+        )?;
+        let peer = AtlasStore::open_read_only_for_project(&path, &root)?;
+        let value: String = peer.connection.query_row(
+            "SELECT value FROM metadata WHERE key='session_test'",
+            [],
+            |row| row.get(0),
+        )?;
+        if value != "committed" || !pinned.matches_store(&peer) {
+            return Err("witness did not survive a committed peer write".into());
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            drop((peer, reopened, copied));
+            let original = root.join("retained.db");
+            fs::rename(&path, &original)?;
+            fs::rename(&copy, &path)?;
+            let replacement = AtlasStore::open_read_only_for_project(&path, &root)?;
+            let fresh = replacement
+                .session_database_file_identity()
+                .ok_or("missing replacement")?;
+            if !pinned.matches_path(&original)
+                || pinned.matches_path(&path)
+                || pinned.matches_store(&replacement)
+                || !fresh.matches_store(&replacement)
+                || fresh == pinned
+                || replacement.project_instance_id()? != Some(project)
+            {
+                return Err("session trusted a replacement at the original path".into());
+            }
+            let exclusive = || {
+                fs::OpenOptions::new()
+                    .read(true)
+                    .share_mode(0)
+                    .open(&original)
+            };
+            if exclusive().is_ok() {
+                return Err("session lost its retained file handle".into());
+            }
+            drop(pinned);
+            drop(exclusive()?);
         }
         Ok(())
     }

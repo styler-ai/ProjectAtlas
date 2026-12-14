@@ -4811,12 +4811,14 @@ gate_status={gate_status}
         .into());
     }
     for (job, body) in [("Unix", unix_prepublish), ("Windows", windows_prepublish)] {
+        let browser_step_name = "- name: Prepare installed Architecture Center checks";
         let packaged_step_name = "- name: Install packaged runtime through plugin";
         let installed_candidate_step_name =
             "- name: Installed-candidate regression and upgrade contracts";
         let native_codex_step_name =
             "- name: Install isolated native Codex for published-predecessor proof";
         for (step_name, label) in [
+            (browser_step_name, "installed Center setup"),
             (packaged_step_name, "packaged contract"),
             (
                 installed_candidate_step_name,
@@ -4830,6 +4832,22 @@ gate_status={gate_status}
                 ))
                 .into());
             }
+        }
+        let browser_setup = body
+            .split_once(browser_step_name)
+            .and_then(|(_, tail)| tail.split_once(packaged_step_name))
+            .map(|(setup, _)| setup)
+            .ok_or_else(|| io::Error::other("Center setup must precede the packaged installer"))?;
+        for required in [
+            "working-directory: docs/design/architecture-steering",
+            "npm ci --ignore-scripts",
+            "npm run install-browser",
+            "node check_process.cjs",
+        ] {
+            require(
+                browser_setup.contains(required) && !browser_setup.contains("if:"),
+                format!("{job} must always prepare the installed Center with {required}"),
+            )?;
         }
         let native_codex_step = body
             .split(native_codex_step_name)
@@ -5027,6 +5045,12 @@ gate_status={gate_status}
                 .into());
             }
         }
+        require(
+            installer_step
+                .lines()
+                .any(|line| line.trim() == "PROJECTATLAS_TEST_CENTER_BROWSER: \"1\""),
+            format!("{job} packaged runtime installer must exercise the Center in Chromium"),
+        )?;
         for required in ["--exact --include-ignored --nocapture"] {
             if !packaged_step.contains(required) {
                 return Err(io::Error::other(format!(
@@ -7467,20 +7491,6 @@ fn plugin_installer_writes_real_harness_configs() -> Result<(), Box<dyn Error>> 
         "installer selected a different Center database",
     )?;
     run_center_contract(executable, checkout, configured_db)?;
-    if std::env::var_os("PROJECTATLAS_TEST_CENTER_BROWSER").as_deref() == Some(OsStr::new("1")) {
-        let suite = workspace_root.join("docs/design/architecture-steering");
-        for script in ["check_graph.cjs", "check_fanout.cjs"] {
-            let status = StdCommand::new("node")
-                .arg(suite.join(script))
-                .arg(executable)
-                .current_dir(&workspace_root)
-                .status()?;
-            require(
-                status.success(),
-                format!("installed Center failed {script}"),
-            )?;
-        }
-    }
 
     Ok(())
 }
@@ -23893,7 +23903,7 @@ fn run_center_contract(
         .env("PROJECTATLAS_NO_TELEMETRY", "1")
         .args(["--require-version", env!("CARGO_PKG_VERSION"), "--db"])
         .arg(database)
-        .arg("center")
+        .args(["center", "--graph-only"])
         .stdout(Stdio::piped())
         .spawn()?;
     let result = (|| -> Result<Value, Box<dyn Error>> {
@@ -23985,7 +23995,62 @@ fn run_center_contract(
     child.wait()?;
     let page = result?;
     stopped?;
+    if std::env::var_os("PROJECTATLAS_TEST_CENTER_BROWSER").as_deref() == Some(OsStr::new("1")) {
+        run_installed_center_checks(executable)?;
+    }
     Ok(page)
+}
+
+/// Keep the installer and the packaged CLI on the same bounded browser suite.
+fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> {
+    // Release contracts run on another machine. Resolve the matching checkout
+    // from the supplied plugin path instead of the compiler's manifest path.
+    let workspace_root = match std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV) {
+        Some(plugin) => PathBuf::from(plugin)
+            .ancestors()
+            .nth(2)
+            .ok_or_else(|| io::Error::other("missing Center contract workspace"))?
+            .to_path_buf(),
+        None => workspace_root()?,
+    };
+    let suite = workspace_root.join("docs/design/architecture-steering");
+    for script in [
+        "check_browser_exit.cjs",
+        "check_graph.cjs",
+        "check_fanout.cjs",
+        "check_camera.cjs",
+        "check_density.cjs",
+        "check_platform.cjs",
+        "check_recovery.cjs",
+        "check_workspace.cjs",
+        "check_worktrees.cjs",
+        "check_handoff.cjs",
+        "check_heartbeat.cjs",
+    ] {
+        let mut command = StdCommand::new("node");
+        command.arg(suite.join(script)).arg(executable);
+        if script == "check_fanout.cjs" {
+            // Leave the optional screenshot path empty.
+            command.args(["", "--graph-only"]);
+        }
+        command.current_dir(&workspace_root).stdin(Stdio::null());
+        // Use the installer process group or Windows job on every return path,
+        // including an early parent exit while the local server is still alive.
+        let output = wait_for_plugin_installer_output(
+            spawn_plugin_installer_process(&mut command)?,
+            script,
+            Duration::from_secs(180),
+        )?;
+        require(
+            output.status.success(),
+            format!("installed Center failed {script}"),
+        )?;
+    }
+    writeln!(
+        io::stdout().lock(),
+        "Verified installed Center browser workflows"
+    )?;
+    Ok(())
 }
 
 fn run_packaged_cli_contract_case(
