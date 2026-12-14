@@ -31,6 +31,41 @@ function cleanup(pid) {
   }
 }
 
+// The browser process exiting does not imply Windows has released every
+// profile file. Retry deletion of this test's private directory only. Keep
+// the independent browser-exit deadline and fail on a persistent lock.
+async function removeProfile(temp, remove=rmSync, pause=sleep) {
+  for(let attempt=0;;attempt++) {
+    try {
+      remove(temp,{recursive:true,force:true});
+      return;
+    } catch(error) {
+      if(attempt>=40 || !["EBUSY","ENOTEMPTY","EPERM","EACCES"].includes(error.code)) throw error;
+      await pause(250);
+    }
+  }
+}
+
+async function checkProfileRelease() {
+  const temp=mkdtempSync(join(tmpdir(),"atlas-profile-release-"));
+  const busy=Object.assign(new Error("locked profile"),{code:"EBUSY"});
+  try {
+    let waits=0;
+    const pause=async ms=>{assert.equal(ms,250);waits++;};
+    await removeProfile(temp,(path,options)=>{
+      assert.equal(path,temp);
+      if(waits<7) throw busy;
+      rmSync(path,options);
+    },pause);
+    assert.equal(waits,7);
+    waits=0;
+    await assert.rejects(removeProfile(temp,()=>{throw busy;},pause),busy);
+    assert.equal(waits,40);
+    await assert.rejects(removeProfile(temp,()=>{throw Error("unexpected");},pause),/unexpected/);
+    assert.equal(waits,40);
+  } finally { rmSync(temp,{recursive:true,force:true}); }
+}
+
 async function verify(stall=false) {
   const temp=mkdtempSync(join(tmpdir(),"atlas-browser-exit-"));
   const driver=spawn(process.execPath,["-e",stall?"setInterval(()=>{},1000)":`
@@ -74,12 +109,13 @@ async function verify(stall=false) {
     } finally {
       // Before validation let the driver close its own browser on the timer.
       try {await exit;} finally {clearTimeout(deadline);}
-      rmSync(temp,{recursive:true,force:true,maxRetries:5});
+      await removeProfile(temp);
     }
   }
 }
 
 async function check() {
+  await checkProfileRelease();
   // A deliberately surviving stand-in exercises the failure cleanup itself.
   const stuck=spawn(process.execPath,["-e","setTimeout(()=>{},10000)"],
     {detached:!windows,stdio:"ignore"});
