@@ -3897,7 +3897,7 @@ fn publish_index_batch(
         |snapshot| apply_purpose_import_snapshot(&publication, &indexed_nodes, &snapshot, control),
     )?;
     apply_symbol_build_stage(&mut publication, &mut symbols, control)?;
-    graph.apply(&mut publication, control)?;
+    let mut publication = graph.apply(publication, control)?;
     apply_structural_summary_stage(&mut publication, &structural_summaries, control)?;
     complete_index_publication(publication, control)?;
     Ok(IndexPublicationOutcome {
@@ -4146,7 +4146,7 @@ pub(crate) fn run_symbol_build_pipeline_controlled(
     let mut publication =
         store.begin_index_projection_refresh_from(&contract_fingerprint, base_generation)?;
     apply_symbol_build_stage(&mut publication, &mut staged, control)?;
-    graph.apply(&mut publication, control)?;
+    let publication = graph.apply(publication, control)?;
     complete_index_publication(publication, control)?;
     Ok(staged.report)
 }

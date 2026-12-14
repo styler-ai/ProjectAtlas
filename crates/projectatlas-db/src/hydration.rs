@@ -400,7 +400,7 @@ impl AtlasStore {
             source_project_instance_id,
             snapshot.metadata().source_generation,
         )?;
-        let baseline = target.import_worktree_hydration_snapshot(&snapshot)?;
+        let baseline = target.import_worktree_hydration_snapshot(&snapshot, control)?;
         if baseline.previous_generation != IndexGeneration::ZERO {
             return Err(DbError::WorktreeHydrationInvalid {
                 reason: "hydration baseline did not start from generation zero",

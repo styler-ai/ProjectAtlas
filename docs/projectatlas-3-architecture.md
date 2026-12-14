@@ -1122,7 +1122,7 @@ flowchart TB
     end
     Recheck[Recheck source/configuration fingerprints,<br/>limits, cancellation, and base generation]
     Begin[Acquire the SQLite writer<br/>and BEGIN IMMEDIATE]
-    Apply[Prepared source, text, summary, symbol,<br/>and normalized-graph deletes/upserts<br/>with authored-state preservation]
+    Apply[Prepared source, text, summary, symbol,<br/>and graph writes under the generation guard<br/>with authored-state preservation]
     Commit[Mark complete generation and COMMIT]
     NoChange[Successful no-op]
     Next[Generation N + 1 becomes active]
@@ -1161,6 +1161,15 @@ flowchart TB
     CleanupOwnership -->|no or incomplete| RetainStage --> Lifecycle
     style Transient stroke-dasharray: 5 5
 ```
+
+For complete graph replacement, the writer transfers the generation guard
+to the database operation. Only success returns the guard for completion.
+A late error or cancellation rolls back the transaction, including earlier
+text and symbol writes. This avoids keeping an extra SQLite rollback journal
+across graph deletion, copying and index rebuilding. The same ownership
+applies to root-wide changes, snapshot imports and worktree hydration.
+Borrowed database operations retain a local savepoint so their caller can
+recover within an open transaction.
 
 During the build step, the native PDF runtime assigns one execution allowance
 per input. It scales at 4096 units per byte, with a minimum of one billion

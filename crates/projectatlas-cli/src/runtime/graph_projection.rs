@@ -1443,6 +1443,25 @@ pub(super) enum RepositoryGraphMutation {
     AffectedPaths(Vec<String>),
 }
 
+impl RepositoryGraphMutation {
+    /// A root selector replaces every graph row. Validate the entire input
+    /// before discarding the other paths, even when the root occurs first.
+    fn for_paths(paths: Vec<String>) -> Result<Self, CliError> {
+        let mut full = false;
+        for path in &paths {
+            full |= RepositoryNodePath::new(Path::new(path))
+                .map_err(invalid_graph_contract)?
+                .as_str()
+                == ".";
+        }
+        Ok(if full {
+            Self::Full
+        } else {
+            Self::AffectedPaths(paths)
+        })
+    }
+}
+
 /// Complete normalized graph and canonical-key rows waiting for publication.
 pub(super) struct StagedRepositoryGraph {
     /// Actual required source parses performed while completing canonical evidence.
@@ -1610,11 +1629,12 @@ impl StagedRepositoryGraph {
     }
 
     /// Apply the complete staged graph through the parent publication transaction.
-    pub(super) fn apply(
+    pub(super) fn apply<'store>(
         &self,
-        publication: &mut IndexPublicationGuard<'_>,
+        mut publication: IndexPublicationGuard<'store>,
         control: &IndexWorkControl,
-    ) -> Result<(), CliError> {
+    ) -> Result<IndexPublicationGuard<'store>, CliError> {
+        use projectatlas_db::FullGraphReplacement;
         control.check(IndexWorkStage::Publication)?;
         if let Some(database) = &self.database {
             if !database.directory()?.path().is_dir() {
@@ -1627,51 +1647,42 @@ impl StagedRepositoryGraph {
                     "database-backed graph staging only supports full replacement".to_string(),
                 ));
             }
-            publication.replace_repository_graph_from_staging(
+            publication = publication.publish_full_graph(
                 self.project,
-                database.store()?,
+                FullGraphReplacement::Staged(database.store()?),
                 Some(control),
             )?;
-            publication
-                .replace_graph_identity_rejections(self.project, &self.identity_rejections)?;
-            if !self.document_unresolved_reasons.is_empty() {
-                publication.set_document_unresolved_reasons_controlled(
-                    &self.document_unresolved_reasons,
-                    control,
-                )?;
-            }
-            control.check(IndexWorkStage::Publication)?;
-            return Ok(());
-        }
-        match &self.mutation {
-            RepositoryGraphMutation::Full => {
-                publication.replace_repository_graph_with_resolution_keys(
-                    self.project,
-                    &self.entities,
-                    &self.relations,
-                    &self.occurrences,
-                    &self.coverage,
-                    &self.entity_exports,
-                    &self.relation_dependencies,
-                )?;
-                publication
-                    .replace_graph_identity_rejections(self.project, &self.identity_rejections)?;
-            }
-            RepositoryGraphMutation::AffectedPaths(paths) => {
-                publication.replace_repository_graph_for_paths_with_resolution_keys(
-                    self.project,
-                    paths,
-                    &self.entities,
-                    &self.relations,
-                    &self.occurrences,
-                    &self.coverage,
-                    &self.entity_exports,
-                    &self.relation_dependencies,
-                )?;
-                publication
-                    .replace_graph_identity_rejections(self.project, &self.identity_rejections)?;
+        } else {
+            match &self.mutation {
+                RepositoryGraphMutation::Full => {
+                    publication = publication.publish_full_graph(
+                        self.project,
+                        FullGraphReplacement::InMemory {
+                            entities: &self.entities,
+                            relations: &self.relations,
+                            occurrences: &self.occurrences,
+                            coverage: &self.coverage,
+                            entity_exports: &self.entity_exports,
+                            relation_dependencies: &self.relation_dependencies,
+                        },
+                        Some(control),
+                    )?;
+                }
+                RepositoryGraphMutation::AffectedPaths(paths) => {
+                    publication.replace_repository_graph_for_paths_with_resolution_keys(
+                        self.project,
+                        paths,
+                        &self.entities,
+                        &self.relations,
+                        &self.occurrences,
+                        &self.coverage,
+                        &self.entity_exports,
+                        &self.relation_dependencies,
+                    )?;
+                }
             }
         }
+        publication.replace_graph_identity_rejections(self.project, &self.identity_rejections)?;
         if !self.document_unresolved_reasons.is_empty() {
             publication.set_document_unresolved_reasons_controlled(
                 &self.document_unresolved_reasons,
@@ -1679,7 +1690,7 @@ impl StagedRepositoryGraph {
             )?;
         }
         control.check(IndexWorkStage::Publication)?;
-        Ok(())
+        Ok(publication)
     }
 }
 
@@ -2560,7 +2571,7 @@ pub(super) fn stage_incremental_repository_graph_with_limit(
     let mut staged = finish_projection_with_documents(
         project,
         generation,
-        RepositoryGraphMutation::AffectedPaths(affected_paths.iter().cloned().collect()),
+        RepositoryGraphMutation::for_paths(affected_paths.iter().cloned().collect())?,
         affected_graphs,
         root,
         expected_nodes,
@@ -9354,6 +9365,29 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
+    fn root_publication_uses_full_rollback_and_validates_every_path() -> Result<(), Box<dyn Error>>
+    {
+        require(
+            matches!(
+                RepositoryGraphMutation::for_paths(vec![".".into(), "lib.rs".into()])?,
+                RepositoryGraphMutation::Full
+            ),
+            "root path retained a local rollback scope",
+        )?;
+        require(
+            RepositoryGraphMutation::for_paths(vec![".".into(), "../invalid".into()]).is_err(),
+            "root selector hid invalid input",
+        )?;
+        require(
+            matches!(
+                RepositoryGraphMutation::for_paths(vec!["lib.rs".into()])?,
+                RepositoryGraphMutation::AffectedPaths(_)
+            ),
+            "sparse change requested full replacement",
+        )
+    }
+
+    #[test]
     fn paired_multiline_import_rejection_is_one_parser_fact() -> Result<(), Box<dyn Error>> {
         let graph = extract_symbol_graph(
             "src/page.ts",
@@ -10851,9 +10885,9 @@ mod tests {
         let canceled = IndexWorkControl::new(IndexCancellation::new(), None);
         canceled.cancel();
         {
-            let mut publication = store.begin_index_publication("relation-ordinal-cancel")?;
+            let publication = store.begin_index_publication("relation-ordinal-cancel")?;
             require(
-                incremental.apply(&mut publication, &canceled).is_err(),
+                incremental.apply(publication, &canceled).is_err(),
                 "relation ordinal cancellation did not fail publication",
             )?;
         }
@@ -10865,8 +10899,8 @@ mod tests {
             "generation after canceled relation ordinal publication",
         )?;
         {
-            let mut publication = store.begin_index_publication("relation-ordinal-incremental")?;
-            incremental.apply(&mut publication, &incremental_control)?;
+            let publication = store.begin_index_publication("relation-ordinal-incremental")?;
+            let publication = incremental.apply(publication, &incremental_control)?;
             publication.complete()?;
         }
         let second_generation = store
@@ -10909,9 +10943,9 @@ mod tests {
             fault.identity_rejections[0].clone(),
         );
         {
-            let mut publication = store.begin_index_publication("relation-ordinal-fault")?;
+            let publication = store.begin_index_publication("relation-ordinal-fault")?;
             require(
-                fault.apply(&mut publication, &incremental_control).is_err(),
+                fault.apply(publication, &incremental_control).is_err(),
                 "relation ordinal late fault did not fail publication",
             )?;
         }
@@ -11776,7 +11810,7 @@ mod tests {
             publication.begin_scan_replacement()?;
             publication.upsert_scan_node_batch(std::slice::from_ref(&baseline_node))?;
             publication.finish_scan_replacement()?;
-            baseline_staged.apply(&mut publication, &publication_control)?;
+            let publication = baseline_staged.apply(publication, &publication_control)?;
             publication.complete()?;
         }
         let publication_before = store
@@ -12526,7 +12560,7 @@ mod tests {
             publication.begin_scan_replacement()?;
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
-            staged.apply(&mut publication, &control)?;
+            let publication = staged.apply(publication, &control)?;
             publication.complete()?;
         }
         drop(staged);
@@ -12820,7 +12854,7 @@ mod tests {
             publication.begin_scan_replacement()?;
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
-            staged.apply(&mut publication, &control)?;
+            let publication = staged.apply(publication, &control)?;
             publication.complete()?;
         }
         drop(store);
@@ -15907,7 +15941,7 @@ function helper() {}
             publication.begin_scan_replacement()?;
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
-            staged.apply(&mut publication, &control)?;
+            let publication = staged.apply(publication, &control)?;
             publication.complete()?;
         }
         drop(store);
@@ -16170,7 +16204,7 @@ function helper() {}
                 test_file_node("vendor/local/Cargo.toml", "cargo-manifest"),
             ])?;
             publication.finish_scan_replacement()?;
-            staged.apply(&mut publication, &control)?;
+            let publication = staged.apply(publication, &control)?;
             publication.complete()?;
         }
         drop(store);
@@ -17034,8 +17068,8 @@ function helper() {}
         let canceled = IndexWorkControl::new(IndexCancellation::new(), None);
         canceled.cancel();
         {
-            let mut publication = store.begin_index_publication("markdown-admission-cancel")?;
-            let error = incremental_stage.apply(&mut publication, &canceled).err();
+            let publication = store.begin_index_publication("markdown-admission-cancel")?;
+            let error = incremental_stage.apply(publication, &canceled).err();
             require(
                 matches!(
                     error,
@@ -17054,9 +17088,8 @@ function helper() {}
             "publication after canceled Markdown refresh",
         )?;
         {
-            let mut publication =
-                store.begin_index_publication("markdown-admission-incremental")?;
-            incremental_stage.apply(&mut publication, &control)?;
+            let publication = store.begin_index_publication("markdown-admission-incremental")?;
+            let publication = incremental_stage.apply(publication, &control)?;
             publication.complete()?;
         }
         let incremental_publication = store
@@ -17106,9 +17139,9 @@ function helper() {}
             fault_stage.identity_rejections[0].clone(),
         );
         {
-            let mut publication = store.begin_index_publication("markdown-admission-fault")?;
+            let publication = store.begin_index_publication("markdown-admission-fault")?;
             require(
-                fault_stage.apply(&mut publication, &control).is_err(),
+                fault_stage.apply(publication, &control).is_err(),
                 "late Markdown rejection-detail fault did not fail",
             )?;
         }
@@ -17139,8 +17172,8 @@ function helper() {}
             &control,
         )?;
         {
-            let mut publication = store.begin_index_publication("markdown-admission-retry")?;
-            retry_stage.apply(&mut publication, &control)?;
+            let publication = store.begin_index_publication("markdown-admission-retry")?;
+            let publication = retry_stage.apply(publication, &control)?;
             publication.complete()?;
         }
         require_eq(
@@ -18189,7 +18222,7 @@ function helper() {}
         {
             let mut publication = store.begin_index_publication("large-document-projection")?;
             publication.upsert_scan_node_batch(&nodes)?;
-            in_memory.apply(&mut publication, &control)?;
+            let publication = in_memory.apply(publication, &control)?;
             publication.complete()?;
         }
         let published_page = store.repository_graph_relation_rows(
@@ -18254,9 +18287,8 @@ function helper() {}
             &incremental_staged,
         )?;
         {
-            let mut publication =
-                store.begin_index_projection_refresh("large-document-projection")?;
-            incremental_staged.apply(&mut publication, &control)?;
+            let publication = store.begin_index_projection_refresh("large-document-projection")?;
+            let publication = incremental_staged.apply(publication, &control)?;
             publication.complete()?;
         }
         require_eq(
@@ -18308,7 +18340,7 @@ function helper() {}
             let mut publication =
                 store.begin_index_projection_refresh("large-document-projection")?;
             publication.upsert_scan_node_batch(&nodes)?;
-            staged.apply(&mut publication, &control)?;
+            let publication = staged.apply(publication, &control)?;
             publication.complete()?;
         }
         let staged_page = store.repository_graph_relation_rows(
@@ -18694,7 +18726,7 @@ function helper() {}
                 content_hash: Some("initial".to_string()),
             }])?;
             publication.finish_scan_replacement()?;
-            staged.apply(&mut publication, &control)?;
+            let publication = staged.apply(publication, &control)?;
             publication.complete()?;
         }
 
@@ -18848,7 +18880,7 @@ function helper() {}
             publication.begin_scan_replacement()?;
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
-            let error = initial_stage.apply(&mut publication, &canceled).err();
+            let error = initial_stage.apply(publication, &canceled).err();
             require(
                 matches!(
                     error,
@@ -19032,9 +19064,9 @@ function helper() {}
             "semantic provider incremental resolution-key rejection",
         )?;
         {
-            let mut publication =
+            let publication =
                 store.begin_index_publication("semantic-resolution-incremental-invalid")?;
-            invalid_sibling_stage.apply(&mut publication, &invalid_sibling_control)?;
+            let publication = invalid_sibling_stage.apply(publication, &invalid_sibling_control)?;
             publication.complete()?;
         }
         let incremented_generation = store
@@ -19095,9 +19127,9 @@ function helper() {}
             &repaired_control,
         )?;
         {
-            let mut publication =
+            let publication =
                 store.begin_index_publication("semantic-resolution-incremental-repair")?;
-            repaired_stage.apply(&mut publication, &repaired_control)?;
+            let publication = repaired_stage.apply(publication, &repaired_control)?;
             publication.complete()?;
         }
         let repaired_generation = store
@@ -19151,7 +19183,7 @@ function helper() {}
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
             require(
-                fault_stage.apply(&mut publication, &fault_control).is_err(),
+                fault_stage.apply(publication, &fault_control).is_err(),
                 "semantic provider late rejection-detail fault did not fail",
             )?;
         }
@@ -19304,7 +19336,7 @@ function helper() {}
             publication.begin_scan_replacement()?;
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
-            let error = staged.apply(&mut publication, &canceled).err();
+            let error = staged.apply(publication, &canceled).err();
             require(
                 matches!(
                     error,
@@ -19493,7 +19525,7 @@ function helper() {}
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
             require(
-                fault_stage.apply(&mut publication, &fault_control).is_err(),
+                fault_stage.apply(publication, &fault_control).is_err(),
                 "oversized rejection detail did not fault after graph replacement",
             )?;
         }
@@ -19684,9 +19716,7 @@ function helper() {}
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
             require(
-                canceled_stage
-                    .apply(&mut publication, &cancel_control)
-                    .is_err(),
+                canceled_stage.apply(publication, &cancel_control).is_err(),
                 "full reuse cancellation was ignored",
             )?;
         }
@@ -19731,7 +19761,7 @@ function helper() {}
             publication.upsert_scan_node_batch(&nodes)?;
             publication.finish_scan_replacement()?;
             require(
-                fault_stage.apply(&mut publication, &fault_control).is_err(),
+                fault_stage.apply(publication, &fault_control).is_err(),
                 "full reuse late rejection-detail fault was ignored",
             )?;
         }
@@ -20091,8 +20121,8 @@ function helper() {}
             "incremental affected dependent omission count",
         )?;
         {
-            let mut publication = store.begin_index_publication("incremental-dependent-reuse")?;
-            incremental_stage.apply(&mut publication, &incremental_control)?;
+            let publication = store.begin_index_publication("incremental-dependent-reuse")?;
+            let publication = incremental_stage.apply(publication, &incremental_control)?;
             publication.complete()?;
         }
         require_eq(
@@ -20294,11 +20324,9 @@ function helper() {}
         let canceled = IndexWorkControl::new(IndexCancellation::new(), None);
         canceled.cancel();
         {
-            let mut publication = store.begin_index_publication("combined-reuse-cancel")?;
+            let publication = store.begin_index_publication("combined-reuse-cancel")?;
             require(
-                incremental_stage
-                    .apply(&mut publication, &canceled)
-                    .is_err(),
+                incremental_stage.apply(publication, &canceled).is_err(),
                 "combined reuse cancellation reached publication",
             )?;
         }
@@ -20310,8 +20338,8 @@ function helper() {}
             "combined reuse cancellation changed generation",
         )?;
         {
-            let mut publication = store.begin_index_publication("combined-reuse-incremental")?;
-            incremental_stage.apply(&mut publication, &incremental_control)?;
+            let publication = store.begin_index_publication("combined-reuse-incremental")?;
+            let publication = incremental_stage.apply(publication, &incremental_control)?;
             publication.complete()?;
         }
         let persisted_rows = store.repository_graph_identity_rejections(
@@ -20475,8 +20503,8 @@ function helper() {}
             "incremental budget omitted old graph removal, new graph or affected path identities",
         )?;
         {
-            let mut publication = store.begin_index_publication("incremental-identity-repair")?;
-            incremental_stage.apply(&mut publication, &incremental_control)?;
+            let publication = store.begin_index_publication("incremental-identity-repair")?;
+            let publication = incremental_stage.apply(publication, &incremental_control)?;
             publication.complete()?;
         }
         let repaired_rows = store.repository_graph_identity_rejections(
@@ -20540,7 +20568,7 @@ function helper() {}
         publication.begin_scan_replacement()?;
         publication.upsert_scan_node_batch(nodes)?;
         publication.finish_scan_replacement()?;
-        staged.apply(&mut publication, control)?;
+        let publication = staged.apply(publication, control)?;
         publication.complete()?;
         Ok(())
     }

@@ -4627,7 +4627,178 @@ fn copy_graph_stage_table(
     Ok(())
 }
 
+/// Complete normalized graph input for one atomic generation replacement.
+pub enum FullGraphReplacement<'a> {
+    /// A typed disposable database from the staging writer.
+    Staged(&'a AtlasStore),
+    /// In-memory rows and their resolution keys for the same project and generation.
+    InMemory {
+        /// Canonical graph entities.
+        entities: &'a [GraphEntity],
+        /// Logical relationships.
+        relations: &'a [LogicalRelation],
+        /// Source occurrences.
+        occurrences: &'a [RelationOccurrence],
+        /// Evidence coverage.
+        coverage: &'a [CoverageRecord],
+        /// Owner bindings.
+        entity_exports: &'a [EntityResolutionKey],
+        /// Dependencies of each relationship.
+        relation_dependencies: &'a [RelationDependencyKey],
+    },
+}
+
+/// Verify the disposable source before any destructive writes.
+fn validate_staged_graph(
+    staging: &AtlasStore,
+    project: ProjectInstanceId,
+    generation: IndexGeneration,
+) -> DbResult<()> {
+    let staged_project = load_project_identity(&staging.connection)?;
+    if staged_project != Some(project) {
+        return Err(DbError::GraphProjectIdentityMismatch {
+            expected: project.to_string(),
+            found: staged_project.map_or_else(|| "missing".to_string(), |value| value.to_string()),
+        });
+    }
+    if load_graph_generation(&staging.connection)? != Some(generation) {
+        return Err(GraphContractError::GenerationMismatch {
+            context: "staged repository graph",
+        }
+        .into());
+    }
+    let quick_check = staging
+        .connection
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))?;
+    if quick_check != "ok" {
+        return Err(DbError::GraphRowShape {
+            table: "repository graph staging database",
+            reason: "quick check failed",
+        });
+    }
+    let mut foreign_keys = staging.connection.prepare("PRAGMA foreign_key_check")?;
+    if foreign_keys.query([])?.next()?.is_some() {
+        return Err(DbError::GraphRowShape {
+            table: "repository graph staging database",
+            reason: "foreign key check failed",
+        });
+    }
+    validate_complete_document_unresolved_reasons(&staging.connection)?;
+
+    Ok(())
+}
+
+impl FullGraphReplacement<'_> {
+    /// Callers own rollback, either through a local savepoint or the generation guard.
+    fn write(
+        self,
+        target: &Connection,
+        project: ProjectInstanceId,
+        generation: IndexGeneration,
+        control: Option<&IndexWorkControl>,
+    ) -> DbResult<()> {
+        match &self {
+            Self::Staged(staging) => validate_staged_graph(staging, project, generation)?,
+            Self::InMemory {
+                entities,
+                relations,
+                occurrences,
+                coverage,
+                entity_exports,
+                relation_dependencies,
+            } => {
+                validate_graph_batch(
+                    project,
+                    generation,
+                    entities,
+                    relations,
+                    occurrences,
+                    coverage,
+                )?;
+                validate_resolution_key_batch(project, entity_exports, relation_dependencies)?;
+            }
+        }
+        if let Some(control) = control {
+            control.check(IndexWorkStage::Publication)?;
+        }
+        require_bound_project_identity(target, project)?;
+        prepare_graph_identity_rejections(target, project, generation, None)?;
+        let rebuildable_indexes = graph_rebuildable_index_sql(target)?;
+        drop_graph_rebuildable_indexes(target)?;
+        clear_repository_graph_content(target)?;
+        match self {
+            Self::Staged(staging) => {
+                for (table, columns) in GRAPH_STAGE_COPY_TABLES {
+                    copy_graph_stage_table(&staging.connection, target, table, columns, control)?;
+                }
+            }
+            Self::InMemory {
+                entities,
+                relations,
+                occurrences,
+                coverage,
+                entity_exports,
+                relation_dependencies,
+            } => {
+                insert_graph_batch(target, project, entities, relations, occurrences, coverage)?;
+                insert_resolution_key_batch(
+                    target,
+                    project,
+                    entity_exports,
+                    relation_dependencies,
+                )?;
+            }
+        }
+        set_graph_generation(target, generation)?;
+        for index_sql in rebuildable_indexes {
+            if let Some(control) = control {
+                control.check(IndexWorkStage::Publication)?;
+            }
+            target.execute_batch(&index_sql)?;
+        }
+        if let Some(control) = control {
+            control.check(IndexWorkStage::Publication)?;
+        }
+        Ok(())
+    }
+}
+
 impl IndexPublicationGuard<'_> {
+    /// Replace the entire graph and return the generation guard only on success.
+    ///
+    /// The caller gives up the option to continue after a failed graph write.
+    /// This lets SQLite use the generation transaction for rollback without
+    /// retaining a second journal of modified pages across the whole rebuild.
+    ///
+    /// # Errors
+    ///
+    /// Invalid input, cancellation or a storage error drops the guard and
+    /// rolls back the complete publication, including preceding source writes.
+    pub fn publish_full_graph(
+        self,
+        project: ProjectInstanceId,
+        graph: FullGraphReplacement<'_>,
+        control: Option<&IndexWorkControl>,
+    ) -> DbResult<Self> {
+        let generation = self.pending_graph_generation()?;
+        graph.write(&self.store.connection, project, generation, control)?;
+        Ok(self)
+    }
+
+    /// Borrowed replacements must restore the prior graph before returning an error.
+    fn replace_full_graph(
+        &mut self,
+        project: ProjectInstanceId,
+        graph: FullGraphReplacement<'_>,
+        control: Option<&IndexWorkControl>,
+    ) -> DbResult<()> {
+        let generation = self.pending_graph_generation()?;
+        let savepoint = self.store.connection.savepoint()?;
+        graph.write(&savepoint, project, generation, control)?;
+        savepoint.commit()?;
+        Ok(())
+    }
+
     /// Replace the complete graph from one typed disposable staging database.
     ///
     /// # Errors
@@ -4640,54 +4811,7 @@ impl IndexPublicationGuard<'_> {
         staging: &AtlasStore,
         control: Option<&IndexWorkControl>,
     ) -> DbResult<()> {
-        let generation = self.pending_graph_generation()?;
-        let staged_project = load_project_identity(&staging.connection)?;
-        if staged_project != Some(project) {
-            return Err(DbError::GraphProjectIdentityMismatch {
-                expected: project.to_string(),
-                found: staged_project
-                    .map_or_else(|| "missing".to_string(), |value| value.to_string()),
-            });
-        }
-        if load_graph_generation(&staging.connection)? != Some(generation) {
-            return Err(GraphContractError::GenerationMismatch {
-                context: "staged repository graph",
-            }
-            .into());
-        }
-        let quick_check = staging
-            .connection
-            .query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))?;
-        if quick_check != "ok" {
-            return Err(DbError::GraphRowShape {
-                table: "repository graph staging database",
-                reason: "quick check failed",
-            });
-        }
-        let mut foreign_keys = staging.connection.prepare("PRAGMA foreign_key_check")?;
-        if foreign_keys.query([])?.next()?.is_some() {
-            return Err(DbError::GraphRowShape {
-                table: "repository graph staging database",
-                reason: "foreign key check failed",
-            });
-        }
-        validate_complete_document_unresolved_reasons(&staging.connection)?;
-
-        let savepoint = self.store.connection.savepoint()?;
-        require_bound_project_identity(&savepoint, project)?;
-        prepare_graph_identity_rejections(&savepoint, project, generation, None)?;
-        let rebuildable_indexes = graph_rebuildable_index_sql(&savepoint)?;
-        drop_graph_rebuildable_indexes(&savepoint)?;
-        clear_repository_graph_content(&savepoint)?;
-        for (table, columns) in GRAPH_STAGE_COPY_TABLES {
-            copy_graph_stage_table(&staging.connection, &savepoint, table, columns, control)?;
-        }
-        set_graph_generation(&savepoint, generation)?;
-        for index_sql in rebuildable_indexes {
-            savepoint.execute_batch(&index_sql)?;
-        }
-        savepoint.commit()?;
-        Ok(())
+        self.replace_full_graph(project, FullGraphReplacement::Staged(staging), control)
     }
 
     /// Replace the complete normalized repository graph inside this publication.
@@ -4737,37 +4861,18 @@ impl IndexPublicationGuard<'_> {
         entity_exports: &[EntityResolutionKey],
         relation_dependencies: &[RelationDependencyKey],
     ) -> DbResult<()> {
-        let generation = self.pending_graph_generation()?;
-        validate_graph_batch(
+        self.replace_full_graph(
             project,
-            generation,
-            entities,
-            relations,
-            occurrences,
-            coverage,
-        )?;
-        validate_resolution_key_batch(project, entity_exports, relation_dependencies)?;
-        let savepoint = self.store.connection.savepoint()?;
-        require_bound_project_identity(&savepoint, project)?;
-        prepare_graph_identity_rejections(&savepoint, project, generation, None)?;
-        let rebuildable_indexes = graph_rebuildable_index_sql(&savepoint)?;
-        drop_graph_rebuildable_indexes(&savepoint)?;
-        clear_repository_graph_content(&savepoint)?;
-        insert_graph_batch(
-            &savepoint,
-            project,
-            entities,
-            relations,
-            occurrences,
-            coverage,
-        )?;
-        insert_resolution_key_batch(&savepoint, project, entity_exports, relation_dependencies)?;
-        set_graph_generation(&savepoint, generation)?;
-        for index_sql in rebuildable_indexes {
-            savepoint.execute_batch(&index_sql)?;
-        }
-        savepoint.commit()?;
-        Ok(())
+            FullGraphReplacement::InMemory {
+                entities,
+                relations,
+                occurrences,
+                coverage,
+                entity_exports,
+                relation_dependencies,
+            },
+            None,
+        )
     }
 
     /// Replace the normalized graph closure owned by affected repository paths.
@@ -17496,6 +17601,139 @@ mod tests {
             &incoming,
             "rejection ceiling retry after affected replacement",
         )?;
+        Ok(())
+    }
+
+    #[test]
+    fn owned_full_graph_rolls_back_late_failure_and_cancellation_without_a_savepoint()
+    -> Result<(), Box<dyn Error>> {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
+        for spilled in [false, true] {
+            let temp = tempfile::tempdir()?;
+            let project_root = temp.path().join("owned-graph");
+            fs::create_dir(&project_root)?;
+            let database = project_root.join("projectatlas.db");
+            let mut writer = AtlasStore::open_for_project(&database, &project_root)?;
+            let original = publish_fixture(&mut writer, "owned-graph")?;
+            let definitions = graph_rebuildable_index_sql(&writer.connection)?;
+            let reader = AtlasStore::open_read_only_for_project(&database, &project_root)?;
+            let incoming = graph_fixture(original.project, IndexGeneration::new(2))?;
+            let mut stage = AtlasStore::create_repository_graph_staging(
+                &project_root.join("staged.db"),
+                &project_root,
+                original.project,
+            )?;
+            stage.upsert_scan_nodes(&[
+                graph_node(".", NodeKind::Folder, None),
+                graph_node("src", NodeKind::Folder, Some(".")),
+                graph_node("src/Äuth.rs", NodeKind::File, Some("src")),
+                graph_node("Cargo.toml", NodeKind::File, Some(".")),
+            ])?;
+            {
+                let mut staged = stage
+                    .begin_repository_graph_staging(original.project, IndexGeneration::new(2))?;
+                staged.append_batch(
+                    &incoming.entities,
+                    &incoming.relations,
+                    &incoming.occurrences,
+                    &incoming.coverage,
+                    &[],
+                    &[],
+                )?;
+                staged.complete()?;
+            }
+            for attempt in ["fail", "cancel", "retry"] {
+                let cancellation = IndexCancellation::new();
+                let control = IndexWorkControl::new(cancellation.clone(), None);
+                // Interrupt after the graph has been cleared and rewritten.
+                // A nested graph savepoint would also make the retry fail.
+                writer
+                    .connection
+                    .authorizer(Some(move |context: AuthContext<'_>| {
+                        match context.action {
+                            AuthAction::Savepoint { .. } => return Authorization::Deny,
+                            AuthAction::CreateIndex { .. } => match attempt {
+                                "fail" => return Authorization::Deny,
+                                "cancel" => cancellation.cancel(),
+                                _ => {}
+                            },
+                            _ => {}
+                        }
+                        Authorization::Allow
+                    }))?;
+                let publication = writer.begin_index_publication("owned-graph")?;
+                let input = if spilled {
+                    FullGraphReplacement::Staged(&stage)
+                } else {
+                    FullGraphReplacement::InMemory {
+                        entities: &incoming.entities,
+                        relations: &incoming.relations,
+                        occurrences: &incoming.occurrences,
+                        coverage: &incoming.coverage,
+                        entity_exports: &[],
+                        relation_dependencies: &[],
+                    }
+                };
+                let result =
+                    publication.publish_full_graph(original.project, input, Some(&control));
+                require_graph_projection(
+                    &reader,
+                    &original,
+                    IndexGeneration::new(1),
+                    "fn verifyToken()",
+                )?;
+                if attempt == "retry" {
+                    result?.complete()?;
+                } else {
+                    let error = require_db_error(
+                        result,
+                        "interrupted replacement returned a committable guard",
+                    )?;
+                    require(
+                        match attempt {
+                            "fail" => matches!(error, DbError::Sqlite(_)),
+                            _ => matches!(
+                                error,
+                                DbError::IndexWork(
+                                    projectatlas_core::IndexWorkFailure::Cancelled {
+                                        stage: IndexWorkStage::Publication
+                                    }
+                                )
+                            ),
+                        },
+                        "unexpected graph interruption",
+                    )?;
+                    require_graph_projection(
+                        &writer,
+                        &original,
+                        IndexGeneration::new(1),
+                        "fn verifyToken()",
+                    )?;
+                }
+                writer
+                    .connection
+                    .authorizer(None::<fn(AuthContext<'_>) -> Authorization>)?;
+                require_eq(
+                    &graph_rebuildable_index_sql(&writer.connection)?,
+                    &definitions,
+                    "exact read indexes after owned replacement",
+                )?;
+            }
+            require_graph_projection(
+                &reader,
+                &original,
+                IndexGeneration::new(1),
+                "fn verifyToken()",
+            )?;
+            reader.finish_index_read_snapshot()?;
+            let reader = AtlasStore::open_read_only_for_project(&database, &project_root)?;
+            require_graph_projection(
+                &reader,
+                &incoming,
+                IndexGeneration::new(2),
+                "fn verifyToken()",
+            )?;
+        }
         Ok(())
     }
 
