@@ -5,7 +5,7 @@ const {execFileSync}=require("node:child_process");
 const {join,resolve}=require("node:path");
 const {tmpdir}=require("node:os");
 const {once}=require("node:events");
-const {mkdtempSync,mkdirSync,writeFileSync,rmSync,realpathSync}=require("node:fs");
+const {mkdtempSync,mkdirSync,writeFileSync,rmSync}=require("node:fs");
 const assert=require("node:assert/strict");
 
 // Two independently valid projections can exceed the aggregate response
@@ -224,10 +224,22 @@ async function check(){
     send({method:"notifications/initialized"});
     const tool=async(name,args)=>(await call("tools/call",{name,arguments:args})).content.map(x=>x.text).join("\n");
     const inventory=await tool("atlas_worktree_list",{include_retired:false});
-    const selector=inventory.split("\n").find(x=>x.includes(realpathSync(other).replaceAll("\\","/")))?.split(",")[0].trim().replaceAll('"',"");
-    assert.ok(selector?.startsWith("wt-"));
+    // This disposable repository contains exactly one linked checkout.
+    // Native paths may be displayed in short, expanded or verbatim form.
+    // Select by the MCP row's structural fields, then verify the project ID.
+    assert.match(inventory,/total_worktrees: 2\s+truncated: false/);
+    const candidates=[...inventory.matchAll(/^[ \t]*"(wt-[0-9a-f]+)",null,linked,available,active,unregistered,/gm)];
+    assert.equal(candidates.length,1,"expected one active unregistered linked checkout");
+    const selector=candidates[0][1];
     assert.match(await tool("atlas_worktree_add",{worktree:selector,alias:"feature"}),/status: registered/);
     await tool("atlas_init",{worktree:"feature"});
+    const registered=await tool("atlas_worktree_list",{include_retired:false});
+    const feature=registered.split("\n").find(line=>line.trimStart().startsWith(
+      '"'+selector+'",feature,linked,available,active,registered,'));
+    assert.ok(feature,"missing registered sibling");
+    const siblingId=local(other,["memory","status"]).project_instance;
+    assert.equal(feature.split(",").at(-2).replaceAll('"',""),siblingId);
+    assert.notEqual(siblingId,local(cwd,["memory","status"]).project_instance);
     // Capture the control-only report before the sibling contributes.
     const env={...opts.env};
     delete env.PROJECTATLAS_NO_TELEMETRY;

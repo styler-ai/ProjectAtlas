@@ -62,3 +62,5 @@ The first Windows installer on [the live Center PR](https://github.com/styler-ai
 Windows passed the native database identity test and opened the graph at `6d2ec497`. Abrupt browser exit left a busy profile during deletion. The cleanup regression passed three Linux trials. Recheck the full Windows installer.
 
 Windows passed profile cleanup and reached Sequence. The [camera correction](../openspec/changes/architecture-steering-center/design.md#camera-position-across-layout-changes) passed Linux checks with two scrollbar modes. Terra High reviewed narrow and zoomed captures and the additional two-zoom Back regression. Verify the complete hosted installer.
+
+At `5fbe9fe8`, both camera modes and live workspace passed on Windows. The [routing check](../openspec/changes/architecture-steering-center/design.md#registered-checkout-verification) now verifies the selected MCP row against the sibling CLI project identity. Recheck the full native matrix.
