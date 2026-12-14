@@ -85,3 +85,11 @@ An activity repaint previously cancelled an unrelated source request. Preserving
 The Overview fixture opens current and pending tasks with the keyboard, checks idle and self-reported activity and verifies qualified, unqualified and OpenSpec references. The token comparison records one control event and two sibling events. Chromium reconciles both local scopes, all five repository metrics after retirement, the policy, retained detail, category and daily trend with CLI reports. The paging fixture forces a lost peer page, then requires two complete staged identities before changing an assignment during confirmation.
 
 The Linux installer passed all ten browser workflows and the abrupt driver-loss check. Terra High reviewed the interaction changes and inspected the Overview and Token Savings captures. The release matrix and final host walkthrough remain open.
+
+## Windows session identity
+
+The [Windows installer](https://github.com/styler-ai/ProjectAtlas/actions/runs/49238324220/job/151478562884) stopped before printing a link. The Center required an optional observer identity that only Unix supplied. This affected both startup modes, including the control database before any sibling selection.
+
+Interactive sessions now use [a session identity](../../../crates/projectatlas-db/src/database_file_identity.rs). Unix reuses its SQLite connection lease. [Windows](../../../crates/projectatlas-db/src/database_file_identity/windows.rs) compares SQLite's borrowed main handle with an independently held shared file handle using the volume and all 128 file ID bits. The session keeps the latter open to prevent identifier reuse. A subsequent read must match both the opened file and the selected path. Unsupported identities refuse admission. Background observation retains its existing conservative Windows policy. No schema change or long-lived read transaction is needed.
+
+The native regression opens a copied database with the same project ID and proves that a committed write on the original remains visible through another connection. Windows also replaces the selected path after closing SQLite, verifies that only a new session accepts the copy and tests exclusive access after releasing the retained handle. The installed browser checks exercise the control and registered siblings.

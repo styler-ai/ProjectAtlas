@@ -933,7 +933,7 @@ mod tests {
                 .project_instance_id()?
                 .ok_or_else(super::wrong_checkout)?,
             identity: store
-                .database_file_identity()
+                .session_database_file_identity()
                 .ok_or_else(super::wrong_checkout)?,
             root,
             db,

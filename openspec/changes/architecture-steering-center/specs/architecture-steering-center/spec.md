@@ -8,6 +8,12 @@ Give a software architect a focused view of the authored architecture, current a
 
 The workspace SHALL open the agent Overview and provide separate clickable destinations for Architecture, Code & Docs Graph, and Token Savings. It SHALL preserve the selected worktree and agent across views and restore prior canvas focus and viewport when returning.
 
+#### Scenario: The database is replaced during an interactive session
+- **WHEN** a selected control or sibling database is replaced with a copy carrying the same project identity
+- **THEN** the existing session rejects that database even at the original path
+- **AND** ordinary commits on the admitted file remain visible without reopening the Center
+- **AND** a new session can admit the replacement after verifying its checkout and file identity
+
 #### Scenario: An architect investigates a boundary
 - **WHEN** an architect opens an admitted project and follows an agent's current task or selects Architecture
 - **THEN** the authored architecture opens in its own canvas, and choosing a component, class or flow step opens its linked detailed view or source

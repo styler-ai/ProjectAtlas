@@ -161,7 +161,7 @@ pub(super) fn serve(
     let mut checkouts = vec![Checkout {
         root: root.clone(),
         identity: control
-            .database_file_identity()
+            .session_database_file_identity()
             .ok_or_else(wrong_checkout)?,
         db: cli.db.clone(),
         config: cli.config.clone(),
@@ -181,7 +181,7 @@ pub(super) fn serve(
         let child = Checkout {
             db,
             identity: selected
-                .database_file_identity()
+                .session_database_file_identity()
                 .ok_or_else(wrong_checkout)?,
             root: child_root,
             config: None,
@@ -190,7 +190,7 @@ pub(super) fn serve(
             registration: Some(Registration {
                 root: root.clone(),
                 identity: control
-                    .database_file_identity()
+                    .session_database_file_identity()
                     .ok_or_else(wrong_checkout)?,
                 db: cli.db.clone(),
                 project,
