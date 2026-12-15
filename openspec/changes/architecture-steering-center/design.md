@@ -123,3 +123,11 @@ The workspace owns a keyboard-operable disclosure for the active view's inspecto
 The all-time report and each retained period share one category renderer. Period disclosures use the existing bounded response and preserve period context when comparing categories. The baseline, signed savings and confidence are readable without opening the optional raw fields. No additional event log, estimate or request is needed.
 
 Both controls were missing on the Linux package from `f744fd04`. The updated Linux installer exercised all five camera views with and without classic scrollbars, keyboard collapse and expansion after two zooms and a pan, and Back. A live graph update kept the inspector closed until the next node selection. The exact checkout and repository daily checks verified signed estimates, baseline, confidence and raw fields against retained telemetry. A Chromium walkthrough also opened the declared Kubernetes Deployment through a landscape and system and checked its source. Repeat the continuous host tour on the integrated package.
+
+### Activity expiry after early wakes
+
+The [Apple Silicon npm rehearsal](https://github.com/styler-ai/ProjectAtlas/actions/runs/49440073291/job/152216929912) failed the 15-second stale assertion less than nine seconds into the step. The server may legitimately finish a long poll early when the publication changes, verification is temporarily lost or wait slots are occupied. Repeating the original cursor 18 times could never guarantee 15 seconds of elapsed time. With a second publication on Linux the original 18 replies completed in 44 ms. The precise early-wake trigger on the hosted runner is unknown.
+
+The shared installer and npm check now forces the second publication, advances the known current snapshot, and limits immediate retries while retaining the original session and task. It verifies a fresh-to-stale activity ID transition at or after 15 seconds under a 21.6-second elapsed bound from the observation. The separate held-socket and reassignment latency checks are unchanged.
+
+Three Linux runs on the checksum-verified rehearsal runtime passed, followed by the staged npm smoke test on Linux with npm 9.0.0, the verified native archive and the same npm tarball used by the failing Apple Silicon job. Terra High reviewed the check. Repeat on native Apple Silicon before acceptance.

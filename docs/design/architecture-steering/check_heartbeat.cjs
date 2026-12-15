@@ -87,12 +87,32 @@ async function check(){
     const saveMs=Math.round(performance.now()-beforeSave);
     const fresh=await ready(active.revision);
     assert.equal(fresh.activity[0].event.current,"Work 2");
-    let stale;
-    for(let i=0;i<18 && !stale;i++){
-      const {checkouts:[r]}=await snapshot(fresh,1200);
-      if(r.activity?.[0]?.stale) stale=r;
+    assert.equal(fresh.activity[0].stale,false);
+    // A second publication makes a wait against the old revision return
+    // immediately. Count elapsed time, not replies, and advance the cursor
+    // without replacing the activity whose expiry we are testing.
+    save(3);
+    await ready(fresh.revision);
+    let known=fresh, stale, advanced=false;
+    const deadline=start+21600;
+    while(performance.now()<deadline){
+      const {heldMs,checkouts:[r]}=await snapshot(known,1200);
+      if(r.status==="Current"){
+        if(r.revision!==fresh.revision) advanced=true;
+        known=r;
+        const item=r.activity?.[0];
+        if(item) {
+          assert.equal(item.session,fresh.activity[0].session);
+          assert.equal(item.event.current,"Work 2");
+          assert.equal(item.stale,item.age>=15);
+          if(item.stale){stale=r;break;}
+        }
+      }
+      if(heldMs<30) await sleep(30);
     }
-    assert.ok(stale && stale.activityId!==fresh.activityId);
+    assert.ok(advanced,"missed the second publication");
+    assert.ok(stale && stale.activityId!==fresh.activityId,"missing activity expiry");
+    assert.ok(performance.now()-start>=15000 && performance.now()<deadline);
     const revised=snapshot(stale,1400);
     await sleep(150);
     const replacement=update("revise",revision);
