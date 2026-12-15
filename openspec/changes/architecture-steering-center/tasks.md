@@ -9,5 +9,5 @@
 - [x] 3.2 Map live activity to the current architecture and keep provenance and freshness visible. Verify reconnect, follow, unsupported mappings, and routine updates without viewport jumps.
 - [x] 3.3 Deliver scoped architect direction through a supported host. Verify acknowledgment, duplicate submissions, reassignment, refusal and copyable fallback.
 - [x] 3.4 Add the scoped Token Savings view and clickable breakdown backed by existing telemetry. Verify estimate provenance, exact scope, retained detail and unavailable attribution.
-- [ ] 4.1 Verify the packaged viewer with repeatable Playwright tests and a Playwright MCP walkthrough covering diagram drill-down, agent switching, live tasks, code and documentation links, token breakdowns and acknowledged direction. Record browser/OS matrix, runtime limits, accessibility, and tested workloads.
-- [ ] 4.2 Complete independent code, visual and interaction review. Review source, diagrams, spec and issue together on the final candidate and integrate only after material findings are resolved.
+- [x] 4.1 Verify the packaged viewer with repeatable Playwright tests and a Playwright MCP walkthrough covering diagram drill-down, agent switching, live tasks, code and documentation links, token breakdowns and acknowledged direction. Record browser/OS matrix, runtime limits, accessibility, and tested workloads.
+- [x] 4.2 Complete independent code, visual and interaction review. Review source, diagrams, spec and issue together on the final candidate and integrate only after material findings are resolved.

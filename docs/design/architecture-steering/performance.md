@@ -207,3 +207,7 @@ The large checkout used VS Code after the populated policy upgrade. Both tabs di
 The large highlight p95 met the 750 ms target. Individual waits exceeded it six times on the first tab and five on the second. At second 143 the waits were 760 and 759 ms. All four selected tasks at the second 150 burst took 1904–1906 ms. At second 155 one task took 836 ms on the first tab. During invalidation the viewer withheld the current marker until verification completed.
 
 With both tabs, idle CPU used 4.65% of one core. Loaded CPU used 32.12% versus 20.83% in the control. Peak native RSS was 91.12 MiB versus 97.79 MiB in the control. The lower sample does not establish a memory saving. Tab heap increased by at most 2.48 MiB over initial readings. Peak database and WAL lengths matched the control. All four trials finished and both dependency targets matched after each trial.
+
+### Large graph reopening with the integrated Linux package
+
+At `82ade45e`, two fresh viewer processes used the same populated large checkout and the verified Linux release archive. The first opening took 5.11 seconds. The first Find reached the two-second read deadline (HTTP 408 after 2.03 seconds). The remaining 19 searches and 19 corresponding graph opens succeeded. The second opening took 2.45 seconds and all 20 searches and 20 graph opens succeeded. Neither run flushed the operating system cache. These observations include the initial failure and do not establish a guaranteed cold-start time. The deadline bounds read work even when a result cannot be shown.
