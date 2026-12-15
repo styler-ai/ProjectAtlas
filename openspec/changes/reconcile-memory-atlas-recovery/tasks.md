@@ -10,4 +10,4 @@
 
 - [x] 3.1 Exclude expired, invalidated and superseded guidance from current use. Verify revision-conditional retirement and eligible cleanup, idempotence, concurrent writers, rollback and preservation of uncertain durable facts.
 - [x] 3.2 Refresh an explicitly opened handoff across replacement, withdrawal, reassignment, unrelated activity, paging, disconnect and resume. Reject late responses and verify private checkpoint isolation.
-- [ ] 3.3 Verify installed parent and subagent recovery in shared and separate worktrees, CLI and MCP parity, browser behavior, resource limits and architecture consistency. Resolve independent code and visual review findings.
+- [x] 3.3 Verify installed parent and subagent recovery in shared and separate worktrees, CLI and MCP parity, browser behavior, resource limits and architecture consistency. Resolve independent code and visual review findings.
