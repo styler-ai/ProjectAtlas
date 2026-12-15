@@ -129,7 +129,10 @@ dialog.finder{width:min(700px,94vw);padding:20px}
   .tab:before{width:20px}
   .lanes:not(:has(.lane)){display:none}
   .lanes{max-height:120px}
-  .center #bar{padding:5px 10px;gap:6px}
+  .center #bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;align-items:center;padding:5px 10px;gap:6px}
+  #bar label span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #worktrees{width:100%;padding-inline:6px}
+  #health{margin:0;text-align:center;overflow-wrap:anywhere;font-size:13px}
   .center #desk{margin:10px}
   #desk:has(#viewport) #pageTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   #tools{gap:5px;margin-bottom:8px}

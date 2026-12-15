@@ -133,3 +133,7 @@ The shared installer and npm check now forces the second publication, advances t
 Three Linux runs on the checksum-verified rehearsal runtime passed, followed by the staged npm smoke test on Linux with npm 9.0.0, the verified native archive and the same npm tarball used by the failing Apple Silicon job. Terra High reviewed the check. Repeat on native Apple Silicon before acceptance.
 
 The agent rail sits in navigation outside the graph and diagram surfaces. Selecting an agent there initially left the inspector hidden. The same disclosure handler now covers that rail. The Linux installer verified pointer and Enter activation on different agents, alongside the passive refresh control. Terra High reviewed the correction.
+
+### Narrow workspace header
+
+The [Linux installer](https://github.com/styler-ai/ProjectAtlas/actions/runs/49454349981/job/152235941981) caught a wrapped Details control above the UML view. At 420 × 800 with DejaVu Sans and classic scrollbars, the wrapped header took 93 pixels. Fit began at y=766 and extended below the viewport. The compact header now keeps checkout, status and disclosure in one grid row. Worktree remains the accessible name of the selector. The same run used a 49-pixel header with Fit at y=722. The check verifies the shared row, selector width and Fit position across all five diagrams with both scrollbar modes.

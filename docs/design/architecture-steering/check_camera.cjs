@@ -60,6 +60,9 @@ async function check(gutters){
       await page.setViewportSize({width:420,height:800});
       await page.waitForFunction(()=>parseInt(document.querySelector(".magnification").textContent,10)>=65 && document.documentElement.scrollWidth<=innerWidth);
       await page.evaluate(()=>window.scrollTo(0,0));
+      const picker=await page.getByRole("combobox",{name:"Worktree",exact:true}).boundingBox();
+      const disclosure=await btn("Hide details").boundingBox();
+      assert.ok(Math.abs(picker.y-disclosure.y)<2 && picker.width>50,name+" worktree and inspector split rows");
       const fit=await btn("Fit").boundingBox();
       assert.ok(fit.y<760 && fit.y+fit.height<=800,name+" Fit outside narrow screen at "+fit.y);
       await page.setViewportSize({width:1280,height:800});
