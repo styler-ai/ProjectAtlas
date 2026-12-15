@@ -229,9 +229,15 @@ async function check() {
     await search.waitFor({state:"hidden"});
     const page=tabs[0];
     const button=name=>page.getByRole("button",{name,exact:true});
+    await button("Hide details").click();
+    assert.ok(await page.locator("#details").isHidden());
     await page.locator(".lane").filter({hasText:"lead"}).click();
     await page.locator("#tools").filter({hasText:"Review results"}).waitFor();
-    await page.locator(".lane").filter({hasText:"storage-worker"}).click();
+    assert.ok(await page.locator("#details").isVisible(),"rail selection kept details hidden");
+    await button("Hide details").click();
+    await page.locator(".lane").filter({hasText:"storage-worker"}).press("Enter");
+    await page.locator("#details").getByText("reader.ts · read",{exact:true}).waitFor();
+    assert.equal(await page.locator("#toggleDetails").getAttribute("aria-expanded"),"true");
     await button("Follow agent").click();
     const camera=()=>page.locator("#viewport").evaluate(pane=>
       [pane.scrollLeft,pane.scrollTop,pane.firstChild.style.zoom]);
@@ -369,9 +375,16 @@ async function check() {
     await page.getByLabel("Relation").selectOption("imports");
     await button("Apply").click();
     await page.locator("#summary").filter({hasText:"0 edges"}).waitFor();
+    await button("Hide details").click();
+    assert.equal(await page.locator("#toggleDetails").getAttribute("aria-controls"),"inspector");
     write("reader.ts","import { next } from './next';\n"+initial);
     await page.locator(".node[title='next.ts']").waitFor();
     assert.equal(await page.getByLabel("Relation").inputValue(),"imports");
+    assert.ok(await page.locator("#inspector").isHidden());
+    await page.locator(".node[title='next.ts']").first().click();
+    await page.locator("#inspector").getByText("next.ts",{exact:true}).first().waitFor();
+    assert.equal(await page.locator("#toggleDetails").getAttribute("aria-expanded"),"true");
+    await page.locator(".node.focus").first().click();
     // Keep an analysis open across two automatic publications. A file that
     // left the group must not remain selectable, even without a new task.
     await button("Find communities").click();
@@ -438,6 +451,16 @@ async function check() {
     execFileSync(executable,["summary","reader.ts"],{cwd,env});
     await page.locator(".metric").first().click();
     await page.getByText("Estimated baseline",{exact:true}).waitFor();
+    const breakdown=page.locator("#details");
+    await breakdown.getByText("Full file compression · 1 call",{exact:true}).click();
+    for(const text of ["Baseline","Confidence","Estimated savings","Report fields"])
+      await breakdown.getByText(text,{exact:true}).waitFor();
+    assert.equal(await breakdown.locator("pre:visible").count(),0);
+    await breakdown.getByText("Report fields").click();
+    const bucket=JSON.parse(await breakdown.locator("pre:visible").innerText());
+    assert.equal(bucket.token_savings_bucket,"full_file_compression");
+    assert.ok((await breakdown.innerText()).includes(bucket.estimated_saved.toLocaleString()));
+    await breakdown.getByText("Report fields").click();
     await button("Repository · last sync").click();
     await page.getByText("Retained repository totals").waitFor();
     // Check both sides of reassignment. An already queued note cannot be

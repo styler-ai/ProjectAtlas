@@ -129,7 +129,10 @@ dialog.finder{width:min(700px,94vw);padding:20px}
   .tab:before{width:20px}
   .lanes:not(:has(.lane)){display:none}
   .lanes{max-height:120px}
-  .center #bar{padding:5px 10px;gap:6px}
+  .center #bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;align-items:center;padding:5px 10px;gap:6px}
+  #bar label span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #worktrees{width:100%;padding-inline:6px}
+  #health{margin:0;text-align:center;overflow-wrap:anywhere;font-size:13px}
   .center #desk{margin:10px}
   #desk:has(#viewport) #pageTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   #tools{gap:5px;margin-bottom:8px}
@@ -138,3 +141,8 @@ dialog.finder{width:min(700px,94vw);padding:20px}
   #viewport{height:clamp(280px,calc(100dvh - 438px),560px)}
   #surface footer{padding:6px;gap:4px;flex-wrap:wrap;font-size:12px}
 }
+
+.workspace:has(> aside[hidden]){grid-template-columns:minmax(0,1fr)}
+#toggleDetails{min-width:8em;font-size:14px;padding:5px 8px}
+#details .category>summary{color:var(--mint);font-weight:600}
+#details .category[open]{border-bottom:1px solid var(--line);padding-bottom:12px}

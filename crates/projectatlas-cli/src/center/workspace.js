@@ -19,6 +19,23 @@ if (token) {
     if (!response.ok) throw Error("Unavailable");
     return response.json();
   };
+  // Resize the existing pane. Rebuilding the view would lose manual pan,
+  // keyboard focus and the selected evidence during a live update.
+  const toggle=byId("toggleDetails");
+  function expandDetails(expanded) {
+    const panel=page===2 ? inspector : details;
+    panel.hidden=!expanded;
+    toggle.setAttribute("aria-controls",panel.id);
+    toggle.setAttribute("aria-expanded",String(expanded));
+    toggle.textContent=expanded?"Hide details":"Show details";
+  }
+  toggle.onclick=()=>expandDetails(toggle.getAttribute("aria-expanded")!=="true");
+  // Only deliberate selection reopens a collapsed panel. A passive refresh
+  // can restore the same selection without a click.
+  for(const container of [surface,canvas,rail]) container.addEventListener("click",event=>{
+    if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric)"))
+      expandDetails(true);
+  },true);
   let cameraObserver, finder;
   function remember() {
     cameraObserver?.disconnect();
@@ -54,7 +71,9 @@ if (token) {
   }
   async function show(next,refresh=false) {
     remember();
+    const changingPage=page!==next;
     page = next;
+    if(changingPage) expandDetails(true);
     if(next!==0 || agent!==handoffKey) handoffKey=undefined;
     if(!handoffKey || document.hidden) stopHandoff();
     else if(!live()) {
@@ -510,6 +529,20 @@ if (token) {
       }
     }
     read();
+    const callCount=n=>n.toLocaleString()+(n===1?" call":" calls");
+    function category(bucket) {
+      const label=bucket.token_savings_bucket.replaceAll("_"," ");
+      return label.charAt(0).toUpperCase()+label.slice(1);
+    }
+    function describeBucket(panel,bucket) {
+      put(panel,"Estimated savings",bucket.estimated_saved.toLocaleString());
+      if(bucket.estimated_saved<0) panel.append(element("p","The Atlas response used more tokens than the estimated baseline."));
+      put(panel,"Baseline",bucket.baseline_kind.replaceAll("_"," "));
+      put(panel,"Confidence",bucket.confidence);
+      const raw=element("details","");
+      raw.append(element("summary","Report fields"),element("pre",JSON.stringify(bucket,null,2)));
+      panel.append(raw);
+    }
     function render(r) {
       surface.append(element("h2",repository?"Retained repository totals":here().alias+" · local events"));
       if(r.trend) {
@@ -518,13 +551,19 @@ if (token) {
         if(!t.periods.length) surface.append(element("p","No retained periods for this scope."));
         if(r.omitted) surface.append(element("p",r.omitted+" older periods omitted."));
         for(const entry of t.periods.slice().reverse()) {
-          const b=button(entry.period+" · "+entry.calls+" calls",()=>{
+          const b=button(entry.period+" · "+callCount(entry.calls),()=>{
             details.replaceChildren(element("h2",entry.period));
             put(details,"Estimated baseline",entry.estimated_without_projectatlas.toLocaleString());
             put(details,"With ProjectAtlas",entry.estimated_with_projectatlas.toLocaleString());
             put(details,"Scope",t.estimate_scope);
             put(details,"Attribution","Unavailable by agent");
-            details.append(element("pre",JSON.stringify(entry.buckets,null,2)));
+            if(!entry.buckets.length) details.append(element("p","No retained categories for this period."));
+            for(const bucket of entry.buckets) {
+              const panel=element("details","","category");
+              panel.append(element("summary",category(bucket)+" · "+callCount(bucket.calls)));
+              describeBucket(panel,bucket);
+              details.append(panel);
+            }
           },"metric");
           b.append(element("strong",entry.estimated_saved.toLocaleString(),entry.estimated_saved<0?"negative":""));
           surface.append(b);
@@ -551,17 +590,11 @@ if (token) {
         surface.append(b);
       }
       for(const bucket of r.buckets) {
-        const label=bucket.token_savings_bucket.replaceAll("_"," ");
-        const name=label.charAt(0).toUpperCase()+label.slice(1);
-        surface.append(button(name+" · "+bucket.calls+(bucket.calls===1?" call":" calls"),()=>{
+        const name=category(bucket);
+        surface.append(button(name+" · "+callCount(bucket.calls),()=>{
+          expandDetails(true);
           details.replaceChildren(element("h2",name));
-          put(details,"Estimated savings",bucket.estimated_saved.toLocaleString());
-          if(bucket.estimated_saved<0) details.append(element("p","The Atlas response used more tokens than the estimated baseline."));
-          put(details,"Baseline",bucket.baseline_kind.replaceAll("_"," "));
-          put(details,"Confidence",bucket.confidence);
-          const raw=element("details","");
-          raw.append(element("summary","Report fields"),element("pre",JSON.stringify(bucket,null,2)));
-          details.append(raw);
+          describeBucket(details,bucket);
         }));
       }
     }
@@ -900,6 +933,7 @@ if (token) {
       const item=()=>Array.from(surface.querySelectorAll("[data-key]")).find(b=>b.dataset.key===key);
       if(!item()) return;
       dialog.close();
+      expandDetails(true);
       following=false;
       focus=key;
       byId("viewport").classList.remove("manual","overview");
@@ -1032,7 +1066,7 @@ if (token) {
       put(details,"Catalog revision",short(catalog.digest));
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
     }
-    tools.append(button("About this view",explain));
+    tools.append(button("About this view",()=>{expandDetails(true);explain();}));
     if(selected){
       const follow=button(following?(target?"Following":"Follow paused"):"Follow agent",()=>{following=!following;show(1);});
       follow.disabled=!target&&!following;

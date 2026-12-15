@@ -4,7 +4,7 @@ Open Overview to see every admitted agent and subagent, their current task, stat
 
 Expand a task in Overview to see who reported it and when. A reported location describes the host or agent’s claim. **Show in architecture** requires a verified match. A GitHub issue opens in a new tab only when its assignment identifies the owner and repository. For an OpenSpec task, expand its number to find the change, checkout and checklist path. Confirm its current status in that checkout.
 
-In Token Savings, choose **Exact checkout** for local events. On the control checkout, **Repository · last sync** also includes synchronized totals from active and retired worktrees. Open a metric to inspect the estimate policy and coverage. Open a category for its baseline and confidence. A negative estimate means the Atlas response cost more tokens than the baseline. Provider charges are unavailable.
+In Token Savings, choose **Exact checkout** for local events. On the control checkout, **Repository · last sync** also includes synchronized totals from active and retired worktrees. Open a metric to inspect the estimate policy and coverage. For a day, week, month or year, open a period and expand a category to see signed savings, baseline and confidence. **Report fields** shows the underlying values. A negative estimate means the Atlas response cost more tokens than the baseline. Provider charges are unavailable.
 
 ## Start a session
 
@@ -27,7 +27,7 @@ The checkout’s SQLite database owns the code graph, reviewed purposes, Memory 
 
 Roll the mouse wheel over a component to zoom around it. Drag the background to pan. Use **Fit** to see the entire diagram. In a narrow tab, a wide diagram opens at a readable scale and may extend beyond the pane. Widening the tab adjusts the scale automatically. After you pan or zoom, choose **Fit** to resume automatic fitting. Use **Find in diagram** to search components, file paths or connections. Press Enter to focus the first match and pause Follow. With the diagram focused, use + and − to zoom, the arrow keys to scroll and 0 to fit. Browser zoom shortcuts remain available.
 
-Hover or focus a component to trace its connections. Select it to keep its name in the path and its mint outline on the diagram. Gold marks active agents. Double-click a component marked ↗ to open its linked diagram, or use the corresponding button in Details. Back restores the prior selection and camera.
+Hover or focus a component to trace its connections. Select it to keep its name in the path and its mint outline on the diagram. Gold marks active agents. Double-click a component marked ↗ to open its linked diagram, or use the corresponding button in Details. Back restores the prior selection and camera. Use **Hide details** to give the diagram more room. **Show details** restores the inspector without resetting a manual zoom or pan. Selecting another component also reveals its details. Live updates leave a collapsed panel closed.
 
 The repository file supplies the design intent for the current branch. ProjectAtlas indexes it like other saved text. A new graph or purpose revision triggers a check of the catalog bytes against the indexed hash. Tabs reuse the resolved catalog until that revision changes. Moving an agent does not rewrite the catalog.
 

@@ -115,3 +115,25 @@ The fixture now requires two worktrees in an untruncated response and takes the 
 A [Windows unit check](https://github.com/styler-ai/ProjectAtlas/actions/runs/49386929675/job/152000516059) rejected the frame in a brief registry-lock test. The fixture still received asynchronous notifications while expecting only a lock transition. Injecting a source notification with the registry locked reproduced the same error on Linux. The hosted log did not record the particular notification.
 
 The test now detaches native delivery before capturing the baseline. It exercises persistent and temporary contention, then queues an event through the normal ingress counter while the state lock is held. Clearing contention must still reject that frame. A subsequent negative observation must refuse without retry. Native watcher and installed refresh coverage remain independent. All 62 Linux source-observation tests and ten focused repetitions passed. Production admission is unchanged.
+
+### Inspector and savings categories
+
+The workspace owns a keyboard-operable disclosure for the active view's inspector. Its expanded state lives outside the replaceable detail content. Hiding the aside releases the grid column without replacing the graph, remounting the diagram or clearing a manual camera. Selecting evidence opens the relevant panel. A passive publication respects the choice to keep it closed.
+
+The all-time report and each retained period share one category renderer. Period disclosures use the existing bounded response and preserve period context when comparing categories. The baseline, signed savings and confidence are readable without opening the optional raw fields. No additional event log, estimate or request is needed.
+
+Both controls were missing on the Linux package from `f744fd04`. The updated Linux installer exercised all five camera views with and without classic scrollbars, keyboard collapse and expansion after two zooms and a pan, and Back. A live graph update kept the inspector closed until the next node selection. The exact checkout and repository daily checks verified signed estimates, baseline, confidence and raw fields against retained telemetry. A Chromium walkthrough also opened the declared Kubernetes Deployment through a landscape and system and checked its source. Repeat the continuous host tour on the integrated package.
+
+### Activity expiry after early wakes
+
+The [Apple Silicon npm rehearsal](https://github.com/styler-ai/ProjectAtlas/actions/runs/49440073291/job/152216929912) failed the 15-second stale assertion less than nine seconds into the step. The server may legitimately finish a long poll early when the publication changes, verification is temporarily lost or wait slots are occupied. Repeating the original cursor 18 times could never guarantee 15 seconds of elapsed time. With a second publication on Linux the original 18 replies completed in 44 ms. The precise early-wake trigger on the hosted runner is unknown.
+
+The shared installer and npm check now forces the second publication, advances the known current snapshot, and limits immediate retries while retaining the original session and task. It verifies a fresh-to-stale activity ID transition at or after 15 seconds under a 21.6-second elapsed bound from the observation. The separate held-socket and reassignment latency checks are unchanged.
+
+Three Linux runs on the checksum-verified rehearsal runtime passed, followed by the staged npm smoke test on Linux with npm 9.0.0, the verified native archive and the same npm tarball used by the failing Apple Silicon job. Terra High reviewed the check. Repeat on native Apple Silicon before acceptance.
+
+The agent rail sits in navigation outside the graph and diagram surfaces. Selecting an agent there initially left the inspector hidden. The same disclosure handler now covers that rail. The Linux installer verified pointer and Enter activation on different agents, alongside the passive refresh control. Terra High reviewed the correction.
+
+### Narrow workspace header
+
+The [Linux installer](https://github.com/styler-ai/ProjectAtlas/actions/runs/49454349981/job/152235941981) caught a wrapped Details control above the UML view. At 420 × 800 with DejaVu Sans and classic scrollbars, the wrapped header took 93 pixels. Fit began at y=766 and extended below the viewport. The compact header now keeps checkout, status and disclosure in one grid row. Worktree remains the accessible name of the selector. The same run used a 49-pixel header with Fit at y=722. The check verifies the shared row, selector width and Fit position across all five diagrams with both scrollbar modes.
