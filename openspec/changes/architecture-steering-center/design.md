@@ -115,3 +115,11 @@ The fixture now requires two worktrees in an untruncated response and takes the 
 A [Windows unit check](https://github.com/styler-ai/ProjectAtlas/actions/runs/49386929675/job/152000516059) rejected the frame in a brief registry-lock test. The fixture still received asynchronous notifications while expecting only a lock transition. Injecting a source notification with the registry locked reproduced the same error on Linux. The hosted log did not record the particular notification.
 
 The test now detaches native delivery before capturing the baseline. It exercises persistent and temporary contention, then queues an event through the normal ingress counter while the state lock is held. Clearing contention must still reject that frame. A subsequent negative observation must refuse without retry. Native watcher and installed refresh coverage remain independent. All 62 Linux source-observation tests and ten focused repetitions passed. Production admission is unchanged.
+
+### Inspector and savings categories
+
+The workspace owns a keyboard-operable disclosure for the active view's inspector. Its expanded state lives outside the replaceable detail content. Hiding the aside releases the grid column without replacing the graph, remounting the diagram or clearing a manual camera. Selecting evidence opens the relevant panel. A passive publication respects the choice to keep it closed.
+
+The all-time report and each retained period share one category renderer. Period disclosures use the existing bounded response and preserve period context when comparing categories. The baseline, signed savings and confidence are readable without opening the optional raw fields. No additional event log, estimate or request is needed.
+
+Both controls were missing on the Linux package from `f744fd04`. The updated Linux installer exercised all five camera views with and without classic scrollbars, keyboard collapse and expansion after two zooms and a pan, and Back. A live graph update kept the inspector closed until the next node selection. The exact checkout and repository daily checks verified signed estimates, baseline, confidence and raw fields against retained telemetry. A Chromium walkthrough also opened the declared Kubernetes Deployment through a landscape and system and checked its source. Repeat the continuous host tour on the integrated package.

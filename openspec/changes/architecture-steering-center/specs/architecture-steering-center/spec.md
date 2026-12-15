@@ -14,6 +14,11 @@ The workspace SHALL open the agent Overview and provide separate clickable desti
 - **AND** ordinary commits on the admitted file remain visible without reopening the Center
 - **AND** a new session can admit the replacement after verifying its checkout and file identity
 
+#### Scenario: An architect needs more canvas space
+- **WHEN** an architect uses the keyboard to hide and show the contextual inspector
+- **THEN** the active selection and manually positioned diagram survive the round trip
+- **AND** a passive refresh keeps the inspector collapsed while an explicit evidence selection reveals it
+
 #### Scenario: An architect investigates a boundary
 - **WHEN** an architect opens an admitted project and follows an agent's current task or selects Architecture
 - **THEN** the authored architecture opens in its own canvas, and choosing a component, class or flow step opens its linked detailed view or source
@@ -173,6 +178,11 @@ Architecture SHALL keep a visible, compact agent list with current task, checkou
 ### Requirement: Token Savings uses scoped ProjectAtlas accounting
 
 The dedicated view SHALL show estimated tokens saved over the selected scope and range using the existing ProjectAtlas accounting. It SHALL provide a clickable breakdown, provenance and freshness, and disclose per-agent totals only when evidence binds them to the exact agent instance.
+
+#### Scenario: A retained period has category evidence
+- **WHEN** the architect selects a period in the checkout or repository trend
+- **THEN** each retained category can be opened by keyboard or pointer to inspect its signed savings, baseline and confidence
+- **AND** the underlying report fields remain available separately
 
 #### Scenario: The architect opens a savings breakdown
 - **WHEN** the architect switches from the selected worktree to repository totals or opens the estimated total

@@ -458,10 +458,22 @@ async function check(){
     await page.getByText("Estimated savings by day · "+trend.estimator+" · "+trend.detail_availability,{exact:true}).waitFor();
     assert.ok(trend.periods.length);
     for(const period of trend.periods){
-      const row=metric(period.period+" · "+period.calls+" calls");
+      const row=metric(period.period+" · "+period.calls+(period.calls===1?" call":" calls"));
       await verifyNumber(row,period.estimated_saved);
       await row.click();
       await page.locator("#details").getByText(trend.estimate_scope,{exact:true}).waitFor();
+      const categories=page.locator("#details .category");
+      assert.equal(await categories.count(),period.buckets.length);
+      for(const [index,bucket] of period.buckets.entries()){
+        const category=categories.nth(index);
+        await category.locator(":scope > summary").press("Enter");
+        await category.getByText(bucket.confidence,{exact:true}).waitFor();
+        await category.getByText(bucket.baseline_kind.replaceAll("_"," "),{exact:true}).waitFor();
+        assert.equal(await category.locator("p").first().evaluate(
+          (node,value)=>node.textContent===value.toLocaleString(),bucket.estimated_saved),true);
+        await category.getByText("Report fields",{exact:true}).click();
+        assert.deepEqual(JSON.parse(await category.locator("pre").textContent()),bucket);
+      }
     }
     console.log("Verified exact checkout metrics and retained repository totals, policy, breakdown and daily trend");
     console.log("Verified private checkout mapping, shared display names, alias retirement and continued control navigation");

@@ -138,3 +138,8 @@ dialog.finder{width:min(700px,94vw);padding:20px}
   #viewport{height:clamp(280px,calc(100dvh - 438px),560px)}
   #surface footer{padding:6px;gap:4px;flex-wrap:wrap;font-size:12px}
 }
+
+.workspace:has(> aside[hidden]){grid-template-columns:minmax(0,1fr)}
+#toggleDetails{min-width:8em;font-size:14px;padding:5px 8px}
+#details .category>summary{color:var(--mint);font-weight:600}
+#details .category[open]{border-bottom:1px solid var(--line);padding-bottom:12px}
