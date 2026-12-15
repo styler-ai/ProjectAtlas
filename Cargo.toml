@@ -115,7 +115,7 @@ ignore = "=0.4.34"
 jsonc-parser = { version = "0.34", features = ["serde"] }
 landlock = "=0.4.8"
 libloading = "=0.9.1"
-nix = { version = "=0.31.3", default-features = false, features = [
+nix = { version = "=0.32.0", default-features = false, features = [
     "feature",
     "fs",
     "process",
