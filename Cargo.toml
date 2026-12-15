@@ -141,7 +141,7 @@ regex-syntax = { version = "0.8.11", default-features = false, features = ["std"
 rayon = "1.10"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 rmcp = { version = "3.12.1", default-features = false, features = ["server", "transport-io", "macros"] }
-rusqlite = { version = "0.41", features = ["backup", "bundled", "hooks", "limits"] }
+rusqlite = { version = "0.44", features = ["backup", "bundled", "hooks", "limits"] }
 scraper = "0.27"
 same-file = "1.0"
 winapi-util = "0.1"
