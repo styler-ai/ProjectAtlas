@@ -302,7 +302,7 @@ and discovery counters; unknown work, including a cold initial index, retains 30
 The ceiling remains 30 minutes. Explicit limits take precedence, larger representable budgets
 are clamped, zero refuses immediately, and unrepresentable deadlines fail closed.
 The [indexing reference](benchmarks/v0.5.1-indexing.md#automatic-budget-coefficients) defines
-the coefficients. A verified warm no-op uses five seconds; planned source work reserves at
+the coefficients. A verified warm no-op gets a five-second base plus measured discovery work. Planned source work reserves at
 least 30 seconds plus source and complete-verification work. Continuous `watch` applies the budget to each refresh, rather than the whole watch session.
 The clock starts when indexing work control is created. Root/config/store setup performed afterward
 consumes it; earlier startup/target selection is outside the budget. Checkpoint-based stopping can

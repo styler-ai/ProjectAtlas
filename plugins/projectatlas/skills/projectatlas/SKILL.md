@@ -5,35 +5,15 @@ description: Use ProjectAtlas before broad source reads, preferring the installe
 
 # ProjectAtlas
 
-## Goal
+For one checkout, prefer the installed, version-matched short `atlas` CLI. It forwards to `projectatlas`, which also works directly. Read [Short CLI command routing](references/short-cli.md) when choosing a command. Use MCP for shell-less hosts, compact briefs, registered worktrees, continuations and federation. Keep `atlas_task_status` and `atlas_task_cancel` in the originating session with the returned ID. TOON is the default.
 
-For an exact local checkout, prefer the installed, version-matched short `atlas` CLI:
-
-`atlas next <task> -> atlas summary <file> or atlas symbols relations/search -> atlas slice <file> --start-line <n> --end-line <m>`
-
-`atlas` is the installer-managed forwarder to the same native command surface as `projectatlas`, not a second index. Use `projectatlas` to inspect the native runtime directly or when the short forwarder is unavailable. Use MCP when its per-call registered-worktree routing, compact session brief/typed continuation, or cross-worktree federation is needed. [Short CLI command routing](references/short-cli.md) lists every public command family, its function, and when to call it; read it when selecting a CLI command.
-
-When a host has no shell, use its installed MCP tools for navigation and maintenance. Reuse an initialized MCP session for multi-step work that already uses its selectors or continuations. For session-owned background work, call `atlas_task_status` or `atlas_task_cancel` in the same MCP session with the task ID returned by the real operation.
-
-ProjectAtlas is an agent orientation layer. It combines reviewed folder/file responsibility, current source summaries, parser trust, and bounded graph connections so agents select the right source before opening it. TOON is the default agent format; current saved bytes are authoritative, including dirty and non-Git trees.
-
-## Restore context and choose work
-
-After **every compaction**, use ProjectAtlas to recover the project, source ownership and architecture context needed for the active task. Read the repository's continuity instructions, select your own exact checkout, then make the startup navigation call below. A memory summary is a pointer to evidence; it does not replace this Atlas reorientation. Narrow the query to what was lost rather than rereading or indexing the whole repository.
-
-Use these loops to decide when and why to navigate:
-
-- **Understand or resume a change:** start with `atlas next <task>` or an exact-root compact MCP session brief. Follow the ranked owner to a summary, then only the relations or exact slices needed to restore its responsibility, callers and architecture boundaries.
-- **Implement against requirements:** locate the repository's declared specification and architecture context with documentation selection, and inspect current implementation with source selection. Use both selections for an explicit documentation/source bridge. Reconcile what the requirement promises with what the source does; a resolved link or accepted purpose alone does not prove conformance. Report a missing reference or unknown specification authority rather than inventing the association.
-- **Reflect during work:** at a meaningful task boundary, after review feedback, and before declaring completion, reconsider the affected owner for obsolete paths, duplicated work, dead-code candidates and simpler designs. Use a bounded relation/analysis request when it can answer that question, then check current callers, exports, registries and exact source. Partial graphs, unresolved dynamic calls and zero inbound rows do not prove code is dead. Keep improvements within the authorized task or record a concrete follow-up.
-- **Decide what is stale:** distinguish changed saved source, stale indexed projections, approved purpose text and old specification claims. Check current evidence before replacing any of them. Refresh ordinary saved edits/offline changes with `atlas watch --once`; use full scan or a symbol rebuild only for the corresponding typed recovery or an explicitly required rebuild. Reuse unchanged verified source, parse, graph and test evidence when its inputs still match.
-- **Finish or hand off:** reconcile the affected requirements, source, architecture and guidance, and record verified outcomes and remaining uncertainty in the repository's continuity mechanism. A health result or generated summary can identify work to inspect; it cannot substitute for the owning source and behavioral proof.
-
-The [short-command guide](references/short-cli.md) maps each command to its function and call trigger. Pick the smallest operation that answers the current question, and stop when the evidence is sufficient.
+Read-only review or CI smoke must set `PROJECTATLAS_NO_TELEMETRY=1`.
 
 ## Task Startup
 
 At startup and after compaction, read this complete installed skill before Atlas calls. Every agent restores its exact selected project/worktree from its own live checkout, not another agent's remembered database binding. A hook reminder does not prove the skill was read. On Windows, the packaged automatic hook requires PowerShell; if Codex launches it through CMD, hooks are disabled or untrusted, or a resumed subagent has no fresh reminder after compaction, follow this recovery step manually before Atlas use.
+
+After every compaction read repository continuity guidance and use Atlas to restore source ownership and architecture context. Recover the selected checkout's memory and narrow the startup query to the missing context. Every parent and subagent verifies its own root and assignment. Never rely on a remembered database binding.
 
 1. Select the exact checkout. On first use there, run `atlas init` only if project-local state is absent; if an MCP read returns `init_required`, use its exact `atlas_init` next call. For a registered worktree that needs safe control-atlas hydration, use `atlas_init(worktree: "<alias>")`. Never choose a database filename or reuse another root's writable state. Every project root owns its own `.projectatlas/projectatlas.db`, config, generated host configs, and exact index. Do not substitute scan, symbol build, or hand-written MCP config for init.
 2. For ordinary single-checkout work, run `atlas` from that checkout. For registered-worktree MCP use, keep the control checkout selected and pass `worktree` on each root-scoped call; for an unregistered root pass `project_path`. Use `atlas_set_project_path` only as a single-client process default. Never send both selectors.
@@ -48,19 +28,35 @@ At startup and after compaction, read this complete installed skill before Atlas
 
 `connections_truncated` describes the compact sample. It means more relationships exist, not that the selected next call is wrong. Use the returned detailed-relations call only when those additional relationships matter.
 
+**Fresh existing index:** make no indexing call. For graph recovery, use `atlas symbols build` / `atlas_symbols_build` only when the projection is reported missing/stale/incomplete or explicitly requested. Use one-pass refreshes. Continuous watch is for deliberate ongoing use. Indexing has a shared cooperative deadline per refresh. A refusal preserves the last valid index. Check work and terminal state before retrying with an adequate budget.
+
+When MCP `timeout_seconds` or CLI `watch` / `symbols build` `--timeout-seconds` is omitted, Atlas estimates work from existing inventory and discovery. Unknown work gets 1,800 seconds. A verified warm no-op gets a five-second base plus measured discovery work. Publication starts at 30 seconds plus source and verification work. Both are capped at 1,800 seconds. Explicit limits take precedence and clamp to 1,800 seconds. Zero and unrepresentable deadlines fail closed. Traversal, hashing, parsing and publication share the clock. Cooperative checks can exceed the requested wall time.
+
+## Memory Atlas
+
+Recover the selected checkout with `atlas memory read`, `atlas_memory` or opt-in `atlas_session_brief` recovery at startup, resume, or compaction. Read current required project-goal skills followed by current active-issue skills through the host's trusted registry. Recheck authored facts against their specification and source references when decisions or responsibilities change.
+
+Skill resolution records the last authored assessment. Verify each applicable capability with the trusted registry. On `route_conflict`, compare both requirements with current authority before proceeding. Never choose by read order.
+
+If recovery is empty, keep the same checkout and assignment. Use `atlas memory read --source` (or `"source":true` in the same request) to check guide candidates. Resolve applicable instructions through the host before following task routes. An `indexed_candidate` is a possible entry point only. Verify its scope and contents. Use `atlas next <task>` for a discovery query or `atlas overview` without a task. On `navigation_limit`, inspect remaining assignment references and governing instructions directly. If registry access is missing, report unknown applicability. Never infer skill use from installation or save discovered prose automatically.
+
+With `--source`, a mapped `navigation[].architecture` points to a verified view and element in `atlas.architecture.json`. Inspect the view in `atlas center` or read the catalog. Check the linked specification when present. Follow the exact source reference with `atlas summary`, then inbound callers on the exact `--symbol` and outbound file dependencies via `atlas symbols relations` as needed. Verify tests through resolved callers or scoped search and exact slices. An absent, unavailable, unresolved or ambiguous link leaves the ordinary graph route available. Narrow recovery on `output_limit`. Recheck changed conclusions against the current generation before recording them.
+
+The parent owns assignment scope, constraints, and completion. Each agent owns its checkpoint under the current assignment revision. Reflect after a material decision, milestone, blocker, change of direction, or handoff. Use `atlas memory update` or `atlas_memory_update` with the observed scope revision. A checkpoint also carries the active assignment revision. Replace changed facts by stable key and retire outdated project guidance explicitly in the shared-context batch. Publish only the evidence needed for a shared handoff.
+
+Use `atlas memory status` for capacity and revision state and `atlas memory validate` for deeper integrity checks. `atlas memory compact` previews reclaimable history. Apply cleanup against the preview's observed database sequence. Recovery stays read-only and routine successful maintenance stays quiet. Keep full project documents in their owning files and follow the current host and issue authorities for live tasks.
+
 ## Worktree MCP Workflow
 
 Treat `main` as the reserved alias for the explicitly selected control atlas, not as a branch or directory name. The control checkout may itself be linked, live under `.worktrees`, or live anywhere else on the filesystem. ProjectAtlas discovers existing Git structure but never creates, switches, moves, prunes, or deletes a Git worktree or branch.
 
-1. Call `atlas_worktree_list(include_retired: false)` from the control MCP process. Select a returned stable `selector`; do not reconstruct a full path or guess from a colliding directory or branch name. A row blocked because its common, administrative, or source path is not lossless UTF-8 has no registrable selector or root and must not be addressed through replacement-character display text.
-2. Register an existing checkout with `atlas_worktree_add(worktree: "<selector>", alias: "issue-430")`. The alias is optional only when the target directory name is already a valid unique alias. Registration changes only the control atlas catalog; it does not create the target `.projectatlas` directory or mutate Git or source files.
-3. Initialize an absent target with `atlas_init(worktree: "issue-430")`. A complete compatible control atlas seeds a private candidate, removes control identity, telemetry, task, and runtime state, reconciles the candidate against the target branch and dirty files, and publishes it atomically. A valid existing target database is preserved. An unsuitable baseline produces an explicit ordinary-init fallback; cancellation or integrity failure leaves the destination absent or unchanged.
-4. Route ordinary calls without changing directory or mutable process selection: `atlas_session_brief(worktree: "issue-430", compact: true)`, `atlas_watch_once(worktree: "issue-430")`, `atlas_file_summary(worktree: "issue-430", file: "src/lib.rs", compact: true)`, or a purpose/health call with the same alias. Each admitted call captures its exact root, database, project identity, registration identity, and alias, and refuses a recreated database whose project identity differs, so interleaved `main` and worktree calls cannot retarget one another.
-5. For a cross-worktree graph question, use one detailed or analysis `atlas_symbol_relations` call with `worktrees: ["main", "issue-430"]`. The first alias is primary. ProjectAtlas opens two to eight exact databases read-only, labels every participant/result/blocker/continuation, and never persists or merges sibling graphs. Do not also send legacy `roots`.
-6. Request repository totals with `atlas_token_report(worktree: "main")` or run `atlas token` / `atlas token --view tui` from the control checkout. The existing TUI layout combines native-control plus active and retired registered-worktree aggregates. `atlas_token_report(worktree: "issue-430")` stays exact to that target's local detail. Alias-routed MCP usage is recorded once in control; independent local usage synchronizes monotonically without copying raw per-session events.
-7. Retire only the ProjectAtlas registration with `atlas_worktree_remove(worktree: "issue-430")`. ProjectAtlas holds a short local SQLite writer-exclusion scope while it atomically final-syncs and retires the control registration, retains the accepted aggregate, and leaves the checkout, Git registration, branch, files, `.projectatlas`, and SQLite database untouched.
-
-Use the returned typed recovery state rather than switching to paths: `ambiguous` returns bounded selectors; `init_required` returns the exact alias init call; `refresh_required` names the stale alias; invalid or mismatched Git evidence fails closed; `worktree_required` asks for an exact active checkout when a bare/common manager cannot select one. If Git externally removes a registered checkout, `atlas_worktree_list` retains its active alias, last validated root, accepted telemetry revision, and typed missing state so `atlas_worktree_remove(worktree: "<alias>")` can retire it without reconstructing a path. A manager with `core.worktree`, an enabled `config.worktree` override, or unresolved config includes never guesses its parent. Add revalidates the selected root and lifecycle immediately before registration, and a moved-root refresh cannot reactivate an alias retired by a concurrent remove. If Git recreates a worktree administrative directory at a previously registered path, remove the stale ProjectAtlas alias and add the replacement explicitly; ProjectAtlas will not let the replacement inherit the alias or touch its atlas through that stale mapping. Lifecycle identity requires creation time plus platform file-object identity (Unix device/inode or Windows retained-handle volume/128-bit file ID), and every persisted common, administrative, and source path must be lossless UTF-8 for SQLite metadata and MCP JSON. If the filesystem or path cannot provide the complete evidence, alias registration fails closed; never reuse a replacement-character display path as `project_path`. `project_path` remains the compatibility route for unregistered and older workflows when the path is lossless UTF-8, while alias routing is the normal concurrent-agent path.
+1. Use `atlas_worktree_list(include_retired: false)` from control. Copy a stable selector. Refuse ambiguous, invalid or lossy paths.
+2. Register an existing checkout with `atlas_worktree_add(worktree: "<selector>", alias: "issue-430")`. This changes only the control catalog.
+3. For an absent target use `atlas_init(worktree: "issue-430")`. Accept verified hydration or explicit ordinary-init fallback. Never copy a live DB.
+4. Keep that alias on each call, e.g. `atlas_session_brief(worktree: "issue-430", compact: true)`. Honor typed recovery. Never bypass missing or replaced identity by switching to paths. Retire a stale registration before explicitly registering a replacement. `project_path` remains the compatibility route for unregistered and older workflows.
+5. For a federated detailed or analysis request use `atlas_symbol_relations` with `worktrees: ["main", "issue-430"]` (two to eight, primary first, no legacy `roots`). Compare labelled results read-only. Never merge sibling graphs.
+6. `atlas_token_report(worktree: "main")` includes control and active and retired aggregates, as does the control TUI without adding a worktree selector UI. A target report is local.
+7. `atlas_worktree_remove(worktree: "issue-430")` retires only the alias, retains synchronized totals and leaves the checkout, Git registration, branch, files, `.projectatlas`, and SQLite database untouched.
 
 ## Bounded Relation Navigation
 
@@ -87,7 +83,6 @@ try to fetch the whole graph.
 - Follow an explicit document bridge with `atlas_symbol_relations` using `view: "detailed"`, `relation: "documents"`, and the exact file or heading anchor. Outbound traversal moves from documentation to its validated repository target. Inbound traversal from source returns the same stored relation under the read-only `documented_by` view; no inverse fact is stored.
 - Inspect parser provenance, coverage, completeness, resolution, and typed unresolved reason together with classification. Missing, ignored, outside-root, case-conflicting, unsupported, and non-static targets are evidence to narrow or repair the navigation request, never permission to guess.
 - Submit the returned `next_call` unchanged. It preserves the exact file or heading selector, content selection, generation, and bounds; finish at current source evidence before making an implementation claim.
-- In a shared MCP session, pass the registered `worktree` alias on every scoped call. For an unregistered checkout or compatibility diagnostics, use its exact `project_path` instead. Never pass both. Each checkout owns its ignored writable database and classified graph. Keep explicitly federated results labelled by checkout and generation.
 
 For a source file's dependencies and specifications, run both bounded requests from the same checkout.
 
@@ -98,89 +93,21 @@ atlas symbols relations --view detailed --file <source-path> --direction inbound
 
 With MCP, pass the same arguments in snake case to `atlas_symbol_relations` with the same exact root selector. For the reverse check, use the returned document file with `direction: "outbound"`, `relation: "documents"` and `content_selection: "both"`. Compare the canonical relation, occurrence span, checkout, generation and authored-purpose revision. Each endpoint owns its own approved purpose. Restart a stale cursor after a purpose edit. Continue truncated CLI pages with the exact returned `--cursor` and unchanged arguments. A filter can consume the edge budget before returning a row. Continue even an empty page when it is truncated and provides a cursor. A source-only page cannot establish whether a specification exists. Check the project's specification lifecycle and read the linked source before inferring which requirements apply. Examples, proposals and historical links can all appear in the same graph.
 
+## Source and analysis
+
+Current saved bytes govern, including dirty and non-Git trees. For public reachability, a reviewed purpose and nested `pub` declaration are selection evidence, not exposure proof. Check parser trust, coverage, resolution, reached limits and unknown totals. Fallback or partial evidence cannot rule out dynamic calls. Use bounded lexical search for exact candidates. Check searched files, bytes and truncation. Semantic and hybrid search require explicit selection and may be stale or unavailable.
+
+Follow callers, dependencies and specification links from an exact anchor. For Git impact use `atlas symbols relations --view analysis --analysis-mode impact --vcs working-tree --file <file>`. This compares Git state. It cannot date an agent's observations. At milestones, after feedback and before handoff, check architecture, registries, exports and source for duplication or obsolete paths. Zero inbound rows alone cannot prove dead code. Reuse verified evidence while its inputs match. Check requirements against saved source and behavioral evidence. Report unknown specification authority and missing links explicitly. Record decisions, outcomes and remaining uncertainty in project continuity guidance.
+
+Use `atlas_search` to narrow by file pattern, `atlas_symbols` for declarations and `atlas_slice` for exact ranges. For broad CLI discovery use `atlas overview`, then `atlas folders` before `atlas files`. Follow typed continuation and cancellation states. Use `atlas_map` only on request. It returns the map without a TOON file and writes a JSON sidecar only with explicit `json: true`.
+
+For PDF and DOCX searches, inspect `document_coverage`. Even an exact zero match count can reflect incomplete extraction. Narrow the path when coverage was bounded. On `document_failure`, inspect its path and typed reason before retrying. Case-insensitive search uses simple Unicode folding without normalization or multi-character expansion.
+
 ## PHP Navigation
 
 Use this profile only when the selected runtime's language capabilities report built-in PHP support and its version matches the installed plugin. Read the PHP row in the bundled [generated language-support reference](references/language-support.md) for capability and parser identities; do not infer support from the `.php` extension or a release label alone. Regenerate that reference with the existing `render_language_support` example when the registry changes; its bytes must match the repository's generated language-support document.
 
-1. Start with `atlas next <task>` from the exact checkout, or a compact session brief when MCP alias routing is needed. Follow its ranked file recommendation; use overview, folders, and files when the repository layout or ownership is still unclear. In a Composer repository, inspect the actual source roots and ignore policy before selecting application code. Composer autoload declarations are configuration evidence, not proof that a runtime class or framework binding resolves.
-2. Read the selected file summary with `content_selection: "source"`. Inspect `parser_kind`, `summary_status`, and coverage together. PHP grammar-produced facts can retain Tree-sitter provenance while unsupported or dynamic regions make the summary fallback and coverage partial. A rescued declaration with fallback provenance has weaker evidence. Neither state makes omitted declarations or calls absent at runtime.
-3. Use outline for declaration ownership and bounded search for exact names or source syntax. Named namespaces, types, functions, and members provide navigation anchors where returned; copy the exact file, kind, parent, and span selector to distinguish duplicate names. A declaration's presence does not prove conditional code executed.
-4. For a dependency or caller question, request detailed graph evidence and inspect each relation's resolution, coverage, and source context. Static include/require paths and namespace imports have different meanings even when represented by the same import relation family. An extracted call is not necessarily a resolved target. Follow returned continuations and exact resolved selectors; inspect an unresolved call's source instead of inventing a destination.
-5. Finish with an exact slice and check the current bytes. Refresh after edits using the normal freshness route, then repeat only the affected query. Keep the same worktree or project selector on every call.
-
-Abstain from claims about variable calls, object dispatch, runtime include expressions, `eval`, framework containers, Composer autoload execution, or generated runtime behavior unless separate evidence establishes them. Mixed HTML/PHP and malformed recovery trees may leave valid PHP spans navigable while other regions remain partial or fallback; a PHP graph does not prove HTML or template semantics. Search and exact slices can establish literal text in these cases, not runtime execution or complete reachability.
-
-For generated or vendored source, verify the repository's ownership and ignore policy and locate the authored input before proposing a change. A generated file's static symbols do not establish its generator, regeneration command, or safe edit target. If the authored source or relation evidence is unavailable, state that limit and stop the unsupported inference.
-
-## Indexing Strategy
-
-- **First use with no project-local index, or typed `init_required`:** `atlas init` locally; use `atlas_init` for a registered alias or returned MCP next call. Do not repeat init for an existing valid index.
-- **Fresh existing index:** make no indexing call. Start locally with `atlas next <task>` or use `atlas_session_brief` when MCP routing is needed.
-- **Changed files:** use `atlas watch --once` locally or `atlas_watch_once` with an MCP alias; both incrementally refresh affected facts.
-- **Full refresh:** use `atlas scan` / `atlas_scan` only for an initialized project with no published index, an intentional rebuild, or typed full-refresh guidance.
-- **Deep symbol/graph rebuild:** use `atlas symbols build` / `atlas_symbols_build` only when the projection is reported missing/stale/incomplete or explicitly requested.
-- **Continuous editing:** a human may keep `atlas watch` running; agents use bounded one-pass refreshes.
-
-Indexing shares one cooperative budget across traversal, source hashing, parsing and publication
-checkpoints. MCP `timeout_seconds` and CLI `symbols build` / `watch` `--timeout-seconds` have a
-work-based automatic defaults computed from already-required source inventories and discovery
-counters; unknown work, including a cold initial index, retains 30 minutes. A verified warm no-op
-uses five seconds; known publication work reserves at least 30 seconds plus admitted-source
-and complete-verification work. The ceiling remains 30 minutes. Explicit limits take precedence;
-larger representable requests clamp, zero refuses, and unrepresentable deadlines fail closed.
-The repository's `docs/benchmarks/v0.5.1-indexing.md#automatic-budget-coefficients` defines
-coefficients. Estimation adds no filesystem walk and never resets the operation clock. Continuous watch budgets each refresh separately. The clock starts when indexing
-work control is created: root/config/store setup performed afterward consumes it; earlier startup/target
-selection is outside the budget. Checkpoint-based stopping can exceed the requested wall time. A
-deadline refusal preserves the last valid index, identity and approved purposes; retry with an adequate budget.
-
-Never reset or replace an incompatible database as an orientation shortcut. Follow its typed recovery guidance and preserve authored purpose state.
-
-## MCP Routing When Needed
-
-Use this table after selecting MCP for its alias, compact-brief, or federation behavior. For an exact local checkout, use the [short CLI command guide](references/short-cli.md) first.
-
-| Task | MCP route | Follow-up |
-| --- | --- | --- |
-| Startup, project state, ranked candidates | `atlas_session_brief` with `compact: true` | Execute the returned summary, search, relations, slice, health, or scan request |
-| Existing Git worktree inventory and registration | `atlas_worktree_list`, then `atlas_worktree_add` with its stable selector | Use the short alias on all subsequent root-scoped calls |
-| Registered worktree with no local index or typed `init_required` | `atlas_init` with `worktree` | Accept safe hydration or the explicit ordinary-init fallback; never copy a live DB manually |
-| Registered worktree retirement | `atlas_worktree_remove` with `worktree` | Retained token totals remain in control; Git and target files remain untouched |
-| Project with no local index or typed `init_required` | `atlas_init` | Honor the returned initial-index and purpose-curation handoff |
-| Changed files since the last verified index | `atlas_watch_once` | Continue only from the new complete generation |
-| Initialized project missing a published index, or typed full-refresh requirement | `atlas_scan` | Do not use for missing project-local state or routine session startup |
-| Missing, stale, or explicitly requested deep symbol/graph projection | `atlas_symbols_build` | Then use `atlas_symbols` or `atlas_symbol_relations`; do not rebuild repeatedly |
-| Broad work-area selection | `atlas_overview`, `atlas_folders`, `atlas_files` | Summary for the selected file |
-| One-file intelligence or direct impact already shown by crisp connections | `atlas_file_summary` with `compact: true` and task-appropriate `content_selection` | Follow the selected connection to another compact summary or exact slice; use relations only when its stronger trust/path facts are material |
-| Declaration lookup | `atlas_symbols` | Slice the returned exact selector |
-| Inbound/outbound relations or bounded graph projection | `atlas_symbol_relations` with `view: "detailed"`, `compact: true`, and task-appropriate `content_selection` | Request `relation: "documents"` explicitly for documentation bridges; use `worktrees` only for an explicit labelled read-only federation; submit a continuation or row `next_call` unchanged |
-| Public reachability | Trusted owning-file export or bounded search for the module/re-export declaration | Slice the exact declaration when source proof is required; a reviewed purpose and nested `pub` declaration are selection evidence, not exposure proof |
-| Architecture, impact, dead-code, cycle, or static path review | `atlas_symbol_relations` with its closed analysis view/mode | Treat candidate/inconclusive output as review evidence, then inspect returned source selectors |
-| Indexed text discovery | `atlas_search` with a bounded `file_pattern` and task-appropriate `content_selection` when possible | Slice the returned range; narrow before paging when truncated |
-| Exact source | `atlas_slice` with `content_selection: "source"` when supported by the returned call | Stop when sufficient |
-| Missing, suggested, stale, or wrong purposes | `atlas_purpose_queue`, then `atlas_purpose_review` or `atlas_purpose_set` | Delegate one bounded `low` batch through isolated subagent execution at the lowest reliable reasoning and cost tier the host supports; otherwise process it in the main agent; never edit SQLite |
-| Cleanup, coverage, or purpose diagnostics | `atlas_health` / `atlas_purpose_queue` | Resolve a confirmed conflict or curate through purpose APIs |
-| Manual ProjectAtlas ignore policy | `atlas_ignore_list`, then `atlas_ignore_add` / `atlas_ignore_remove` | Keep `.gitignore` authoritative and add only stricter atlas-specific rules |
-| Runtime/config/index diagnostics | `atlas_runtime_info`, `atlas_root`, `atlas_config`, `atlas_settings`, `atlas_watch_status` | Use typed recovery guidance |
-| CLI/MCP compatibility audit | `atlas_parity_report` | Use for explicit diagnostics or release/CI proof, not normal navigation |
-| Manual next-step ranking | `atlas_next` | Use when the compact brief is unavailable or the manual route is intentional; `atlas next` is the normal local CLI entry |
-
-Search is lexical by default. Literal/token acceleration must preserve exact results; regex, fuzzy, short, punctuation-sensitive, or Unicode-unsafe queries may use bounded persisted-text fallback. Inspect searched files/bytes, completeness, and truncation before widening. Semantic or hybrid retrieval is explicit and may return typed unavailable/stale lifecycle state.
-
-For document searches, inspect `document_coverage` alongside the persisted-text match count. A selected PDF or DOCX can have incomplete extraction even when the persisted match count is exact. Use the reported path and reason, and narrow the path if the coverage check was bounded. If an indexing command fails with `document_failure`, use its path and typed reason to select the file to inspect before refreshing again.
-
-Case-insensitive literal, fuzzy and regex matching uses locale-independent Unicode simple case folding. It does not normalize canonically equivalent text or expand multi-character folds such as `ß` to `ss`. Results retain original source lines; case-sensitive matching keeps exact scalar distinctions.
-
-## Freshness, Trust, and Bounds
-
-- Exact slices read current source bytes. Indexed selectors and summaries must be fresh or return typed `refresh_required` guidance.
-- `summary_status: fallback` means generated summary prose needs deeper inspection; it is not full parser trust.
-- Purpose suggestions are not reviewed truth. Exact paths/names and reviewed responsibility outrank popularity.
-- Relation and analysis results are static indexed source facts, not runtime traces.
-- Preserve typed coverage, resolution, confidence, total-state, continuation, cancellation, and truncation fields. Never turn partial or ambiguous coverage into certainty.
-- Keep every query bounded by the available row/depth/edge/time/output controls. Prefer a returned continuation over broad source reads.
-- After edits, moves, deletes, ignore/config changes, or offline changes, refresh before trusting prior indexed results.
-- For a long local session, a continuous `atlas watch` may keep the index current; otherwise use `atlas watch --once` locally or `atlas_watch_once` with MCP routing.
+Check Composer roots, ignore policy and authored inputs. Use file, kind, parent and span to resolve duplicates. Distinguish Tree-sitter facts from fallback declarations. Inspect unresolved calls in source. Names, autoload rules, static includes, imports and conditional declarations cannot establish runtime dispatch, container binding, reflection or generated behavior.
 
 ## Purpose Curation
 
@@ -200,28 +127,12 @@ Before handoff, check the purposes of files and folders whose responsibility you
 
 `atlas lint` defaults to `--purpose-level low`. Use `medium` only when all source files must be reviewed and `strict` only when every indexed file and folder must be reviewed.
 
-## Memory Atlas
-
-Recover the selected checkout with `atlas memory read` or opt-in `atlas_session_brief` recovery at startup, resume, or compaction. Read current required project-goal skills followed by current active-issue skills through the host's trusted registry. Recheck authored facts against their specification and source references when decisions or responsibilities change.
-
-Skill resolution records the last authored assessment. Verify each applicable capability with the trusted registry. On `route_conflict`, compare both requirements with current authority before proceeding. Never choose by read order.
-
-If recovery is empty, keep the same checkout and assignment. Use `atlas memory read --source` (or `"source":true` in the same request) to check guide candidates. Resolve applicable instructions through the host before following task routes. An `indexed_candidate` is a possible entry point only. Verify its scope and contents. Use `atlas next <task>` for a discovery query or `atlas overview` without a task. On `navigation_limit`, inspect remaining assignment references and governing instructions directly. If registry access is missing, report unknown applicability. Never infer skill use from installation or save discovered prose automatically.
-
-With `--source`, a mapped `navigation[].architecture` points to a verified view and element in `atlas.architecture.json`. Inspect the view in `atlas center` or read the catalog. Check the linked specification when present. Follow the exact source reference with `atlas summary`, then inbound callers on the exact `--symbol` and outbound file dependencies via `atlas symbols relations` as needed. Verify tests through resolved callers or scoped search and exact slices. An absent, unavailable, unresolved or ambiguous link leaves the ordinary graph route available. Narrow recovery on `output_limit`. Recheck changed conclusions against the current generation before recording them.
-
-The parent owns assignment scope, constraints, and completion. Each agent owns its checkpoint under the current assignment revision. Reflect after a material decision, milestone, blocker, change of direction, or handoff. Use `atlas memory update` or `atlas_memory_update` with the observed scope revision. A checkpoint also carries the active assignment revision. Replace changed facts by stable key and retire outdated project guidance explicitly in the shared-context batch. Publish only the evidence needed for a shared handoff.
-
-Use `atlas memory status` for capacity and revision state and `atlas memory validate` for deeper integrity checks. `atlas memory compact` previews reclaimable history. Apply cleanup against the preview's observed database sequence. Recovery stays read-only and routine successful maintenance stays quiet. Keep full project documents in their owning files and follow the current host and issue authorities for live tasks.
-
 ## Root, Ignore, and Isolation Rules
 
 - Run from the project root; the normal database is `<root>/.projectatlas/projectatlas.db`.
-- Every ordinary checkout and linked worktree owns a private ignored writable database. Hydration copies reusable baseline state only into an unpublished candidate; after activation, every checkout remains an independent graph, purpose, source, task, and generation authority.
-- One MCP server may serve several registered worktrees from the control checkout. Per-call `worktree` is the concurrency-safe normal route; per-call `project_path` remains available for an exact unregistered root.
+
 - Use `atlas_root` with `control_root` (or `projectatlas root status <path>`) for bounded mutation-free structural worktree status. A common manager with one active worktree may select it; zero or several active worktrees require an exact worktree path.
-- ProjectAtlas reports active, missing, and invalid Git structure and manages only its own alias registrations. It never creates, moves, prunes, removes, or switches Git worktrees. Git remains lifecycle authority.
-- The token TUI opened from the control checkout shows durable repository-wide totals across control plus active and retired registrations without adding a worktree selector UI. An exact worktree report remains origin-scoped.
+
 - Never route a path outside the selected root unless that addressed root is already indexed and explicitly selected.
 - If the selected DB is incompatible or belongs to another project, do not reset, migrate, attach, merge, substitute, or fall back silently. Use typed recovery guidance or an explicit isolated DB.
 - `.gitignore` is dynamically authoritative. ProjectAtlas manual ignores are a stricter atlas-only layer applied afterward.
@@ -231,8 +142,6 @@ Use `atlas memory status` for capacity and revision state and `atlas memory vali
 - Remove legacy `.purpose` files only after scanning/importing and a successful `atlas_strip_legacy_purpose` dry run.
 
 ## Setup and Runtime Repair
-
-When project-local state is absent, run `atlas init` from the exact root; when MCP returns `init_required`, use its exact `atlas_init` next call. For a registered worktree in that state, prefer `atlas_init(worktree: "<alias>")` from the control process so a valid control baseline can be reused safely. Both paths create or verify the target's local config, database, host configs, and exact index. Honor any returned hydration/fallback and purpose handoff; do not repeat init for an existing valid index.
 
 After installing ProjectAtlas, read and follow this shipped skill before broad source reads. If the harness does not load plugin skills automatically, preserve the repository's existing guidance and add one durable pointer to the nearest harness instruction file: `AGENTS.md` for Codex, `CLAUDE.md` for Claude Code, or the host's equivalent. The pointer should tell future agents to use the installed/version-matched ProjectAtlas skill and MCP tools, run init only when project-local state is absent, and follow the skill's incremental freshness policy. Do not replace unrelated project instructions or paste a duplicate copy of the full skill.
 
@@ -258,37 +167,6 @@ After plugin/runtime updates, verify `codex plugin list --marketplace projectatl
 For a stale official plugin snapshot, run `codex plugin marketplace upgrade projectatlas --json`, `codex plugin remove projectatlas --marketplace projectatlas`, `codex plugin add projectatlas --marketplace projectatlas`, then `codex plugin list --marketplace projectatlas --available --json`. If that source is pinned to an older release tag, replace only the dedicated `styler-ai/ProjectAtlas` source after confirming it has no unrelated consumers: `codex plugin marketplace remove projectatlas`, then `codex plugin marketplace add styler-ai/ProjectAtlas --ref <matching-release-tag>`.
 
 MCP stdio uses newline-delimited JSON-RPC, not `Content-Length` framing.
-
-## MCP Operations for Routed Work
-
-Prefer `atlas` for ordinary commands in one exact checkout, including scripts and CI. Use MCP for registered alias routing, compact session briefs, typed continuations, or cross-worktree graph federation; it also remains available when CLI is not. Use the native `projectatlas` name when verifying the direct runtime rather than its short forwarder.
-
-- Select/setup: `atlas_set_project_path`, `atlas_init`, `atlas_worktree_list`, `atlas_worktree_add`, `atlas_worktree_remove`
-- Refresh: `atlas_scan`, `atlas_watch_once`, `atlas_symbols_build`
-- Navigate: `atlas_session_brief`, `atlas_overview`, `atlas_folders`, `atlas_files`, `atlas_next`, `atlas_file_summary`, `atlas_outline`, `atlas_symbols`, `atlas_symbol_relations`, `atlas_search`, `atlas_slice`
-- Maintain: `atlas_health`, `atlas_health_resolve`, `atlas_purpose_queue`, `atlas_purpose_set`, `atlas_purpose_review`, `atlas_lint`
-- Diagnose/admin: `atlas_root`, `atlas_root_set`, `atlas_config`, `atlas_settings`, `atlas_watch_status`, `atlas_runtime_info`, `atlas_ignore_list`, `atlas_ignore_init_gitignore`, `atlas_ignore_add`, `atlas_ignore_remove`, `atlas_mcp_config`, `atlas_reset_index`, `atlas_strip_legacy_purpose`, `atlas_parity_report`
-- Authored memory: `atlas_memory`, `atlas_memory_update`, or optional recovery in `atlas_session_brief`
-- Bounded task model: `atlas_task_status`, `atlas_task_cancel`
-- Telemetry: `atlas_token_report`
-- Current AtlasMap response on explicit request: `atlas_map` (never writes a TOON file; `json: true` also requests a JSON sidecar)
-
-Read-only review or CI smoke must set `PROJECTATLAS_NO_TELEMETRY=1`.
-
-## Short CLI Examples
-
-Read [the complete short-command guide](references/short-cli.md) for every command family, function, and call trigger. The examples below are only the common navigation route; `atlas` and `projectatlas` accept the same arguments.
-
-| Need | Command |
-| --- | --- |
-| Initialize missing local state | `atlas init` |
-| Refresh changed files | `atlas watch --once` |
-| Task-oriented navigation | `atlas next <query>`; then `atlas summary <file>` |
-| Broader discovery | `atlas overview`; `atlas folders <query>`; `atlas files <query> --folder <path>` |
-| Exact evidence | `atlas search <pattern> --file-pattern <glob>`; `atlas symbols relations --file <file>`; `atlas slice <file> --start-line <n> --end-line <m>` |
-| Health and gates | `atlas health --source-only --limit <n>`; `atlas purpose queue --limit <n>`; `atlas lint --report-untracked --purpose-level low` |
-| Runtime diagnostics | `atlas --format json runtime-info`; `atlas root verify`; `atlas config --print` |
-| Token impact | `atlas token`; `atlas token --view tui` for a human dashboard |
 
 ## Token Reporting
 

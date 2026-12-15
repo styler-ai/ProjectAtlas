@@ -7085,7 +7085,38 @@ fn packaged_skill_routes_startup_and_registered_worktrees() -> Result<(), Box<dy
             .join(PROJECTATLAS_SKILL_NAME)
             .join(SKILL_FILE_NAME),
     )?;
+    let guide = fs::read_to_string(
+        workspace_root.join("plugins/projectatlas/skills/projectatlas/references/short-cli.md"),
+    )?;
+    // Measure the package text independently of checkout line endings.
+    let skill_bytes = skill.replace("\r\n", "\n").len();
+    let guide_bytes = guide.replace("\r\n", "\n").len();
+    if skill_bytes > 30_000
+        || skill_bytes + guide_bytes > 37_500
+        || !guide.contains("`atlas memory read`")
+        || !guide.contains("`atlas symbols relations`")
+    {
+        return Err(io::Error::other(
+            "check packaged startup byte budgets and command guide routes",
+        )
+        .into());
+    }
     for required in [
+        "Every parent and subagent verifies its own root and assignment",
+        "`atlas memory read`, `atlas_memory`",
+        "`route_conflict`",
+        "PROJECTATLAS_NO_TELEMETRY=1",
+        "references/language-support.md",
+        "Zero inbound rows alone cannot prove dead code",
+        "inspect `document_coverage`",
+        "an exact zero match count can reflect incomplete extraction",
+        "On `document_failure`, inspect its path and typed reason",
+        "is omitted, Atlas estimates work",
+        "Unknown work gets 1,800 seconds",
+        "a five-second base plus measured discovery work",
+        "Explicit limits take precedence and clamp to 1,800 seconds",
+        "Zero and unrepresentable deadlines fail closed",
+        "Cooperative checks can exceed the requested wall time",
         "At startup and after compaction, read this complete installed skill",
         "prefer the installed, version-matched short `atlas` CLI",
         "[Short CLI command routing](references/short-cli.md)",

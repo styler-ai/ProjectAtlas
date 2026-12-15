@@ -425,6 +425,7 @@
             808,
             818,
             819,
+            820,
             822,
             824
           ]
@@ -472,6 +473,9 @@
           "blocked_by": []
         },
         "822": {
+          "blocked_by": []
+        },
+        "820": {
           "blocked_by": []
         }
       }
@@ -1194,6 +1198,17 @@
           "issue": 822,
           "first_task": "1.1",
           "last_task": "2.2"
+        }
+      ]
+    },
+    "reduce-agent-startup-context": {
+      "contract": "checklist-v1",
+      "primary_issue": 820,
+      "owners": [
+        {
+          "issue": 820,
+          "first_task": "1.1",
+          "last_task": "1.2"
         }
       ]
     }
