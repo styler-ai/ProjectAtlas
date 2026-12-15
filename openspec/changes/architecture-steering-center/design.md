@@ -131,3 +131,5 @@ The [Apple Silicon npm rehearsal](https://github.com/styler-ai/ProjectAtlas/acti
 The shared installer and npm check now forces the second publication, advances the known current snapshot, and limits immediate retries while retaining the original session and task. It verifies a fresh-to-stale activity ID transition at or after 15 seconds under a 21.6-second elapsed bound from the observation. The separate held-socket and reassignment latency checks are unchanged.
 
 Three Linux runs on the checksum-verified rehearsal runtime passed, followed by the staged npm smoke test on Linux with npm 9.0.0, the verified native archive and the same npm tarball used by the failing Apple Silicon job. Terra High reviewed the check. Repeat on native Apple Silicon before acceptance.
+
+The agent rail sits in navigation outside the graph and diagram surfaces. Selecting an agent there initially left the inspector hidden. The same disclosure handler now covers that rail. The Linux installer verified pointer and Enter activation on different agents, alongside the passive refresh control. Terra High reviewed the correction.

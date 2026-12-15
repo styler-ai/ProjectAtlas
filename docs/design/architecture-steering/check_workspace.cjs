@@ -229,9 +229,15 @@ async function check() {
     await search.waitFor({state:"hidden"});
     const page=tabs[0];
     const button=name=>page.getByRole("button",{name,exact:true});
+    await button("Hide details").click();
+    assert.ok(await page.locator("#details").isHidden());
     await page.locator(".lane").filter({hasText:"lead"}).click();
     await page.locator("#tools").filter({hasText:"Review results"}).waitFor();
-    await page.locator(".lane").filter({hasText:"storage-worker"}).click();
+    assert.ok(await page.locator("#details").isVisible(),"rail selection kept details hidden");
+    await button("Hide details").click();
+    await page.locator(".lane").filter({hasText:"storage-worker"}).press("Enter");
+    await page.locator("#details").getByText("reader.ts · read",{exact:true}).waitFor();
+    assert.equal(await page.locator("#toggleDetails").getAttribute("aria-expanded"),"true");
     await button("Follow agent").click();
     const camera=()=>page.locator("#viewport").evaluate(pane=>
       [pane.scrollLeft,pane.scrollTop,pane.firstChild.style.zoom]);

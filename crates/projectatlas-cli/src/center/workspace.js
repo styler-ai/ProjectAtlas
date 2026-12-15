@@ -32,8 +32,8 @@ if (token) {
   toggle.onclick=()=>expandDetails(toggle.getAttribute("aria-expanded")!=="true");
   // Only deliberate selection reopens a collapsed panel. A passive refresh
   // can restore the same selection without a click.
-  for(const container of [surface,canvas]) container.addEventListener("click",event=>{
-    if(event.target.closest("button:is(.agentRow,[data-key],.dependency,.node,.edge,.result,.metric)"))
+  for(const container of [surface,canvas,rail]) container.addEventListener("click",event=>{
+    if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric)"))
       expandDetails(true);
   },true);
   let cameraObserver, finder;
