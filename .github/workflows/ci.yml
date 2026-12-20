@@ -50,7 +50,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          ref: &source-commit ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 2
 
       - name: Bind exact change
@@ -63,6 +63,7 @@ jobs:
           set -euo pipefail
           base="$EVENT_BASE"
           head="$EVENT_HEAD"
+          test "$(git rev-parse HEAD)" = "$head"
           force_full=false
           if [[ "$EVENT_NAME" == "schedule" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
             base="$(git rev-parse HEAD^)"
@@ -218,7 +219,7 @@ jobs:
       - name: Checkout exact source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.head }}
+          ref: *source-commit
 
       - name: Native volume cleanup causal proof
         run: python3 .github/scripts/test-native-volume-cleanup.py
@@ -290,7 +291,8 @@ jobs:
       - name: Checkout exact source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.head }}
+          ref: *source-commit
+          persist-credentials: false
 
       - name: Rust toolchain preflight
         run: |
@@ -433,7 +435,8 @@ jobs:
         name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.head }}
+          ref: *source-commit
+          persist-credentials: false
 
       - name: Select Node for installed browser and Windows npm cache checks
         if: contains(matrix.contracts, 'plugin') || (runner.os == 'Windows' && hashFiles('packaging/npm/cache-windows.test.mjs') != '' && (fromJSON(needs.plan.outputs.plan).mode == 'full' || contains(needs.plan.outputs.plan, '"packaging/npm/')))
@@ -1162,7 +1165,8 @@ jobs:
       - name: Checkout exact source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.head }}
+          ref: *source-commit
+          persist-credentials: false
           fetch-depth: 1
       - name: Observe native system-policy query contracts
         shell: pwsh
@@ -1432,7 +1436,7 @@ jobs:
         if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ needs.plan.outputs.head || github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          ref: *source-commit
           fetch-depth: 2
 
       - name: Verify independent jobs
@@ -1478,6 +1482,7 @@ jobs:
         run: |
           set -euo pipefail
           export GIT_NO_REPLACE_OBJECTS=1
+          test "$(git rev-parse HEAD)" = "$HEAD_SHA"
           if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE"
           fi

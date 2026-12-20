@@ -276,6 +276,10 @@ A rerun accepts the matching signed version and preserves a newer `next` tag. Th
 Use the **Affected CI proof** summary on the `plan` job to see the selected and
 omitted tests for a particular diff. The accepted base supplies the planner.
 An edit to the planner itself gets a full run before its new rules take effect.
+Each checkout takes its commit directly from the triggering event. Pull requests
+use the submitted head. Merge groups, scheduled runs and manual runs use the
+event commit. Planning and verification check the actual Git revision. Rust
+and native build jobs leave no checkout credentials for subsequent commands.
 
 | Input | What runs |
 | --- | --- |

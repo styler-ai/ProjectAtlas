@@ -7165,6 +7165,43 @@ fn macos_all_features_warning_gate_contract_is_exact() -> Result<(), Box<dyn Err
         .first()
         .ok_or_else(|| io::Error::other("CI workflow document is empty"))?;
     let jobs = &document["jobs"];
+    let source = jobs["plan"]["steps"][0]["with"]["ref"].as_str();
+    if source
+        != Some(
+            "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}",
+        )
+    {
+        return Err(io::Error::other("CI must use the triggering event commit").into());
+    }
+    for job in [
+        "repository",
+        "rust",
+        "e2e-smoke",
+        "optimized",
+        "windows-shipping",
+        "windows-security-diagnostics",
+        "verify",
+    ] {
+        let steps = jobs[job]["steps"]
+            .as_vec()
+            .ok_or_else(|| io::Error::other("missing source steps"))?;
+        let checkout = steps
+            .iter()
+            .find(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|action| action.starts_with("actions/checkout@"))
+            })
+            .ok_or_else(|| io::Error::other(format!("{job} must select its source")))?;
+        if checkout["with"]["ref"].as_str() != source
+            || (!matches!(job, "repository" | "verify")
+                && checkout["with"]["persist-credentials"].as_bool() != Some(false))
+        {
+            return Err(
+                io::Error::other(format!("{job} lost source or credential isolation")).into(),
+            );
+        }
+    }
     let native = &jobs["e2e-smoke"];
     let optimized = &jobs["optimized"];
     let shipping = &jobs["windows-shipping"];

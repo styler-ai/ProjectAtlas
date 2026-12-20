@@ -49,6 +49,11 @@ Native builds SHALL run against the same source with isolated outputs and retain
 - **THEN** the Windows shipping builds and each platform's optimized resource checks can start alongside ordinary platform work
 - **AND** both Windows builds use independent targets and each platform reuses its own optimized dependencies
 
+#### Scenario: A build selects its source
+
+- **WHEN** a pull request starts a build
+- **THEN** check out the submitted head directly from the event. Use the event commit for merge groups, manual and scheduled runs. Leave no checkout credentials in build jobs and refuse verification if the planned and checked out revisions disagree.
+
 #### Scenario: Only part of a platform is selected
 
 - **WHEN** a platform is selected without a compile check
