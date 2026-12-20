@@ -87,7 +87,8 @@ def verify_isolated_host_utilities() -> int:
 def verify_contract_dispatch() -> int:
     """Reject failed inventories/builds even when a caller captures shell failure."""
     source = CONTRACTS.read_text(encoding="utf-8")
-    functions = source[source.index("require_execution() {"):source.index('\nif [ "$mode" = ownership ]; then')]
+    functions = CONTRACTS.with_name("require-tests.sh").read_text(encoding="utf-8")
+    functions += source[source.index("run_contract() {"):source.index('\nif [ "$mode" = ownership ]; then')]
     cases = [
         ("unit", "Linux", "valid", 0),
         ("lifecycle", "Linux", "valid", 0),

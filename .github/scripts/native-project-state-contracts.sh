@@ -17,15 +17,7 @@ if [ -n "$contract_bin" ]; then
   : "${PROJECTATLAS_MCP_CONTRACT_EXECUTABLE:?installed runtime selection is required}"
 fi
 
-# Libtest exits successfully for an empty or entirely ignored selector.
-require_execution() {
-  local -a status
-  "$@" | awk '{ print; fflush() } /^test result: ok\. [1-9][0-9]* passed;/ { ran=1 } END { exit !ran }' && return 0
-  status=("${PIPESTATUS[@]}")
-  if [ "${status[0]}" -ne 0 ]; then return "${status[0]}"; fi
-  echo "Native contract did not run a passing test: $*" >&2
-  return 1
-}
+source "$(dirname "$0")/require-tests.sh"
 
 run_contract() {
   local binary="$1" target="$2" selector="$3"

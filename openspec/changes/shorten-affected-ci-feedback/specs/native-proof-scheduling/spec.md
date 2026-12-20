@@ -63,7 +63,8 @@ Native builds SHALL run against the same source with isolated outputs and retain
 
 - **WHEN** a local test fixture requires symbolic links or a privileged Windows token
 - **THEN** ordinary tests remain runnable without elevation and the required Windows platform checks explicitly execute the privileged fixtures
-- **AND** native project-state checks reject an empty or entirely ignored test selection
+- **AND** native project-state, worktree, watch and observer checks reject an empty or entirely ignored test selection
+- **AND** each privileged Windows policy subprocess runs exactly one test
 
 ### Requirement: Every required result gates the merge
 

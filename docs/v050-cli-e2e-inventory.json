@@ -19954,12 +19954,12 @@
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 605,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation bounded_pdf_and_docx_reach_cli_and_mcp_navigation -- --exact --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation bounded_pdf_and_docx_reach_cli_and_mcp_navigation -- --exact --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 606,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation docx_symbols_and_partial_coverage_survive_scan_reopen_and_watch -- --exact"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation docx_symbols_and_partial_coverage_survive_scan_reopen_and_watch -- --exact"
     },
     {
       "workflow": ".github/workflows/ci.yml",
@@ -19979,7 +19979,7 @@
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 694,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_worktrees scan_and_watch_preserve_atomic_publication_across_roots -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_worktrees scan_and_watch_preserve_atomic_publication_across_roots -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
@@ -20014,42 +20014,42 @@
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 728,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation csharp_symbol_identity_boundary_preserves_full_and_incremental_publication -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation csharp_symbol_identity_boundary_preserves_full_and_incremental_publication -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 729,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation deep_qualified_symbol_parents_preserve_full_and_incremental_publication -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation deep_qualified_symbol_parents_preserve_full_and_incremental_publication -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 730,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation typed_identity_rejections_are_serialized_by_cli_and_mcp_coverage -- --exact --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation typed_identity_rejections_are_serialized_by_cli_and_mcp_coverage -- --exact --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 731,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation partial_markdown_limit_persists_without_losing_complete_publication -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation partial_markdown_limit_persists_without_losing_complete_publication -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 732,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance lint_formats_share_typed_cli_and_mcp_report -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance lint_formats_share_typed_cli_and_mcp_report -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 734,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance conditional_purpose_review_cli_reconciles_source_before_apply -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance conditional_purpose_review_cli_reconciles_source_before_apply -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 735,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance persistent_mcp_purpose_review_reconciles_source_before_apply -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance persistent_mcp_purpose_review_reconciles_source_before_apply -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 736,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance token_tui_cli_respects_selected_terminal_viewport -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance token_tui_cli_respects_selected_terminal_viewport -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",

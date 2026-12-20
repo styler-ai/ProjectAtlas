@@ -4012,6 +4012,42 @@ fn windows_file_snapshots_observe_defaulted_creation_metadata() -> io::Result<()
     Ok(())
 }
 
+/// A filtered libtest child can exit successfully without running its privileged case.
+#[cfg(windows)]
+fn windows_policy_child(script: &str, mode: &str) -> io::Result<()> {
+    use std::io::Write;
+    let executable = std::env::current_exe()?;
+    let child = windows_powershell_fixture(script, |command| {
+        command
+            .env("PROJECTATLAS_TEST_SYSTEM_POLICY_MODE", mode)
+            .env("PROJECTATLAS_TEST_SYSTEM_POLICY_EXE", &executable);
+    })?;
+    io::stderr().lock().write_all(&child.stdout)?;
+    io::stderr().lock().write_all(&child.stderr)?;
+    require(
+        child.status.success()
+            && String::from_utf8_lossy(&child.stdout)
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed;")),
+        &format!(
+            "native policy child did not pass exactly one test ({mode}): {:?}",
+            child.status
+        ),
+    )
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_policy_child_rejects_empty_selection() -> io::Result<()> {
+    let empty = "& $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact nonexistent_policy_case; exit $LASTEXITCODE";
+    let valid = "& $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact project_state::tests::native_policy_script_uses_file_transport_beyond_command_line_limits; exit $LASTEXITCODE";
+    windows_policy_child(valid, "selector")?;
+    require(
+        windows_policy_child(empty, "selector").is_err(),
+        "empty policy selection succeeded",
+    )
+}
+
 /// An already authorized caller preserves a different owner's policy and cleanup.
 #[cfg(windows)]
 #[ignore = "requires Windows security privileges"]
@@ -4019,19 +4055,10 @@ fn windows_file_snapshots_observe_defaulted_creation_metadata() -> io::Result<()
 fn windows_authorized_foreign_owner_replacement_preserves_policy() -> io::Result<()> {
     const MODE: &str = "PROJECTATLAS_TEST_SYSTEM_POLICY_MODE";
     if std::env::var(MODE).as_deref() != Ok("authorized-owner") {
-        let executable = std::env::current_exe()?;
         let script = windows_fixture_script(
             "[SystemPolicyFixture]::Enable($false); [SystemPolicyFixture]::EnableRestore(); & $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact project_state::tests::windows_authorized_foreign_owner_replacement_preserves_policy --include-ignored --nocapture; exit $LASTEXITCODE",
         )?;
-        let child = windows_powershell_fixture(&script, |command| {
-            command
-                .env(MODE, "authorized-owner")
-                .env("PROJECTATLAS_TEST_SYSTEM_POLICY_EXE", &executable);
-        })?;
-        return require(
-            child.status.success(),
-            &format!("authorized-owner child failed: {child:?}"),
-        );
+        return windows_policy_child(&script, "authorized-owner");
     }
     let setup = windows_fixture_script(
         "[SystemPolicyFixture]::EnableRestore(); [SystemPolicyFixture]::ForeignOwner($env:PROJECTATLAS_TEST_ACL_PATH)",
@@ -4439,19 +4466,8 @@ fn windows_encrypted_outputs_are_preserved_or_refused_before_publication() -> io
     ) {
         // A hidden-SACL refusal must not mask the encrypted-file path for
         // callers whose full policy rights are already available.
-        let executable = std::env::current_exe()?;
         for mode in ["efs-complete", "efs-unprivileged"] {
-            let child = windows_powershell_fixture(WINDOWS_SYSTEM_POLICY_FIXTURE, |command| {
-                command
-                    .env(MODE, mode)
-                    .env("PROJECTATLAS_TEST_SYSTEM_POLICY_EXE", &executable);
-            })?;
-            require(
-                child.status.success(),
-                &format!("native EFS {mode} control failed: {child:?}"),
-            )?;
-            io::stderr().lock().write_all(&child.stdout)?;
-            io::stderr().lock().write_all(&child.stderr)?;
+            windows_policy_child(WINDOWS_SYSTEM_POLICY_FIXTURE, mode)?;
         }
         return Ok(());
     }
@@ -4777,17 +4793,8 @@ fn windows_system_policy_replacement_preserves_or_refuses_without_global_privile
     const MODE: &str = "PROJECTATLAS_TEST_SYSTEM_POLICY_MODE";
     let mode = std::env::var(MODE).ok();
     if !matches!(mode.as_deref(), Some("complete" | "unprivileged")) {
-        let executable = std::env::current_exe()?;
         for mode in ["complete", "unprivileged"] {
-            let child = windows_powershell_fixture(WINDOWS_SYSTEM_POLICY_FIXTURE, |command| {
-                command
-                    .env(MODE, mode)
-                    .env("PROJECTATLAS_TEST_SYSTEM_POLICY_EXE", &executable);
-            })?;
-            require(
-                child.status.success(),
-                &format!("native SACL {mode} child failed: {child:?}"),
-            )?;
+            windows_policy_child(WINDOWS_SYSTEM_POLICY_FIXTURE, mode)?;
         }
         return Ok(());
     }

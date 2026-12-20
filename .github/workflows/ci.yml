@@ -637,10 +637,12 @@ jobs:
         timeout-minutes: 15
         shell: bash
         run: |
-          cargo test --locked -p projectatlas-symbols --lib documents::pdf_runtime::tests::cold_parser_startup_and_guest_execution_are_measured -- --exact --ignored --nocapture
-          cargo test --locked -p projectatlas-symbols documents:: -- --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_navigation bounded_pdf_and_docx_reach_cli_and_mcp_navigation -- --exact --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_navigation docx_symbols_and_partial_coverage_survive_scan_reopen_and_watch -- --exact
+          set -euo pipefail
+          source .github/scripts/require-tests.sh
+          require_execution cargo test --locked -p projectatlas-symbols --lib documents::pdf_runtime::tests::cold_parser_startup_and_guest_execution_are_measured -- --exact --ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-symbols --lib documents:: -- --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation bounded_pdf_and_docx_reach_cli_and_mcp_navigation -- --exact --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation docx_symbols_and_partial_coverage_survive_scan_reopen_and_watch -- --exact
 
       - name: Verify Windows parser broker diagnostic timing
         if: matrix.label == 'windows' && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-cli')
@@ -686,10 +688,13 @@ jobs:
       - name: Scan and watch atomic publication resource regression
         if: contains(matrix.contracts, 'worktree') || contains(matrix.contracts, 'mac-quality')
         timeout-minutes: 10
+        shell: bash
         run: |
-          cargo test --locked -p projectatlas-cli --test e2e_worktrees scan_and_watch_preserve_atomic_publication_across_roots -- --exact --include-ignored --nocapture
-          cargo test --locked -p projectatlas-cli --bin projectatlas runtime::tests::publication_revalidation_rejects_source_policy_and_import_drift -- --exact --nocapture
-          cargo test --locked -p projectatlas-cli --bin projectatlas runtime::tests::canceled_watcher_batch_preserves_last_valid_and_retries_one_generation -- --exact --nocapture
+          set -euo pipefail
+          source .github/scripts/require-tests.sh
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_worktrees scan_and_watch_preserve_atomic_publication_across_roots -- --exact --include-ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas runtime::tests::publication_revalidation_rejects_source_policy_and_import_drift -- --exact --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas runtime::tests::stopped_watcher_batch_preserves_last_valid_and_retries_one_generation -- --exact --nocapture
 
       - name: Causal E2E process observer deadline regression
         if: contains(matrix.contracts, 'process')
@@ -731,15 +736,17 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: |
-          cargo test --locked -p projectatlas-cli --test e2e_navigation csharp_symbol_identity_boundary_preserves_full_and_incremental_publication -- --exact --include-ignored --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_navigation deep_qualified_symbol_parents_preserve_full_and_incremental_publication -- --exact --include-ignored --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_navigation typed_identity_rejections_are_serialized_by_cli_and_mcp_coverage -- --exact --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_navigation partial_markdown_limit_persists_without_losing_complete_publication -- --exact --include-ignored --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_maintenance lint_formats_share_typed_cli_and_mcp_report -- --exact --include-ignored --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_maintenance conditional_purpose_review_cli_reconciles_source_before_apply -- --exact --include-ignored --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_maintenance persistent_mcp_purpose_review_reconciles_source_before_apply -- --exact --include-ignored --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_maintenance token_tui_cli_respects_selected_terminal_viewport -- --exact --include-ignored --nocapture
-          cargo test --locked -p projectatlas-cli token_tui::tests -- --nocapture
+          set -euo pipefail
+          source .github/scripts/require-tests.sh
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation csharp_symbol_identity_boundary_preserves_full_and_incremental_publication -- --exact --include-ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation deep_qualified_symbol_parents_preserve_full_and_incremental_publication -- --exact --include-ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation typed_identity_rejections_are_serialized_by_cli_and_mcp_coverage -- --exact --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation partial_markdown_limit_persists_without_losing_complete_publication -- --exact --include-ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance lint_formats_share_typed_cli_and_mcp_report -- --exact --include-ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance conditional_purpose_review_cli_reconciles_source_before_apply -- --exact --include-ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance persistent_mcp_purpose_review_reconciles_source_before_apply -- --exact --include-ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance token_tui_cli_respects_selected_terminal_viewport -- --exact --include-ignored --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas token_tui::tests -- --nocapture
 
       - name: Capture hosted PTY token dashboards
         if: matrix.label != 'windows' && contains(matrix.contracts, 'tui')
@@ -832,18 +839,20 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: |
-          cargo test --locked -p projectatlas-db active_registration_guard -- --nocapture
-          cargo test --locked -p projectatlas-fs native_git_pointer_records_preserve_path_whitespace -- --nocapture
-          cargo test --locked -p projectatlas-cli worktree_list_retains_one_invalid_registration_after_administrative_replacement -- --nocapture
-          cargo test --locked -p projectatlas-cli registered_init_rejects_replaced_git_lifecycle_before_or_during_activation_and_binding -- --nocapture
-          cargo test --locked -p projectatlas-cli final_retirement_does_not_import_replacement_lifecycle_telemetry -- --nocapture
-          cargo test --locked -p projectatlas-cli retirement_reclassifies_identity_and_snapshot_failures_after_lifecycle_replacement -- --nocapture
-          cargo test --locked -p projectatlas-cli registered_reset_and_binding_linearize_without_recreating_a_reset_winner -- --nocapture
+          set -euo pipefail
+          source .github/scripts/require-tests.sh
+          require_execution cargo test --locked -p projectatlas-db --lib active_registration_guard -- --nocapture
+          require_execution cargo test --locked -p projectatlas-fs --lib native_git_pointer_records_preserve_path_whitespace -- --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas worktree_list_retains_one_invalid_registration_after_administrative_replacement -- --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas registered_init_rejects_replaced_git_lifecycle_before_or_during_activation_and_binding -- --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas final_retirement_does_not_import_replacement_lifecycle_telemetry -- --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas retirement_reclassifies_identity_and_snapshot_failures_after_lifecycle_replacement -- --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas registered_reset_and_binding_linearize_without_recreating_a_reset_winner -- --nocapture
           if [[ "$RUNNER_OS" == "Windows" ]]; then
-            cargo test --locked -p projectatlas-core windows_verbatim_component_classifier_covers_legacy_spellings -- --nocapture
-            cargo test --locked -p projectatlas-db schema_twentytwo_ -- --nocapture
-            cargo test --locked -p projectatlas-cli windows_worktree_selector_survives_live_to_retained_transition -- --nocapture
-            cargo test --locked -p projectatlas-cli worktree_remove_retains_display_for_git_known_missing_registration -- --nocapture
+            require_execution cargo test --locked -p projectatlas-core --lib windows_verbatim_component_classifier_covers_legacy_spellings -- --nocapture
+            require_execution cargo test --locked -p projectatlas-db --lib schema_twentytwo_ -- --nocapture
+            require_execution cargo test --locked -p projectatlas-cli --bin projectatlas windows_worktree_selector_survives_live_to_retained_transition -- --nocapture
+            require_execution cargo test --locked -p projectatlas-cli --bin projectatlas worktree_remove_retains_display_for_git_known_missing_registration -- --nocapture
           fi
 
       - name: Native Unix worktree lifecycle
@@ -851,9 +860,11 @@ jobs:
         timeout-minutes: 10
         shell: bash
         run: |
-          cargo test --locked -p projectatlas-cli real_unicode_worktree_lifecycle_routes_alias_and_preserves_native_identities -- --nocapture
+          set -euo pipefail
+          source .github/scripts/require-tests.sh
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas real_unicode_worktree_lifecycle_routes_alias_and_preserves_native_identities -- --nocapture
           if [[ "$RUNNER_OS" == "Linux" ]]; then
-            cargo test --locked -p projectatlas-cli real_non_utf8_worktree_lifecycle_routes_alias_and_preserves_native_identities -- --nocapture
+            require_execution cargo test --locked -p projectatlas-cli --bin projectatlas real_non_utf8_worktree_lifecycle_routes_alias_and_preserves_native_identities -- --nocapture
           fi
 
       - name: Prepare locked Chromium checks for the installed Center
@@ -1041,9 +1052,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::source_observation::tests::native_observer_teardown_releases_root_and_external_config -- --exact --nocapture
-          cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::source_observation::tests::native_observer_failed_registration_releases_admitted_root -- --exact --nocapture
-          cargo test --locked -p projectatlas-cli --bin projectatlas --all-features mcp::tests::mcp_calls_share_server_identity_and_new_server_uses_another -- --exact --nocapture
+          source .github/scripts/require-tests.sh
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::source_observation::tests::native_observer_teardown_releases_root_and_external_config -- --exact --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::source_observation::tests::native_observer_failed_policy_selection_releases_admitted_root -- --exact --nocapture
+          require_execution cargo test --locked -p projectatlas-cli --bin projectatlas --all-features mcp::tests::mcp_calls_share_server_identity_and_new_server_uses_another -- --exact --nocapture
 
       - name: Persistent MCP Git config stdin E2E
         if: contains(matrix.contracts, 'mcp')

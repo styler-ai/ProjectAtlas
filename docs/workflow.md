@@ -314,8 +314,11 @@ A missing or unsuccessful required job blocks the merge.
 Windows developers can run the pre-push checks without elevation. Tests that
 create symbolic links or require a privileged token run explicitly on Windows
 runners. The filesystem suite, project state and map tests, document observation
-and managed lifecycle checks include these fixtures. Native source and packaged
-state checks reject a selector if no test passes. Use a capable Windows host
+and managed lifecycle checks include these fixtures. The state, worktree, watcher, observer, document
+and navigation jobs reject an empty selection on their guarded steps. The
+worktree checks select the owning binary or library so Cargo can skip
+unrelated test executables. Nested Windows policy checks also require one
+passing child test. Use a capable Windows host
 to run these tests locally with `--include-ignored` on the specific test or module.
 
 On a busy Windows host, set `RUST_TEST_THREADS=2` for the push if concurrent
