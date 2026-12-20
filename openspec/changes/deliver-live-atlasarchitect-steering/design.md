@@ -1,0 +1,493 @@
+# Make the Architecture Steering Center a live project map that coding agents can inspect and improve
+
+## Goals / Non-Goals
+
+AtlasArchitect SHALL support evidence-backed architectural navigation, agent collaboration and reviewed steering using the V3 interaction model.
+
+No parallel index, second ChatGPT renderer, private conversation scraping, unattended refactoring on detection, blanket adoption of design patterns, public hosting of local evidence or mutation of the frozen RC1 release. This issue grants no automatic commit, push or release authority. No Theia dependency, Codex fork, separate agent runtime or replacement for the host conversation in this release.
+
+## Decisions
+
+Keep the architecture hierarchy, observed graph, agent focus and reader selection distinct. Use stable IDs across navigation, filters and revisions. Deliver the shared Rust path in #860 before expanding the UI. Retain the host conversation for discussion. Use V3 for interaction and the written cases below for full RC2 scope.
+
+Implementers may adapt internal boundaries, command spelling and test harnesses to repository evidence. Record the reason and verify equivalent behavior. Escalate changes to authority, privacy, user-visible scope or acceptance criteria for review.
+
+## Risks / Trade-offs
+
+| Likely failure | Mitigation |
+| --- | --- |
+| Misleading map | Independently verify boundaries, groups, directions and call paths. Show gaps and conflicts. |
+| Live updates disrupt work | Coalesce updates, reuse observations, limit detail, cancel superseded reads and preserve camera and inspector. |
+| Self-validation | Require reasons, evidence and behavioral checks. Preserve reviewed intent. |
+| Misdirected request | Recheck project, checkout, assignment and revision at delivery. Retain failed drafts. |
+| Unsafe or illegible theme | Validate local data, enforce accessible fallbacks and offer Classic reset. |
+| Inference becomes history | Distinguish evidence, decisions and interpretation. Require review to change intent. |
+| Clutter | Group counts, reveal detail on demand and reserve strong highlighting for Follow. |
+| Broken shortcut | Test installed cold launch, rebinding and expiry per platform. Preserve browser fallback. |
+
+## Migration Plan
+
+Start from a populated RC1 copy. Prove #860 with #797 and #823 first, then migrate versioned projections and preferences. Test restart, incompatible state, downgrade and rollback without discarding reviewed intent.
+
+## Dependencies / Cross-issue Impact
+
+**All of #859 is required for v0.6.0-rc2.** #797 owns CLI migration, #823 local desktop and embedded ChatGPT, #857 installed proof and #493 release acceptance. See #466 for browsing, #464 for communities and #751 for traceability. #357 remains separate.
+
+Issue #859 supplies evidence to #493 through #857.
+
+## Open Questions
+
+None.
+
+## Implementation and verification detail
+
+**RC2 UI/UX reference · [AtlasArchitect V3 — interactive mockup (ZIP)](https://github.com/user-attachments/files/36617159/AtlasArchitect-v3.zip)**
+
+#### 1. Start with a map and keep the reader oriented
+
+Open Architecture at the highest useful level. Keep #767’s slim rail, checkout, freshness, canvas and separate agent Overview. Show Opportunities in Architecture and Graph.
+
+**V3 interaction rules.** Keep the map dominant. One count per active component opens a compact roster. Keep findings on demand. Distinguish selection and Follow by shape, label and color. Avoid repeated rosters and animation.
+
+Use **semantic zoom**. Open exactly one meaningful layer inside the chosen component. Keep nearby systems collapsed with their connections visible. Skip empty groupings and support any number of nested responsibilities. Start a single application at its own boundary. A monorepo may contain separately deployed apps connected only by an API, message or shared contract. Show the integration when supported by evidence even if there is no source import. Mark external or unknown internals explicitly.
+
+| Level | Visible information | What opening it reveals |
+| --- | --- | --- |
+| Enterprise or monorepo | Storefront → Orders → Payments, shared identity, external systems and critical data flows | The selected app’s major responsibilities and connections |
+| Application | Orders API, Checkout, Inventory, persistence and their contracts | What one component owns, its interfaces and collaborators |
+| Component or nested responsibility | Payment adapter, validation, storage, decisions and relevant design patterns | Its immediate parts and the contracts they use |
+| Implementation detail | Language-native modules, symbols, tests and linked specifications | The selected item’s responsibility, relationships and evidence. Open source explicitly for the declaration, revision and lines |
+
+- Open a populated application without a prepared catalog or a filename. Start from entry points, package boundaries, reviewed purposes, decisions, indexed relations and existing diagrams. Show partial coverage and unknown groups honestly. Empty or unavailable indexes need a specific recovery action. A stale catalog must never masquerade as an absent one.
+- Click selects and shows purpose, **Open** and **Explain**. Details open on demand. Right-click, keyboard or **•••** offers relevant graph, source, pin and review actions. Double-click, **Open** (›), Enter or a deliberate wheel step toward a component opens that component’s next layer. Reverse over a component to go up one level and reselect the child. Keep the empty canvas stable on wheel input. Accumulate trackpad deltas and require a new gesture before crossing another level. Drag the background to pan. Offer Fit, +/−, arrow keys, searchable breadcrumbs and Back. Preserve browser zoom shortcuts.
+- A leaf stays in Architecture with its neighbors and evidence. **Open source** and **View contract** are explicit actions. Flow, Sequence, Types/UML and Platform are alternate views at the same scope. Never switch views just because a level has no children. For example, Rust may expose a module, struct, trait implementation, function or test. Only show a class when the source has one.
+- Keep the selected object, nearby context, filters, inspector scroll and camera when switching views or returning. When an item disappears, keep the parent visible and explain what changed. Maintain readable labels on narrow screens by reducing detail before shrinking text. Support keyboard navigation, visible focus, reduced motion, non-color cues and a linear list.
+- **Example from #767.** Open Memory store → checkpoint write → compare revision. Trace success to the saved checkpoint and a stale revision to conflict handling. Switch to UML for the same storage responsibility, then open its implementation and tests. Sequence shows ordered messages. Platform separates declared deployment resources from confirmed runtime observations. Only transfer focus across verified matches.
+
+##### Live outline
+
+- Start with the root and its immediate children. The disclosure arrow expands or collapses just that branch. Selecting a name locates it on the canvas. Opening a component reveals its ancestor path. A collapsed parent retains distinct activity and finding counts for its descendants.
+- Keep **Outline** for navigation. Show collapsible pins only when used. Put the roster in **Agents & Tasks**. Search the authorized hierarchy by name or path, including closed branches. Show qualified paths for repeated names, page or virtualize large sibling sets, and provide **Active branches**, **Reveal selection** and **Collapse**. Preserve pinned identities across a verified rename. Do not silently rebind a missing pin by name.
+- Use the same versioned hierarchy for the canvas and tree. Apply incremental changes to affected branches and ancestor counts. Keep expansion, selection, reading position and manual layout stable. Never expand branches because an agent moved while Follow is off.
+- Show a newly inferred responsibility as proposed, with evidence and a review path. Retain the last confirmed state while indexing. If a sequence gap or revision conflict prevents a safe update, reconcile the affected scope before applying more changes. When an object disappears, show the nearest surviving parent and the reason.
+
+#### 2. Track live work even at the highest level
+
+Follow an Orders subagent into a payment adapter or test. Moving a reviewer between apps updates both counts automatically.
+
+- Default to **All agents** in the authorized project. Show the lead, subtasks and reviewers together across worktrees. Group by assignment hierarchy or worktree. Filter by worktree, individual agent or agent including subtasks. Make the active filter visible and provide a one-action reset.
+- Count distinct agents and findings per visible group. Deduplicate across shared descendants in the total. Show cross-app work on the relevant boundaries. Select the count to see the names, parent assignment, worktree, current and open tasks, issue, last confirmation and a readable published checkpoint. If several agents share a target, expose each one from the combined badge.
+- The combined view overlays activity only where a stable identity matches. Identify the worktree on each activity record. A divergent or unmapped target belongs in a labeled worktree-specific group until resolved. Never merge architecture, evidence or proposed edits from different revisions by display name.
+- Distinguish assignment, agent-reported focus, observed file change and review target with separate labels and shapes. A file watcher cannot identify the author. Show unassigned, unmapped, stale, idle and disconnected states accurately. Never carry a marker to a same-named symbol in another checkout.
+- **Tracking is always live while visible. Follow agent only controls the camera.** With Follow off, refresh badges and edges in place. With Follow on, move to the latest verified focus. Manual exploration pauses Follow. Reconfirm after a hidden tab resumes. A visible second window must keep updating while the editor has focus.
+- Highlight the exact followed target on the canvas and outline with a persistent ring, activity label and matching agent marker. Show the nearest verified ancestor at coarser levels. Keep the reader’s selection, pinned explanation and draft visually and logically separate. **Show location** is a one-time jump. **Stop following** offers a return to the previous view. If focus expires, stop moving and show when it was last confirmed.
+- Preserve the last confirmed picture as historical during reconciliation. State the reason, last successful update and recovery action. Avoid repeated heavy reads. Explain host loss or session expiry and allow safe reconnection without losing the reader’s place. Never silently extend access.
+
+##### Tasks and Memory
+
+Open **Tasks & Memory** from Agents or a component badge for any lead or subagent. Show assignment, worktree, branch and issues. Group **Done, Active, Blocked and Next** with owner, evidence, latest check and blocker. Distinguish inherited and shared work. Link tasks and components both ways.
+
+- **Tasks** · OpenSpec `openspec/changes/<change>/tasks.md` in the assigned checkout owns checklist state. GitHub owns issue status. Link both directly. Deduplicate mirrored items by explicit repository, issue, worktree, change and task mapping. Show assigned and overall completed/total separately. Never infer ownership from text or a checked box.
+- **Memory** · Memory Atlas owns assignments and checkpoints. Show authorized published handoffs, decisions, rationale, findings and next steps beside tasks. Link project `memory-bank/` guidance separately. Recheck access and revision after compaction, restart or reassignment. Mark disconnected handoffs historical. Honor withdrawal and expiry.
+- Host events own live activity, indexed source establishes implementation, and recorded checks establish verification. Refresh on edits and events. Poll authorized GitHub issues on a bounded schedule and on demand. Surface source, time, disagreement and offline/stale states. Never infer a pass from completion or write back automatically.
+
+##### Explain the architecture
+
+1. Offer **Explain** on the current scope, component and relationship through a visible action, right-click and keyboard menu. Support every level, including the landscape. A plain selection shows known facts without triggering a model call.
+2. Show target, host, agent and worktree. Allow recipient changes and host follow-ups. Keep the map visible beside the inspector. Offline, show evidence and a scoped queued or copyable question. Never simulate a reply.
+3. The agent inspects the scoped model, decisions, contracts, implementation, tests and history through Atlas. Explain responsibilities, interactions, rationale, patterns, alternatives and trade-offs with linked evidence. Match detail to the selected level.
+4. Separate **observations**, **documented intent**, **interpretation** and **unknowns**. Show conflicts. Two callers establish an Identity dependency. Immediate revocation as the motive remains hypothetical without evidence.
+5. Bind answers to object, worktree and revision. Late Orders replies cannot replace Payments. Show pending, unavailable, failed, canceled and stale states with retry or refresh. Allow revisiting and correcting answers. Publishing rationale requires separate approval.
+
+#### 3. Correct the Code & Docs Graph
+
+Architecture explains intent. Graph shows actual relationships. Expose disagreements.
+
+| RC2 view | Behavior on the shared graph |
+| --- | --- |
+| **Network** (default) | Global 2D network with TUI-style clusters, labeled hubs, muted bridges and contextual search. Size by connectivity. Filter or isolate groups, include disconnected nodes and show a legend. |
+| **Dependencies** | Show directed, typed edges. Filter by inbound, outbound, relationship and Code, Docs or Both. |
+| **Focus** | Double-click a file, declaration or document. Keep it centered, adjust depth from 1–4 hops and explore backlinks and communities. Back restores the global camera. |
+| **List** | Search, sort and page through the same links and inspect exact source. |
+
+Switch views without losing selection, filters, Follow or navigation history. Offer **Arrows** (Auto, Always, Off). Auto reveals direction on hover, keyboard focus or selection in Network and Focus and shows all directed edges in Dependencies. Keep direction in evidence.
+
+**Required in RC2** · Offer interactive 3D with orbit, picking, zoom, reset and equivalent 2D fallback. Save named presets for filters, layout, arrows and styling across restarts. Let users size or color nodes by cluster, degree centrality or PageRank as appropriate. Show metric scope and coverage. Flag unresolved links, orphans and dead ends only with supporting evidence.
+
+**Architecture timeline** · Scrub or play retained worktree revisions. Compare added, changed and removed components and links with their decisions. Show gaps. Keep history read-only, hide live activity and restore position on return to Live.
+
+Support continuous wheel zoom, drag to pan, Fit, keyboard focus and click to select. Hover highlights neighbors and dims unrelated paths. Reveal labels progressively. Match keyboard and right-click actions. Follow [diagram notation](https://github.com/styler-ai/ProjectAtlas/issues/859#diagram-notation).
+
+Use the [early network study](https://github.com/styler-ai/ProjectAtlas/blob/v0.6.0-rc1/docs/design/architecture-steering/code-graph.png), [Obsidian Graph view](https://obsidian.md/help/plugins/graph), [Advanced Graph View](https://community.obsidian.md/plugins/graph-insight) and [Rust Atlas Map](https://github.com/styler-ai/ProjectAtlas/blob/v0.6.0-rc1/crates/projectatlas-cli/src/token_tui.rs) as references. `atlas token --view tui` samples at most 48 nodes and 64 links. Keep #466 local browsing and use real global coverage.
+
+**Connection rules**
+
+1. Group verified links by source boundary, target boundary, relationship and direction. Retain the distinct underlying evidence. Collapsing internal links must not invent a direct call, merge opposite directions or erase cross-boundary cycles. A shared service appears once and can be referenced by several apps.
+2. Select a link to see what it represents, the contributing paths and the source occurrences. Distinguish calls, imports, documentation, declared dependencies and observed runtime evidence. A matching name or existing symbol proves neither a call nor deployment.
+3. Preserve the original unresolved reference, location and reason in both graph and list. Keep external, unresolved, stale and ambiguous targets separate. Mark partial results and offer continuation. Never infer absence from a truncated page.
+4. Preserve identities and positions. Rust computes clusters, centrality and bounded global summaries from the scoped index. Never extrapolate global metrics from a page. Compose Focus depths 3–4 from cancellable, deduplicated traversals of at most two hops per read on one revision. Bound total work and expose continuation.
+5. If the selected architecture object has no indexed match, state that explicitly. Keep the original selection and offer the global graph with its actual coverage. Disable local traversal until a verified object is selected. Never substitute an unrelated node.
+
+#### 4. Make opportunities visible and actionable
+
+On relevant changes, queue scoped reviews per #860. Fresh source can have pending agent judgment. Show **Opportunities** at project, application and selection scope. Include design issues that cross applications, even if they can only be observed at the API boundary. Group by impact and system. Combine search with filters for component, topic, impact, confidence, status, agent and worktree. Keep one stable finding ID across categories and affected locations. Allow overlapping tags so a factory proposal that removes duplication is found under both Factory and DRY.
+
+| Review area | Examples and evidence |
+| --- | --- |
+| Architecture | Coupling, cycles, mixed responsibilities, boundary violations, resilience, redundant cross-app calls and performance. Separate measured behavior from possible bottlenecks. |
+| Code quality | DRY, YAGNI, complexity, missed reuse and unnecessary abstraction. Check external consumers and intentional differences. |
+| Security | Authorization, trust boundaries and data exposure. Distinguish missing evidence from a confirmed defect. Respect access limits and omit secrets. |
+| Patterns | Appropriate, missing, unnecessary or misapplied patterns. Show the problem, simplest alternative, proposed shape, trade-offs and verification. |
+
+**Show in architecture** opens the closest useful common scope, highlights the affected nodes and supported connections and lists the evidence paths. Let the reader visit each location and switch to its graph or source. **Back to finding** restores the original list or proposal, filters, worktree, scroll position and selection. Do not silently drop inaccessible evidence or disclose restricted metadata. Indicate partial coverage.
+
+Example proposal
+
+> **Checkout and Payments disagree on empty input**
+> **Risk** · Orders accepts a request that Payments will reject.
+> **Evidence** · Compare both validation branches, the API contract, affected callers and the failing example.
+> **Recommendation** · Confirm the intended rule. If both services require a non-empty reference, align the checks and share contract tests. Evaluate the release coupling of a shared runtime library first.
+> **Actions** · Show in architecture · Discuss · Review proposal · Defer · Dismiss
+
+Keep **Discuss** available throughout. Send the question and its scoped evidence to the host conversation. If the evidence is incomplete, offer investigation and explain what is missing. Require a pattern proposal to explain why simpler reuse is insufficient. Similar syntax alone is weak evidence.
+
+Right-click a node, edge or finding, or use its keyboard menu. **Review proposal** shows the intended behavior, evidence, before and after, trade-offs, recipient, assignment, target worktree, expected revision and checks. Allow editing and cancellation. **Apply** confirms and sends this specific request to the agent. The host retains execution and approval controls. Preserve a copyable draft when no compatible host is available. The Center cannot execute repository instructions or grant new permissions.
+
+Show delivery, acknowledgment, work in progress, verification and outcome separately. Deduplicate retries. A stale selection needs a fresh review. Keep failed or interrupted work visible with the reason. Resolve only after checking current evidence and the affected behavior. Record a reason for deferral or dismissal. Reopen when new evidence invalidates that decision. Preserve the link to the original concern and verification.
+
+#### 5. Restore the visual Token Savings report
+
+Use #860’s shared synchronization and the #767 chart layout with one estimated total, worktree or repository scope, a default seven-day range, stacked daily bars, legend and a linked breakdown. Keep longer ranges and the accessible table. Select a day or segment to inspect the saved baseline, Atlas cost, call count, categories, confidence and calculation.
+
+- Use the existing token report for the exact scope, period and estimator. Separate observed compression from modeled navigation. Keep the optional maximum separate. Never add a checkout to a repository total that already includes it.
+- Show a zero line and preserve negative savings. Distinguish zero activity, missing history and partial coverage. If a period lacks a reliable split, show the available total with an explanation. Never fabricate segments or reconstruct history from all-time totals.
+- Show per-agent figures only when attributable to that agent. Label estimates clearly and keep provider billing separate.
+- Match the Rust TUI’s [overview](https://github.com/styler-ai/ProjectAtlas/blob/37c3b5a10821fc21dcc83f87f2b4e1d9a0380590/crates/projectatlas-cli/src/token_tui.rs#L1029-L1135) and [trend](https://github.com/styler-ai/ProjectAtlas/blob/37c3b5a10821fc21dcc83f87f2b4e1d9a0380590/crates/projectatlas-cli/src/token_tui.rs#L2595-L2709). Label the headline as deduplicated and the daily trend as gross. Daily rows may overlap. Only reconcile overlap numerically when the same scope, range and estimator support it. Where a matching overview is unavailable, state that rather than substituting an all-time value.
+- Offer saved tokens, rate and calls, plus a table with equivalent values. Show the signed baseline minus Atlas output for the selected period, observed read replacements versus modeled reads avoided, source contributions, confidence and tokenizer audit availability. A category allocation is an estimate. Never present it as a directly measured daily split.
+
+#### 6. Launch like a desktop app
+
+On Windows, macOS and Linux, the normal path should be **open ProjectAtlas → see the selected project in its own window**. Support a desktop icon, `atlas center` from the checkout and **Open in ProjectAtlas** from a connected host. No copying a URL, starting a separate server by hand or finding a browser tab. Keep an explicit browser or headless route for remote terminals, tests and users who prefer it.
+
+- On cold start, the local launcher must be able to start the trusted runtime. If no project was specified, offer an approved recent project or a folder picker. If the correct session is open, focus it and retain the current component, inspector, filters and zoom. Never silently switch to a different worktree.
+- Remember window size and placement when the platform allows. Keep the Center on monitor two while the chat or terminal stays on monitor one. Recover onto a connected screen if a monitor disappears. Closing a window must not terminate another client’s work or leave an unneeded watcher running.
+- **Decide the packaging after a cold-start test.** Prefer an [installable standalone web app](https://developer.mozilla.org/en-US/docs/Web/Progressive_web_apps/Guides/Making_PWAs_installable) where it meets the requirements. An icon tied to yesterday’s expired loopback URL is insufficient. If installation, runtime startup or focus needs OS support, use a small launcher or system webview around the same UI. Keep additional UI runtimes out of the design unless a measured limitation requires one.
+- Use a stable app identity and a fresh private connection. Keep the session key out of shortcuts, manifests, chat, logs, screenshots and history. Cache static assets only. Never cache repository content, directions or session credentials in a service worker. Handle expiry, runtime upgrades, an occupied port and a missing runtime explicitly. Preserve existing CLI automation and user data on upgrade or uninstall.
+
+#### 7. Theme gallery, file upload and Codex theme compatibility
+
+The current look becomes **ProjectAtlas Classic**, one selectable theme among many. Preserve it for existing users. Use a single theme system for built-in light and dark options, Classic, imported palettes and user-created variants. Keep layout, icon meanings and interactions consistent across themes. Default new workspaces to V3 dark. Honor saved preferences. Keep activity, selection, followed target and findings readable with all themes and reduced motion.
+
+| Appearance control | Expected behavior |
+| --- | --- |
+| Theme gallery | List saved imports by name alongside built-ins in the main **Appearance** selector shown in V3. Mark the active theme. Switch by click or keyboard without reimporting. Show named previews, variant and origin in Settings. |
+| Upload theme | A labeled file picker and drop zone accept a local text file containing the import string or a JSON file containing the same structured theme object. Pasting the string is equally supported. Parse locally. Never upload the file to a server. |
+| Customize | Offer color pickers and editable color values, contrast, UI and code fonts, code palette, variant and supported opacity controls. Preview a graph, code diff and chart together. |
+| Save and manage | Save as a named theme, duplicate, rename, export a file, copy a compatible string or remove a custom theme. Protect built-ins. Resolve name collisions before replacing a saved theme. Reset restores Classic. |
+
+**Compatibility means I can copy a custom theme from Codex, paste it into ProjectAtlas and use it without editing the text, even when Codex is closed.** Test with [this pinned Tokyo Night example](https://github.com/shaw-baobao/codex-themes/blob/90d78d56fba5253849cb0cf9839c14a367a80601/themes/tokyo-night/import.txt) and a fresh custom export from [desktop Appearance settings](https://learn.chatgpt.com/docs/reference/settings). The example is a community fixture. Verify the supported desktop format against a real export.
+
+1. Open **Settings → Appearance → Import theme**. Paste the complete `codex-theme-v1:` string. Read custom values even when the palette is unfamiliar. Show the variant, palette, font availability, preview and any unsupported fields before saving.
+2. Map surface, ink, accent, contrast, UI and code fonts, semantic colors, opacity preference where supported, and the code theme ID. Apply the result to the window, rail, canvas, cards, edges, source and diff views, inspector, actions and charts. Preserve the difference between focus, live work, warning, review and selection through shapes and labels.
+3. Preview in place. **Apply** saves and selects the named theme. **Cancel** restores the prior appearance and position. Offer Copy theme, Reset and separate light and dark choices. Following the system or a supported host is optional. A manual selection persists across launches and projects without editing repository files.
+4. Treat import as data only. Validate the version, size, structure and allowed values before applying anything. Reject executable content, external resource loading and unsafe style values. Report unsupported versions without changing the saved theme. Explain font, syntax or opacity fallbacks. Preserve legible text, focus and graph contrast and show any accessibility adjustment.
+5. Name the customized Tokyo Night test theme **Tokyo Night Sky**. Round-trip it back into the desktop app and compare the supported values. Change one accent and the code font to prove the importer reads the payload. Repeat through file picker, drop zone and paste. Verify exported files import on another platform. Test a light theme, missing fonts, poor contrast, malformed input, cancellation and restart. A matching preset alone fails this check.
+
+### Capabilities
+
+#### One model for the Center and coding agents
+
+Short `atlas` commands cover every local workflow without MCP. Expose a Center operation through MCP only for a documented host need, with matching semantics. Reuse existing operations. Proposed names follow.
+
+| Agent action | Example CLI | Minimum useful result |
+| --- | --- | --- |
+| Orient | `atlas architecture overview` | Selected level, responsibilities, grouped connections, agent activity, opportunities, coverage and revision |
+| Drill down | `atlas architecture inspect <id>` | Parent, children, neighbors, decisions, patterns, sources, tests and open findings |
+| Verify a connection | `atlas symbols relations --file <path>` and the existing summary and slice commands | Direction, resolution, source occurrence, coverage and continuation |
+| Correct a grouping or report a finding | `atlas architecture update --input -` | A scoped change with evidence and the expected revision, or a specific conflict |
+| Inspect task progress | Reuse assignment and memory reads | Scoped tasks, tracker links, progress, conflicts, published handoff and revision |
+| Receive a request and report progress | Reuse the steering inbox and assignment tools through Atlas | A scoped request, delivery state, acknowledgment and verification result |
+| Read shared UI context | `atlas center context --session <id>` | Current view, scope, selection and context revision from the named, authorized window |
+| Navigate the Center | `atlas center navigate --session <id> --input -` | Validated action, resolved target, resulting view and selection, or explicit conflict |
+| Answer an explanation | `atlas architecture explain --request <id> --input -` | Correlated answer, evidence references, limitations and revision, or a stale result |
+
+Keep output compact, with stable IDs for deeper calls. Accept structured input and support TOON and JSON. Preserve the selected project, worktree, graph generation and model revision across calls. Reject an outdated write with the changed scope and a way to re-read it. Never overwrite another agent’s correction. A host can deliver live requests or let the agent check an inbox at its next safe step. A tool call cannot wake an idle agent by itself.
+
+#### Shared selection and UI commands
+
+A short-lived CLI process must reach the running Center through authenticated local IPC or loopback. No MCP dependency. Bind to a named, authorized window without forwarding browser keys. Keep selection out of shared project records.
+
+- **Read context.** With sharing enabled, expose window, project, checkout, worktree, graph generation, model revision, view, breadcrumb, selected component/edge/finding/range, focused control, filters and pins. Distinguish reader selection and agent focus. Use monotonic context revisions, host notifications and bounded CLI snapshots. Identify connected hosts. Allow pause and revocation.
+- **Limit scope.** Share approved semantic IDs and values only. Exclude credentials, drafts, keystrokes, unrelated windows and unauthorized worktrees. Source requires scoped reads. Require explicit session targeting on ambiguity. Absent windows return unavailable without blocking headless queries.
+- **Steer.** Authorized commands can reveal components, drill one level, open inspectors, select evidence, switch views, focus findings or highlight paths. Default to temporary highlights. Camera and selection changes require explicit requests or control mode. Respect pins and Follow. Return state and origin to prevent loops. Reject unknown, stale, ambiguous or unauthorized commands. Navigation cannot edit code or grant access.
+- **Request and reply.** Bind Explain and Discuss to request ID, recipient, object, worktree, context revision, graph generation, model revision, question and approved evidence. Use host delivery or inbox fallback. Separate receipt from answer. Match replies across camera moves. Flag changed evidence and offer refresh. Treat replies as data, never commands.
+
+<details>
+<summary>Cross-host acceptance example</summary>
+
+1. Claude Code selects Checkout by ID and verifies both Payments callers at the same checkout and revision.
+2. Correct a validator’s UI grouping with evidence, reason and expected revision. Confirm live update without disturbing other findings.
+3. Codex sees the correction and reports conflicting validation. Discuss, review and **Apply**. Verify one request and the agent’s checks.
+4. With the browser closed, use OpenCode to recover the rule, rationale, implementation and test.
+5. A concurrent edit rejects the stale correction but retains it for review. Without agents, verified source updates while judgments await review.
+
+</details>
+
+#### Rust MVC and reuse
+
+**RC2 requires Model–View–Controller.** See [UI references](https://github.com/styler-ai/ProjectAtlas/issues/859#ui-and-visual-references) for presentation.
+
+```mermaid
+flowchart TD
+    UI["Shared web UI"] -->|Local HTTP| C["Rust controllers"]
+    UI -->|Embedded bridge| MCP["Center MCP profile"]
+    MCP --> C
+    CLI["Short Atlas commands"] --> C
+    Host["Host"] -->|Admission and activity| C
+    C -->|Authorized queries and updates| M["Model · Rust services"]
+    M -->|Facts, history and outcomes| DB["AtlasStore · SQLite"]
+    M --> Inputs["OpenSpec and GitHub adapters"]
+    C -->|Scoped snapshots| UI
+    C -->|Ephemeral delivery| Inbox["Session inbox"]
+```
+
+- **Model** · Reuse `projectatlas-core`, `projectatlas-service` and `projectatlas-db` for graph analysis, history, task reconciliation, memory and persistence.
+- **Controllers** · Rust checks authorization, scope and revisions, coordinates use cases and returns typed results. Headless reads need no UI or model provider.
+- **View** · Move assignment joins, activity classification and source-to-component matching from `workspace.js` into shared Rust services. Only rendering, input and window state may use another technology. No SQL, tracker access or duplicate business rules in the UI.
+- **DRY across ProjectAtlas and AtlasArchitect** · #860 is required. Assign each rule, trigger, revision and storage operation one Rust owner. CLI, TUI, hooks, HTTP and scoped MCP reuse it. Extend existing services and SQLite with compatible migrations. No parallel store, graph, scheduler or duplicated policy. Test actual call paths.
+
+**Existing code.** [Checkout identity](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/mod.rs) binds project, store and worktree. [HTTP](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/http.rs) serves UI, `/api` and `/host`. [Host admission and inbox](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/host.rs) scope activity and requests to assignments. Keep browser keys from hosts.
+
+Require opt-in for window commands. Navigation never grants host access or changes write targets.
+
+#### Rust components and data ownership
+
+Tabs share a versioned publication per checkout.
+
+```mermaid
+flowchart TD
+    Index["Existing Atlas index"] -->|Bounded reads| Evidence["Evidence resolver"]
+    Catalog["Catalog and reviewed decisions"] -->|Intended structure| Assemble["Architecture projection"]
+    Evidence -->|Verified or unresolved links| Assemble
+    Evidence -->|Exact occurrences| Graph["Code and Docs graph"]
+    Records["Mappings and findings"] -->|Versioned changes| Assemble
+    Assemble -->|Changed scope| History["AtlasStore snapshots and deltas"]
+    History -->|Committed IDs and coverage| Live["Checkout publication"]
+    History -->|Read-only revision| Client["Rust controller"]
+    Lanes["Admitted host activity"] -->|Assignment and focus| Live
+    Live -->|Scoped hierarchy and activity| Client
+    Graph -->|Matching snapshot| Client
+    Tasks["Memory Atlas, OpenSpec and GitHub"] -->|Scoped references| Join["Rust task reconciliation"]
+    Lanes -->|Live tasks| Join
+    Join -->|Progress and conflicts| Live
+    Report["Rust token report"] -->|Scoped estimates| Client
+```
+
+- Extend [catalog resolution](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/architecture.rs) using index evidence if absent. Reuse [graph reads](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/graph.rs) by stable ID.
+- In AtlasStore, atomically record accepted architecture deltas with the expected revision, parent, checkout, branch when available, commit, dirty state and stable object IDs. Include decisions, mappings, findings and verification links. Keep reviewed intent separate from derived facts. Publish only after a successful commit. On conflict return current revision and changed scope. Activity-only changes reuse the projection without appending history.
+- Periodically checkpoint the projection. Replay from the nearest snapshot. Configure age and byte limits, compact before pruning and preserve a valid base. On reindex or branch divergence, retain verified identities only. Record gaps instead of inventing history. Never copy a full graph per save.
+- Keep admissions, inbox and live activity in sessions. Scope camera, selection, pins and drafts to windows. Share opted-in context only. Deduplicate authorized counts without merging checkout snapshots. Refresh tokens separately.
+
+#### From a saved file to a live outline
+
+Extend the existing [observer](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/live.rs) and [workspace polling](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/workspace.js). One observer per admitted checkout serves its tabs. A filesystem hint initiates a check. Only a verified publication can establish freshness.
+
+```mermaid
+sequenceDiagram
+    participant Index as Atlas index
+    participant Obs as Checkout observer
+    participant Pub as Shared publication
+    participant UI as Center window
+    UI->>Pub: Request workspace with known revisions
+    Obs->>Index: Verify route, identity and snapshot
+    alt Current evidence
+        Index-->>Obs: Return generation and scoped evidence
+        Obs->>Pub: Publish affected mappings and counts
+        Pub-->>UI: Return changed revision and activity IDs
+        UI->>Pub: Fetch needed pages for those IDs
+        Pub-->>UI: Return matching pages or stale status
+    else Index behind or identity changed
+        Obs->>Pub: Mark reconciling or invalidate route
+        Pub-->>UI: Show history or require fresh admission
+    end
+```
+
+Reuse `workspace` and `workspacePage`. For an activity-only update, reuse the map and update affected counts. Check publication IDs before displaying assembled pages. Cancel superseded work, discard mixed revisions and refetch the smallest valid scope. Never display historical data for a different checkout.
+
+#### Agent control of a window
+
+This is the proposed command path. The browser remains the owner of presentation state. A headless model read bypasses the window bridge entirely.
+
+```mermaid
+sequenceDiagram
+    participant Host as Host agent
+    participant Tool as CLI or MCP
+    participant Session as Center session
+    participant UI as Named window
+    UI->>Session: Publish permitted context and revision
+    Host->>Tool: Read current selection
+    Tool->>Session: Resolve authorized window
+    Session-->>Tool: Return scoped context or unavailable
+    Tool-->>Host: Return object ID and revision
+    Host->>Tool: Request reveal with expected revision
+    Tool->>Session: Validate scope and control permission
+    alt Authorized and current
+        Session->>UI: Deliver typed command and origin ID
+        UI->>UI: Recheck context and preserve reader pins
+        UI-->>Session: Return actual state or local conflict
+        Session-->>Tool: Return correlated result
+    else Stale, unavailable or denied
+        Session-->>Tool: Refuse without moving the view
+    end
+    Tool-->>Host: Return outcome
+```
+
+Use bounded requests with an expiry and unique ID. A disconnected window cannot acknowledge navigation. Suppress echoes by origin ID. Do not execute arbitrary JavaScript or replay an expired command when a window reconnects.
+
+#### How the service handles a correction
+
+The [current canvas and activity diagram](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/architecture-steering-center.md#user-content-architecture-navigation-and-activity) and [bounded graph read](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/projectatlas-3-architecture.md#user-content-bounded-graph-read-with-purpose-projection) describe the starting point. Extend those paths with the following review step.
+
+```mermaid
+flowchart TD
+    A["Verified code and docs"] --> D["Shared architecture view"]
+    B["Design decisions and reviewed mappings"] --> D
+    C["Confirmed agent activity"] --> D
+    D --> E["Center at the selected level"]
+    D --> F["Agent via CLI or tools"]
+    F --> G{"What changed?"}
+    G -->|Model is outdated| H["Propose a correction with evidence"]
+    G -->|Code breaks a decision| K["Report an opportunity"]
+    H --> I{"Current scope and authority?"}
+    K --> I
+    I -->|Yes| L["Publish to the shared view"]
+    I -->|No| J["Keep draft and recheck"]
+```
+
+- The index provides source, relations, purposes, revision and coverage without a provider. Static dependencies cannot prove runtime behavior.
+- Preserve existing catalogs, reviewed boundaries, layout and unrelated edits. Cross-repository links need evidence. Layout changes cannot revise intent.
+- Agents may correct authorized mappings live. Changes to reviewed decisions need approval. Distinguish inferred, reviewed, disputed and stale claims.
+- Follow [task ownership](https://github.com/styler-ai/ProjectAtlas/issues/859#tasks-and-memory). Scope summaries and counts to authorized publications. Never expose private checkpoints.
+- Separate presentation state from shared facts across browser and headless clients.
+
+#### Explanation request and reply
+
+Correlate the reply by request ID and original scope. A selection change affects presentation. A source change affects the validity of the answer.
+
+```mermaid
+sequenceDiagram
+    actor Reader
+    participant UI as Center
+    participant Atlas as ProjectAtlas
+    participant Agent as Host agent
+    Reader->>UI: Explain Orders
+    UI->>Atlas: Bind question to Orders and its revision
+    Atlas->>Agent: Deliver request or queue for pickup
+    Agent->>Atlas: Inspect contracts, decisions and callers
+    Reader->>UI: Select Payments
+    Agent->>Atlas: Return explanation and evidence for Orders
+    alt Evidence remains current
+        Atlas-->>UI: Attach answer to Orders
+    else Evidence changed
+        Atlas-->>UI: Mark answer stale and offer refresh
+    end
+    UI-->>Reader: Keep Payments selected
+```
+
+#### Steering delivery and verification
+
+Extend [explicit steering delivery](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/architecture-steering-center.md#user-content-explicit-steering-delivery). Persist approved request ID, scope, assignment revision, proposal digest, state and verification references in AtlasStore. Keep credentials, private drafts and delivery capabilities ephemeral. Reuse IDs for retries and reject payload changes. After restart reconcile uncertain outcomes with the admitted host before retry. Persist state transitions and time, and require renewed approval if scope changes. If a host cannot deduplicate or confirm an outcome, leave the request unresolved for manual review. Never blindly replay a mutation or treat a receipt as success.
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Center
+    participant Atlas as ProjectAtlas
+    participant Agent as Assigned agent
+    User->>UI: Discuss finding and review proposal
+    UI-->>User: Show evidence, intended change and recipient
+    User->>UI: Confirm Apply for the named worktree
+    UI->>Atlas: Submit approved ID and expected revision
+    Atlas->>Atlas: Validate and reserve ID atomically if authorized
+    alt Duplicate approved ID and payload
+        Atlas-->>UI: Return recorded status without dispatch
+    else Scope changed or recipient unavailable
+        Atlas-->>UI: Explain why and preserve draft
+    else Valid delivery
+        Atlas->>Atlas: Dispatch only from a new committed reservation
+        Atlas->>Agent: Send with stable request ID
+        Agent-->>Atlas: Confirm receipt
+        Atlas-->>UI: Delivered
+        Agent-->>Atlas: Acknowledge and recheck evidence
+        Atlas-->>UI: Acknowledged
+        Agent->>Agent: Deduplicate before execution and test
+        Agent->>Atlas: Report outcome and source revision
+        Atlas->>Atlas: Persist outcome and check evidence
+        alt Current evidence and checks agree
+            Atlas-->>UI: Update affected map and resolve finding
+        else Failed or stale verification
+            Atlas-->>UI: Keep finding open with reason
+        end
+    end
+```
+
+#### Diagram notation
+
+Give each view an accessible key. Keep labels readable and arrowheads clear of cards, text and activity badges. Use connectors with a clear direction, minimize crossings and label the relationship with a verb, endpoint or message. Line style describes the relationship. Status, uncertainty, selected paths and agent activity use separate cues.
+
+| View | Meaning |
+| --- | --- |
+| System and Flow | A solid arrow points from the caller to the callee or from the producer to the consumer, as labeled. HTTP alone is no reason to dash a line. A dashed open arrow denotes a dependency on a contract. A dotted line without an arrow denotes contextual association only. Show containment by nesting. |
+| Sequence | Vertical dashed lifelines represent participants over time. Use solid requests and dashed open return arrows. Distinguish asynchronous messages from synchronous calls by arrowhead and label. |
+| Types / UML | A dashed line with a hollow triangle points from an implementation to its interface or trait. Reserve solid hollow triangles for actual generalization. Label ownership or definition separately. |
+| Platform | Group by declared infrastructure and deployment. Mark observed runtime connections and their provenance separately. |
+| Code & Docs Graph | Solid calls/data, dashed labeled document/structural references, explicit unresolved markers. Arrow visibility follows graph settings. Preserve direction and type in inspector and list. |
+
+**Appearance test** · Load the same custom theme standalone, beside desktop chat and in the embedded view. Preserve explicit overrides when host colors change. If a host blocks file selection, offer paste. Never send theme contents to an agent or MCP server.
+
+On an uncataloged app and a large monorepo, have a maintainer separately identify boundaries, a path, an exception and a defect. Withhold these expectations. Trace Orders → Explain → Payments → mapping correction → finding → reviewed request → verification with a real host. Repeat after restart.
+
+Review V3 parity with a new reader under #857. Avoid per-edit rescans and per-frame model calls.
+
+### Affected surface
+
+Support Codex CLI, local Codex in ChatGPT Desktop, Claude Code and OpenCode. Other shell-capable hosts use Atlas. #823 defines embedded and remote access. Preserve offline evidence without a host.
+
+### Agent workflow
+
+1. **Before editing**, inspect the overview, component, neighbors, boundaries, patterns, reuse options and findings. Follow evidence as needed.
+2. **While coding**, recheck affected links. Explain intentional moves. Report violations without changing valid decisions. Preserve unrelated work.
+3. **Before handoff**, verify callers, source and tests against the model. Record outcome and uncertainty for recovery without chat. Include this workflow in host guidance and tool discovery.
+
+### Acceptance criteria
+
+Use the installed candidate. Record the platform, host, checkout, revision, viewport and evidence for each scenario. Keep test data and private projects out of public artifacts.
+
+| Scenario | What must pass |
+| --- | --- |
+| Rust MVC and reuse | Upgrade a populated RC1 copy without losing data. Compare UI, CLI and MCP tasks, activity, bindings and edges at equal scope and revision. Test controllers headlessly and verify removed JS rules against the reuse inventory. |
+| First use | On a populated project without a catalog, explain the main systems, a cross-boundary flow and an opportunity without entering a filename. Compare with the independent expectations. Repeat with the existing ProjectAtlas catalog and with unavailable or invalid input. |
+| Semantic zoom | Navigate Storefront → Checkout → Order submission → Orders client, then reverse one step at a time. Repeat through a Rust trait implementation and a standalone function. Verify single click, double-click, Enter, chevron and wheel over a component and empty space. No implicit source opening or automatic diagram switch. Preserve neighbors, selection and position. Verify object identity through a tool call. No inaccessible names, counts or evidence leak. |
+| Enterprise outline | Use at least 408 items, repeated names and a large sibling set. Start collapsed below the first layer. Expand one branch, find a closed descendant, pin it and reveal its path. Rename, move and delete it while another branch is being indexed. Verify stable scroll, ancestor counts, partial coverage, gap recovery and no surprise expansion. |
+| API-only boundary | Use two deployable apps without a shared import. Verify a documented HTTP exchange and its direction against the caller and contract. Remove the evidence and ensure the relationship is no longer presented as verified. |
+| Tracking | Keep two workers in Orders, move one to Payments, then stop it. Verify counts, exact worktree and expiry on the highest level without interaction. Zoom to the remaining worker and back. Repeat with Follow enabled, a hidden tab, a disconnected host and two visible displays. |
+| Clean landscape | Show a lead and three agents in two worktrees. Orders shows one count for two workers. Open it, inspect each worker and group by subtask or worktree. Verify a shared target, a divergent checkout, an unmapped change and All agents reset. In the default view there is no permanent roster, per-agent ring or repeated status panel. Only the followed target receives the strong activity highlight. |
+| Explain across levels | Ask for the landscape, a component, a contract edge and a leaf. Verify every factual claim against linked evidence. Test a recorded rationale, missing decision, disputed interpretation, unavailable host, canceled question, stale evidence and duplicate response. Follow an agent into Payments while waiting for Orders. Preserve the reader’s selection and draft. A reply alone cannot update reviewed intent. |
+| Context and navigation | Connect two windows in different worktrees. Read the selected symbol, field, evidence range and finding from a named session, highlight a path and navigate with permission. Check the returned state. Reject a stale revision, a revoked connection and an ambiguous window. Verify no private fields, feedback loops or silent camera changes. Close both windows and repeat a headless architecture query. |
+| Agent review | Move a responsibility and verify the corrected map survives refresh and restart. Introduce a forbidden call and retain the original design decision. Test a concurrent correction, ambiguous name, renamed file, deleted symbol and an intentional exception. |
+| Opportunities | Reproduce the two-validator example. From a filtered list, visit both branches and return to the same position. Verify that a Factory + DRY finding appears in both filters and is counted once. Test YAGNI, an architecture-wide dependency and an unconfirmed security concern. Exercise Discuss, review, Apply, cancellation, stale assignment, duplicate delivery, offline handoff, failed checks and verified resolution. Dismiss an intentional difference and change the evidence to test reconsideration. |
+| Graph correctness | Compare the global summary, local graph, list and exact source in both directions. Include a cycle, shared dependency, isolated file, document backlink, external link and two distinct unresolved references. A real but unrelated declaration must fail call-path verification. |
+| Dense graph | Repeat the RC1 reproduction with 1, 24 and 201 connections. The anchor and a connected result must be visible together at first paint. Test search, filtering, hover, keyboard focus, paging, Fit, drag, wheel, Back and refresh without fetching every page. |
+| Graph views | Switch all four views and arrow modes on one selection. Follow a worker through 2D and 3D. Verify picking, fallback, depth, Back and preset restore after restart. Check PageRank, degree, clusters and diagnostic overlays against a known graph and partial coverage. |
+| Timeline | Replay moves, removed edges and decisions across restart, branch switch, reindex and pruning. Verify base recovery, gaps, isolation and return to Live. |
+| Task continuity | Compact, disconnect, restart and reassign. Verify published handoff, remaining work, decisions and tracker status. Withdraw a handoff. No stale focus, private data, false completion or cross-worktree leakage. |
+| Task sources | Two agents share an issue across worktrees. Check one OpenSpec task locally, leave its GitHub mirror open and fail a test. Verify attribution, deduplication, conflict, remaining work, offline recovery and no write-back. |
+| Steering recovery | Crash before dispatch, after execution and before recording verification. Retry the same ID. Require at most one effect, explicit unknown outcomes, no automatic replay and no resolution without evidence. Reject changed payloads and reassignment. |
+| Visual and accessible behavior | Compare the seven workspace references at 1440 × 900 and five studies at 1672 × 941. Also check 420 × 800, high display scaling, reduced motion and keyboard-only use. Measure label size, clipping, overlap and contrast. Test Sequence separately. |
+| Diagram meaning | Verify a directed HTTP call, a contract dependency, a contextual association, a Rust implementation, a synchronous request and return, an asynchronous message and an unresolved reference. Check direction, labels, arrowheads, legend, linear alternative and agreement with evidence at each zoom level. |
+| Savings | Compare the deduplicated headline with the Rust overview and gross daily rows with the Rust trend for the exact range and scope. Check chart, table, inspector, estimator, source composition, calls, rate and likely reads. Exercise negative and zero values, missing splits, partial coverage, retired worktrees and unavailable attribution. Reject any fabricated split or double counting. |
+| Hosts | Use actual Codex CLI, Codex desktop, Claude Code and OpenCode sessions. Exercise reading, reporting, correction and cross-host readback. Repeat with CLI alone and the browser closed. Record live delivery and inbox fallback separately. |
+| Second monitor | With MCP off, select Orders on display two. From local ChatGPT Desktop on display one, read the paired selection and highlight the Payments path via `atlas`. Confirm the actual rendered state. Repeat from Codex CLI and through #823’s embedded bridge. Leave a second worktree untouched. |
+| Desktop | Start from the icon with no server running, then launch twice from the CLI. Check session reuse, expired links, wrong worktree, second monitor removal, restart, upgrade and rollback on Windows, Linux, Intel Mac and Apple silicon. No manual URL handling on the supported desktop path. |
+| Themes | Import **Tokyo Night Sky** from a local file, edit, save, reopen, export, reimport and return to Classic. Verify the Codex round trip, all three import controls and invalid input cases from section 7. |
+| Recovery and cost | Use the [existing workload and limits](https://github.com/styler-ai/ProjectAtlas/blob/v0.6.0-rc1/docs/design/architecture-steering/browser-fixture.json) and [measurement procedure](https://github.com/styler-ai/ProjectAtlas/blob/v0.6.0-rc1/docs/design/architecture-steering/performance.md) for the RC1 workload. Apply [separate RC2 budgets](https://github.com/styler-ai/ProjectAtlas/issues/857#performance-budgets) for global, Focus, history and 3D. Test both profiles. |
