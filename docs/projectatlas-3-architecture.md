@@ -3400,7 +3400,9 @@ groups. Merging does not start a duplicate source run.
 
 ```mermaid
 flowchart TB
-    Push[Source change or base retarget] --> Plan{Can the planner<br/>identify every owner?}
+    Push[PR source or base change] --> Owner{One open issue<br/>mapped at this head?}
+    Owner -->|No| Stop[Stop before builds]
+    Owner -->|Yes| Plan{Can the planner<br/>identify every test?}
     Plan -->|Yes| Scope[Combine affected tests]
     Plan -->|No| Full[Full suite]
     Drift[Merge queue or drift check] --> Full

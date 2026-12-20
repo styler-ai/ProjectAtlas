@@ -14,6 +14,7 @@ Reduce time to a trustworthy merge result. Keep the existing crate graph, test d
 2. Keep normal native tests in the existing platform matrix. Run document measurements for each selected platform when the symbols crate is selected. Compile and run optimized current-read tests there only for compile rows. Both use the same release dependencies. Run the independent Windows shipping constructions together in their own job only for Windows compile rows.
 3. Derive scheduling and verification from the trusted plan. Each job checks out its exact revision, installs the pinned toolchain and retains failure diagnostics. Keep the aggregate compatible with the accepted base and its bootstrap path. Preserve the existing metadata check for an unchanged base and head.
 4. Compare the original diff and real hosted runs. Account for queueing, time to required results and summed runner time. Report limits when runner availability or the cost of a single test prevents a shorter wait.
+5. Check the current PR head and resolve its owner before launching the matrix. The six dependency PRs from December 15 spent a combined 1,479 runner-minutes on Rust and native jobs after their repository checks failed. Reuse the IssueOps parser and live issue lookup. Keep milestone validation in the protected workflow so attaching a milestone never invalidates source work.
 
 ## Risks / Trade-offs
 

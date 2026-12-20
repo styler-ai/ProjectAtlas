@@ -195,6 +195,17 @@ jobs:
           PY
           fi
 
+      - name: Check mapped owner before scheduling builds
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ steps.inputs.outputs.head }}
+        run: >-
+          python3 .github/scripts/issue-checklists.py
+          --repo "$GITHUB_REPOSITORY"
+          --validate-source-owner "$PR_NUMBER" "$HEAD_SHA"
+
       - name: Self-test submitted planner
         run: python3 .github/scripts/affected-ci-proof.py --self-test
 

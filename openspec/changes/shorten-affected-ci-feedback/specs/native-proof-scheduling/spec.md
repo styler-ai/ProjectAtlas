@@ -25,6 +25,20 @@ Local and hosted plans SHALL keep IssueOps, diagram and source policy checks for
 - **WHEN** ownership is unknown, the issue map is removed or replaced, test selection changes or a full run is requested
 - **THEN** the complete plan applies and invalid issue authority still blocks acceptance
 
+### Requirement: Invalid ownership stops scheduling
+
+A source run for a pull request SHALL check that its current head has one open issue mapped in the candidate before starting builds. Human and automated submissions use the same rules. The full issue checklist and protected milestone checks remain independent requirements.
+
+#### Scenario: An upstream changelog mentions several issues
+
+- **WHEN** a pull request has ambiguous references and no explicit owner
+- **THEN** the plan fails before any build is scheduled
+
+#### Scenario: A maintainer corrects the owner
+
+- **WHEN** the maintainer declares one valid owner and retries the failed source run for the same head
+- **THEN** the plan reads the current description and selects all tests required by the source changes
+
 ### Requirement: Independent builds can run together
 
 Native builds SHALL run against the same source with isolated outputs and retain their original operating systems, toolchain, test conditions, deadlines and reports.

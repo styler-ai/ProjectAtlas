@@ -3899,6 +3899,16 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
     let diagnostic_event =
         "github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != ''";
     let plan_job = workflow_job_block(&ci, "plan")?;
+    let owner = workflow_job_step(&ci, "plan", "Check mapped owner before scheduling builds")?;
+    if owner["if"].as_str() != Some("github.event_name == 'pull_request'")
+        || owner["env"]["HEAD_SHA"].as_str() != Some("${{ steps.inputs.outputs.head }}")
+        || owner["continue-on-error"] != Yaml::BadValue
+        || !owner["run"].as_str().is_some_and(|run| {
+            run.ends_with("--validate-source-owner \"$PR_NUMBER\" \"$HEAD_SHA\"")
+        })
+    {
+        return Err(io::Error::other("source builds require a mapped PR owner").into());
+    }
     if !plan_job.contains(&format!(
         "    if: ({source_event}) && !({diagnostic_event})\n"
     )) {
@@ -3990,7 +4000,9 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         }
     }
     let gate = workflow_job_step(&ci, "verify", "Verify independent jobs")?;
-    assert_eq!(gate["shell"].as_str(), Some("python"));
+    if gate["shell"].as_str() != Some("python") {
+        return Err(io::Error::other("native job gate needs the Python shell").into());
+    }
     let script = gate["run"]
         .as_str()
         .ok_or_else(|| io::Error::other("missing native job gate"))?;

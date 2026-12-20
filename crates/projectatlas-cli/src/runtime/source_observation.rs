@@ -3759,13 +3759,18 @@ mod tests {
             require(output.status.success(), "native short-name lookup failed")?;
             let selected = PathBuf::from(String::from_utf8(output.stdout)?.trim());
             if selected.file_name() == database.file_name() {
+                use std::io::Write as _;
+
                 if std::env::var_os("GITHUB_ACTIONS").is_some() {
                     return Err(std::io::Error::other(
                         "hosted observer proof requires a real database short name",
                     )
                     .into());
                 }
-                eprintln!("native short-name observer proof unavailable on this filesystem");
+                writeln!(
+                    std::io::stderr().lock(),
+                    "native short-name observer proof unavailable on this filesystem"
+                )?;
                 return Ok(());
             }
             selected

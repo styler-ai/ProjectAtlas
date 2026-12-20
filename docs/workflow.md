@@ -290,6 +290,13 @@ An edit to the planner itself gets a full run before its new rules take effect.
 | Merge queue, weekly schedule or ordinary manual dispatch | Run the full suite. Scheduled and manual runs include both dependency audits. A diagnostic dispatch with an explicit navigation run ID only inspects that run. |
 | Release candidate | The release workflow checks installation, upgrade and packaging on Linux, Windows, Intel Mac and Apple silicon. Narrow PR results cannot replace it. |
 
+Before starting builds, the plan reads the current PR at the submitted head.
+It requires one open issue mapped in the candidate. This also applies to
+dependency updates. If upstream release notes mention other issues, add an
+explicit `Refs #NNN` line naming the owner. After correcting an invalid
+reference, rerun the failed source workflow. Editing the description alone
+only checks metadata. The protected `pr-state` job checks the milestone.
+
 The platform matrix starts alongside the Rust and repository jobs.
 When the symbols crate is selected, each selected platform also starts an
 `optimized` job. It builds the document tests, measures the shipping CLI and
