@@ -420,6 +420,7 @@
             767,
             790,
             796,
+            797,
             798,
             802,
             808,
@@ -427,7 +428,20 @@
             819,
             820,
             822,
-            824
+            823,
+            824,
+            845,
+            846,
+            847,
+            848,
+            849,
+            852,
+            853,
+            854,
+            857,
+            858,
+            859,
+            860
           ]
         },
         "563": {
@@ -476,6 +490,50 @@
           "blocked_by": []
         },
         "820": {
+          "blocked_by": []
+        },
+        "860": {
+          "blocked_by": []
+        },
+        "797": {
+          "blocked_by": []
+        },
+        "823": {
+          "blocked_by": []
+        },
+        "859": {
+          "blocked_by": [
+            860
+          ]
+        },
+        "857": {
+          "blocked_by": []
+        },
+        "845": {
+          "blocked_by": []
+        },
+        "846": {
+          "blocked_by": []
+        },
+        "847": {
+          "blocked_by": []
+        },
+        "848": {
+          "blocked_by": []
+        },
+        "849": {
+          "blocked_by": []
+        },
+        "852": {
+          "blocked_by": []
+        },
+        "853": {
+          "blocked_by": []
+        },
+        "854": {
+          "blocked_by": []
+        },
+        "858": {
           "blocked_by": []
         }
       }
@@ -1209,6 +1267,160 @@
           "issue": 820,
           "first_task": "1.1",
           "last_task": "1.2"
+        }
+      ]
+    },
+    "share-rust-review-and-freshness-services": {
+      "contract": "checklist-v1",
+      "primary_issue": 860,
+      "owners": [
+        {
+          "issue": 860,
+          "first_task": "1.1",
+          "last_task": "2.8"
+        }
+      ]
+    },
+    "migrate-local-atlas-workflows-to-cli": {
+      "contract": "checklist-v1",
+      "primary_issue": 797,
+      "owners": [
+        {
+          "issue": 797,
+          "first_task": "1.1",
+          "last_task": "2.8"
+        }
+      ]
+    },
+    "connect-atlasarchitect-to-desktop-and-embedded-hosts": {
+      "contract": "checklist-v1",
+      "primary_issue": 823,
+      "owners": [
+        {
+          "issue": 823,
+          "first_task": "1.1",
+          "last_task": "2.9"
+        }
+      ]
+    },
+    "deliver-live-atlasarchitect-steering": {
+      "contract": "checklist-v1",
+      "primary_issue": 859,
+      "owners": [
+        {
+          "issue": 859,
+          "first_task": "1.1",
+          "last_task": "2.9"
+        }
+      ]
+    },
+    "verify-installed-rc2-architecture-workflows": {
+      "contract": "checklist-v1",
+      "primary_issue": 857,
+      "owners": [
+        {
+          "issue": 857,
+          "first_task": "1.1",
+          "last_task": "2.13"
+        }
+      ]
+    },
+    "keep-live-center-fixtures-current": {
+      "contract": "checklist-v1",
+      "primary_issue": 845,
+      "owners": [
+        {
+          "issue": 845,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "publish-upgrades-over-running-linux-runtime": {
+      "contract": "checklist-v1",
+      "primary_issue": 846,
+      "owners": [
+        {
+          "issue": 846,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "bound-center-reconciliation-and-recovery": {
+      "contract": "checklist-v1",
+      "primary_issue": 847,
+      "owners": [
+        {
+          "issue": 847,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "bound-ignored-worktree-observation": {
+      "contract": "checklist-v1",
+      "primary_issue": 848,
+      "owners": [
+        {
+          "issue": 848,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "recover-bounded-symbol-relations": {
+      "contract": "checklist-v1",
+      "primary_issue": 849,
+      "owners": [
+        {
+          "issue": 849,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "explain-refresh-limits-and-resume-follow": {
+      "contract": "checklist-v1",
+      "primary_issue": 852,
+      "owners": [
+        {
+          "issue": 852,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "preserve-inspector-reading-position": {
+      "contract": "checklist-v1",
+      "primary_issue": 853,
+      "owners": [
+        {
+          "issue": 853,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "correct-file-summary-diagram-selectors": {
+      "contract": "checklist-v1",
+      "primary_issue": 854,
+      "owners": [
+        {
+          "issue": 854,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "enforce-strict-untracked-lint": {
+      "contract": "checklist-v1",
+      "primary_issue": 858,
+      "owners": [
+        {
+          "issue": 858,
+          "first_task": "1.1",
+          "last_task": "2.5"
         }
       ]
     }
