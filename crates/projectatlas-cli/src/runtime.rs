@@ -15357,7 +15357,7 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
             project,
         )?);
         let mut changes = WatchChangeSet::default();
-        changes.paths.insert(source_path);
+        changes.paths.insert(plan.root.join("lib.rs"));
 
         let report = refresh_index_for_changes(&mut store, &plan, &changes, &symbol_options)?;
         let after = store

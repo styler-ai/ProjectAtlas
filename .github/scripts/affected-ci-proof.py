@@ -353,6 +353,10 @@ def source_platform_labels(source: bytes) -> tuple[str, ...]:
     families: set[bytes] = set()
     architectures: set[bytes] = set()
     for body in cfg_bodies:
+        # A Windows-only test prerequisite changes execution, not compilation.
+        if re.fullmatch(rb'\s*windows\s*,\s*ignore\s*=\s*"[^"\\]*"\s*\)\s*', body):
+            operating_systems.add(b"windows")
+            continue
         os_values = set(TARGET_OS_PATTERN.findall(body))
         family_values = set(TARGET_FAMILY_PATTERN.findall(body))
         arch_values = set(TARGET_ARCH_PATTERN.findall(body))
@@ -1505,8 +1509,10 @@ def self_test() -> None:
     }
     assert source_platform_labels(b'let note = "target_os = \\"windows\\"";') == ()
     assert source_platform_labels(b"#[cfg(unix)]") == SOURCE_UNIX_PLATFORM_LABELS
+    assert source_platform_labels(b'#[cfg_attr(windows, ignore = "native symlink")]') == ("windows",)
     assert source_platform_labels(b'cfg!(\n  target_os = "windows"\n)') == ("windows",)
     for ambiguous_source in (
+        b'#[cfg_attr(windows, ignore = "native", cfg(unix))]',
         b"#[cfg(not(windows))]",
         b"#[cfg(not(unix))]",
         b'#[cfg(not(target_arch = "x86_64"))]',

@@ -1965,6 +1965,7 @@ mod tests {
     use std::time::Instant;
 
     #[cfg(any(unix, windows))]
+    #[cfg_attr(windows, ignore = "requires Windows symlink creation")]
     #[test]
     fn source_hash_refuses_indirection_substituted_after_metadata() -> Result<(), Box<dyn Error>> {
         let mut admitted = Vec::new();
@@ -2080,6 +2081,7 @@ mod tests {
     }
 
     #[cfg(any(unix, windows))]
+    #[cfg_attr(windows, ignore = "requires Windows symlink creation")]
     #[test]
     fn targeted_scan_skips_inside_root_symlink_ancestors() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
@@ -2115,6 +2117,7 @@ mod tests {
     }
 
     #[cfg(any(unix, windows))]
+    #[cfg_attr(windows, ignore = "requires Windows symlink creation")]
     #[test]
     fn targeted_scan_keeps_selected_alias_and_direct_parent_components()
     -> Result<(), Box<dyn Error>> {
@@ -2267,6 +2270,7 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[ignore = "requires Windows symlink creation"]
     #[test]
     fn windows_walker_entry_refuses_leaf_aliases_after_admission() -> Result<(), Box<dyn Error>> {
         for target_in_root in [false, true] {
@@ -2370,6 +2374,7 @@ mod tests {
     }
 
     #[cfg(windows)]
+    #[ignore = "requires Windows symlink creation"]
     #[test]
     fn windows_walker_entry_freshly_admits_replaced_nonfiles() -> Result<(), Box<dyn Error>> {
         for was_directory in [false, true] {

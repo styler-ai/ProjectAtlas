@@ -54,6 +54,12 @@ Native builds SHALL run against the same source with isolated outputs and retain
 - **WHEN** a platform is selected without a compile check
 - **THEN** the symbols crate still selects document measurements there, while optimized current-read and Windows shipping builds stay omitted
 
+#### Scenario: The Windows developer lacks privileges
+
+- **WHEN** a local test fixture requires symbolic links or a privileged Windows token
+- **THEN** ordinary tests remain runnable without elevation and the required Windows platform checks explicitly execute the privileged fixtures
+- **AND** native project-state checks reject an empty or entirely ignored test selection
+
 ### Requirement: Every required result gates the merge
 
 Verification MUST reject a missing, skipped, failed or cancelled required result. Metadata changes MUST retain exact source and current issue checks. Release acceptance MUST retain the full installed matrix.

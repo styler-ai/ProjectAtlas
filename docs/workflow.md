@@ -307,6 +307,22 @@ A missing or unsuccessful required job blocks the merge.
 
 ### Runner and release constraints
 
+Windows developers can run the pre-push checks without elevation. Tests that
+create symbolic links or require a privileged token run explicitly on Windows
+runners. The filesystem suite, project state and map tests, document observation
+and managed lifecycle checks include these fixtures. Native source and packaged
+state checks reject a selector if no test passes. Use a capable Windows host
+to run these tests locally with `--include-ignored` on the specific test or module.
+
+On a busy Windows host, set `RUST_TEST_THREADS=2` for the push if concurrent
+process launches interfere with the elapsed-time checks. This limits the
+number of tests running together. The same tests, internal concurrency and
+deadlines still apply.
+
+Windows CI exercises the older SQLite layouts used by the text, graph and
+telemetry upgrade tests. The fixtures remove newer tables before the upgrade
+and use separate databases for names that differ only by case.
+
 - Rust and native platform jobs use limited dev/test debug metadata (`CARGO_PROFILE_DEV_DEBUG=1`, `CARGO_PROFILE_TEST_DEBUG=1`) to bound hosted disk while independent executable copies and release artifacts coexist. This debug-metadata setting retains debug assertions and unoptimized code; it does not change release profiles, source/test selectors or time budgets.
 - Native release packaging allows 90 minutes on Intel Mac and 60 minutes on the other platforms. The retained Intel failure completed a 25m29s shipping build and 23m32s integration-test build, then reached the former one-hour limit while compiling the separate CLI unit-test executable. All optimized builds, tests, independent target trees and shipping-binary digest guards remain required. These construction budgets do not change product deadlines or performance acceptance limits.
 - Ordinary Windows x64 MSVC Cargo builds use the target-specific `/Brepro` linker option. Source CI and Windows packaging build the default-feature shipping executable in two fresh target trees and require equal complete SHA-256 hashes and sizes. Their `windows-shipping-reproducibility` artifact retains the result, plus both executables on a mismatch. No PE rewriting, metadata masking or benchmark-only compiler flags are used. Windows packaging keeps its 60-minute bound and separate contract target; publication must still match the exact measured runtime. A changed Windows link configuration requires the existing full Windows campaign with its original controls; other platforms retain only positively reconciled evidence.

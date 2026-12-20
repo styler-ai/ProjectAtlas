@@ -7,7 +7,7 @@ pub(super) const CLI_E2E_SOURCE_SHA256: &[(&str, &str)] = &[
     ),
     (
         "crates/projectatlas-cli/tests/e2e_lifecycle.rs",
-        "70d92fdd939a4d275441636583801d044e45fb76518ead78c0b81d466e1db104",
+        "050cfcb6678dc44b302bd18563e2811d3de0dba4dd94e63f69065246a4590ad2",
     ),
     (
         "crates/projectatlas-cli/tests/e2e_maintenance.rs",
@@ -15,7 +15,7 @@ pub(super) const CLI_E2E_SOURCE_SHA256: &[(&str, &str)] = &[
     ),
     (
         "crates/projectatlas-cli/tests/e2e_navigation.rs",
-        "dac20082286106fa41666867c70c98338aaad6252aed9fbc0de5256d384f8ba3",
+        "24fedc7a1897b82d7dfac549eeacad1d4f99037e21f3fea32d8750dc36104eb0",
     ),
     (
         "crates/projectatlas-cli/tests/e2e_worktrees.rs",

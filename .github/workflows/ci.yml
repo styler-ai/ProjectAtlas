@@ -571,7 +571,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo test --locked -p projectatlas-fs --lib --all-features
+          cargo test --locked -p projectatlas-fs --lib --all-features -- --include-ignored
           cargo test --locked -p projectatlas-db --lib --all-features sqlite_profile::tests:: -- --nocapture
           cargo test --locked -p projectatlas-db --lib --all-features database_file_identity::session_tests::session_pins_open_database_across_reopen_and_rejects_copy -- --exact --nocapture
           cargo test --locked -p projectatlas-db --lib --all-features tests::native_root_discovery_admits_one_snapshot_and_rechecks_schema -- --exact --nocapture
@@ -580,6 +580,8 @@ jobs:
           fi
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::current_root_discovery_skips_legacy_reads_and_keeps_config_guards -- --exact --nocapture
           if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cargo test --locked -p projectatlas-db --lib --all-features -- foreign_internal_prefix_lookalikes lexical_schema_upgrade schema_sixteen_upgrade schema_seventeen_upgrade file_text_fts_migration
+            cargo test --locked -p projectatlas-cli --bin projectatlas --all-features -- runtime::tests::unchanged_full_and_incremental_refreshes_do_not_advance_generation --exact
             cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::default_mcp_project_root_recovers_custom_predecessor_candidate -- --exact --nocapture
             cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::settings_report_preserves_verbatim_native_root_projection -- --exact --nocapture
           fi
@@ -1026,7 +1028,7 @@ jobs:
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::graph_projection::tests::document_policy_probes_admit_prefixes_before_ignore_reads -- --exact --nocapture
           cargo test --locked -p projectatlas-cli --test e2e_navigation document_target_prefixes_preserve_cli_mcp_and_operator_roots -- --exact --nocapture
           cargo test --locked -p projectatlas-cli --test e2e_navigation external_git_exclusions_agree_across_cli_mcp_and_refresh -- --exact --nocapture
-          cargo test --locked -p projectatlas-cli --test e2e_navigation observed_mcp_reconciles_document_only_target_changes -- --exact --nocapture
+          cargo test --locked -p projectatlas-cli --test e2e_navigation observed_mcp_reconciles_document_only_target_changes -- --exact --include-ignored --nocapture
           cargo test --locked -p projectatlas-cli --test e2e_navigation source_root_replacement_preserves_cli_mcp_external_bindings -- --exact --nocapture
           cargo test --locked -p projectatlas-cli --test e2e_navigation external_policy_ancestor_restart_preserves_cli_mcp_observation -- --exact --nocapture
 

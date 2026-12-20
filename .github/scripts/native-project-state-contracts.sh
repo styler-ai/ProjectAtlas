@@ -17,12 +17,22 @@ if [ -n "$contract_bin" ]; then
   : "${PROJECTATLAS_MCP_CONTRACT_EXECUTABLE:?installed runtime selection is required}"
 fi
 
+# Libtest exits successfully for an empty or entirely ignored selector.
+require_execution() {
+  local -a status
+  "$@" | awk '{ print; fflush() } /^test result: ok\. [1-9][0-9]* passed;/ { ran=1 } END { exit !ran }' && return 0
+  status=("${PIPESTATUS[@]}")
+  if [ "${status[0]}" -ne 0 ]; then return "${status[0]}"; fi
+  echo "Native contract did not run a passing test: $*" >&2
+  return 1
+}
+
 run_contract() {
   local binary="$1" target="$2" selector="$3"
   shift 3
   export PROJECTATLAS_MCP_DIAGNOSTIC_DIR="${RUNNER_TEMP:?runner host temp is required}"
   if [ -z "$contract_bin" ]; then
-    cargo test --locked -p projectatlas-cli "$target" "$binary" "$selector" "$@"
+    require_execution cargo test --locked -p projectatlas-cli "$target" "$binary" "$selector" "$@"
     return
   fi
   # Cargo-based CLI assertions and MCP helpers must select the same installed runtime.
@@ -48,7 +58,7 @@ run_contract() {
         return 1
       fi ;;
   esac
-  "$executable" "$selector" "$@"
+  require_execution "$executable" "$selector" "$@"
 }
 run_unit() { run_contract projectatlas --bin "$@"; }
 run_lifecycle() { run_contract e2e_lifecycle --test "$@"; }
@@ -76,18 +86,21 @@ PY
 
 if [ "$mode" = ownership ]; then
 run_managed_state_routes() {
-  run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact
-  run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact
+  run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact --include-ignored
+  run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact --include-ignored
   run_lifecycle root_and_metadata_validation_flow -- --exact
 }
 native_policy_status=0
 if [ "$RUNNER_OS" = Windows ]; then
-  run_unit project_state::tests::windows_encrypted_outputs_are_preserved_or_refused_before_publication -- --exact --include-ignored --nocapture || native_policy_status=$?
+  # Include EFS, restricted-token and symlink fixtures in source and installed runs.
+  run_unit project_state:: -- --include-ignored --nocapture || native_policy_status=$?
+  run_unit atlas_map::tests:: -- --include-ignored || native_policy_status=$?
   run_unit runtime::tests::windows_managed_database_aliases_preserve_wal_recovery_and_reset -- --exact --nocapture || native_policy_status=$?
+else
+  run_unit project_state:: || native_policy_status=$?
+  run_unit atlas_map::tests::relative_config_roots_follow_native_private_directory_names -- --exact || native_policy_status=$?
+  run_unit atlas_map::tests::default_init_config_root_points_from_subdir_back_to_repo -- --exact || native_policy_status=$?
 fi
-run_unit project_state:: || native_policy_status=$?
-run_unit atlas_map::tests::relative_config_roots_follow_native_private_directory_names -- --exact || native_policy_status=$?
-run_unit atlas_map::tests::default_init_config_root_points_from_subdir_back_to_repo -- --exact || native_policy_status=$?
 if [ "$native_policy_status" -ne 0 ]; then
   exit "$native_policy_status"
 fi
@@ -98,7 +111,7 @@ if [ "$RUNNER_OS" = Windows ]; then
 fi
 run_managed_state_routes
 if [ "$RUNNER_OS" = Windows ]; then
-  PROJECTATLAS_TEST_CASE_SENSITIVE=true run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact
+  PROJECTATLAS_TEST_CASE_SENSITIVE=true run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact --include-ignored
 fi
 if [ "$RUNNER_OS" = Linux ]; then
   # Build as the runner; elevate only the disposable native-label test.
@@ -437,8 +450,8 @@ for filesystem in APFS APFSX HFS+ HFSX; do
   run_unit project_state::
   run_unit atlas_map::tests::relative_config_roots_follow_native_private_directory_names -- --exact
   run_unit project_state::tests::private_replacement_staging_excludes_inherited_acl_handles_and_retains_foreign_entries -- --exact --include-ignored --nocapture
-  run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact
-  run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact
+  run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact --include-ignored
+  run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact --include-ignored
   export TMPDIR="$original_tmpdir"
   unset PROJECTATLAS_TEST_NATIVE_ACCESS_ROOT
   detach_native_volume "$nested" true "$nested_image" "$nested_receipt"
