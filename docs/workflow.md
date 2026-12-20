@@ -271,6 +271,35 @@ A rerun accepts the matching signed version and preserves a newer `next` tag. Th
 
 ## CI behavior
 
+### Which checks run
+
+Use the **Affected CI proof** summary on the `plan` job to see the selected and
+omitted tests for a particular diff. The accepted base supplies the planner.
+An edit to the planner itself gets a full run before its new rules take effect.
+
+| Input | What runs |
+| --- | --- |
+| Open, reopen, push or retarget a PR | The planner inspects both sides of the base-to-head diff. IssueOps checks the owner against GitHub and unrelated work against the base. The locked Mermaid parser and Rust source-policy linter also run. |
+| Ordinary OpenSpec edits, including edits to `openspec/issue-map.json` | Those repository checks suffice. The hosted `rust` job runs the linter. There are no product crate or platform builds. The local hook also runs the checkout's Atlas scan and lint, which may build the CLI on a cold machine. |
+| Inputs read by tests | The relevant integration targets run too. For example, `docs/workflow.md` selects delivery, lifecycle and maintenance. Two specification files used as navigation fixtures select navigation. Center browser scripts and manifests select installed browser checks. |
+| Rust production source | The owning Cargo package, reverse dependencies, integration targets and applicable native checks run. For example, an edit to the filesystem crate selects worktree checks and Linux Btrfs coverage. Target-specific code can add compile jobs. |
+| Rust tests only | A known standalone CLI test selects its test binary and platform checks. Updating shared test support, including the frozen source contract, requires the full run. |
+| Mixed or uncertain changes | Combine all affected tests. Unknown paths, ambiguous ownership, replacement or removal of the issue map, shared core, schema, workspace manifests, lockfile, toolchain, workflow and planner changes require full proof. |
+| Dependency inputs | Cargo manifest, lockfile or policy edits add Cargo dependency checks. Mermaid package or lockfile edits add the npm audit and delivery checks. |
+| PR title or body edit | Verify the existing source result for that PR, base and head. Check current issue ownership and milestone separately. Review conversations must be resolved. |
+| Merge queue, weekly schedule or ordinary manual dispatch | Run the full suite. Scheduled and manual runs include both dependency audits. A diagnostic dispatch with an explicit navigation run ID only inspects that run. |
+| Release candidate | The release workflow checks installation, upgrade and packaging on Linux, Windows, Intel Mac and Apple silicon. Narrow PR results cannot replace it. |
+
+The platform matrix starts alongside the Rust and repository jobs.
+When the symbols crate is selected, each selected platform also starts an
+`optimized` job. It builds the document tests, measures the shipping CLI and
+reuses release dependencies for current-read tests on compile rows. A Windows
+compile row also starts `windows-shipping` with two fresh target directories.
+The `verify` job checks each result against the plan, including expected skips.
+A missing or unsuccessful required job blocks the merge.
+
+### Runner and release constraints
+
 - Rust and native platform jobs use limited dev/test debug metadata (`CARGO_PROFILE_DEV_DEBUG=1`, `CARGO_PROFILE_TEST_DEBUG=1`) to bound hosted disk while independent executable copies and release artifacts coexist. This debug-metadata setting retains debug assertions and unoptimized code; it does not change release profiles, source/test selectors or time budgets.
 - Native release packaging allows 90 minutes on Intel Mac and 60 minutes on the other platforms. The retained Intel failure completed a 25m29s shipping build and 23m32s integration-test build, then reached the former one-hour limit while compiling the separate CLI unit-test executable. All optimized builds, tests, independent target trees and shipping-binary digest guards remain required. These construction budgets do not change product deadlines or performance acceptance limits.
 - Ordinary Windows x64 MSVC Cargo builds use the target-specific `/Brepro` linker option. Source CI and Windows packaging build the default-feature shipping executable in two fresh target trees and require equal complete SHA-256 hashes and sizes. Their `windows-shipping-reproducibility` artifact retains the result, plus both executables on a mismatch. No PE rewriting, metadata masking or benchmark-only compiler flags are used. Windows packaging keeps its 60-minute bound and separate contract target; publication must still match the exact measured runtime. A changed Windows link configuration requires the existing full Windows campaign with its original controls; other platforms retain only positively reconciled evidence.

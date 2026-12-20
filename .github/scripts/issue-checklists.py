@@ -636,6 +636,8 @@ def parse_issue_map_payload(
         raise SystemExit(f"{path} must contain a JSON object")
     if payload.get("schema_version") != 2:
         raise SystemExit(f"{path} must use schema_version 2")
+    if "legacy_closed_issues" in payload:
+        raise SystemExit(f"{path} must use native issue state for closed issues")
     changes = payload.get("changes", {})
     if not isinstance(changes, dict):
         raise SystemExit(f"{path} must contain a changes object")
@@ -710,8 +712,8 @@ def parse_issue_map_text(
     """Decode and validate issue-map text from one selected authority."""
 
     try:
-        payload = json.loads(text)
-    except (TypeError, json.JSONDecodeError) as error:
+        payload = json.loads(text, object_pairs_hook=unique_json_object)
+    except (TypeError, ValueError) as error:
         raise SystemExit(f"{source} is not valid JSON") from error
     return parse_issue_map_payload(
         payload, source, candidate_change_names=candidate_change_names
@@ -3065,6 +3067,19 @@ Mitigations:
 - [ ] Final readiness review: Confirm every implementation task is complete, all human and automated review feedback is resolved or dispositioned, required local and hosted gates pass, and no behavior or proof boundary remains partial.
 """
     self_test_root = Path(__file__).resolve().parents[2]
+    # The source-quality gate must keep its original owner on planning-only changes too.
+    repository_map = load_issue_map(self_test_root / "openspec" / "issue-map.json")
+    assert repository_map["enforce-rust-test-quality-gates"] == (Owner(309),)
+    for invalid_map in (
+        '{"schema_version":2,"legacy_closed_issues":[]}',
+        '{"schema_version":2,"changes":{},"changes":{}}',
+    ):
+        try:
+            parse_issue_map_text(invalid_map, "issue-map.json")
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("obsolete or ambiguous issue map accepted")
     saved_mermaid_runner = _run_mermaid_parser
 
     def default_mermaid_runner(_diagram: str) -> MermaidValidationOutcome:

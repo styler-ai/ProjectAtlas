@@ -408,17 +408,18 @@ jobs:
     name: e2e-smoke ${{ matrix.label }}
     needs: plan
     if: needs.plan.outputs.platform == 'true'
-    runs-on: ${{ matrix.label == 'macos-arm64' && 'macos-15' || matrix.os }}
+    runs-on: &native-runner ${{ matrix.label == 'macos-arm64' && 'macos-15' || matrix.os }}
     # Match rust's bounded debug metadata while release artifacts and independent
     # installed-runtime copies coexist on hosted disks; retain unoptimized tests.
-    env:
+    env: &native-env
       CARGO_PROFILE_DEV_DEBUG: 1
       CARGO_PROFILE_TEST_DEBUG: 1
-    strategy:
+    strategy: &native-strategy
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.platform_matrix) }}
     steps:
-      - name: Checkout
+      - &native-checkout
+        name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.plan.outputs.head }}
@@ -434,7 +435,8 @@ jobs:
         if: runner.os == 'Windows' && hashFiles('packaging/npm/cache-windows.test.mjs') != '' && (fromJSON(needs.plan.outputs.plan).mode == 'full' || contains(needs.plan.outputs.plan, '"packaging/npm/'))
         run: node --test packaging/npm/cache-windows.test.mjs
 
-      - name: Rust toolchain preflight
+      - &native-toolchain
+        name: Rust toolchain preflight
         shell: bash
         run: |
           python3 .github/scripts/verify-rust-toolchain.py --self-test
@@ -624,16 +626,6 @@ jobs:
           cargo test --locked -p projectatlas-cli --test e2e_navigation bounded_pdf_and_docx_reach_cli_and_mcp_navigation -- --exact --nocapture
           cargo test --locked -p projectatlas-cli --test e2e_navigation docx_symbols_and_partial_coverage_survive_scan_reopen_and_watch -- --exact
 
-      - name: Verify independent Windows shipping constructions
-        if: runner.os == 'Windows' && contains(matrix.contracts, 'compile')
-        timeout-minutes: 30
-        shell: pwsh
-        run: |
-          & ./.github/scripts/verify-windows-shipping-reproducibility.ps1 `
-            -FirstTarget (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-first") `
-            -SecondTarget (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-second") `
-            -ProofRoot (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-proof")
-
       - name: Verify Windows parser broker diagnostic timing
         if: matrix.label == 'windows' && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-cli')
         timeout-minutes: 10
@@ -641,74 +633,6 @@ jobs:
         run: |
           cargo test --locked -p projectatlas-cli --all-features --lib parser_supervisor::tests::windows_job_memory_exit_code_is_reserved_and_typed -- --exact
           cargo test --locked -p projectatlas-cli --all-features --lib parser_supervisor::tests::stalled_windows_broker_has_a_bounded_diagnostic_exit_grace -- --exact
-
-      - name: Upload Windows shipping reproducibility proof
-        if: always() && runner.os == 'Windows' && contains(matrix.contracts, 'compile')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: windows-shipping-reproducibility
-          path: ${{ runner.temp }}/projectatlas-shipping-repro-proof/
-          if-no-files-found: warn
-
-      - name: Compile optimized document contracts
-        if: contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
-        # Cold integration-test dependencies and code generation are construction,
-        # separate from the unchanged shipping-build/resource execution step.
-        timeout-minutes: ${{ matrix.label == 'macos-x64' && 60 || 30 }}
-        shell: bash
-        run: cargo test --release --locked -p projectatlas-cli --test e2e_navigation --no-run
-
-      - name: Document resource proof
-        id: document_resources
-        if: contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
-        timeout-minutes: 30
-        shell: bash
-        run: |
-          cargo build --locked --release -p projectatlas-cli
-          binary="target/release/projectatlas"
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            binary="${binary}.exe"
-          fi
-          python3 .github/scripts/measure-bounded-documents.py --binary "$binary" --output .tmp/document-resources.json
-          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_parser_limits_preserve_cli_and_mcp_publication -- --exact --nocapture
-          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_rendering_resource_stop_preserves_source_and_repairs -- --exact --nocapture
-
-      - name: Compile optimized native current-read proof
-        if: contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
-        # Reuse the preceding shipping/default-feature release dependencies.
-        # The separate unit-test executable still requires code generation/linking.
-        # Keep Intel construction outside the unchanged execution deadline.
-        timeout-minutes: ${{ matrix.label == 'macos-x64' && 30 || 10 }}
-        shell: bash
-        run: cargo test --release --locked -p projectatlas-cli --bin projectatlas --no-run
-
-      - name: Optimized native current-read stage attribution
-        if: contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
-        # This test-only owner profile is diagnostic, not installed acceptance.
-        timeout-minutes: 10
-        shell: bash
-        run: |
-          set -euo pipefail
-          cargo test --release --locked -p projectatlas-cli --bin projectatlas runtime::source_observation::tests::native_current_read_preserves_publication_with_stage_attribution -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/native-current-read-optimized-attribution.log"
-
-      - name: Upload optimized native current-read stage attribution
-        if: contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: native-current-read-optimized-attribution-${{ matrix.label }}
-          path: ${{ runner.temp }}/native-current-read-optimized-attribution.log
-          if-no-files-found: error
-          retention-days: 7
-
-      - name: Upload document resource measurements
-        # Preserve completed samples after a later failure. A successful proof
-        # still requires its report; absence must not silently skip that gate.
-        if: always() && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols') && (steps.document_resources.outcome == 'success' || hashFiles('.tmp/document-resources.json') != '')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: document-resources-${{ matrix.label }}
-          path: .tmp/document-resources.json
-          if-no-files-found: error
 
       - name: Install exact real host CLIs for native reader proof
         if: contains(matrix.contracts, 'plugin') || matrix.label == 'macos-x64'
@@ -1120,6 +1044,101 @@ jobs:
         timeout-minutes: 5
         run: cargo test --locked -p projectatlas-cli generated_mcp_config_preserves_explicit_conventional_database_authority --test e2e_lifecycle -- --exact --nocapture
 
+  windows-shipping:
+    needs: plan
+    if: needs.plan.outputs.platform == 'true' && contains(fromJSON(needs.plan.outputs.plan).selected, 'platform:windows:compile')
+    runs-on: windows-latest
+    env: *native-env
+    steps:
+      - *native-checkout
+      - *native-toolchain
+
+      - name: Verify independent Windows shipping constructions
+        timeout-minutes: 30
+        shell: pwsh
+        run: |
+          & ./.github/scripts/verify-windows-shipping-reproducibility.ps1 `
+            -FirstTarget (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-first") `
+            -SecondTarget (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-second") `
+            -ProofRoot (Join-Path $env:RUNNER_TEMP "projectatlas-shipping-repro-proof")
+
+      - name: Upload Windows shipping reproducibility proof
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: windows-shipping-reproducibility
+          path: ${{ runner.temp }}/projectatlas-shipping-repro-proof/
+          if-no-files-found: warn
+
+  optimized:
+    name: optimized ${{ matrix.label }}
+    needs: plan
+    if: needs.plan.outputs.platform == 'true' && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')
+    runs-on: *native-runner
+    env: *native-env
+    strategy: *native-strategy
+    steps:
+      - *native-checkout
+      - *native-toolchain
+
+      - name: Compile optimized document contracts
+        # Cold integration-test dependencies and code generation are construction,
+        # separate from the unchanged shipping-build/resource execution step.
+        timeout-minutes: ${{ matrix.label == 'macos-x64' && 60 || 30 }}
+        shell: bash
+        run: cargo test --release --locked -p projectatlas-cli --test e2e_navigation --no-run
+
+      - name: Document resource proof
+        id: document_resources
+        timeout-minutes: 30
+        shell: bash
+        run: |
+          cargo build --locked --release -p projectatlas-cli
+          binary="target/release/projectatlas"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            binary="${binary}.exe"
+          fi
+          python3 .github/scripts/measure-bounded-documents.py --binary "$binary" --output .tmp/document-resources.json
+          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_parser_limits_preserve_cli_and_mcp_publication -- --exact --nocapture
+          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_rendering_resource_stop_preserves_source_and_repairs -- --exact --nocapture
+
+      - name: Compile optimized native current-read proof
+        if: contains(matrix.contracts, 'compile')
+        # Reuse the preceding shipping/default-feature release dependencies.
+        # The separate unit-test executable still requires code generation/linking.
+        # Keep Intel construction outside the unchanged execution deadline.
+        timeout-minutes: ${{ matrix.label == 'macos-x64' && 30 || 10 }}
+        shell: bash
+        run: cargo test --release --locked -p projectatlas-cli --bin projectatlas --no-run
+
+      - name: Optimized native current-read stage attribution
+        if: contains(matrix.contracts, 'compile')
+        # This test-only owner profile is diagnostic, not installed acceptance.
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo test --release --locked -p projectatlas-cli --bin projectatlas runtime::source_observation::tests::native_current_read_preserves_publication_with_stage_attribution -- --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/native-current-read-optimized-attribution.log"
+
+      - name: Upload optimized native current-read stage attribution
+        if: contains(matrix.contracts, 'compile')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: native-current-read-optimized-attribution-${{ matrix.label }}
+          path: ${{ runner.temp }}/native-current-read-optimized-attribution.log
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload document resource measurements
+        # Preserve completed samples after a later failure. A successful proof
+        # still requires its report; absence must not silently skip that gate.
+        if: always() && (steps.document_resources.outcome == 'success' || hashFiles('.tmp/document-resources.json') != '')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: document-resources-${{ matrix.label }}
+          path: .tmp/document-resources.json
+          if-no-files-found: error
+
   windows-security-diagnostics:
     name: windows-security-diagnostics
     needs: plan
@@ -1368,7 +1387,7 @@ jobs:
     # Every native CI suite supplies verify; metadata must validate real source proof.
     # An explicit diagnostic is not source proof and must not emit a green verify.
     if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '') }}
-    needs: [plan, repository, rust, e2e-smoke, windows-security-diagnostics]
+    needs: [plan, repository, rust, e2e-smoke, windows-shipping, optimized, windows-security-diagnostics]
     runs-on: ubuntu-latest
     timeout-minutes: 125
     permissions:
@@ -1403,10 +1422,39 @@ jobs:
           ref: ${{ needs.plan.outputs.head || github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
           fetch-depth: 2
 
-      - name: Aggregate selected proof
+      - name: Verify independent jobs
         if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
+          PLAN: ${{ needs.plan.outputs.plan }}
+          SHIPPING_RESULT: ${{ needs.windows-shipping.result }}
+          OPTIMIZED_RESULT: ${{ needs.optimized.result }}
+          WINDOWS_SECURITY_RESULT: ${{ needs.windows-security-diagnostics.result }}
+        shell: python
+        run: |
+          # Check split jobs against the trusted plan, including older base planners.
+          import json
+          import os
+
+          if os.environ["PLAN_RESULT"] != "success":
+              raise SystemExit("proof planning failed")
+          plan = json.loads(os.environ["PLAN"])
+          rows = plan["platform_matrix"]["include"]
+          packages = plan["rust_packages"]
+          required = {
+              "SHIPPING_RESULT": any(row["label"] == "windows" and "compile" in row["contracts"] for row in rows),
+              "OPTIMIZED_RESULT": bool(rows) and "projectatlas-symbols" in packages,
+              "WINDOWS_SECURITY_RESULT": "projectatlas-cli" in packages,
+          }
+          for name, selected in required.items():
+              expected = "success" if selected else "skipped"
+              result = os.environ[name]
+              if result != expected:
+                  raise SystemExit(f"{name} concluded {result}, expected {expected}")
+
+      - name: Aggregate selected proof
+        if: github.event_name != 'pull_request' || github.event.action != 'edited' || github.event.changes.base != null
+        env:
           PLAN: ${{ needs.plan.outputs.plan }}
           BASE: ${{ needs.plan.outputs.base }}
           HEAD_SHA: ${{ needs.plan.outputs.head }}
@@ -1414,18 +1462,8 @@ jobs:
           REPOSITORY_RESULT: ${{ needs.repository.result }}
           RUST_RESULT: ${{ needs.rust.result }}
           PLATFORM_RESULT: ${{ needs.e2e-smoke.result }}
-          WINDOWS_SECURITY_RESULT: ${{ needs.windows-security-diagnostics.result }}
         run: |
           set -euo pipefail
-          if [[ "$PLAN_RESULT" != "success" ]]; then
-            echo "proof planning concluded $PLAN_RESULT" >&2
-            exit 1
-          fi
-          windows_security_expected="$(python3 -c 'import json,os; print("success" if "projectatlas-cli" in json.loads(os.environ["PLAN"])["rust_packages"] else "skipped")')"
-          if [[ "$WINDOWS_SECURITY_RESULT" != "$windows_security_expected" ]]; then
-            echo "Windows security diagnostics concluded $WINDOWS_SECURITY_RESULT" >&2
-            exit 1
-          fi
           export GIT_NO_REPLACE_OBJECTS=1
           if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             git fetch --no-tags --depth=1 origin "$BASE"

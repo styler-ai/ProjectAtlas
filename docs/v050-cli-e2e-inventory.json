@@ -3,7 +3,7 @@
   "source_contract": {
     "normalization": "UTF-8 source with CRLF and CR normalized to LF; relative binary keys only; no absolute paths or line metadata",
     "files": {
-      "crates/projectatlas-cli/tests/e2e_delivery.rs": "bdaeb731c37f8b599347b5ee994b0c9c633ca7ed33a0fc2c7aadc2e1d28854bf",
+      "crates/projectatlas-cli/tests/e2e_delivery.rs": "d6b6cbc5f19a971141724358f1812d4ae2895cd17730f14ab08bf34931d9b00a",
       "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "70d92fdd939a4d275441636583801d044e45fb76518ead78c0b81d466e1db104",
       "crates/projectatlas-cli/tests/e2e_maintenance.rs": "eef39e20e6e40bcafaef4cbf61c5fd394aa2f530a266f3a734f3b612ccb99339",
       "crates/projectatlas-cli/tests/e2e_navigation.rs": "dac20082286106fa41666867c70c98338aaad6252aed9fbc0de5256d384f8ba3",
@@ -19960,21 +19960,6 @@
     },
     {
       "workflow": ".github/workflows/ci.yml",
-      "line": 614,
-      "text": "        run: cargo test --release --locked -p projectatlas-cli --test e2e_navigation --no-run"
-    },
-    {
-      "workflow": ".github/workflows/ci.yml",
-      "line": 619,
-      "text": "          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_parser_limits_preserve_cli_and_mcp_publication -- --exact --nocapture"
-    },
-    {
-      "workflow": ".github/workflows/ci.yml",
-      "line": 620,
-      "text": "          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_rendering_resource_stop_preserves_source_and_repairs -- --exact --nocapture"
-    },
-    {
-      "workflow": ".github/workflows/ci.yml",
       "line": 670,
       "text": "          cargo test --locked -p projectatlas-cli --all-features --test e2e_delivery real_host_reader_ -- --nocapture"
     },
@@ -20267,6 +20252,21 @@
       "workflow": ".github/workflows/ci.yml",
       "line": 1044,
       "text": "        run: cargo test --locked -p projectatlas-cli generated_mcp_config_preserves_explicit_conventional_database_authority --test e2e_lifecycle -- --exact --nocapture"
+    },
+    {
+      "workflow": ".github/workflows/ci.yml",
+      "line": 1089,
+      "text": "        run: cargo test --release --locked -p projectatlas-cli --test e2e_navigation --no-run"
+    },
+    {
+      "workflow": ".github/workflows/ci.yml",
+      "line": 1102,
+      "text": "          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_parser_limits_preserve_cli_and_mcp_publication -- --exact --nocapture"
+    },
+    {
+      "workflow": ".github/workflows/ci.yml",
+      "line": 1103,
+      "text": "          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_rendering_resource_stop_preserves_source_and_repairs -- --exact --nocapture"
     },
     {
       "workflow": ".github/scripts/native-project-state-contracts.sh",

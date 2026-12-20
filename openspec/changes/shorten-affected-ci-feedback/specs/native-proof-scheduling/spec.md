@@ -1,0 +1,55 @@
+# Native proof scheduling
+
+## Purpose
+
+Maintainers get feedback from the checks that can catch a defect in the proposed change. Independent native builds can overlap without dropping tests or weakening release checks.
+
+## ADDED Requirements
+
+### Requirement: Issue planning keeps repository checks
+
+Local and hosted plans SHALL keep IssueOps, diagram and source policy checks for ordinary issue-map edits without selecting a Rust or native build solely for such an edit.
+
+#### Scenario: Planning changes only
+
+- **WHEN** a pull request edits issue ownership, release dependencies and OpenSpec tasks
+- **THEN** repository checks validate the map and the affected tasks without a platform build
+
+#### Scenario: A change also touches executable behavior
+
+- **WHEN** the same diff includes production code, a test or a platform contract
+- **THEN** all checks for that input remain selected, including affected crates and both sides of moves
+
+#### Scenario: Input is unsafe to narrow
+
+- **WHEN** ownership is unknown, the issue map is removed or replaced, test selection changes or a full run is requested
+- **THEN** the complete plan applies and invalid issue authority still blocks acceptance
+
+### Requirement: Independent builds can run together
+
+Native builds SHALL run against the same source with isolated outputs and retain their original operating systems, toolchain, test conditions, deadlines and reports.
+
+#### Scenario: A full platform run starts
+
+- **WHEN** source verification selects all platforms and crates
+- **THEN** the Windows shipping builds and each platform's optimized resource checks can start alongside ordinary platform work
+- **AND** both Windows builds use independent targets and each platform reuses its own optimized dependencies
+
+#### Scenario: Only part of a platform is selected
+
+- **WHEN** a platform is selected without a compile check
+- **THEN** the symbols crate still selects document measurements there, while optimized current-read and Windows shipping builds stay omitted
+
+### Requirement: Every required result gates the merge
+
+Verification MUST reject a missing, skipped, failed or cancelled required result. Metadata changes MUST retain exact source and current issue checks. Release acceptance MUST retain the full installed matrix.
+
+#### Scenario: A separated build fails
+
+- **WHEN** ordinary platform work succeeds but a required independent build fails
+- **THEN** source verification fails
+
+#### Scenario: Only the pull request description changes
+
+- **WHEN** the base and head are unchanged
+- **THEN** verification checks that exact source result without launching another build
