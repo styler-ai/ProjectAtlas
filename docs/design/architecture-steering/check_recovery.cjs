@@ -48,6 +48,46 @@ async function check(){
     const button=name=>page.getByRole("button",{name,exact:true});
     const edge=name=>page.locator(".node[title='"+name+".ts']");
     await page.locator("#health").filter({hasText:"Current"}).waitFor();
+    const files=page.locator(".startingPoints .result");
+    const entry=files.filter({hasText:"entry.ts"});
+    await button("Architecture").click();
+    await entry.waitFor();
+    assert.equal(await files.count(),4);
+    assert.equal(await page.locator(".entity").count(),0);
+    const purpose="Start the selected processing step";
+    execFileSync(exe,["purpose","set","entry.ts",purpose],opts);
+    await entry.getByText(purpose,{exact:true}).waitFor();
+    const snapshot=await page.locator("#health").getAttribute("title");
+    write("contract.md","# Pipeline\nSee [entry](./entry.ts).\n");
+    const guide=files.filter({hasText:"contract.md"});
+    await guide.waitFor();
+    assert.equal(await files.count(),5);
+    assert.equal(await page.evaluate(async snapshot=>(await fetch("/api",{
+      method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
+      body:JSON.stringify({op:"starting_points",slot:0,snapshot})
+    })).status,snapshot),409);
+    await page.setViewportSize({width:400,height:820});
+    await page.locator(".firstMap summary").click();
+    await page.evaluate(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+      writeText:async text=>{window.requestText=text;}
+    }}));
+    await button("Copy request").click();
+    const handoff=await page.evaluate(()=>window.requestText);
+    assert.match(handoff,/atlas architecture/);
+    assert.ok(!handoff.includes(purpose) && !handoff.includes(cwd) && !handoff.includes("entry.ts"));
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await page.setViewportSize({width:1280,height:720});
+    await guide.click();
+    await button("Inspect source").click();
+    await page.getByRole("dialog").getByText(/# Pipeline/).waitFor();
+    await page.keyboard.press("Escape");
+    await button("← Architecture").click();
+    write("atlas.architecture.json","{broken");
+    await page.getByText("Invalid catalog",{exact:true}).waitFor();
+    assert.equal(await page.getByText("No map yet",{exact:true}).count(),0);
+    rmSync(join(cwd,"atlas.architecture.json"));
+    await page.getByText("No map yet",{exact:true}).waitFor();
+    await entry.waitFor();
     await button("Code & Docs Graph").click();
     await page.locator(".result").filter({hasText:"entry.ts"}).click();
     await edge("first").waitFor();
@@ -102,6 +142,13 @@ async function check(){
     await page.locator("#surface .result").filter({hasText:"entry.ts"}).click();
     await dependency("first.ts").waitFor();
     if(screenshot) await page.screenshot({path:screenshot});
+    await button("← Architecture").click();
+    for(const file of ["first.ts","second.ts","third.ts","last.ts","entry.ts","contract.md"]) rmSync(join(cwd,file));
+    await page.getByText("No indexed code or documents",{exact:true}).waitFor();
+    assert.equal(await files.count(),0);
+    assert.equal(await page.locator(".firstMap summary").count(),0);
+    point("first");
+    await entry.waitFor();
     assert.deepEqual(errors,[]);
     console.log("Verified automatic recovery from 503 and 409, delayed graph and source over publication and disconnect");
   } finally {

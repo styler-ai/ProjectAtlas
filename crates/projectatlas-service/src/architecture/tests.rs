@@ -106,6 +106,62 @@ fn publish_scope(
     Ok(())
 }
 
+#[test]
+fn starting_points_rank_entry_files_without_publishing_a_model() -> Result<(), Box<dyn Error>> {
+    use projectatlas_core::PurposeSource;
+    use projectatlas_core::language::ContentClassification::{Documentation, Source};
+    use projectatlas_db::FileContentClassification;
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let mut store = AtlasStore::open_for_project(&root.join("sample.db"), root)?;
+    let paths = [
+        "a.rs",
+        "b.rs",
+        "c.rs",
+        "d.rs",
+        "e.rs",
+        "src/main.rs",
+        "guide.md",
+    ];
+    let project = store.captured_project_binding()?.project_instance_id;
+    let mut index = store.begin_index_publication("app")?;
+    index.upsert_scan_node_batch(&paths.map(|path| test_node(path, "hash")))?;
+    index.upsert_file_content_classification_batch(&paths.map(|path| {
+        FileContentClassification {
+            path: path.into(),
+            classification: if path == "guide.md" {
+                Documentation
+            } else {
+                Source
+            },
+        }
+    }))?;
+    index.replace_repository_graph(project, &[], &[], &[], &[])?;
+    index.complete()?;
+    store.set_purpose("src/main.rs", "Server entry point", PurposeSource::Agent)?;
+    store.set_suggested_purpose("guide.md", "Unconfirmed design")?;
+    let code = super::starting_points(&store, Source)?;
+    let docs = super::starting_points(&store, Documentation)?;
+    require(
+        code.len() == 4
+            && code.first().is_some_and(|row| {
+                row.path == "src/main.rs" && row.purpose.as_deref() == Some("Server entry point")
+            }),
+        "entry lost outside the initial path page",
+    )?;
+    require(
+        docs.len() == 1
+            && docs
+                .first()
+                .is_some_and(|row| row.path == "guide.md" && row.purpose.is_none()),
+        "suggestion treated as approved",
+    )?;
+    require(
+        store.review_subjects(None, 1)?.is_empty(),
+        "invented a proposal",
+    )
+}
+
 /// Admit or revise one lifecycle with real conditional writes.
 fn assignment(store: &AtlasStore, previous: Option<&Reviewer>) -> Result<Reviewer, Box<dyn Error>> {
     let project = store.captured_project_binding()?.project_instance_id;

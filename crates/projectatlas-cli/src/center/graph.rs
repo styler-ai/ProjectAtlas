@@ -22,6 +22,11 @@ const OUTPUT: u32 = 256 * 1024;
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Request {
+    /// Read bounded navigation leads for an unmapped checkout.
+    StartingPoints {
+        /// The exact structural and purpose revision selected in the workspace.
+        snapshot: String,
+    },
     /// Resolve file names and approved purposes through the existing ranked file funnel.
     Find {
         /// Bounded path or purpose query.
@@ -104,12 +109,29 @@ fn project(
     control: &IndexWorkControl,
 ) -> Result<String, CliError> {
     match request {
-        Request::Graph { snapshot, .. } | Request::Slice { snapshot, .. } if snapshot != id => {
+        Request::StartingPoints { snapshot }
+        | Request::Graph { snapshot, .. }
+        | Request::Slice { snapshot, .. }
+            if snapshot != id =>
+        {
             return Err(invalid("stale_snapshot"));
         }
         _ => {}
     }
     match request {
+        Request::StartingPoints { .. } => {
+            use projectatlas_core::language::ContentClassification::{Documentation, Source};
+            use projectatlas_service::architecture::starting_points;
+            let (source, documents) = store.with_navigation_read_control(control, || {
+                Ok::<_, CliError>((
+                    starting_points(store, Source)?,
+                    starting_points(store, Documentation)?,
+                ))
+            })?;
+            Ok(serde_json::to_string(&json!({
+                "snapshot":id,"source":source,"documents":documents,
+            }))?)
+        }
         Request::Find { query, selection } => {
             if query.len() > 256 || query.split_whitespace().count() > 8 {
                 return Err(invalid("query_limit"));

@@ -296,10 +296,13 @@ impl From<&ReviewSummary> for ReviewLink {
     }
 }
 
+/// Only absence is a normal first-use state.
+const NO_CATALOG: &str = "No indexed catalog";
+
 /// Optional diagrams remain available even when a review supersedes the default view.
 fn authored(store: &AtlasStore) -> Result<(Option<Catalog>, &'static str), CliError> {
     let Some(node) = store.load_node_by_path(CATALOG)? else {
-        return Ok((None, "No indexed catalog"));
+        return Ok((None, NO_CATALOG));
     };
     if !matches!(node.node.size_bytes, Some(1..=131_072)) {
         return Ok((None, "Catalog size limit"));
@@ -476,7 +479,11 @@ pub(super) fn resolve_with_declarations(
         }
         (value, paths)
     } else if has_proposals {
-        return resolve_page(store, control, None, None);
+        let mut proposals = resolve_page(store, control, None, None)?;
+        if reason != NO_CATALOG {
+            proposals.value["catalogWarning"] = json!(reason);
+        }
+        return Ok(proposals);
     } else {
         (json!({"status":reason}), Vec::new())
     };

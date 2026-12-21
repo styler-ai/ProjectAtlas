@@ -611,6 +611,10 @@ async function check(){
     await inspector(page).getByText("Pending review · r"+claimed.revision,{exact:true}).first().waitFor();
     await button(page,"Previous subjects").click();
     await page.locator('[data-key="@reference"]').waitFor();
+    writeFileSync(join(cwd,"atlas.architecture.json"),"{broken");
+    const warning=page.locator("#tools .warn").filter({hasText:"Invalid catalog"});
+    await warning.waitFor();
+    assert.ok(await page.locator('[data-key="@reference"]').isVisible());
     // The catalog already uses the full allowance of 100 selectors over 64 files.
     const views=["a","b"].map((id,part)=>({id,kind:"system",title:"Authored "+id,
       elements:Array.from({length:50},(_,i)=>{
@@ -624,6 +628,7 @@ async function check(){
     const options=button(page,"More view options");
     const types=page.getByRole("group",{name:"Diagram type"});
     await types.getByRole("button",{name:"Authored a"}).waitFor();
+    assert.equal(await warning.count(),0);
     assert.equal(await button(page,"Components").getAttribute("aria-pressed"),"true");
     await options.press("Enter");
     await button(page,"About this view").waitFor();

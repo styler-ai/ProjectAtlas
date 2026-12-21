@@ -29,6 +29,81 @@ pub mod timeline;
 #[cfg(test)]
 mod tests;
 
+/// A navigation lead, never an inferred component or assessment.
+#[derive(Serialize)]
+pub struct StartingPoint {
+    /// Exact saved file in the pinned checkout.
+    pub path: String,
+    /// Approved responsibility only.
+    pub purpose: Option<String>,
+    /// Count samples keep per-family truncation visible.
+    pub links: Vec<projectatlas_core::RankedConnectionCount>,
+}
+
+/// Sample code and documents independently so one role cannot crowd out the other.
+/// The caller pins a current snapshot and installs the navigation read deadline.
+///
+/// # Errors
+/// Returns a storage or graph error if the selected evidence cannot be verified.
+pub fn starting_points(
+    store: &AtlasStore,
+    role: projectatlas_core::language::ContentClassification,
+) -> ServiceResult<Vec<StartingPoint>> {
+    use projectatlas_core::language::ContentClassification::{Documentation, Source};
+    const LIMIT: u32 = 4;
+    let query = match role {
+        Source => "entry main startup server",
+        Documentation => "readme architecture decision contract",
+        _ => return Ok(Vec::new()),
+    };
+    let page = store.file_content_classification_page(role, None, LIMIT)?;
+    if page.rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut paths = Vec::new();
+    if page.truncated {
+        // Bound both the ranking and the fallback. No paging through every other
+        // file when a large checkout has only a handful of documents.
+        let candidates = store.load_ranked_nodes(query, NodeKind::File, None, 24, 0)?;
+        let roles = crate::file_content_classifications_by_path(
+            store,
+            candidates.iter().map(|n| n.node.path.clone()),
+        )?;
+        paths.extend(
+            candidates
+                .into_iter()
+                .map(|n| n.node.path)
+                .filter(|path| roles.get(path) == Some(&role))
+                .take(LIMIT as usize),
+        );
+    }
+    for row in page.rows {
+        if paths.len() == LIMIT as usize {
+            break;
+        }
+        if !paths.contains(&row.path) {
+            paths.push(row.path);
+        }
+    }
+    let nodes = store.load_nodes_by_paths(&paths)?;
+    let rows = crate::ranked_nodes_with_reasons(store, query, nodes)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| {
+            let purpose = row.node.purpose;
+            StartingPoint {
+                path: row.node.node.path,
+                purpose: if purpose.status == PurposeStatus::Approved {
+                    purpose.purpose
+                } else {
+                    None
+                },
+                links: row.connection_counts,
+            }
+        })
+        .collect())
+}
+
 /// An abandoned review is available to another agent after this many seconds.
 const CLAIM_SECONDS: i64 = 900;
 /// Keep both verified source input and rendered evidence references bounded per question.

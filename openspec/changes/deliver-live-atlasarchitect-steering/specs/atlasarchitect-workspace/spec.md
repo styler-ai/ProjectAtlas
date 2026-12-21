@@ -24,6 +24,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader searches a collapsed 408-item hierarchy and a branch moves
 - **THEN** reveal only the selected ancestry and immediate children, preserve stable selections and pins, and explain deleted or ambiguous nodes without flattening the tree. Use the same name across outline, breadcrumb, map, Monitor and agent context. Show the parent path for repeated names. Opening details preserves the surrounding layout.
 
+#### Scenario: First use without a prepared map
+
+- **WHEN** a reader opens Architecture before an agent publishes any components
+- **THEN** show sampled code and documentation with approved responsibilities and bounded connection counts. Open evidence without entering a filename. Offer a request that the reader can copy to an agent without sharing any files or starting a model. Refresh the sample after a publication and reject stale reads. Distinguish missing, invalid and unavailable input. Explain recovery for an empty index. Keep a valid proposal accessible while the catalog needs repair.
+
 #### Scenario: Independent applications
 
 - **WHEN** two services communicate only by HTTP or the project has no catalog

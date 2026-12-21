@@ -35,6 +35,10 @@ The file is parsed in the browser. The authenticated loopback service stores onl
 
 ## Navigate a diagram
 
+If there is no map, start in **Architecture**. Choose a file to see its connections and inspect its contents. Up to four code files and four documents show approved purposes when available. A plus sign on a count means more connections exist. The sample cannot establish your system boundaries.
+
+Choose **Request a map from your agent** and **Copy request**. Paste it into the coding conversation for this checkout. Only the instruction is copied. The Center sends nothing and starts no agent. An assigned agent can [inspect and publish a proposal](agent-integration.md#recover-and-submit-an-architecture-review) while you keep the window open. Check the project root and ignore rules if no files appear. An invalid catalog needs a correction in `atlas.architecture.json`. Existing proposals remain available.
+
 **Architecture** opens the agent's proposed components when available. The map shows the responsibilities and connections the agent named. A proposal can cover a single workflow. **Current** means the checkout is current. The scope and evidence in Details tell you what the model covers. Use **Diagram type** to switch between Components and the diagrams in the repository catalog. A small screen or a long list uses a dropdown. System, Flow, Sequence, Types and Platform appear when the project supplies those views. Each title identifies the scope. For instance, a sequence diagram may describe just one operation.
 
 Use **Outline** to search a component name, parent path or source path, including closed branches. Select a name to locate it on the canvas. For a component with children, double-click or choose **Open** in Details. Enter selects the focused component. Press Enter again to open its children. **Back** returns to the parent level. **All levels** includes the other components in the proposal. Opening source is a separate action.
@@ -53,7 +57,7 @@ The repository file supplies the design intent for the current branch. ProjectAt
 
 Search for a path or purpose, select a result and choose a direction and depth. Select an edge to inspect its evidence and occurrence. Select a symbol to open its declaration. Use **Documentation backlinks** to find authored links to a file. Choose **List view** for a linear reading order. An empty page with a continuation can still have later matches. A node limit can end a partial traversal. Narrow the request or use **Back** to return to a previous page.
 
-Choose **Map dependencies** for a source-derived architecture view. It uses a bounded outbound graph page, shows resolution and coverage, and rechecks the selected target after a publication. Without a catalog, Architecture offers indexed source files as starting points. **Open code and docs** follows the exact selected file or symbol.
+Choose **Map dependencies** for a source-derived architecture view. It uses a bounded outbound graph page, shows resolution and coverage, and rechecks the selected target after a publication. **Open code and docs** follows the exact selected file or symbol.
 
 Select **Find communities** on a file or symbol to see candidate groups from the current two-hop neighborhood. A group describes the admitted relationships in this checkout. It does not establish architectural ownership. Incomplete evidence or a failure to converge leaves membership unavailable. Choose a member to inspect its graph, then use **Back** to return to the analysis.
 

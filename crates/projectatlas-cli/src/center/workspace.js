@@ -1161,11 +1161,7 @@ if (token || embedded) {
     const review=button("Review draft",()=>submit("preview"));
     const send=button("Send direction",()=>submit("send"));
     const check=button("Check receipt",()=>submit("status"));
-    const copy=button("Copy handoff",async()=>{
-      const text=destination+"\n"+note.value;
-      try{await navigator.clipboard.writeText(text);copy.textContent="Copied";}
-      catch{const manual=element("textarea","");manual.value=text;modal.append(manual);manual.select();}
-    });
+    const copy=button("Copy handoff",()=>copyHandoff(copy,destination+"\n"+note.value,modal));
     check.hidden=send.hidden=true;
     async function submit(action){
       if(pending || !modal.open) return;
@@ -1251,6 +1247,17 @@ if (token || embedded) {
     projectionRead?.abort();
     clearTimeout(projectionRetry);
     dependency=projection=projectionRead=selectedDependency=null;
+  }
+  async function copyHandoff(copy,text,parent) {
+    try{await navigator.clipboard.writeText(text);copy.textContent="Copied";}
+    catch{
+      const manual=parent.querySelector(".manualCopy") || element("textarea","","manualCopy");
+      manual.readOnly=true;
+      manual.setAttribute("aria-label","Copy manually");
+      manual.value=text;
+      parent.append(manual);
+      manual.select();
+    }
   }
   function mapSource(anchor) {
     clearProjection();
@@ -2126,6 +2133,67 @@ if (token || embedded) {
     }
     changes();
   }
+  function startArchitecture(s,catalog) {
+    const panel=element("div","","firstMap");
+    surface.append(panel);
+    if(!live() || s.catalogId!==s.model || embedded) {
+      const help={
+        "Checkout changed":"Reopen the Center from the intended checkout.",
+        "Refresh required":"Run atlas watch --once in this checkout, then return here.",
+        "Verification unavailable":"Check atlas root verify and atlas watch-status in this checkout.",
+        "Disconnected":"Reconnect to the local Center or run atlas center again."
+      };
+      panel.append(element("p",help[s.status] || "Checking the current map…"));
+      return;
+    }
+    const reason=catalog?.status;
+    const missing=reason==="No indexed catalog";
+    if(!missing) {
+      panel.append(element("h2",reason || "Map unavailable","warn"),
+        element("p",reason==="Catalog size limit" ? "Keep atlas.architecture.json between 1 byte and 128 KiB." :
+        "Check the format and references in atlas.architecture.json, then save it again."));
+    }
+    const evidence=element("div","");
+    panel.append(evidence);
+    details.append(element("h2","How the map is built"),
+      element("p","An agent proposes responsibilities and connections. ProjectAtlas checks the cited files and declarations. A repository can also publish diagrams in atlas.architecture.json."));
+    const revision=s.revision;
+    function draw(data) {
+      if(!live() || here().revision!==revision || data.snapshot!==revision) return;
+      here().startingPoints=data;
+      if(!data.source.length && !data.documents.length) {
+        evidence.append(element("h2","No indexed code or documents"),
+          element("p","Check the project root and ignore rules. Add source or documentation, then run atlas watch --once in this checkout."));
+        return;
+      }
+      const ask=element("details","");
+      const request=element("p","Map this checkout in ProjectAtlas. Read atlas architecture overview and atlas architecture pending first. Trace entry points, packages, purposes, decisions, contracts and tests. Propose the main components and one flow between them. Cite the evidence and flag gaps. Assess improvements separately. Use atlas architecture inspect and atlas architecture update with your assignment, or tell me what access is missing. Preserve files and prior decisions.");
+      const copy=button("Copy request",()=>copyHandoff(copy,request.textContent,ask),"");
+      ask.append(element("summary","Request a map from your agent"),request,copy);
+      if(missing) evidence.append(element("h2",s.hasHistory?"No active map":"No map yet"));
+      evidence.append(element("p","Open a starting point to inspect its connections, or take this request to your coding agent."),ask);
+      const groups=element("div","","startingPoints");
+      for(const [title,rows] of [["Code",data.source],["Documentation",data.documents]]) {
+        const group=element("div","");
+        group.append(element("h3",title));
+        if(!rows.length) group.append(element("p","None indexed"));
+        for(const row of rows) {
+          const item=button(row.path,()=>{
+            if(live() && here().revision===revision) mapSource({kind:"file",file:row.path});
+          },"result");
+          if(row.purpose) item.append(element("small",row.purpose));
+          if(row.links.length) item.append(element("small",row.links.map(link=>
+            link.count+(link.truncated?"+":"")+" "+link.kind+(link.count===1 && !link.truncated?"":"s")).join(" · "),"counts"));
+          group.append(item);
+        }
+        groups.append(group);
+      }
+      evidence.append(groups,element("small","Sample of indexed files and connections. Coverage may be incomplete."),
+        button("Browse code and docs ↗",()=>show(2),""));
+    }
+    if(s.startingPoints?.snapshot===revision) draw(s.startingPoints);
+    else detail({op:"starting_points",snapshot:revision},evidence,draw);
+  }
   function architecture() {
     if(findingReturn) tools.append(button("Back to finding",()=>show(4)));
     if(!embedded) agentList();
@@ -2151,23 +2219,7 @@ if (token || embedded) {
       outline.hidden=true;
       if(s.catalog?.hasProposals) pageControls(s);
       history();
-      if(live() && catalog?.status==="No indexed catalog") {
-        surface.append(element("p","No architecture has been proposed yet. Ask your coding agent to map the main responsibilities and connections from this checkout’s code, contracts and tests.","notice"));
-      } else {
-        surface.append(element("p",catalog?.status || s.status,"notice"));
-      }
-      if (live()) {
-        tools.append(element("p","Explore source dependencies by file"));
-        const list=element("section","");
-        surface.append(list);
-        detail({op:"find",query:"",selection:"source"},list,data=>{
-          if (!live() || here().revision!==data.snapshot) return;
-          for(const row of data.files) list.append(button(row.path,()=>mapSource({kind:"file",file:row.path}),"result"));
-          if(!data.files.length) list.append(element("p","No indexed source files found.","notice"));
-        });
-      }
-      details.append(element("h2","Start an architecture review"),element("p","Ask your agent to propose components and their connections from code, contracts and tests. You can also publish diagrams in atlas.architecture.json."),
-        button("Browse code and docs ↗",()=>show(2)));
+      startArchitecture(s,catalog);
       return;
     }
     const lookup=id=>model.views.find(v=>v.id===id);
@@ -2256,6 +2308,7 @@ if (token || embedded) {
       viewActions.append(button(level===null?"Top level":"All levels",()=>changeLevel(level===null?undefined:null)));
     }
     tools.append(route);
+    if(s.catalog?.catalogWarning) tools.append(element("small",s.catalog.catalogWarning+" · Check atlas.architecture.json","warn"));
     pageControls(s,catalog,hierarchy);
     const tabs=element("div","","switcher");
     tabs.setAttribute("role","group");

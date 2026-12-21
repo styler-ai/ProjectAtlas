@@ -51,7 +51,16 @@ nav .brand{margin:0 6px 22px}
 #desk .workspace{align-items:stretch}
 #details .action{margin:10px 0 0;width:100%}
 #details h3{border-top:1px solid var(--line);padding-top:15px}
-.notice,#surface>h2{padding:20px}
+.notice,#surface>h2,.firstMap{padding:20px}
+.firstMap details{margin-top:12px}
+.firstMap summary,.firstMap .counts{color:var(--mint)}
+.firstMap summary{cursor:pointer;padding-block:6px}
+.firstMap details p{max-width:70ch}
+.firstMap button:not(.result){margin-top:12px}
+.firstMap .manualCopy{display:block;width:100%}
+.startingPoints{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr));gap:20px;margin-bottom:16px}
+.startingPoints>div{min-width:0}
+.startingPoints .result{padding-inline:0}
 .agentRow,.metric{width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;padding:17px;font-size:15px}
 .agentRow{display:grid;grid-template-columns:1fr 1.6fr 1fr .55fr;gap:4px 12px}
 .singleScope .agentRow{grid-template-columns:1fr 1.6fr .5fr}
