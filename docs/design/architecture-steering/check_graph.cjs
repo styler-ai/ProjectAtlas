@@ -101,6 +101,18 @@ async function checkUsage(executable,browser) {
     await button("Network").click();
     await file("handler.rs");
     await check("receive","Inconclusive");
+    await button("Open graph").click();
+    await button("Network").click();
+    await button("List view").click();
+    const search=page.getByRole("searchbox",{name:"Filter list"});
+    await search.fill("helper");
+    await search.press("ArrowLeft");
+    const updated=page.locator(".networkFileRow").filter({hasText:"helper-new.rs"});
+    writeFileSync(join(cwd,"helper-new.rs"),"pub fn new_helper() {}\n");
+    await updated.waitFor();
+    assert.ok(await search.evaluate(el=>document.activeElement===el && el.selectionStart===5),
+      "live publication stole keyboard focus or moved the insertion point");
+    assert.equal(await search.inputValue(),"helper");
   } finally {
     await page.close();
     await service?.close();
@@ -291,13 +303,20 @@ async function check() {
       "function third(){fourth();}\nfunction fourth(){fifth();}\nfunction fifth(){first();}\n");
     writeFileSync(join(cwd,"alone.ts"),"export const pending=0;\n");
     writeFileSync(join(cwd,"guide.md"),"[a](absent.rs)\n[b](../out.rs)\n[c](ignored.rs)\n[d](fanout.ts)\n");
+    // Cross the display page boundary without altering the four guide backlinks.
+    for(let i=0;i<24;i++) writeFileSync(join(cwd,"notes-"+i+".md"),"# Independent note\n");
     for(let i=0;i<4;i++) writeFileSync(join(cwd,"link-"+i+".md"),"[guide](guide.md)\n");
     cli("scan");
-    await button(/^Find$/).click();
-    const response=page.waitForResponse(r=>r.url().endsWith("/api") && r.request().postDataJSON().op==="network");
-    await button("Network").click();
-    const payload=await response;
-    assert.ok(payload.ok());
+    const verifyRead=async (op,name)=>{
+      const [response]=await Promise.all([
+        page.waitForResponse(r=>r.url().endsWith("/api") && r.request().postDataJSON().op===op),
+        button(name).click()
+      ]);
+      if(!response.ok()) assert.fail(op+" after scan: "+response.status()+" "+await response.text());
+      return response;
+    };
+    await verifyRead("find",/^Find$/);
+    const payload=await verifyRead("network","Network");
     assert.ok((await payload.body()).length<=262144);
     const {network}=await payload.json();
     const id=path=>network.files.findIndex(file=>file.path===path);
@@ -333,10 +352,36 @@ async function check() {
     assert.equal(await position(),before);
     await button("2D").click();
     await button("List view").click();
-    await page.locator(".networkEdge").filter({hasText:"left.ts calls right.ts"}).click();
+    const filter=page.getByRole("searchbox",{name:"Filter list"});
+    const sortList=page.getByLabel("Sort list");
+    const count=network.files.length+network.links.length;
+    const items=page.locator("#canvas .networkFileRow,#canvas .networkEdge");
+    assert.ok(count>48);
+    const firstPage=await items.allTextContents();
+    assert.equal(firstPage.length,48);
+    await button("Next results").click();
+    assert.equal(await items.count(),count-48);
+    await button("Previous results").click();
+    assert.deepEqual(await items.allTextContents(),firstPage);
+    await filter.fill("not-in-sample");
+    await page.getByText("No matches in this view.").waitFor();
+    await filter.fill("left.ts RIGHT.ts");
+    await sortList.selectOption("kind");
+    const types=(await items.locator("small").allTextContents()).map(text=>text.split(" ")[0]);
+    assert.deepEqual(types,["calls","calls","imports","imports"]);
+    await button(/^left.ts calls right.ts$/).click();
     await button(/left.ts · 2/).click();
     await page.getByRole("dialog").getByText(/function left/).waitFor();
     await page.keyboard.press("Escape");
+    await button("Graph view").click();
+    // The resized plot may briefly hover a different node under the pointer.
+    await page.mouse.move(0,0);
+    await page.locator("#preview").filter({hasText:"left.ts calls right.ts"}).waitFor();
+    assert.equal(await page.locator(".networkPlot path.lit").count(),1);
+    await button("List view").click();
+    assert.equal(await filter.inputValue(),"left.ts RIGHT.ts");
+    assert.equal(await sortList.inputValue(),"kind");
+    await filter.clear();
     await button("Graph view").click();
     await page.getByLabel("Group",{exact:true}).selectOption("-");
     assert.ok(await page.locator(".networkFile[title='alone.ts']").isVisible());
@@ -401,6 +446,11 @@ async function check() {
     await page.getByText("Hop 4 · outbound",{exact:true}).waitFor();
     await button("List view").click();
     assert.equal(await page.locator("#canvas .row").count(),5);
+    await filter.fill("fifth");
+    await sortList.selectOption("to");
+    assert.equal(await page.locator("#canvas .row").count(),1);
+    await page.locator("#canvas .row .edge").press("Enter");
+    await page.getByText("Hop 4 · outbound",{exact:true}).waitFor();
     await button("Graph view").click();
     await layout.selectOption("dependencies");
     assert.equal(await page.locator(".map .node").count(),5);

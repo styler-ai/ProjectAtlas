@@ -122,7 +122,7 @@ Architecture explains intent. Graph shows actual relationships. Expose disagreem
 | **Network** (default) | Global 2D network with TUI-style clusters, labeled hubs, muted bridges and contextual search. Size by connectivity. Filter or isolate groups, include disconnected nodes and show a legend. |
 | **Dependencies** | Show directed, typed edges. Filter by inbound, outbound, relationship and Code, Docs or Both. |
 | **Focus** | Double-click a file, declaration or document. Keep it centered, adjust depth from 1–4 hops and explore backlinks and communities. Back restores the global camera. |
-| **List** | Search, sort and page through the same links and inspect exact source. |
+| **List** | Filter the displayed sample by path, symbol or relation. Sort by source, target or relation, page locally and inspect exact source. A graph continuation stays separate. |
 
 Frame the selected node and a connected result together before the first paint. For distinct one-hop neighbors with a shared relation, show the type and resolved count once. Preserve each reference, unresolved status and individual evidence control. Read only the selected page.
 

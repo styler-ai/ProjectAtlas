@@ -35,7 +35,7 @@ function graphPresets(){
 function networkRequest(){
   return {op:"network",snapshot:graphContext?.() || historyRevision,selection:byId("selection").value};
 }
-let historyRevision, projectPath, current, active, drawing, arrowMode="auto";
+let historyRevision, projectPath, current, active, drawing, listFocus, arrowMode="auto";
 function element(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -71,6 +71,9 @@ function find() {
   return {op:"find", query:byId("query").value.trim(), selection:byId("selection").value};
 }
 function suspendGraph(reason) {
+  // Making the controls inert blurs the filter before the verified read starts.
+  if(!byId("networkTools").inert)
+    listFocus=document.querySelector(".listTools input:focus");
   for (const item of [canvas,inspector,byId("options"),byId("more"),byId("list")]) item.inert = true;
   byId("back").disabled = true;
   byId("networkTools").inert=true;
@@ -88,6 +91,7 @@ function reset() {
   drawing?.disconnect();
   drawing=null;
   const bar=byId("networkTools");
+  listFocus=null;
   bar.inert=false;
   bar.replaceChildren();
   bar.hidden=byId("presets").hidden=byId("network").hidden=true;
@@ -178,6 +182,7 @@ async function load(request, remember = true, automatic = false) {
       state("Verified source · snapshot "+data.snapshot.slice(0,8));
       return;
     }
+    const filter=listFocus;
     if (automatic) reset();
     graphRetry = null;
     if (historyRevision && historyRevision!==data.snapshot) {
@@ -211,6 +216,11 @@ async function load(request, remember = true, automatic = false) {
     if (automatic) {
       canvas.scrollTo(x, y);
       byId("query").value = draft;
+      if(filter && document.activeElement===document.body) {
+        const input=document.querySelector(".listTools input");
+        input?.focus({preventScroll:true});
+        input?.setSelectionRange(filter.selectionStart,filter.selectionEnd);
+      }
       return;
     }
     if(keepPosition && request.snapshot===data.snapshot) canvas.scrollTo(x,y);
@@ -293,8 +303,8 @@ function inspect(node) {
 function openFocus(anchor,snapshot){
   load({...options(anchor,snapshot),view:{layout:"focus"}});
 }
-function focusAction(card,anchor) {
-  card.ondblclick=()=>openFocus(anchor,current.snapshot);
+function focusAction(card,open) {
+  card.ondblclick=open;
   card.onkeydown=e=>{
     if(e.key==="Enter" && e.shiftKey){e.preventDefault();card.ondblclick();}
   };
@@ -308,7 +318,7 @@ function nodeCard(node, focus) {
   card.title = anchor.file;
   card.dataset.graphFile=anchor.file;
   if(anchor.name)card.dataset.graphSymbol=anchor.name;
-  focusAction(card,anchor);
+  focusAction(card,()=>openFocus(anchor,current.snapshot));
   card.prepend(element("small",node.classification+" · "+(anchor.symbol_kind || anchor.kind)));
   return card;
 }
@@ -407,7 +417,7 @@ function graph(page) {
     canvas.focus({preventScroll:true});
   }
   toolbar.replaceChildren();
-  toolbar.hidden=asList;
+  toolbar.hidden=false;
   if(!asList)toolbar.append(chooser("Layout",[["dependencies","Dependencies"],["focus","Focus"]],view.layout||"dependencies",value=>{
     view.layout=value;
     redraw();
@@ -433,14 +443,23 @@ function graph(page) {
   }
   if(!asList && !radial)toolbar.append(arrowChooser(redraw));
   const legend = !asList && (page.rows.length||radial) ? neighborhood(page) : null;
-  if (asList) for (const row of page.rows) {
-    const connection = element("div","","row");
-    const isDoc = row.relation.kind.value === "documents";
-    const link = button(row.relation.kind.value+" →", () => inspectEdge(row), isDoc ? "edge bridge" : "edge");
-    link.append(element("small",stepLabel(row)+" · "+row.relation.resolution.status));
-    connection.append(nodeCard(row.source,row.depth===1 && current.direction==="outbound"),
-      link,nodeCard(row.target,row.depth===1 && current.direction==="inbound"));
-    canvas.append(connection);
+  if(asList) {
+    const endpoint=node=>{
+      const a=node && target(node.entity.selector);
+      return a?[a.file,a.name].join(" ").trim():node?.entity.selector.kind || "";
+    };
+    drawList(toolbar,view,page.rows.map(row=>{
+      const {kind,resolution}=row.relation;
+      return {from:endpoint(row.source),to:endpoint(row.target) || String(resolution.reference || ""),
+        kind:kind.value,status:resolution.status,draw:()=>{
+          const connection=element("div","","row");
+          const link=button(kind.value+" →",()=>inspectEdge(row),kind.value==="documents"?"edge bridge":"edge");
+          link.append(element("small",stepLabel(row)+" · "+resolution.status));
+          connection.append(nodeCard(row.source,row.depth===1 && current.direction==="outbound"),
+            link,nodeCard(row.target,row.depth===1 && current.direction==="inbound"));
+          return connection;
+        }};
+    }));
   }
   if (!page.rows.length && !radial) {
     canvas.append(nodeCard(page.anchor,true),element("p",page.truncated ? "No matches on this page. The search is incomplete." :

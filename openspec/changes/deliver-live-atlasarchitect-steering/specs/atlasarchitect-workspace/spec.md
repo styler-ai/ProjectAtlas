@@ -109,6 +109,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 
 - **WHEN** a reader switches Network, Dependencies, Focus and List, then uses 3D and returns to 2D
 - **THEN** preserve selection, history, filters, presets and direction. Support Auto, Always and Off arrows, bounded expansion, exact source, analytics, partial coverage and accessible fallback.
+- **AND** search and sort the loaded list by source, target or relation. Keep the sample boundary visible and page through it without changing checkout, requesting new data or losing the selected evidence. Only a separate continuation reads a new graph page. Keep the active filter and insertion point across a live update. Stopping Follow in List restores both the previous list scroll position and graph camera.
 
 #### Scenario: Explore a four-hop call path
 

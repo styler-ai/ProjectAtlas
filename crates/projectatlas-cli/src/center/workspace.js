@@ -1281,11 +1281,12 @@ if (token || embedded) {
     if(following){
       const prior=savedGraph;
       stopFollowing();
-      if(prior?.camera && prior.camera===drawing?.camera && !prior.camera.list){
+      if(prior?.camera && (prior.camera===networkCamera || prior.camera===current?.view)){
         Object.assign(prior.camera,{x:prior.x,y:prior.y});
-        drawing.paint();
-      } else if(prior?.view===current && prior.layout===current?.view?.layout && !canvas.querySelector(".networkPlot"))
-        canvas.scrollTo(prior.x,prior.y);
+        if(prior.camera===drawing?.camera) drawing.paint();
+      }
+      if(prior?.view===current && prior.layout===current?.view?.layout && !canvas.querySelector(".networkPlot"))
+        canvas.scrollTo(prior.left,prior.top);
       return;
     }
     if(!live())return;
@@ -1337,12 +1338,12 @@ if (token || embedded) {
     if(!marker)return;
     const camera=marker.closest(".networkPlot") && drawing?.camera;
     if(camera){
-      if(savedGraph?.camera!==camera)savedGraph={camera,x:camera.x,y:camera.y};
+      if(savedGraph?.camera!==camera)savedGraph={...savedGraph,camera,x:camera.x,y:camera.y};
       drawing.center();
     } else {
       const layout=current.view?.layout;
       if(savedGraph?.view!==current || savedGraph.layout!==layout)
-        savedGraph={view:current,layout,x:canvas.scrollLeft,y:canvas.scrollTop};
+        savedGraph={...savedGraph,view:current,layout,left:canvas.scrollLeft,top:canvas.scrollTop};
       const frame=canvas.getBoundingClientRect(),box=marker.getBoundingClientRect();
       canvas.scrollBy(box.left-frame.left+(box.width-canvas.clientWidth)/2,box.top-frame.top+(box.height-canvas.clientHeight)/2);
     }

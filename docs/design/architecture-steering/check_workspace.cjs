@@ -632,6 +632,14 @@ async function check() {
       assert.deepEqual(await position(),manual);
       await button("Follow agent").click();
       await centered(file);
+      await button("List view").click();
+      await trackedFile(file).first().waitFor();
+      await button("Following").click();
+      await button("Graph view").click();
+      await point(file).waitFor();
+      assert.deepEqual(await position(),manual,"leaving Follow in List lost the graph camera");
+      await button("Follow agent").click();
+      await centered(file);
     };
     await restoreCamera("reader.ts");
     const entry=point("reader.ts");

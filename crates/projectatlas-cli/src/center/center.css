@@ -82,7 +82,9 @@ footer button+button{margin-left:0}
 #networkTools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:9px 12px;border-bottom:1px solid var(--line)}
 #networkTools select,#networkTools button{font-size:14px;min-width:36px;padding:5px 8px}
 #networkTools select{max-width:min(100%,210px)}
-#networkTools button:first-of-type{margin-left:auto}
+#networkTools>button:first-of-type{margin-left:auto}
+.listTools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:1 1 335px;min-width:0}
+.listTools small{color:var(--sub);white-space:nowrap}
 #canvas:has(.networkPlot){padding:0;max-height:none;min-height:0;overflow:hidden}
 .networkPlot{user-select:none;position:relative;isolation:isolate;touch-action:none;cursor:grab;height:clamp(380px,calc(100vh - 380px),860px);overflow:hidden}
 .networkPlot:active{cursor:grabbing}
@@ -106,7 +108,13 @@ footer button+button{margin-left:0}
 #canvas .followed{outline:2px solid var(--theme-follow,#85e2ff);outline-offset:3px}
 #canvas .networkFile.followed{z-index:101!important}
 #canvas .networkFile.followed span{display:block}
-.networkEdge{color:var(--mint)}
+.result.networkEdge{display:grid;grid-template-columns:minmax(0,1fr) 22% minmax(0,1fr);align-items:center;gap:6px;overflow-wrap:anywhere}
+.networkEdge small{color:var(--mint);text-align:center}
+@media(max-width:580px){
+  .result.networkEdge{display:block}
+  .networkEdge>*{display:inline-block;max-width:100%}
+  .networkEdge small{margin-inline:8px}
+}
 @media(max-width:580px){.networkPlot{height:53vh}#networkTools select{max-width:47%;flex:1 1 105px}}
 
 .focusPlot .networkFile{background:none;border:none;box-shadow:none;padding:0;min-height:28px}

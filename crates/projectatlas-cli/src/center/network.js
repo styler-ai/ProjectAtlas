@@ -152,18 +152,64 @@ function observePlot(stage,camera,paint){
   return {camera,center,paint,disconnect:()=>observer.disconnect()};
 }
 
+// The list only operates on evidence already in this view. A service cursor
+// always belongs to the underlying graph, independent of display order.
+function drawList(toolbar,view,rows){
+  const limit=48;
+  const box=element("div","","listTools");
+  const search=element("input","");
+  search.type="search";
+  search.maxLength=256;
+  search.placeholder="Filter list";
+  search.setAttribute("aria-label",search.placeholder);
+  search.value=view.filter || "";
+  const sort=chooser("Sort list",[["","Index order"],["from","Source"],["to","Target"],["kind","Relation"]],view.sort || "",value=>{
+    view.sort=value;show(0);
+  });
+  const count=element("small","");
+  count.setAttribute("role","status");
+  const previous=button("Previous results",()=>show(view.offset-limit),"");
+  const next=button("Next results",()=>show(view.offset+limit),"");
+  box.append(search,sort,previous,count,next);
+  toolbar.append(box);
+  search.oninput=()=>{view.filter=search.value;show(0);};
+  function show(offset){
+    const words=search.value.trim().toLowerCase().split(/\s+/);
+    const matches=rows.filter(row=>{
+      const text=[row.from,row.kind,row.to,row.status].join(" ").toLowerCase();
+      return words.every(word=>text.includes(word));
+    });
+    if(sort.value) {
+      const byName=new Intl.Collator(undefined,{numeric:true});
+      matches.sort((a,b)=>byName.compare(a[sort.value],b[sort.value]));
+    }
+    const total=matches.length;
+    const start=view.offset=offset<total?offset:0;
+    previous.hidden=next.hidden=total<=limit;
+    previous.disabled=!start;
+    next.disabled=start+limit>=total;
+    count.textContent=total>limit?(start+1)+"–"+Math.min(start+limit,total)+" of "+total:total+" of "+rows.length;
+    canvas.replaceChildren(...matches.slice(start,start+limit).map(row=>row.draw()));
+    if(!total)canvas.append(element("p","No matches in this view."));
+    canvas.scrollTop=0;
+    graphActivity?.();
+  }
+  show(view.offset || 0);
+}
+
 function drawNetwork({files,links,truncated},camera,actions) {
   const toolbar=byId("networkTools"),summary=byId("summary"),preview=byId("preview");
   const groups=[...new Set(files.flatMap(f=>f.group==null?[]:[f.group]))];
   const basename=path=>path.split("/").pop();
   const colors=["var(--mint)","var(--gold)","var(--sub)","var(--ink)"];
   const names=files.map(file=>basename(file.path));
-  const fileLabel=i=>{
+  const labels=files.map((file,i)=>{
     const name=names[i];
     if(names.indexOf(name)===names.lastIndexOf(name))return name;
-    const parts=files[i].path.split("/");
+    const parts=file.path.split("/");
     return parts.slice(parts.at(-2)==="src"?-3:-2).join("/");
-  };
+  });
+  const fileLabel=i=>labels.indexOf(labels[i])===labels.lastIndexOf(labels[i])?labels[i]:files[i].path;
   const title=edge=>files[edge.source].path+" "+edge.kind.value+" "+files[edge.target].path;
   const byPath=path=>files.findIndex(file=>file.path===path);
   if(byPath(camera.path)<0) camera.path=null;
@@ -180,7 +226,7 @@ function drawNetwork({files,links,truncated},camera,actions) {
   if(files.some(file=>file.group==null)) groupOptions.push(["-","Unconnected in view"]);
   if(!groupOptions.some(([key])=>key===camera.group)) camera.group="";
   const group=chooser("Group",groupOptions,camera.group,value=>{
-    camera.group=value;camera.path=null;Object.assign(camera,home);render();describe();graphActivity?.();
+    camera.group=value;camera.path=selectedEdge=null;camera.offset=0;Object.assign(camera,home);render();describe();graphActivity?.();
   });
   const metric=chooser("Size by",[["degree","Neighbors"],["rank","PageRank"]],camera.metric||"degree",value=>{
     camera.metric=value;paint();graphActivity?.();
@@ -241,12 +287,9 @@ function drawNetwork({files,links,truncated},camera,actions) {
     node.append(element("span",fileLabel(i)));
     node.style.setProperty("--group",file.group==null?"var(--sub)":colors[groups.indexOf(file.group)%colors.length]);
     node.classList.toggle("isolated",file.group==null);
-    node.ondblclick=()=>actions.open(file.path);
+    focusAction(node,()=>actions.open(file.path));
     node.onfocus=node.onpointerenter=()=>{hovered=i;highlight();};
     node.onblur=node.onpointerleave=()=>{hovered=undefined;highlight();};
-    node.onkeydown=e=>{
-      if(e.key==="Enter" && e.shiftKey){e.preventDefault();actions.open(file.path);}
-    };
     stage.append(node);
     return node;
   });
@@ -351,7 +394,8 @@ function drawNetwork({files,links,truncated},camera,actions) {
   function render(){
     visible=files.map((_,i)=>i).filter(active);
     shown=links.map((_,n)=>n).filter(n=>active(links[n].source)&&active(links[n].target));
-    selectedEdge=hovered=undefined;
+    hovered=undefined;
+    toolbar.querySelector(".listTools")?.remove();
     preview.textContent="";
     swap.textContent=camera.list?"Graph view":"List view";
     mode.textContent=camera.orbit?"2D":"3D";
@@ -363,12 +407,25 @@ function drawNetwork({files,links,truncated},camera,actions) {
       return;
     }
     if(camera.list){
-      for(const i of visible){
-        const row=button(files[i].path,()=>select(i),"result networkFileRow");
-        row.dataset.graphFile=files[i].path;
-        canvas.append(row);
-      }
-      for(const n of shown)canvas.append(button(title(links[n]),()=>inspectLink(links[n]),"result networkEdge"));
+      drawList(toolbar,camera,[
+        ...visible.map(i=>({from:files[i].path,to:"",kind:files[i].classification,draw:()=>{
+          const row=button(files[i].path,()=>select(i),"result networkFileRow");
+          row.dataset.graphFile=files[i].path;
+          focusAction(row,()=>actions.open(files[i].path));
+          return row;
+        }})),
+        ...shown.map(n=>{
+          const link=links[n];
+          return {from:files[link.source].path,to:files[link.target].path,kind:link.kind.value,draw:()=>{
+            const row=button("",()=>inspectLink(link),"result networkEdge");
+            row.title=title(link);
+            row.setAttribute("aria-label",row.title);
+            row.append(element("span",fileLabel(link.source)),element("small",link.kind.value+" →"),
+              element("span",fileLabel(link.target)));
+            return row;
+          }};
+        })
+      ]);
       return;
     }
     nodes.forEach((node,i)=>node.hidden=!active(i));
