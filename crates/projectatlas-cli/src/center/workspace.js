@@ -55,7 +55,7 @@ if (token || embedded) {
     if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric)"))
       expandDetails(true);
   },true);
-  let cameraObserver, finder, drag, timeline;
+  let cameraObserver, finder, drag, timeline, openActions;
   // The surface outlives the viewport when a live report redraws the same view.
   function stopDrag() {
     if(!drag) return;
@@ -136,6 +136,10 @@ if (token || embedded) {
     nav.querySelectorAll(".tab").forEach((b,i)=>b.setAttribute("aria-current",String(i===page)));
     surface.replaceChildren();
     details.replaceChildren();
+    const menu=tools.querySelector(".viewOptions");
+    if(!refresh || page!==1) openActions=null;
+    else if(menu) openActions=menu.matches(":popover-open") ?
+      {key:viewKey,label:document.activeElement?.textContent?.slice(0,40)} : null;
     tools.replaceChildren();
     rail.hidden=page!==1;
     outline.hidden=true;
@@ -2153,7 +2157,13 @@ if (token || embedded) {
         if(event.target.closest("button")) viewActions.hidePopover();
       },true);
       tools.append(more,viewActions);
+      if(openActions?.key===viewKey && !document.hidden) {
+        viewActions.showPopover({source:more});
+        if(document.activeElement===document.body)
+          ([...viewActions.children].find(item=>item.textContent===openActions.label) || more).focus({preventScroll:true});
+      }
     } else tools.append(...viewActions.children);
+    openActions=null;
 
     const footer=element("footer","");
     if(hierarchy) footer.append(locationLabel);
@@ -2182,6 +2192,8 @@ if (token || embedded) {
   // Timers can be suspended while a tab is hidden. Invalidate before
   // displaying cached overlays and require a new confirmation on return.
   function visibility(){
+    openActions=null;
+    tools.querySelector(".viewOptions")?.hidePopover();
     timeline?.close();
     stopDrag();
     sharedSelection?.stop();
