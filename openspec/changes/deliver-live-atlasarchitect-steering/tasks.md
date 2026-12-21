@@ -26,5 +26,5 @@ Use the [Monitor design](design.md#4-architecture-monitor) and [acceptance scena
 
 - **2.3** checks scoped SQLite history, replay, gaps, access changes and deduplication after restart.
 - **2.5** checks agent-designed views, the step line, topic bars and accessible table against the same Rust results. Check screen reader output and focus with charts shown and hidden.
-- **2.6** checks Opportunities, candidate review, live updates and verified fixes. Change intent without changing imports. Test a burst of saves without a model call.
+- **2.6** checks Opportunities, candidate review, live updates and verified fixes. Run [the graph check](../../../docs/design/architecture-steering/check_graph.cjs) for an unused helper, a caller, an export and dynamic registration. Verify that a save expires the result and leaves assessed counts unchanged. Change intent without changing imports. Test a burst of saves without a model call.
 - **2.7** repeats the workflow on the [installed candidate](../verify-installed-rc2-architecture-workflows/tasks.md) in two windows, at narrow and desktop widths and in light and dark themes.

@@ -55,6 +55,59 @@ async function verifyMcp(executable, options, args, expected) {
     }
 }
 
+async function checkUsage(executable,browser) {
+  const cwd=checkout("atlas-usage-");
+  const options={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
+  const page=await browser.newPage({viewport:{width:1440,height:900}});
+  page.setDefaultTimeout(10000);
+  const button=name=>page.getByRole("button",{name,exact:true});
+  const result=text=>page.getByRole("heading",{name:"Declaration usage · "+text,exact:true});
+  let service;
+  try {
+    writeFileSync(join(cwd,"helpers.rs"),"fn unused() {}\npub fn exported() {}\nfn used() {}\npub fn start() { used(); }\n");
+    execFileSync(executable,["init"],options);
+    service=startLocal(executable,["center"],options);
+    await page.goto(await service.link(10000));
+    await button("Architecture Monitor").click();
+    await page.locator('[data-control="tag-dead-code"]').click();
+    await button("Open graph").click();
+    const file=async path=>{
+      await page.locator('.networkFile[title="'+path+'"]').dblclick();
+      await page.getByLabel("Layout",{exact:true}).selectOption("dependencies");
+    };
+    const check=async (name,status)=>{
+      await page.getByLabel("Exact symbol").fill(name);
+      await button("Apply").click();
+      await page.locator("#inspector h2").filter({hasText:name}).waitFor();
+      await button("Check usage in Monitor").press("Enter");
+      await result(status).waitFor();
+      await page.locator(".monitor strong").filter({hasText:"fn "+name}).waitFor();
+      assert.match(await page.locator('[data-control="tag-dead-code"]').innerText(),/Unchecked/);
+    };
+    await file("helpers.rs");
+    for(const name of ["used","exported"]) {
+      await check(name,"No candidate");
+      await button("Open graph").click();
+    }
+    await check("unused","Candidate");
+    writeFileSync(join(cwd,"handler.rs"),'fn receive() {}\npub fn configure() { install_callback("receive"); }\n');
+    await page.getByText(/Select a declaration in the graph/).waitFor();
+    assert.equal(await result("Candidate").count(),0);
+    await button("Open graph").click();
+    await button("Check usage in Monitor").click();
+    await result("Inconclusive").waitFor();
+    await page.getByText(/unresolved usage/).waitFor();
+    await button("Open graph").click();
+    await button("Network").click();
+    await file("handler.rs");
+    await check("receive","Inconclusive");
+  } finally {
+    await page.close();
+    await service?.close();
+    rmSync(cwd,{recursive:true,force:true});
+  }
+}
+
 async function check() {
   const {executable,screenshot}=require("./native.cjs")({capture:true});
   const cwd = checkout("atlas-browser-");
@@ -117,6 +170,7 @@ async function check() {
     await page.getByLabel("Exact symbol").fill("run");
     await button("Apply").click();
     await button(/function.*work/).first().waitFor();
+    assert.equal(await button("Check usage in Monitor").count(),0);
     await button("Open declaration").click();
     await page.getByRole("dialog").getByText(/function run/).waitFor();
     await page.keyboard.press("Escape");
@@ -489,8 +543,9 @@ async function check() {
         }
       }
     }
+    await checkUsage(executable,browser);
     assert.deepEqual(errors,[]);
-    console.log("Verified local and external edges, symbols, backlinks, ambiguous imports, partial coverage, CLI and MCP evidence, stale revisions, keyboard and unresolved references");
+    console.log("Verified declaration checks, local and external edges, symbols, backlinks, ambiguous imports, partial coverage, CLI and MCP evidence, stale revisions, keyboard and unresolved references");
   } catch (error) {
     if (page) console.error((await page.locator("body").innerText()).slice(0,800));
     throw error;

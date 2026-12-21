@@ -169,7 +169,7 @@ pub(super) fn impact_findings(
 }
 
 /// Compute dead-code findings before the larger VCS impact result set is retained.
-fn dead_code_findings(
+pub(super) fn dead_code_findings(
     store: &AtlasStore,
     nodes: &BTreeMap<String, DetailedRelationNode>,
     edges: &[LocalEdge],

@@ -781,8 +781,8 @@ fn monitor_waits_for_a_comparable_assessment_after_a_switch() -> Result<(), Box<
         "monitor carried an earlier judgment into the new branch",
     )?;
     publish(&mut store, "changed")?;
-    submit(&store, "orders", "beta", "again", claim)?;
-    let assessed = submit(&store, "orders", "beta", "confirmed", finding)?;
+    submit(&store, "orders", "beta", "again", claim.clone())?;
+    let assessed = submit(&store, "orders", "beta", "confirmed", finding.clone())?;
     let resumed = read_monitor(&store, 10, &query)?;
     require(
         resumed.trend.len() == 1
@@ -790,6 +790,15 @@ fn monitor_waits_for_a_comparable_assessment_after_a_switch() -> Result<(), Box<
                 point.revision == assessed && point.change.is_none() && point.open == 1
             }),
         "monitor did not resume at a verified baseline",
+    )?;
+    let unrelated = MonitorQuery {
+        topic: Some(MemoryKey::try_from("dead-code".to_owned())?),
+        ..MonitorQuery::default()
+    };
+    let unassessed = read_monitor(&store, 10, &unrelated)?;
+    require(
+        unassessed.checked == 0 && unassessed.trend.is_empty(),
+        "a branch baseline manufactured a zero for an unchecked topic",
     )?;
     let preview = store.compact_review_origins(20, None, Some(0), None)?;
     store.compact_review_origins(20, None, Some(0), preview.preview_token.as_deref())?;
@@ -799,6 +808,31 @@ fn monitor_waits_for_a_comparable_assessment_after_a_switch() -> Result<(), Box<
             && retained.trend.len() == 1
             && retained.open == 1,
         "pruning invented a branch change or erased a comparable baseline",
+    )?;
+    publish(&mut store, "next")?;
+    submit(&store, "payments", "gamma", "revisit", claim.clone())?;
+    let mut observation = assessment();
+    observation["assessment"]["outcome"] = json!({"kind":"observation"});
+    observation["assessment"]["tags"] = json!(["security"]);
+    submit(&store, "payments", "gamma", "checked", observation)?;
+    submit(&store, "orders", "gamma", "refresh", claim)?;
+    let baseline = submit(&store, "orders", "gamma", "reproduced", finding)?;
+    let verified = read_monitor(
+        &store,
+        10,
+        &MonitorQuery {
+            topic: Some(MemoryKey::try_from("security".to_owned())?),
+            ..MonitorQuery::default()
+        },
+    )?;
+    require(
+        verified.checked == 1
+            && verified.open == 0
+            && verified.trend.len() == 1
+            && verified.trend.first().is_some_and(|point| {
+                point.revision == baseline && point.change.is_none() && point.open == 0
+            }),
+        "an explicit observation did not establish a scoped zero at the branch baseline",
     )?;
     Ok(())
 }

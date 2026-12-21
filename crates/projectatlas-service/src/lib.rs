@@ -15,7 +15,7 @@ pub use analysis::{
     AnalysisFinding, AnalysisFindingKind, AnalysisNode, AnalysisStatus, EntrypointProfile,
     EntrypointProfileCoverage, EntrypointProfileResult, GitImpactSelection, RelationAnalysisDraft,
     RelationAnalysisMode, RelationAnalysisQuery, RelationAnalysisReport, RelationAnalysisWork,
-    VcsImpact, load_relation_analysis,
+    VcsImpact, declaration_usage, load_relation_analysis,
 };
 pub use federation::{
     FederatedAnalysisDraft, FederatedAnalysisReport, FederatedDetailedRelationDraft,

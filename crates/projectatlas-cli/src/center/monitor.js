@@ -1,7 +1,7 @@
 "use strict";
 // The Rust projection supplies counts, coverage and every transition. This view
 // only formats those results and requests another scope on deliberate navigation.
-function renderMonitor(panel,report,query,read,reviewLabel,showTarget) {
+function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,openGraph) {
   const names={dry:"DRY",yagni:"YAGNI","dead-code":"Dead code",patterns:"Patterns",security:"Security",architecture:"Architecture"};
   const name=tag=>Object.hasOwn(names,tag)?names[tag]:tag[0].toUpperCase()+tag.slice(1).replaceAll("-"," ");
   const when=event=>new Date(event.recorded_at*1000).toLocaleString();
@@ -13,7 +13,7 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget) {
   };
   const chart=element("section","","ledger");
   const heading=element("div","","heading");
-  const checked=report.checked || report.open || report.trend.length;
+  const checked=report.checked || report.open;
   const filter=element("details","","monitorFilters");
   filter.dataset.subject="@filters";
   const active=Object.entries(query).filter(([key,v])=>v && !["topic","at","after"].includes(key));
@@ -56,7 +56,7 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget) {
   form.append(submit,clear);
   filter.append(form);
   panel.append(filter);
-  const total=element("strong",checked?String(report.open):"—","openCount");
+  const total=element("strong",report.open || checked && !report.partial?String(report.open):"—","openCount");
   heading.setAttribute("role","status");
   heading.setAttribute("aria-atomic","true");
   const title=element("h2",report.open===1?"Open finding":"Open findings");
@@ -141,7 +141,7 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget) {
     const row=Object.hasOwn(report.topics,tag)?report.topics[tag]:null;
     const pick=()=>read({...query,after:undefined,topic:query.topic===tag?undefined:tag});
     const b=control("","tag-"+tag,pick,"topicBar");
-    b.disabled=!row;
+    b.disabled=!row && (tag!=="dead-code" || !!query.at);
     b.setAttribute("aria-pressed",String(query.topic===tag));
     b.append(element("span",name(tag)));
     const track=element("span","","track");
@@ -165,11 +165,11 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget) {
   }
   health.append(element("small","Counts cover assessed subjects. Topics can overlap."));
   health.append(coverage);
-  if(query.topic && !Object.hasOwn(report.topics,query.topic)) health.append(control("All topics","clear",()=>read({...query,topic:undefined,after:undefined})));
+  if(query.topic && (query.topic!=="dead-code" || query.at) && !Object.hasOwn(report.topics,query.topic)) health.append(control("All topics","clear",()=>read({...query,topic:undefined,after:undefined})));
   const list=element("section","","ledger opportunities");
   list.append(element("h2","Opportunities"));
   if(report.unclassified) list.append(element("small",report.unclassified+" older reports have no classification."));
-  if(!report.opportunities.length) list.append(element("p",active.length?"No findings match these filters.":checked?"No open findings in this scope.":"An agent’s findings will appear here with evidence and trade-offs."));
+  if(!report.opportunities.length) list.append(element("p",active.length?"No findings match these filters.":report.partial?"No open findings in the checked portion.":checked?"No open findings in this scope.":"An agent’s findings will appear here with evidence and trade-offs."));
   for(const row of report.opportunities) {
     const {assessment:a}=row;
     const item=element("details","");
@@ -184,5 +184,24 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget) {
   }
   if(query.after) list.append(control("First findings","first",()=>read({...query,after:undefined})));
   if(report.next_after) list.append(control("More findings","more",()=>read({...query,after:report.next_after})));
+  if(!query.at && query.topic==="dead-code") {
+    const check=element("section","","ledger opportunities");
+    const heading=element("div","","heading");
+    const title=element("h2","Declaration usage");
+    check.setAttribute("aria-live","polite");
+    heading.append(title,control("Open graph","usage-graph",openGraph,"choice"));
+    check.append(heading);
+    if(usage) {
+      const {anchor,result}=usage;
+      title.textContent+=" · "+(result?name(result.status):"No candidate");
+      const explanation=result?.status==="candidate"?"Atlas found no incoming references to this private declaration in the checked scope.":
+        result?result.summary[0].toUpperCase()+result.summary.slice(1)+".":"The declaration is exported or has a known reference.";
+      check.append(element("strong",anchor.file+" · "+anchor.signature),element("p",explanation));
+      if(result) check.append(element("small","Ask an agent to verify external callers, registration and runtime uses before considering removal."));
+    } else {
+      check.append(element("p","Select a declaration in the graph and choose Check usage in Monitor."));
+    }
+    panel.append(check);
+  }
   panel.append(chart,health,list);
 }

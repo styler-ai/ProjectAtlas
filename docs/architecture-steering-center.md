@@ -132,6 +132,14 @@ Open **Architecture Monitor** to see findings for this checkout. Only a reviewer
 
 Choose a topic or open **Filters** to narrow the results. A single finding can affect several topics. The headline counts each subject once. **Check details** shows coverage, impact, confidence and when each topic was assessed. **Opportunities** lists the evidence behind the count. Expand a finding to compare the recommendation with alternatives. Use **Show in architecture** to inspect the component or connection and **Back to finding** to return.
 
+To check a possible unused declaration, open **Code & Docs Graph**, select the declaration and choose **Check usage in Monitor** in its details. The live **Dead code** topic shows the result above the charts. This check covers one exact declaration across all indexed relation families, even if the graph shows only one type of link.
+
+- **Candidate** means a private declaration has no trusted incoming reference in the checked scope. Ask an agent to check external callers, registration, runtime dispatch and tests before suggesting removal.
+- **Inconclusive** means the available evidence cannot rule out a use.
+- **No candidate** includes exports and declarations with a known use.
+
+The check runs on request and expires when the checkout or index changes. Only a separate assessment changes the finding count or history.
+
 Each step on the line represents a recorded change. A failed check leaves the finding open. Only a successful verification after acceptance counts as a fix. Dismissals and exceptions have separate labels. Choose a point or its row in **Change table** for a read-only snapshot. **Return to Live** restores the latest results. A live status filter hides the trend because earlier reports cannot establish today's review status.
 
 The local view checks up to 64 assessed subjects, returns eight findings per page and reads the last 129 review changes. Earlier records, retirement and a branch change can shorten the comparable period. After a break, existing findings stay visible. The trend resumes at a new baseline once the affected subjects have been reassessed. Partial coverage hides the line and disables historical drill-down. An unavailable source never counts as a verified fix. A shared selection gives no access to the Monitor.

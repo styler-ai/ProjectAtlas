@@ -380,6 +380,26 @@ fn impact_dead_code_control_releases_each_bounded_phase() -> Result<(), Box<dyn 
     let discovery_cancellation = IndexCancellation::new();
     let discovery_control =
         IndexWorkControl::new(discovery_cancellation.clone(), Some(Duration::from_secs(5)));
+    let direct_cancel = IndexCancellation::new();
+    let control = IndexWorkControl::new(direct_cancel.clone(), Some(Duration::from_secs(5)));
+    let direct =
+        cancel_at_analysis_phase(AnalysisPhaseEvent::DeadCodeDiscovery, direct_cancel, || {
+            super::declaration_usage(
+                &store,
+                query.relations.anchor.clone(),
+                query.relations.budget,
+                Some(&control),
+            )
+        })?;
+    require(
+        matches!(
+            direct,
+            Err(ServiceError::Db(DbError::IndexWork(
+                projectatlas_core::IndexWorkFailure::Cancelled { .. }
+            )))
+        ) && !store.has_active_transaction(),
+        "cancelled declaration usage retained the read snapshot",
+    )?;
     let mut discovery_work = SupplementalWork::default();
     let discovery = cancel_at_analysis_phase(
         AnalysisPhaseEvent::DeadCodeDiscovery,
@@ -6423,6 +6443,35 @@ fn dead_code_requires_complete_exact_usage_scope() -> Result<(), Box<dyn Error>>
                 && finding.status == AnalysisStatus::Candidate
         }),
         "declaration with trusted inbound calls was reported as dead code",
+    )?;
+
+    for (path, name, signature, report) in [
+        ("src/a.rs", "d_unused", "fn d_unused()", &unused),
+        ("src/b.rs", "b_hub", "fn b_hub()", &used),
+    ] {
+        let q = exact_symbol_impact_query(path, name, signature)?.relations;
+        let direct = super::declaration_usage(&store, q.anchor, q.budget, None)?;
+        let expected = report
+            .findings
+            .iter()
+            .find(|f| f.kind == AnalysisFindingKind::DeadCode);
+        require(
+            direct.as_ref().map(|f| (f.status, &f.summary))
+                == expected.map(|f| (f.status, &f.summary)),
+            "declaration check disagrees with impact analysis",
+        )?;
+    }
+
+    let mut partial = exact_symbol_impact_query("src/a.rs", "d_unused", "fn d_unused()")?.relations;
+    if let RelationAnchor::Symbol { signature, .. } = &mut partial.anchor {
+        *signature = None;
+    }
+    require(
+        matches!(
+            super::declaration_usage(&store, partial.anchor, partial.budget, None),
+            Err(ServiceError::InvalidInput(_))
+        ),
+        "name-only usage check was accepted",
     )?;
 
     let mut incomplete = exact_symbol_impact_query("src/a.rs", "a_long", "fn a_long()")?;

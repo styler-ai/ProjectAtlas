@@ -3,7 +3,7 @@ if (token || embedded) {
   const nav = document.querySelector("nav"), picker = byId("worktrees");
   const surface = byId("surface"), details = byId("details"), tools = byId("tools");
   const pages = ["Overview","Architecture","Code & Docs Graph","Token Savings","Architecture Monitor"];
-  let monitorQuery={},findingReturn,monitorPosition;
+  let monitorQuery={},findingReturn,monitorPosition,usage;
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
   let following=false, previousCamera, expiry, pollController, detailController, stack = [], viewId, viewKey;
   let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
@@ -106,7 +106,7 @@ if (token || embedded) {
     levelOffset=0;
     selectedComponent=restoreCard=layerGesture=null;
     monitorQuery={};
-    findingReturn=monitorPosition=null;
+    findingReturn=monitorPosition=usage=null;
     slot = next;
     picker.selectedIndex = slot;
     viewId = agent = pendingAgent = focus = viewKey = null;
@@ -215,6 +215,17 @@ if (token || embedded) {
   function setup() {
     initialized = true;
     openMap = mapSource;
+    openUsage=(anchor,snapshot,status)=>{
+      const selected=()=>page===2 && !pendingRead && status.isConnected && graphContext()===snapshot;
+      if(!selected()) return;
+      detail({op:"usage",anchor,snapshot},status,result=>{
+        if(!selected()) return;
+        usage={anchor,snapshot,result};
+        monitorQuery={topic:"dead-code"};
+        monitorPosition=null;
+        show(4);
+      });
+    };
     graphContext = () => live() ? here().revision : null;
     graphActivity=markGraph;
     pauseGraph=()=>{if(page===2 && following)stopFollowing();};
@@ -379,7 +390,7 @@ if (token || embedded) {
       else if(pending) delay=55;
       if (!initialized) setup();
       else if (redraw && page<2) show(page,true);
-      else if(page===4 && (here().model!==prior?.model || here().status!==prior?.status || here().compacted!==prior?.compacted)) monitor();
+      else if(page===4 && (here().revision!==prior?.revision || here().model!==prior?.model || here().status!==prior?.status || here().compacted!==prior?.compacted)) monitor();
       else if (page<2) updateActivityTimes();
       if(timeline?.open && live() && (here().status!==prior?.status ||
          here().compacted!==prior?.compacted || here().model!==prior?.model))
@@ -817,6 +828,7 @@ if (token || embedded) {
       surface.replaceChildren(element("p",status+" · waiting for verified evidence","notice"));
       return;
     }
+    if(usage && usage.snapshot!==here().revision) usage=null;
     monitorQuery=next;
     if(next.at) tools.append(element("strong","History · r"+next.at),button("Return to Live",()=>monitor({...next,at:undefined,after:undefined})));
     const panel=element("div","","monitor");
@@ -836,7 +848,7 @@ if (token || embedded) {
         following=false;
         if(here().catalog?.hasProposals) here().extra={trail:[null]};
         show(1);
-      });
+      },usage,()=>show(2));
       for(const row of panel.querySelectorAll("details")) row.open=expanded.has(row.dataset.subject);
       if(draft) for(const field of panel.querySelectorAll(".monitorFilters [name]")) {
         if(draft.has(field.name)) field.value=draft.get(field.name);

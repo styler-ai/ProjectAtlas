@@ -149,7 +149,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Health checks and evidence
 
 - **WHEN** a reader opens Architecture Monitor from Architecture or Graph
-- **THEN** show an open findings trend and labeled horizontal bars for Security, DRY, YAGNI, Patterns, Dead code and Architecture above Opportunities. Include impact, coverage and last check. Distinguish unchecked, partial, pending and stale results from zero. Selecting a bar or time point reveals the corresponding authorized findings and evidence. Provide the same values and actions by keyboard and in a labeled semantic table. With charts shown or hidden, screen readers can identify scope, topic or period, count, impact, coverage, last check and selection. Announce the filtered result count without moving focus.
+- **THEN** show an open findings trend and labeled horizontal bars for Security, DRY, YAGNI, Patterns, Dead code and Architecture above Opportunities. Include impact, coverage and last check. Distinguish unchecked, partial, pending and stale results from zero. A comparable classified observation can establish a zero when the trend resumes. A branch switch alone cannot. Selecting a bar or time point reveals the corresponding authorized findings and evidence. Provide the same values and actions by keyboard and in a labeled semantic table. With charts shown or hidden, screen readers can identify scope, topic or period, count, impact, coverage, last check and selection. Announce the filtered result count without moving focus.
 
 #### Scenario: A reviewer revisits an intentional design
 
@@ -160,6 +160,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 
 - **WHEN** an unused helper, a public export and a dynamically registered handler have no visible callers
 - **THEN** reuse Atlas dead code analysis and preserve its coverage limits. Keep candidates and inconclusive results distinct from assessed findings. Require agent review of external and dynamic uses before recommending removal.
+- **AND** let a reader check an exact declaration from Code & Docs Graph. Show the result separately in the live Dead code topic. Discard it on a checkout or index change. Do not start a background scan, change assessment counts or attach a live result to History.
 
 #### Scenario: Open findings over time
 

@@ -492,6 +492,9 @@ fn handle(
     let Ok(request) = serde_json::from_value(input) else {
         return reply(stream, "400 Bad Request", "text/plain", "Invalid selector");
     };
+    if graph_only && matches!(request, graph::Request::Usage { .. }) {
+        return reply(stream, "403 Forbidden", "text/plain", "Monitor unavailable");
+    }
     respond(stream, checkout, &request, deadline, session.expires)
 }
 

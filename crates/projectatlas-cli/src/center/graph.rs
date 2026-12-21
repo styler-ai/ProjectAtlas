@@ -64,6 +64,13 @@ pub(super) enum Request {
         /// Opaque service continuation for this query.
         cursor: Option<String>,
     },
+    /// Check one exact declaration for the live Architecture Monitor.
+    Usage {
+        /// Exact project, generation and purpose binding.
+        snapshot: String,
+        /// The inspected declaration, independent of graph filters.
+        anchor: RelationAnchor,
+    },
     /// Inspect a bounded range of one verified source or document.
     Slice {
         /// Opaque project, generation and purpose binding.
@@ -119,6 +126,7 @@ fn project(
         Request::StartingPoints { snapshot }
         | Request::Network { snapshot, .. }
         | Request::Graph { snapshot, .. }
+        | Request::Usage { snapshot, .. }
         | Request::Slice { snapshot, .. }
             if snapshot != id =>
         {
@@ -127,6 +135,19 @@ fn project(
         _ => {}
     }
     match request {
+        Request::Usage { anchor, .. } => {
+            let result = projectatlas_service::declaration_usage(
+                store,
+                anchor.clone(),
+                relation_budget(1)?,
+                Some(control),
+            )?;
+            Ok(serde_json::to_string(&result.map(|finding| {
+                json!({
+                    "status": finding.status, "summary": finding.summary,
+                })
+            }))?)
+        }
         Request::StartingPoints { .. } => {
             use projectatlas_core::language::ContentClassification::{Documentation, Source};
             use projectatlas_service::architecture::starting_points;
@@ -178,8 +199,6 @@ fn project(
             if !(1..=4).contains(depth) || ((*map || *communities) && *depth > 2) {
                 return Err(invalid("depth_limit"));
             }
-            let limits = GraphLimits::new(24, 4, *depth, OUTPUT)
-                .map_err(|_error| invalid("invalid_limit"))?;
             let query = DetailedRelationQuery {
                 anchor: anchor.clone(),
                 direction: *direction,
@@ -191,16 +210,7 @@ fn project(
                 resolution: RelationResolutionFilter::Any,
                 include_occurrences: true,
                 content_selection: *selection,
-                budget: DetailedRelationBudget::from_graph_limits(limits).with_aggregate_limits(
-                    // Inspect at most a page before returning a continuation. A larger
-                    // frontier could exhaust the node budget before projecting any rows.
-                    Some(24),
-                    Some(50),
-                    Some(50),
-                    None,
-                    None,
-                    Some(2000),
-                )?,
+                budget: relation_budget(*depth)?,
                 cursor: cursor.clone(),
             };
             if *communities {
@@ -324,6 +334,24 @@ fn project(
             })
         }
     }
+}
+
+/// Bound graph exploration and declaration checks to the same read budget.
+fn relation_budget(depth: u32) -> Result<DetailedRelationBudget, CliError> {
+    let limits =
+        GraphLimits::new(24, 4, depth, OUTPUT).map_err(|_error| invalid("invalid_limit"))?;
+    Ok(
+        DetailedRelationBudget::from_graph_limits(limits).with_aggregate_limits(
+            // Inspect at most a page before returning a continuation. A larger
+            // frontier could exhaust the node budget before projecting any rows.
+            Some(24),
+            Some(50),
+            Some(50),
+            None,
+            None,
+            Some(2000),
+        )?,
+    )
 }
 
 /// Use one revision for graph requests and architecture links.

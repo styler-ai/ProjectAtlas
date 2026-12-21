@@ -6,7 +6,7 @@ const token = embedded?"":location.hash.slice(1);
 if(!embedded)history.replaceState(null, "", "/");
 const trail = [];
 let slot = 0, renderedRevision, sourceRevision;
-let openGraphPresets, openMap, graphContext, graphRetry, pendingRead, networkCamera, graphActivity, pauseGraph;
+let openGraphPresets, openMap, openUsage, graphContext, graphRetry, pendingRead, networkCamera, graphActivity, pauseGraph;
 
 // View settings stay local. Apply them to a fresh read of the active checkout.
 function graphPresets(){
@@ -277,6 +277,11 @@ function inspect(node) {
     button("Find communities", () => load({...options(anchor,current.snapshot),depth:2,communities:true})),
     button("Documentation backlinks", () => load({...options({kind:"file",file:anchor.file},current.snapshot,"inbound","documents"),selection:"both"})));
   if(openMap) inspector.append(button("Map dependencies",()=>openMap(anchor)));
+  if(openUsage && anchor.symbol_kind && anchor.signature) {
+    const snapshot=current.snapshot, status=element("div","");
+    status.setAttribute("role","status");
+    inspector.append(button("Check usage in Monitor",()=>openUsage(anchor,snapshot,status)),status);
+  }
   const coverage = element("details","");
   coverage.append(element("summary","Coverage and provenance"));
   for (const c of node.coverage || []) {

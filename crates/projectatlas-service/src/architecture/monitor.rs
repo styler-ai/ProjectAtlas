@@ -104,7 +104,7 @@ struct Finding {
     report: Option<MemoryRevision>,
     /// Unresolved, including deferred work.
     open: bool,
-    /// The report matched the requested scope when it was made.
+    /// The latest classified assessment matched the requested scope, including a clean observation.
     selected: bool,
 }
 
@@ -112,10 +112,13 @@ impl Finding {
     /// Replay one already-authorized transition in commit order.
     fn apply(&mut self, event: &ReviewEvent, query: &MonitorQuery) -> Option<FindingChange> {
         let change = match &event.request.change {
-            ReviewAction::Assess { assessment }
-                if matches!(assessment.outcome, Some(AssessmentOutcome::Finding { .. })) =>
-            {
-                self.selected = query.includes(event, assessment) && query.tagged(assessment);
+            ReviewAction::Assess { assessment } => {
+                self.selected = assessment.outcome.is_some()
+                    && query.includes(event, assessment)
+                    && query.tagged(assessment);
+                if !matches!(assessment.outcome, Some(AssessmentOutcome::Finding { .. })) {
+                    return None;
+                }
                 let prior = self.report.replace(event.revision);
                 if self.open {
                     FindingChange::Reassessed
@@ -481,6 +484,10 @@ pub fn read_monitor(store: &AtlasStore, now: i64, query: &MonitorQuery) -> Servi
                 }
             }
             if baseline > 1 && revision == baseline {
+                // A new segment alone cannot establish a zero for an unrelated topic.
+                if !states.values().any(|state| state.selected) {
+                    continue;
+                }
                 change = None;
             } else if revision < baseline || change.is_none() {
                 continue;

@@ -1017,7 +1017,7 @@ fn load_relation_analysis_with_closure_deadline(
     let community_evidence_complete =
         relation_evidence_complete(&relations, &nodes, &edges, query, &closure, true);
     let dead_code_generation =
-        dead_code_scope_complete(&relations, query).then_some(relations.generation);
+        dead_code_scope_complete(&relations, &query.relations).then_some(relations.generation);
     check_control(control)?;
     let vcs_load = if query.mode == RelationAnalysisMode::Impact {
         let selection = query.vcs.clone().unwrap_or(GitImpactSelection::WorkingTree);
@@ -3821,28 +3821,86 @@ fn relation_evidence_complete(
         })
 }
 
-/// Determine whether the exact inbound scope can support dead-code candidates.
-fn dead_code_scope_complete(
-    report: &DetailedRelationReport,
-    query: &RelationAnalysisQuery,
-) -> bool {
-    let exact_symbol_anchor = matches!(
-        &query.relations.anchor,
+/// Check one declaration with the same conservative rules as impact analysis, without Git.
+///
+/// An empty result means no candidate was identified, including for exported symbols.
+///
+/// # Errors
+/// Returns an error for an inexact selector, stale publication or interrupted read.
+pub fn declaration_usage(
+    store: &AtlasStore,
+    anchor: RelationAnchor,
+    budget: DetailedRelationBudget,
+    control: Option<&IndexWorkControl>,
+) -> ServiceResult<Option<AnalysisFinding>> {
+    if !exact_declaration(&anchor) {
+        return Err(ServiceError::InvalidInput(
+            "expected an exact declaration".into(),
+        ));
+    }
+    let query = DetailedRelationQuery {
+        anchor,
+        direction: RelationDirection::Inbound,
+        relation: None,
+        minimum_confidence: ConfidenceClass::Low,
+        resolution: RelationResolutionFilter::Resolved,
+        include_occurrences: false,
+        content_selection: ContentSelection::UnspecifiedLegacy,
+        budget,
+        cursor: None,
+    };
+    super::with_index_read_snapshot(store, || {
+        let report = load_detailed_relations(store, &query, control)?;
+        let generation = dead_code_scope_complete(&report, &query).then_some(report.generation);
+        let nodes = collect_nodes(&report, control)?;
+        let edges = collect_report_edges(&report, control)?;
+        let topology =
+            serialized_bytes_controlled(&(nodes.values().collect::<Vec<_>>(), &edges), control)?;
+        let remaining = query
+            .budget
+            .intermediate_bytes()
+            .saturating_sub(report.work.intermediate_bytes)
+            .saturating_sub(topology);
+        Ok(impact::dead_code_findings(
+            store,
+            &nodes,
+            &edges,
+            generation,
+            report.anchor.entity.key(),
+            remaining,
+            &mut SupplementalWork::default(),
+            control,
+        )?
+        .pop())
+    })
+}
+
+/// A name alone cannot disambiguate overloads.
+fn exact_declaration(anchor: &RelationAnchor) -> bool {
+    matches!(
+        anchor,
         RelationAnchor::Symbol {
             symbol_kind: Some(_),
             signature: Some(_),
             ..
         }
-    );
+    )
+}
+
+/// Determine whether the exact inbound scope can support dead-code candidates.
+fn dead_code_scope_complete(
+    report: &DetailedRelationReport,
+    query: &DetailedRelationQuery,
+) -> bool {
     let exact_total = matches!(
         report.total,
         RelationTotalState::Exact(total) if total == u64::from(report.returned)
     );
-    query.relations.direction == RelationDirection::Inbound
-        && query.relations.relation.is_none()
-        && query.relations.resolution == RelationResolutionFilter::Resolved
-        && query.relations.minimum_confidence == ConfidenceClass::Low
-        && exact_symbol_anchor
+    query.direction == RelationDirection::Inbound
+        && query.relation.is_none()
+        && query.resolution == RelationResolutionFilter::Resolved
+        && query.minimum_confidence == ConfidenceClass::Low
+        && exact_declaration(&query.anchor)
         && exact_total
         && !report.truncated
         && report.continuation.is_none()

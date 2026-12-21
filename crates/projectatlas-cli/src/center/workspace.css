@@ -168,8 +168,8 @@ nav .brand{margin:0 6px 22px}
 .topicBar .track{height:8px;border-radius:4px;background:var(--base);overflow:hidden}
 .topicBar .track span{display:block;height:100%;background:var(--mint);border-radius:4px}
 .monitor .ledger>small{margin-top:12px}
-.opportunities{grid-column:1/-1}
-.opportunities details{border-top:1px solid var(--line);padding-block:12px;overflow-wrap:anywhere}
+.opportunities{grid-column:1/-1;overflow-wrap:anywhere}
+.opportunities details{border-top:1px solid var(--line);padding-block:12px}
 .opportunities summary span{margin-left:10px}
 .opportunities summary small{margin:5px 0 0 19px}
 .opportunities .action{width:auto;margin:12px 6px 0 0}
