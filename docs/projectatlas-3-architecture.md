@@ -3393,6 +3393,11 @@ and native platform checks. Ordinary issue map edits stay with IssueOps. A chang
 that also touches source keeps all its code checks. See [which checks run](workflow.md#which-checks-run)
 for the event and path rules.
 
+The local hook checks the candidate before submission. A PR runs the selected
+end-to-end suites on Linux and Windows. Windows can run navigation alongside
+the remaining suites. Their selection follows the trusted test targets even
+if the native platform matrix omits Windows.
+
 The native, optimized and Windows shipping jobs can start together. Optimized
 measurements run when the symbols crate and a platform are selected. Current-read
 tests also require a compile row. Windows shipping requires a Windows compile
@@ -3419,11 +3424,12 @@ flowchart TB
     Drift[Merge queue or drift check] --> Full
     Scope & Full --> Run[Start selected jobs together]
     Run --> Repo[IssueOps, Mermaid<br/>and policy checks]
-    Run --> Rust[Rust checks<br/>and tests]
+    Run --> Rust[Linux Rust checks<br/>and tests]
+    Run --> Suites[Windows end-to-end<br/>test groups]
     Run --> Native[Native tests and<br/>Windows diagnostics]
     Run --> Opt[Optimized tests<br/>by platform]
     Run --> Shipping[Windows shipping<br/>reproducibility]
-    Repo & Rust & Native & Opt & Shipping --> Verify{All required jobs passed?}
+    Repo & Rust & Suites & Native & Opt & Shipping --> Verify{All required jobs passed?}
     Verify -->|No| Fail[Verification failed]
     Verify -->|Yes| Proof[Verified source]
     Edit[PR title or body edit] --> Reuse{Same successful run<br/>for PR, base and head?}

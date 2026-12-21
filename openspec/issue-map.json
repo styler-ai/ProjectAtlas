@@ -443,7 +443,8 @@
             858,
             859,
             860,
-            862
+            862,
+            865
           ]
         },
         "563": {
@@ -498,6 +499,9 @@
           "blocked_by": []
         },
         "862": {
+          "blocked_by": []
+        },
+        "865": {
           "blocked_by": []
         },
         "797": {
@@ -1281,6 +1285,17 @@
       "owners": [
         {
           "issue": 862,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "shorten-local-rust-checks": {
+      "contract": "checklist-v1",
+      "primary_issue": 865,
+      "owners": [
+        {
+          "issue": 865,
           "first_task": "1.1",
           "last_task": "2.5"
         }

@@ -205,51 +205,56 @@ if [ -n "$rust_packages$test_targets" ]; then
     esac
   done
   cargo fmt --all --check
-  if [ "$test_only" = "true" ]; then
-    for target in $test_targets; do
-      cargo check --locked -p projectatlas-cli --all-features --test "$target"
-      cargo clippy --locked -p projectatlas-cli --all-features --test "$target" -- -D warnings
-      cargo test --locked -p projectatlas-cli --all-features --test "$target"
-    done
-  else
-    if [ "$mode" = "full" ]; then
-      cargo check --workspace --all-targets --all-features --locked
-      cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+  # A branch push alone starts no source workflow. Keep the complete route
+  # for direct integration branches and name outstanding PR checks below.
+  if [ "$mode" = "full" ]; then
+    cargo check --workspace --all-targets --all-features --locked
+    cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+    if [ "$issue_scope" = "global" ]; then
       cargo test --workspace --all-features --locked
     else
-      cargo check "$@" --bins --examples --tests --all-features --locked
-      cargo clippy "$@" --bins --examples --tests --all-features --locked -- -D warnings
-      if [ -n "$library_packages" ]; then
-        set --
-        for package in $library_packages; do
-          set -- "$@" -p "$package"
-        done
-        cargo test "$@" --lib --bins --all-features --locked
-      fi
-      if [ "$lints_selected" = "true" ]; then
-        cargo test --locked -p projectatlas-lints --bins --all-features
-      fi
-      for target in $test_targets; do
-        cargo check --locked -p projectatlas-cli --all-features --test "$target"
-        cargo clippy --locked -p projectatlas-cli --all-features --test "$target" -- -D warnings
-        cargo test --locked -p projectatlas-cli --all-features --test "$target"
-      done
+      cargo test --workspace --lib --bins --all-features --locked
+      cargo test --workspace --doc --all-features --locked
+    fi
+    RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
+  elif [ "$test_only" != "true" ]; then
+    cargo check "$@" --bins --examples --tests --all-features --locked
+    cargo clippy "$@" --bins --examples --tests --all-features --locked -- -D warnings
+    if [ -n "$library_packages" ]; then
       set --
       for package in $library_packages; do
         set -- "$@" -p "$package"
       done
+      cargo test "$@" --lib --bins --all-features --locked
+      cargo test --doc "$@" --all-features --locked
+      RUSTDOCFLAGS="-D warnings" cargo doc "$@" --no-deps --all-features --locked
     fi
-    if [ "$mode" = "full" ]; then
-      cargo test --workspace --doc --all-features --locked
-      RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
-    else
-      if [ "$#" -gt 0 ]; then
-        cargo test --doc "$@" --all-features --locked
-        RUSTDOCFLAGS="-D warnings" cargo doc "$@" --no-deps --all-features --locked
+    if [ "$lints_selected" = "true" ]; then
+      cargo test --locked -p projectatlas-lints --bins --all-features
+      RUSTDOCFLAGS="-D warnings" cargo doc --locked -p projectatlas-lints --no-deps --bins --all-features
+    fi
+  fi
+  if [ "$issue_scope" != "global" ]; then
+    deferred=
+    # --tests already covered these targets when the CLI was selected.
+    covered=false
+    case " $rust_packages " in
+      *" projectatlas-cli "*) [ "$test_only" = "true" ] || covered=true ;;
+    esac
+    for target in $test_targets; do
+      if [ "$covered" = "false" ]; then
+        cargo check --locked -p projectatlas-cli --all-features --test "$target"
+        cargo clippy --locked -p projectatlas-cli --all-features --test "$target" -- -D warnings
       fi
-      if [ "$lints_selected" = "true" ]; then
-        RUSTDOCFLAGS="-D warnings" cargo doc --locked -p projectatlas-lints --no-deps --bins --all-features
-      fi
+      case "$target:$remote_ref" in
+        e2e_*:refs/heads/dev) ;;
+        e2e_*:*) deferred="$deferred $target"; continue ;;
+      esac
+      cargo test --locked -p projectatlas-cli --all-features --test "$target"
+    done
+    if [ -n "$deferred" ]; then
+      echo "Pending Linux and Windows end-to-end tests:$deferred"
+      echo "Open or update a pull request for required verification. A branch push alone does not run CI."
     fi
   fi
   if [ "$filtered_custom_harness" = "true" ]; then
