@@ -44,7 +44,7 @@ async function check() {
     const state=cli(["memory","status"]);
     const target={project_instance:state.project_instance,agent_instance:"storage-worker",assignment:"1-storage-review"};
     const assignment=update({scope:"assignment",target,expected_revision:"0",change:{action:"admit",
-      terms:{outcome:"Review",completion:"Done",
+      terms:{parent:{project_instance:state.project_instance,agent_instance:"lead"},outcome:"Review",completion:"Done",
         initiative:{kind:"issue",issue:{number:42,repository:{owner:"example",name:"reader"}}},
         constraints:"private-canary",scope:[{kind:"file",path:"reader.ts"}]}}});
     update({scope:"checkpoint",target,expected_revision:"0",assignment_revision:assignment.revision,
@@ -80,6 +80,11 @@ async function check() {
     const activity=(who,sequence,current)=>({op:"activity",session:who.session,event:{sequence,
       status:"active",current,open:["Review source","Publish results"],file:"reader.ts",symbol:"read"}});
     await send(worker.recipient,activity(manager,1,"Impersonation"),403);
+    const malformed=activity(worker,1,"Check the reader");
+    malformed.event.check={passed:true};
+    await send(worker.recipient,malformed,403);
+    malformed.event.check={name:"Tests",passed:true,log:"private-canary"};
+    await send(worker.recipient,malformed,403);
     await send(worker.recipient,activity(worker,1,"Check the reader"));
     await send(worker.recipient,activity(worker,1,"Replay"),403);
     await send(admin,activity(manager,1,"Review results"));
@@ -101,6 +106,14 @@ async function check() {
       const button=name=>page.getByRole("button",{name,exact:true});
       const choose=name=>page.locator("button.agentRow").filter({hasText:name}).click();
       const inspector=page.locator("#details");
+      const filter=page.locator("#tools").getByRole("combobox",{name:"Filter agents"});
+      await filter.selectOption({label:"lead"});
+      assert.equal(await page.locator("button.agentRow").count(),1);
+      await page.getByLabel("Include subtasks").check();
+      assert.equal(await page.locator("button.agentRow").count(),2);
+      assert.equal(await page.locator("button.agentRow").filter({hasText:"planner"}).count(),0);
+      await page.locator("#tools").getByRole("button",{name:"Reset"}).click();
+      assert.equal(await page.locator("button.agentRow").count(),3);
       await choose("planner");
       await inspector.getByText("No active task",{exact:true}).waitFor();
       await inspector.getByText(/Host observation · idle/).waitFor();
@@ -136,6 +149,12 @@ async function check() {
       await button("Show in architecture ↗").click();
       await page.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
       await page.getByText("Verified declaration",{exact:true}).waitFor();
+      if(width===1440){
+        await page.getByRole("button",{name:/^Tasks & Memory · storage-worker/}).click();
+        await inspector.getByRole("heading",{name:"storage-worker"}).waitFor();
+        await button("Show in architecture ↗").click();
+        await page.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
+      }
       const scale=()=>page.locator(".diagram").evaluate(node=>Number(node.style.zoom));
       const initialScale=await scale();
       await button("+").click();
@@ -538,6 +557,24 @@ async function check() {
     const revision=(await api({op:"workspace"})).checkouts[0].revision;
     const draft={session:worker.session,revision,view:"system",element:"reader",text:"Retire this review"};
     const request={op:"direction",key:permission.key,draft};
+    // A disconnected or silent worker must lose both the marker and delivery access.
+    const tracking=tabs[1];
+    const observed=tracking.locator(".lane").filter({hasText:"storage-worker"});
+    await send(admin,activity(manager,4,"Peer review"));
+    await tracking.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
+    await send(worker.recipient,{op:"activity",session:worker.session,event:{sequence:5,status:"disconnected",open:[]}});
+    await observed.filter({hasText:"disconnected"}).waitFor();
+    await tracking.locator(".entity.activity").filter({hasText:"1 active"}).waitFor();
+    assert.equal(await tracking.locator(".entity.followed,.lane.followed").count(),0);
+    assert.equal(await tracking.getByRole("button",{name:"Preview direction"}).count(),0);
+    await api({...request,action:"preview"},409);
+    await send(worker.recipient,activity(worker,6,"Reconnected"));
+    await tracking.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
+    await observed.filter({hasText:"Stale"}).waitFor({timeout:20000});
+    assert.equal(await tracking.locator(".entity.followed,.lane.followed,.entity.activity").count(),0);
+    assert.equal(await tracking.getByRole("button",{name:"Preview direction"}).count(),0);
+    await api({...request,action:"preview"},409);
+    await send(worker.recipient,activity(worker,7,"Finish this assignment"));
     const queued=await api({...request,action:"preview"});
     await api({...request,action:"send",id:queued.id});
     const unsent=await api({...request,action:"preview"});
@@ -545,7 +582,7 @@ async function check() {
       change:{action:"revise",terms:{outcome:"Second review",completion:"Done"}}});
     await tabs[1].locator(".lane").filter({hasText:"storage-worker"}).filter({hasText:"No task reported"}).waitFor();
     await api({...request,action:"send",id:unsent.id},409);
-    await send(worker.recipient,activity(worker,5,"Old assignment"),403);
+    await send(worker.recipient,activity(worker,8,"Old assignment"),403);
     await send(worker.recipient,claim,403);
     const fresh=await send(admin,{op:"admit",target,revision:revised.revision});
     await send(fresh.recipient,activity(fresh,1,"New assignment"));

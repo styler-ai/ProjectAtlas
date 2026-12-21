@@ -103,6 +103,7 @@ Open **Tasks & Memory** from Agents or a component badge for any lead or subagen
 - **Tasks** · OpenSpec `openspec/changes/<change>/tasks.md` in the assigned checkout owns checklist state. GitHub owns issue status. Link both directly. Deduplicate mirrored items by explicit repository, issue, worktree, change and task mapping. Show assigned and overall completed/total separately. Never infer ownership from text or a checked box.
 - **Memory** · Memory Atlas owns assignments and checkpoints. Show authorized published handoffs, decisions, rationale, findings and next steps beside tasks. Link project `memory-bank/` guidance separately. Recheck access and revision after compaction, restart or reassignment. Mark disconnected handoffs historical. Honor withdrawal and expiry.
 - Host events own live activity, indexed source establishes implementation, and recorded checks establish verification. Refresh on edits and events. Poll authorized GitHub issues on a bounded schedule and on demand. Surface source, time, disagreement and offline/stale states. Never infer a pass from completion or write back automatically.
+- A host or recipient can include the branch, a blocker and the latest named pass or failure in its bounded activity report. Show who reported them. Keep them out of assignment identity, private checkpoints and verified results. When the report expires, remove its live marker and label any remaining evidence as historical. Stop checking a collapsed handoff and confirm again before revealing its text.
 
 ##### Explain the architecture
 
@@ -361,7 +362,25 @@ sequenceDiagram
     end
 ```
 
-Reuse `workspace` and `workspacePage`. For an activity-only update, reuse the map and update affected counts. Check publication IDs before displaying assembled pages. Cancel superseded work, discard mixed revisions and refetch the smallest valid scope. Never display historical data for a different checkout.
+Reuse `workspace` and `workspacePage`. For an activity-only update, reuse the map and update affected counts. Check publication IDs before displaying assembled pages. Cancel superseded work, discard mixed revisions and refetch the smallest valid scope. If a check interrupts an explicit graph selection, keep its selector in that window only until the same checkout and snapshot are confirmed. Never restore an unconfirmed response or reopen source. Never display historical data for a different checkout.
+
+#### Assignment and task sources
+
+The controller checks each response against the selected checkout and assignment revision. The activity lease expires independently of the assignment. The checklist and issue state can disagree. A check reported by a participant cannot authorize Apply.
+
+```mermaid
+flowchart TD
+    Memory["Memory Atlas"] -->|Public assignment| Scope["Checkout and assignment revision"]
+    Scope --> Host["Admitted session"]
+    Scope --> Tasks["Rust task board"]
+    Host -->|15 second activity lease| Report["Reported work and checks"]
+    Local["Indexed OpenSpec"] -->|Assigned and total| Tasks
+    GitHub["GitHub via host consent"] -->|Issue state and mirror| Tasks
+    Memory -->|Confirm on open| Handoff["Published handoff"]
+    Handoff --> Panel["Tasks and Memory"]
+    Report --> Panel
+    Tasks --> Panel
+```
 
 #### Agent control of a window
 

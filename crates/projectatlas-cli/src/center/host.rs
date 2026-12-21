@@ -5,7 +5,7 @@ pub(super) mod reviews;
 
 use super::{Checkout, http, wrong_checkout};
 use crate::CliError;
-use projectatlas_core::memory::{MemoryAssignmentSelector, MemoryRevision};
+use projectatlas_core::memory::{MemoryAssignmentSelector, MemoryRevision, MemoryText};
 use projectatlas_service::architecture::{ActiveAssignments, ActivityStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -43,6 +43,16 @@ struct Lane {
     event: Option<(Instant, Activity)>,
 }
 
+/// Last check reported by this participant. This is not a verification receipt.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ActivityCheck {
+    /// Public check label, without log content.
+    name: MemoryText,
+    /// Outcome of the named check.
+    passed: bool,
+}
+
 /// Explicit summary from a parent or cooperating recipient.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -59,6 +69,15 @@ struct Activity {
     file: Option<String>,
     /// Optional declaration name for the selected file.
     symbol: Option<String>,
+    /// Reported branch, never used to bind a checkout.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<MemoryText>,
+    /// Explicitly shared obstacle, separate from a private checkpoint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blocker: Option<MemoryText>,
+    /// Check result independent of `OpenSpec` completion.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    check: Option<ActivityCheck>,
     /// True only when the independently admitted parent supplied this observation.
     #[serde(skip_deserializing)]
     observed: bool,

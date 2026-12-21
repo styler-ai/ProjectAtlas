@@ -64,6 +64,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** an authorized host reads a selection or an agent resumes
 - **THEN** identify the exact field, symbol, range or relationship and revision. Reconcile published handoffs, OpenSpec tasks and GitHub status with provenance and conflicts, excluding private drafts.
 
+#### Scenario: An agent finishes a task with a failed check
+
+- **WHEN** a host reports a failing check and the assigned OpenSpec task is checked in only one worktree
+- **THEN** show the named failure, blocker and reported branch on that assignment. Keep the other worktree’s checklist independent and distinguish the GitHub mirror. Only show a live marker while the report is current. Closing details suspends handoff checks and reopening requires fresh confirmation.
+
 #### Scenario: Explain at any depth
 
 - **WHEN** a reader requests Explain on a node, edge or leaf
@@ -74,6 +79,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader explores a deployment boundary or a component that creates several implementations
 - **THEN** hover, keyboard focus and tap offer the same dismissible preview from authorized saved context without contacting an agent. Offer Explain by visible action, context menu and keyboard. Show what is known when offline.
 - **AND** Learn in Architecture Monitor distinguishes observed use, a potential improvement and a teaching example. Explain purpose, evidence, trade-offs and verification at the selected level. Compare a Factory with a shared function and leaving responsibilities separate. Do not create a finding solely because a pattern is absent or add lessons to cards.
+
+#### Scenario: A checkout check interrupts a graph selection
+
+- **WHEN** a reader chooses a graph anchor and a source notification interrupts the request
+- **THEN** suspend the graph and discard the response. Read that selection again only after confirming the same visible checkout and graph snapshot. A different checkout, changed snapshot or hidden tab cancels the interrupted choice. Never reopen a source dialog automatically.
 
 #### Scenario: Compare graph modes
 

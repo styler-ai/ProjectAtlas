@@ -44,7 +44,12 @@ if (token || embedded) {
   function expandDetails(expanded) {
     const panel=page===2 ? inspector : details;
     panel.hidden=!expanded;
-    if(page===0 && expanded) progress?.resume();
+    if(page===0) {
+      if(expanded) {
+        progress?.resume();
+        if(publication?.paused && live()) publication.resume();
+      } else publication?.pause();
+    }
     toggle.setAttribute("aria-controls",panel.id);
     toggle.setAttribute("aria-expanded",String(expanded));
     toggle.textContent=expanded?"Hide details":"Show details";
@@ -134,7 +139,8 @@ if (token || embedded) {
     resumeTokens=undefined;
     // A passive agent update does not supersede a requested source slice.
     // User navigation and loss of the exact snapshot still cancel it.
-    if(!refresh || !live() || pendingRevision!==here().revision) cancelRead();
+    if(!refresh || !live() || pendingRead?.revision!==here().revision) cancelRead();
+    if(page!==2) graphRetry=null;
     detailController?.abort();
     ticket++;
     byId("graphShell").hidden = page!==2;
@@ -180,13 +186,23 @@ if (token || embedded) {
   function reconcileGraph() {
     const revision = here().revision;
     if (byId("source").open && (!live() || sourceRevision!==revision)) byId("source").close();
-    if (loadingGraph && (!live() || pendingRevision!==revision)) cancelRead();
+    if (pendingRead && (!live() || pendingRead.revision!==revision)) {
+      // Preserve a deliberate graph choice across a verification hint. Never
+      // reopen a source dialog or replay the interrupted response.
+      if(page===2 && !pendingRead.automatic && pendingRead.request.op==="graph" && pendingRead.request.snapshot===revision)
+        graphRetry=pendingRead;
+      cancelRead();
+    }
     if (page!==2) return;
     if (!live()) {
+      if(document.hidden || here().status!=="Reconciling") graphRetry=null;
       suspendGraph("Historical · waiting for checkout verification");
       renderedRevision = null;
-    } else if (!loadingGraph && renderedRevision!==revision) {
-      if (graphRetry?.revision===revision && performance.now()<graphRetry.after) return;
+    } else if (!pendingRead && renderedRevision!==revision) {
+      if (graphRetry?.revision===revision) {
+        if(graphRetry.request) return load(graphRetry.request,graphRetry.remember);
+        if(performance.now()<graphRetry.after) return;
+      }
       trail.length = 0;
       load(currentRequest(),false,true);
     }
@@ -208,7 +224,7 @@ if (token || embedded) {
     picker.setAttribute("aria-label","Worktree");
     expandDetails(false);
     scopes.forEach(s=>picker.append(new Option(scopeLabel(s),s.alias)));
-    picker.onchange = () => {changeScope(picker.selectedIndex); show(page);};
+    picker.onchange = () => {agentFilter=null; changeScope(picker.selectedIndex); show(page);};
     show(0);
   }
   function scopeLabel(s) {
@@ -445,29 +461,30 @@ if (token || embedded) {
     const targets=activityTargets(item);
     return targets?.find(t=>t.view===viewId) ?? targets?.[0];
   }
-  function githubLink(label,path) {
-    const link=element("a",label);
-    link.href="https://github.com/"+path;
-    link.target="_blank";
-    link.rel="noopener noreferrer";
-    return link;
+  const reference=ref=>agentReference(ref,here().alias);
+  let agentFilter=null,byWorktree=false;
+  const rosterModel=()=>agentRoster(assignments(),scopes.map(scopeLabel),agentFilter,byWorktree);
+  function openAssignment(item) {
+    changeScope(item.i);
+    agent=item.key;
+    following=false;
+    show(0);
+    expandDetails(true);
   }
-  function reference(ref) {
-    if(ref.kind==="issue") {
-      const {repository,number}=ref.issue;
-      if(!repository) return element("p","#"+number+" · Repository unavailable");
-      const repo=repository.owner+"/"+repository.name;
-      return githubLink(repo+"#"+number,repo+"/issues/"+number);
+  function controls(model) {
+    function apply(filter) {
+      agentFilter=filter;
+      if(filter?.slot!==undefined) changeScope(filter.slot);
+      const next=rosterModel();
+      if(next.root) {changeScope(next.root.i);agent=next.root.key;}
+      else if(!next.visible.some(item=>item.key===agent)) agent=null;
+      following=false;
+      show(page);
+      if(page===0 && next.root) expandDetails(true);
+      byId("desk").querySelector(".rosterControls select")?.focus({preventScroll:true});
+      if(page===1) rail.querySelector(".rosterControls select")?.focus({preventScroll:true});
     }
-    if(ref.kind==="open_spec_task" || ref.kind==="open_spec") {
-      const entry=element("details","");
-      entry.append(element("summary",ref.task?"OpenSpec task "+ref.task:"OpenSpec change"));
-      put(entry,"Change",ref.change);
-      put(entry,"Checkout",here().alias);
-      put(entry,"Checklist","openspec/changes/"+ref.change+"/tasks.md");
-      return entry;
-    }
-    return element("p",ref.path || JSON.stringify(ref));
+    return rosterControls(model,apply,group=>{byWorktree=group;apply(null);});
   }
   function taskOrigin({a,status}) {
     const time=element("time","");
@@ -486,20 +503,11 @@ if (token || embedded) {
     return entry;
   }
   function overview() {
-    if(scopes.length>1) tools.append(element("p","Shared assignments · "+scopes.length+" checkouts"));
-    const rows=assignments();
-    const head=element("div","","agentRow labels");
-    surface.classList.toggle("singleScope",scopes.length===1);
-    for (const text of ["Agent","Current task","Worktree","Open"]) head.append(element("span",text));
-    surface.append(head);
-    for (const {row,i,key,a,status} of rows) {
-      const b=button("",()=>{changeScope(i);following=false;agent=key;show(0);},"agentRow");
-      b.setAttribute("aria-pressed",String(key===agent));
-      b.append(element("strong",(row.parent?"↳ ":"")+row.target.agent_instance),
-        element("span",a?.event.current || (status==="idle"?"No active task":"No task reported")),element("span",scopeLabel(scopes[i])),element("span",a?String(a.event.open.length):"—"));
-      b.append(element("small",status));
-      surface.append(b);
-    }
+    const model=rosterModel();
+    const rows=model.visible;
+    tools.append(controls(model));
+    renderAgentRows(surface,model,agent,openAssignment);
+    if(agentFilter && !rows.length) surface.append(element("p","No current assignment matches this filter.","notice"));
     for (const s of scopes) {
       if (!s.assignments?.rows.length || s.assignments?.truncated || s.status!=="Current")
         surface.append(element("p",s.alias+" · "+(s.status!=="Current"?s.status:s.assignments?.truncated?"Additional agents omitted":"No shared assignments"),"notice"));
@@ -516,26 +524,34 @@ if (token || embedded) {
     }
     const {row}=selected;
     details.append(element("h2",row.target.agent_instance));
-    put(details,"Assignment",row.target.assignment+" · "+row.status+" · r"+row.revision);
-    const parent=rows.find(r=>row.parent && r.row.target.project_instance===row.parent.project_instance && r.row.target.agent_instance===row.parent.agent_instance);
-    if(parent) details.append(button("Parent · "+row.parent.agent_instance,()=>{changeScope(parent.i);agent=parent.key;show(0);}));
+    details.append(element("small",row.target.assignment+" · "+row.status+" · r"+row.revision));
+    const parent=selected.parent;
+    if(parent) details.append(button("Parent · "+row.parent.agent_instance,()=>{agentFilter=null;openAssignment(parent);}));
     else if(row.parent)put(details,"Parent",row.parent.agent_instance);
     const {a,status}=selected;
     if(a){
-      details.append(element("h3","Current task"));
+      const {branch,check,blocker}=a.event;
+      const recent=status==="active" || status==="idle";
+      details.append(element("h3",recent?(status==="active"?"Active":"Idle"):"Last report"));
       if(a.event.current) details.append(taskDetail(a.event.current,selected,true));
       else details.append(element("p",status==="idle"?"No active task":"Unavailable"),taskOrigin(selected));
       const target=locate(selected);
       if(target) details.append(button("Show in architecture ↗",()=>{viewId=target.view;focus=target.node;show(1);}));
-      else put(details,"Mapping",a.event.file?"No current exact mapping":"No location reported");
-      details.append(element("h3","Open tasks · "+a.event.open.length));
+      else details.append(element("small",a.event.file?"No current exact mapping":"No location reported"));
+      if(branch || check || blocker) {
+        const report=element("div","","agentReport");
+        if(a.event.current) report.append(taskOrigin(selected));
+        if(branch) report.append(element("p","Reported branch · "+branch));
+        if(check) report.append(element("p","Last check · "+check.name+" · "+(check.passed?"Passed":"Failed"),check.passed?"":"warn"));
+        if(blocker) report.append(element("p","Blocked · "+blocker,"warn"));
+        details.append(report);
+      }
+      if(a.event.open.length) details.append(element("h3",(recent?"Next":"Previously open")+" · "+a.event.open.length));
       for(const task of a.event.open) details.append(taskDetail(task,selected,false));
     } else put(details,"Host activity","No current task or open task list reported.");
     if(live())showTasks(row);
     if(row.initiative) details.append(element("h3","Issue or task"),reference(row.initiative));
-    details.append(element("h3","Shared scope"));
-    if(row.scope.length) details.append(...row.scope.map(reference));
-    else details.append(element("p","No explicit scope"));
+    if(row.scope.length) details.append(element("h3","Shared scope"),...row.scope.map(reference));
     if(!live()) return;
     showHandoff(row);
   }
@@ -594,6 +610,13 @@ if (token || embedded) {
           unavailable:"Checklist unavailable",ambiguous:"Task identity unclear",unmapped:"No confirmed issue mapping"
         }[list.state],"warn"));
         group.append(element("small",list.path));
+        if(list.rows.length) {
+          const snapshot=here().revision;
+          group.append(button("Open checklist",()=>{
+            if(selected() && here().revision===snapshot)
+              load({op:"slice",snapshot,anchor:{kind:"file",file:list.path},line:1});
+          }));
+        }
         body.append(group);
       }
       if(data.board.truncated)body.append(element("p","Some tasks are omitted. See the local checklists.","notice"));
@@ -675,15 +698,17 @@ if (token || embedded) {
     if(!opened) return;
     if(publication) {
       details.append(publication.node);
-      if(publication.paused) publication.resume();
+      if(publication.paused && !details.hidden) publication.resume();
       return;
     }
-    const watch=publication={node:element("pre","Checking publication…")};
+    const watch=publication={node:element("div","Checking publication…","handoff")};
+    watch.node.setAttribute("role","region");
+    watch.node.setAttribute("aria-label","Published handoff");
     const request={op:"handoff",target:row.target,revision:row.revision};
-    const selected=()=>publication===watch && page===0 && agent===handoffKey && !document.hidden && live();
+    const selected=()=>publication===watch && page===0 && agent===handoffKey && !details.hidden && !document.hidden && live();
     const clear=()=>{
       clearTimeout(watch.expiry);
-      watch.stamp=watch.text=undefined;
+      watch.stamp=watch.content=undefined;
       watch.node.textContent="Publication unconfirmed.";
     };
     // A source recheck can coincide with a private checkpoint write. Keep
@@ -720,12 +745,12 @@ if (token || embedded) {
           const check=await api({...request,known:data.stamp},control);
           if(!owns() || !selected()) return;
           if(check.stamp!==data.stamp) throw Error("Publication changed");
-          watch.text=data.handoff?JSON.stringify(data.handoff,null,2):"No current publication.";
+          watch.content=handoffContent(data.handoff,here().alias);
           watch.stamp=data.stamp;
         }
         const remaining=started+2000-performance.now();
         if(control.signal.aborted || remaining<=0) throw Error("Confirmation expired");
-        if(watch.node.textContent!==watch.text) watch.node.textContent=watch.text;
+        if(watch.node.firstChild!==watch.content) watch.node.replaceChildren(watch.content);
         clearTimeout(watch.expiry);
         watch.expiry=setTimeout(clear,remaining);
       } catch {
@@ -736,7 +761,8 @@ if (token || embedded) {
       }
     }
     details.append(watch.node);
-    refresh();
+    if(details.hidden) watch.pause();
+    else refresh();
   }
   // Activity heartbeats never trigger an assessment or a Monitor read.
   function monitor(next=monitorQuery) {
@@ -1207,13 +1233,16 @@ if (token || embedded) {
     note.focus();
   }
   function agentList() {
-    const rows=assignments();
+    const model=rosterModel();
+    const rows=model.visible;
     const previous=rail.contains(document.activeElement)?document.activeElement.dataset.lane:null;
     const top=nav.scrollTop;
-    rail.hidden=!rows.length;
+    rail.hidden=!rows.length && !agentFilter;
     const activeCount=rows.filter(item=>item.status==="active").length;
-    updateLabel(roster,activeCount?"Agents · "+activeCount+" active":"Agents");
-    for(const lane of rail.querySelectorAll(".lane")) lane.remove();
+    const title=agentFilter?"Filtered agents":"Agents";
+    updateLabel(roster,activeCount?title+" · "+activeCount+" active":title);
+    for(const lane of rail.querySelectorAll(".lane,.rosterControls")) lane.remove();
+    rail.append(controls(model));
     for(const item of rows) {
       const {row,key,i,a,status}=item;
       const scope=scopes[i];
@@ -1245,6 +1274,7 @@ if (token || embedded) {
       if(previous===key) b.focus({preventScroll:true});
     }
     nav.scrollTop=top;
+    return rows.filter(item=>item.i===slot);
   }
   // One bounded, checkout-local dependency map. A source publication
   // invalidates both the relation page and its exact source selectors.
@@ -1271,7 +1301,7 @@ if (token || embedded) {
     following=false;
     show(1);
   }
-  function sourceMap() {
+  function sourceMap(people) {
     const s=here(), revision=s.revision, anchor=dependency, index=slot;
     const valid=()=>page===1 && slot===index && dependency===anchor && live() && here().revision===revision;
     tools.append(button("← Architecture",()=>{clearProjection();show(1);}),
@@ -1305,7 +1335,7 @@ if (token || embedded) {
     }
     const graph=projection.graph;
     const list=element("section","","dependencies");
-    const rows=assignments().filter(item=>item.i===slot && item.status==="active");
+    const rows=people.filter(item=>item.status==="active");
     const inspectTarget=(node,edge)=>{
       const selector=node && target(node.entity.selector);
       details.replaceChildren(element("h2",selector?label(selector):"Unresolved destination"));
@@ -2218,8 +2248,8 @@ if (token || embedded) {
   }
   function architecture() {
     if(findingReturn) tools.append(button("Back to finding",()=>show(4)));
-    if(!embedded) agentList();
-    if(dependency) {sourceMap();return;}
+    const people=embedded?[]:agentList();
+    if(dependency) {sourceMap(people);return;}
     const s=here(), catalog=s.extra?s.extra.catalog:s.catalog, model=catalog?.model;
     const history=()=>{if(!embedded && s.hasHistory && live()) tools.append(button("History",openHistory,"action historyButton"));};
     if(s.extra && !catalog) {
@@ -2245,7 +2275,6 @@ if (token || embedded) {
       return;
     }
     const lookup=id=>model.views.find(v=>v.id===id);
-    const people=assignments().filter(item=>item.i===slot);
     const selected=people.find(item=>item.key===agent);
     const target=locate(selected);
     if(pendingAgent && pendingAgent===agent && live() && s.activityId!==undefined) {
@@ -2410,8 +2439,9 @@ if (token || embedded) {
       if(following) follow.title="Stop following and return to the previous view";
       follow.disabled=!tracked&&!following;
       follow.setAttribute("aria-pressed",String(following));
-      const task=element("p",name+" · "+(selected.a?.event.current || "No task reported"),"agentTask");
-      task.title=task.textContent;
+      const task=button(name+" · "+(selected.a?.event.current || "No task reported"),()=>openAssignment(selected),"agentTask");
+      task.title="Tasks & Memory · "+task.textContent;
+      task.setAttribute("aria-label",task.title);
       if(selected.a) task.append(taskOrigin(selected));
       else task.append(element("small",selected.status));
       tools.append(task,follow);
@@ -2484,10 +2514,10 @@ if (token || embedded) {
       const group=groups.get(row.id) || [];
       if(group.length) details.append(element("h3","Agent focus · "+group.length));
       for(const item of group){
-        details.append(button(item.row.target.agent_instance+" · "+item.a.event.current,()=>{agent=item.key;following=false;show(0);}));
+        details.append(button(item.row.target.agent_instance+" · "+item.a.event.current,()=>openAssignment(item)));
         details.append(taskOrigin(item));
       }
-      if (live() && selected?.a && !selected.a.stale && row.id && row.binding.line) {
+      if (live() && selected?.a && ["active","idle"].includes(selected.status) && row.id && row.binding.line) {
         details.append(button("Preview direction",()=>direction(selected,s,view,row)));
       }
       put(details,view.id==="review:model"?"Proposal / graph":"Catalog / graph",short(catalog.digest)+" / "+short(s.revision));
@@ -2688,6 +2718,7 @@ if (token || embedded) {
   // Timers can be suspended while a tab is hidden. Invalidate before
   // displaying cached overlays and require a new confirmation on return.
   function visibility(){
+    graphRetry=null;
     openActions=null;
     tools.querySelector(".viewOptions")?.hidePopover();
     timeline?.close();

@@ -3,9 +3,9 @@ const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
 const {join}=require("node:path");
-const {tmpdir}=require("node:os");
+const checkout=require("./checkout.cjs");
 const {once}=require("node:events");
-const {mkdtempSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync}=require("node:fs");
+const {mkdirSync,readFileSync,writeFileSync,renameSync,rmSync}=require("node:fs");
 const assert=require("node:assert/strict");
 
 // Two independently valid projections can exceed the aggregate response
@@ -196,6 +196,16 @@ async function checkTasks(browser,server,local,roots,lanes,issue,fixture){
       assert.deepEqual(board.changes[0].assigned,{done:0,total:1});
       const page=await browser.newPage();
       pages.push(page);
+      if(slot===1){
+        const lane=await server.admit(lanes[1].target,lanes[1].revision,1);
+        const branch=execFileSync("git",["branch","--show-current"],{cwd:roots[1],encoding:"utf8"}).trim();
+        const result=require("node:child_process").spawnSync(process.execPath,["--input-type=module","-e",
+          readFileSync(join(roots[1],"source.ts"),"utf8")+'import assert from "node:assert/strict";assert.equal(select(),1)']);
+        assert.equal(result.status,1);
+        assert.match(result.stderr.toString(),/AssertionError/);
+        await lane.observe({sequence:1,status:"active",file:"source.ts",current:"Review failure",open:[],branch,
+          blocker:"Missing return value",check:{name:"Return value",passed:result.status===0}});
+      }
       page.setDefaultTimeout(12000);
       await page.goto(server.url);
       await page.locator("button.agentRow").nth(slot).click();
@@ -218,9 +228,18 @@ async function checkTasks(browser,server,local,roots,lanes,issue,fixture){
     }
     const [main,sibling]=pages;
     const source=join(roots[1],fixture.path);
+    await sibling.getByRole("button",{name:"Open checklist"}).click();
+    await sibling.locator("#source pre").getByText(/2.1 Verify/).waitFor();
+    await sibling.locator("#source button").click();
     writeFileSync(source,fixture.initial.replace("[ ]","[x]"));
     await sibling.getByText("Assigned 1/1 · Overall 2/2",{exact:true}).waitFor();
     await sibling.getByText("GitHub checklist differs from OpenSpec.",{exact:true}).waitFor();
+    const panel=sibling.locator("#details");
+    await panel.getByText("Reported branch · feature",{exact:true}).waitFor();
+    await panel.getByText("Last check · Return value · Failed",{exact:true}).waitFor();
+    await panel.getByText("Blocked · Missing return value",{exact:true}).waitFor();
+    await panel.locator(".agentReport").getByText(/Host observation/).waitFor();
+    assert.doesNotMatch(await main.locator("#details").innerText(),/Return value|Missing return value/);
     assert.match(await main.locator(".taskProgress").innerText(),/Assigned 0\/1 · Overall 1\/2/);
     await main.getByRole("button",{name:"Refresh issue"}).click();
     await main.getByText(/GitHub offline/).waitFor();
@@ -324,7 +343,7 @@ function checkComparisons(local,cwd,other,lane,siblingId){
 
 async function check(){
   const {executable:exe}=require("./native.cjs")();
-  const root=mkdtempSync(join(tmpdir(),"atlas-routing-"));
+  const root=checkout("atlas-routing-");
   const cwd=join(root,"control"), other=join(root,"feature");
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const git=(...args)=>execFileSync("git",args,opts);
@@ -431,6 +450,19 @@ async function check(){
     await page.goto(url);
     const rows=page.locator("button.agentRow");
     await rows.nth(1).waitFor();
+    const filter=page.locator("#tools").getByRole("combobox",{name:"Filter agents"});
+    await filter.selectOption({label:"same-name · feature"});
+    assert.equal(await rows.count(),1);
+    assert.match(await rows.innerText(),/Check sibling/);
+    await filter.selectOption({label:"main · control"});
+    assert.equal(await rows.count(),1);
+    assert.match(await rows.innerText(),/Check control/);
+    await page.locator("#tools").getByRole("button",{name:"Reset"}).click();
+    assert.equal(await rows.count(),2);
+    const group=page.locator("#tools").getByRole("combobox",{name:"Group agents"});
+    await group.selectOption("worktree");
+    assert.deepEqual(await page.locator(".rosterGroup").allTextContents(),["main · control","feature"]);
+    await group.selectOption("assignment");
     await rows.filter({hasText:"feature"}).click();
     const picker=page.getByRole("combobox",{name:"Worktree"});
     assert.deepEqual(await picker.locator("option").allTextContents(),["main · control","feature"]);
@@ -531,7 +563,10 @@ async function check(){
       await page.locator("#canvas .result").first().waitFor();
       assert.ok(await page.getByRole("button",{name:"← Back",exact:true}).isDisabled());
       await page.locator("#canvas .result").filter({hasText:"source.ts"}).click();
-      await page.getByRole("button",{name:"Open file",exact:true}).waitFor();
+      await page.getByRole("button",{name:"Open file",exact:true}).waitFor().catch(async error=>{
+        const state=await page.locator("#health,#summary,#status,#inspector h2").allTextContents();
+        throw new Error(alias+" after Back · "+state.join(" · ")+" · "+error.message);
+      });
     }
     // Hold a real decoded slice past checkout selection. Even a completed
     // read that can no longer be stopped must not replace the new source.

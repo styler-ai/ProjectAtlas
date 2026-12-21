@@ -32,7 +32,8 @@ async function check(){
     };
     const replace={action:"replace",checkpoint:{progress:"private-canary",next_action:"Check"}};
     const publish=summary=>({action:"publish",handoff:{summary}});
-    let revision=checkpoint(worker,"0",{...replace,handoff:{summary:"Initial handoff"}});
+    const initialNote={summary:"Initial handoff",references:[{kind:"file",path:"reader.ts"},{kind:"issue",issue:{number:5,repository:{owner:"example",name:"reader"}}}]};
+    let revision=checkpoint(worker,"0",{...replace,handoff:initialNote});
     server=await startCenter({executable,cwd});
     const other=await server.admit(peer.target,peer.revision);
     browser=await chromium.launch();
@@ -73,15 +74,19 @@ async function check(){
     assert.equal(requests,0);
     const first=nextCheck();
     await page.getByRole("button",{name:"Show published handoff"}).click();
-    const panel=page.locator("#details pre");
+    const panel=page.getByRole("region",{name:"Published handoff"});
     await panel.filter({hasText:"Initial handoff"}).waitFor();
+    await panel.getByText("reader.ts",{exact:true}).waitFor();
+    assert.equal(await panel.getByRole("link",{name:"example/reader#5"}).getAttribute("href"),"https://github.com/example/reader/issues/5");
+    assert.ok(await panel.locator("time").getAttribute("datetime"));
+    assert.doesNotMatch(await panel.innerText(),/private-canary|published_at|local_operator/);
     const initial=await (await first).json();
     assert.match(initial.stamp,/^[a-f0-9]{64}$/);
     assert.equal(initial.handoff.revision,undefined);
     const mounted=await panel.elementHandle();
     revision=checkpoint(worker,revision,{action:"replace",
       checkpoint:{progress:"private-canary changed",next_action:"Check"},
-      handoff:{summary:"Initial handoff"}});
+      handoff:initialNote});
     checkpoint(peer,"0",replace);
     const unchanged=nextCheck();
     await other.observe({sequence:1,status:"active",current:"Unrelated work",open:[]});
@@ -123,7 +128,13 @@ async function check(){
     });
     assert.match(await panel.innerText(),/Initial handoff/);
 
+    await page.getByRole("button",{name:"Hide details"}).click();
+    const hiddenCount=requests;
+    assert.doesNotMatch(await page.locator("#details").textContent(),/Initial handoff/);
     revision=checkpoint(worker,revision,publish("New evidence"));
+    await page.waitForTimeout(1100);
+    assert.equal(requests,hiddenCount,"collapsed handoff continued polling");
+    await page.getByRole("button",{name:"Show details"}).click();
     await panel.filter({hasText:"New evidence"}).waitFor({timeout:2000});
     await page.evaluate(()=>{
       window.obsolete=false;

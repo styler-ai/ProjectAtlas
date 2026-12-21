@@ -28,14 +28,18 @@ async function check(){
     page.setDefaultTimeout(7500);
     const errors=[];
     page.on("pageerror",error=>errors.push(error.message));
-    let failures=0,hold,offline=false;
+    let failures=0,hold,offline=false,reconciling=false;
+    const initialGraphs=[];
     const delay=op=>new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(Error("No held "+op)),7500);
       hold={op,ready:()=>{clearTimeout(timer);resolve();}};
     });
     await page.route("**/api",async route=>{
       const op=route.request().postDataJSON().op;
+      if(op==="graph" && initialGraphs.length<2) initialGraphs.push(route.request().postDataJSON());
       if(offline && op==="workspace") return route.abort();
+      if(reconciling && op==="workspace") return route.fulfill({json:{heldMs:0,graphOnly:false,
+        checkouts:[{alias:"main",status:"Reconciling"}]}});
       if(failures && op==="graph") return route.fulfill({status:--failures?503:409,body:"Retry"});
       if(hold?.op!==op) return route.continue();
       const {ready}=hold;
@@ -92,8 +96,36 @@ async function check(){
     await page.getByText("No map yet",{exact:true}).waitFor();
     await entry.waitFor();
     await button("Code & Docs Graph").click();
+    // A verification hint can arrive between selection and the first graph.
+    // A fresh read at the same revision must still honor that selection.
+    const health=page.locator("#health");
+    const prior=await health.getAttribute("title");
+    initialGraphs.length=0;
+    const obsolete=delay("graph");
     await page.locator(".result").filter({hasText:"entry.ts"}).click();
+    await obsolete;
+    write("contract.md","# Pipeline updated\n");
+    await page.waitForFunction(old=>{
+      const health=document.querySelector("#health");
+      return health.textContent==="Current" && health.title!==old;
+    },prior);
+    release();
+    await page.locator("#canvas .result").filter({hasText:"entry.ts"}).waitFor();
+    assert.equal(initialGraphs.length,1,"replayed an interrupted choice against a new publication");
+    initialGraphs.length=0;
+    const pending=delay("graph");
+    await page.locator(".result").filter({hasText:"entry.ts"}).click();
+    await pending;
+    const selected=await health.getAttribute("title");
+    reconciling=true;
+    await health.filter({hasText:"Reconciling"}).waitFor();
+    assert.ok(await page.locator("#canvas").evaluate(node=>node.inert));
+    release();
+    reconciling=false;
     await edge("first").waitFor();
+    assert.equal(await health.getAttribute("title"),selected);
+    assert.deepEqual(initialGraphs[1],initialGraphs[0]);
+    assert.ok(await button("← Back").isEnabled());
     failures=2;
     point("second");
     await page.locator("#status").filter({hasText:"retrying verification"}).waitFor();
@@ -192,16 +224,21 @@ async function check(){
     const latest=propose("Updated pipeline","entry-next");
     await dialog.getByText("Checkout context changed",{exact:true}).waitFor();
     release();
+    // The remaining CLI checks block Node. Let Chromium renew the live
+    // session directly once the last delayed response has been released.
+    await page.unroute("**/api");
     await dialog.locator(".recorded h3").filter({hasText:"Pipeline entry"}).waitFor();
     const history=()=>cli(["architecture","history"]);
-    const record=history().entries[0];
+    const updated=history();
+    const record=updated.entries[0];
     assert.equal(record.origin.checkout.branch,"codex/replay-source");
     assert.ok(record.origin.checkout.dirty);
-    assert.deepEqual(history().segments,[latest.revision]);
+    assert.deepEqual(updated.segments,[latest.revision]);
     rmSync(join(cwd,"entry.ts"));
     await dialog.locator(".recorded p").filter({hasText:"Evidence missing"}).waitFor();
-    assert.equal(at().event.evidence,"missing");
-    assert.equal(at().event.title,"Pipeline entry");
+    const absent=at().event;
+    assert.equal(absent.evidence,"missing");
+    assert.equal(absent.title,"Pipeline entry");
     point("first");
     git("switch","-q",branch);
     cli(["scan","."]);
@@ -214,11 +251,12 @@ async function check(){
     assert.equal(at().event.evidence,"indexed");
     cli([...policy,"--apply","--preview-token",plan.preview_token]);
     await dialog.locator(".recorded p").filter({hasText:"Source metadata removed"}).waitFor();
-    assert.equal(at().event.evidence,"pruned");
-    assert.equal(at().entries[0].title,"Pipeline entry");
-    assert.equal(history().entries[0].revision,latest.revision);
-    assert.equal(history().gap,false);
-    assert.deepEqual(history().segments,[]);
+    const pruned=at(), retained=history();
+    assert.equal(pruned.event.evidence,"pruned");
+    assert.equal(pruned.entries[0].title,"Pipeline entry");
+    assert.equal(retained.entries[0].revision,latest.revision);
+    assert.equal(retained.gap,false);
+    assert.deepEqual(retained.segments,[]);
     assert.equal(await dialog.getByText("Checkout context changed",{exact:true}).count(),0);
     await button("Return to Live").click();
     await entity.filter({hasText:"Updated pipeline"}).waitFor();

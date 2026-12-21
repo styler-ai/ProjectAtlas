@@ -274,6 +274,14 @@ fn handle(
                     include_str!("appearance.js"),
                 );
             }
+            (Some("GET"), Some("/agents.js")) => {
+                return reply(
+                    stream,
+                    "200 OK",
+                    "text/javascript",
+                    include_str!("agents.js"),
+                );
+            }
             (Some("GET"), Some("/monitor.js")) => {
                 return reply(
                     stream,

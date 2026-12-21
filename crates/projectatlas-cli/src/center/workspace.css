@@ -66,6 +66,23 @@ nav .brand{margin:0 6px 22px}
 .singleScope .agentRow{grid-template-columns:1fr 1.6fr .5fr}
 .singleScope .agentRow>:nth-child(3){display:none}
 .agentRow small{grid-column:1}
+.agentRow>*,.handoff{min-width:0;overflow-wrap:anywhere}
+.handoff,.agentReport{margin-top:12px}
+.agentReport p{margin-block:4px;overflow-wrap:anywhere}
+.handoff p{white-space:pre-wrap;color:var(--ink)}
+#desk .workspace:has(.agentRow){align-items:start}
+#surface:has(.agentRow)+#details details{margin-top:4px}
+#surface:has(.agentRow)+#details h3{margin-top:12px;padding-top:10px}
+#surface:has(.agentRow)+#details h3+details summary{padding-inline:0}
+.rosterControls{display:flex;align-items:center;gap:8px;flex-wrap:wrap;max-width:100%;font-size:14px}
+.rosterControls:empty{display:none}
+.rosterControls select{max-width:100%;min-width:0;text-overflow:ellipsis}
+.rosterControls label{display:flex;align-items:center;gap:6px;min-height:32px}
+.rosterControls input{flex:none;width:auto;min-height:0;accent-color:var(--mint)}
+.rosterControls .resetRoster{background:none;border-color:transparent;color:var(--mint)}
+.lanes .rosterControls{margin-bottom:8px}
+.lanes .rosterControls select{width:100%}
+.rosterGroup{padding:10px 16px;margin:0;background:var(--theme-side,#152727)}
 .labels{font-size:13px;color:var(--sub);padding-block:10px}
 .metric strong{margin-left:auto;color:var(--mint);font-size:22px}
 #viewport{overflow:auto;height:clamp(470px,57vh,800px);background:radial-gradient(var(--theme-grid,#395455) 1px,transparent 1px) 0 0 / 22px 22px,var(--theme-graph,#172b2b);border-radius:10px}
@@ -101,7 +118,7 @@ nav .brand{margin:0 6px 22px}
 .diagram .entity.followed .workerCount,.followAgent[aria-pressed=true],.lane.followed b{color:var(--theme-follow,#85e2ff)}
 .entity.followed .workerCount:before{content:"Following · "}
 .outline .followed,.lanes .lane.followed{box-shadow:inset 3px 0 var(--theme-follow,#6edfff);background:var(--theme-trace,#1a3b4a)}
-.agentTask{max-width:min(100%,20rem);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agentTask{background:none;border-color:transparent;text-align:left;max-width:min(100%,20rem);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .agentTask small{overflow:hidden;text-overflow:ellipsis}
 .agentRow[aria-pressed=true]{background:var(--theme-select,#2c4945);box-shadow:inset 4px 0 var(--mint)}
 #details summary{cursor:pointer;padding:8px 6px;border-radius:4px}
@@ -370,8 +387,8 @@ dialog.finder{width:min(700px,94vw);padding:20px}
 #details .category[open]{border-bottom:1px solid var(--line);padding-bottom:12px}
 
 @media(min-width:931px){
-  #desk .workspace:has(#details:not([hidden]) .taskProgress){grid-template-columns:minmax(0,1fr) clamp(315px,32vw,460px)}
-  #desk .workspace:has(#details:not([hidden]) .taskProgress) #details{max-height:calc(100dvh - 200px);overflow:auto;scrollbar-gutter:stable}
+  #desk .workspace:has(.agentRow):has(#details:not([hidden])){grid-template-columns:minmax(0,1fr) clamp(315px,32vw,460px)}
+  #desk .workspace:has(.agentRow) #details{max-height:calc(100dvh - 200px);overflow:auto;scrollbar-gutter:stable}
 }
 #details .taskProgress>div{display:grid;gap:8px;overflow-wrap:anywhere}
 #details .taskProgress h3,#details .taskProgress p,.taskProgress details,#details .taskProgress a{margin:0;padding:0;border:0}

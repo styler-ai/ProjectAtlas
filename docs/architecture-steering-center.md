@@ -82,7 +82,9 @@ const center = await startCenter({executable, cwd, worktrees: ["feature"]});
 const lane = await center.admit(target, revision, 1);
 await lane.observe({
   sequence: 1, status: "active", current: "Review the reader",
-  file: "reader.ts", symbol: "read", open: ["Verify the return value"]
+  file: "reader.ts", symbol: "read", open: ["Verify the return value"],
+  branch: "feature", check: {name: "Reader tests", passed: false},
+  blocker: "The empty input test fails"
 });
 ```
 
@@ -96,7 +98,7 @@ In this Linux development run, the parent and a Terra High reviewer used separat
 
 ### Follow a published handoff
 
-In Overview, select an assignment and choose **Show published handoff**. Only this open detail subscribes to the agent’s public summary. Replacements and withdrawals update the panel independently of task or source changes. The panel hides unconfirmed text after a failed check, when the tab is hidden or when confirmation expires. Returning to the tab verifies the publication again. A new assignment requires a new selection. Choose **Hide published handoff** to stop checking.
+In **Agents & Tasks**, select an assignment and choose **Show published handoff**. Only this open detail subscribes to the agent’s public summary. Replacements and withdrawals update the panel independently of task or source changes. The panel hides unconfirmed text after a failed check, when you close the details panel, when the tab is hidden or when confirmation expires. Returning to the panel verifies the publication again. A new assignment requires a new selection. Choose **Hide published handoff** to stop checking.
 
 ## Read earlier architecture changes
 
@@ -142,7 +144,11 @@ An MCP Apps host can launch `atlas center embed --session <window>` over stdio w
 
 ## Follow task progress
 
-Select an assignment in Overview and expand **Task progress**. Assigned and overall counts come from the selected checkout's indexed OpenSpec checklist. Expand the other tasks for context. A checkbox never accepts an architecture decision. A missing, ambiguous or incomplete source stays visible.
+In **Agents & Tasks**, filter by worktree or agent. **Include subtasks** follows confirmed parent assignments. **Reset** returns to everyone. On the map, select an agent and open its task to see the same details. Use **Show in architecture** to return to a confirmed component.
+
+Each report replaces the previous one. The branch, blocker and last check are optional and have the same source and age as the activity. A reported pass does not verify a fix. Keep the complete event within 2,048 bytes and include only information the agent intends to share.
+
+Expand **Task progress** and choose **Open checklist** to inspect the saved file. Assigned and overall counts come from the selected checkout's indexed OpenSpec checklist. Expand the other tasks for context. A checkbox never accepts an architecture decision. A missing, ambiguous or incomplete source stays visible.
 
 GitHub access is optional. A parent can supply `readIssue: adapter.githubIssues(token)` to `startCenter` using its own read credential, or omit the token for a public issue. Keep that credential private. The assignment must explicitly name the repository and issue. For mirror comparison, the top-level `repository` object in `openspec/issue-map.json` must identify the same `owner` and `name`. Existing unqualified maps still supply local progress.
 

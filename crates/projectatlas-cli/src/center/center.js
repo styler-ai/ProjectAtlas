@@ -5,8 +5,8 @@ const embedded=document.documentElement.hasAttribute("data-embedded");
 const token = embedded?"":location.hash.slice(1);
 if(!embedded)history.replaceState(null, "", "/");
 const trail = [];
-let slot = 0, renderedRevision, sourceRevision, loadingGraph = false;
-let openMap, graphContext, graphRetry, pendingRevision;
+let slot = 0, renderedRevision, sourceRevision;
+let openMap, graphContext, graphRetry, pendingRead;
 let historyRevision, projectPath, current, active, asList = false, drawing;
 function element(tag, text, cls) {
   const item = document.createElement(tag);
@@ -18,6 +18,13 @@ function button(text, fn, cls = "action") {
   const item = element("button", text, cls);
   item.onclick = fn;
   return item;
+}
+function githubLink(label,path) {
+  const link=element("a",label);
+  link.href="https://github.com/"+path;
+  link.target="_blank";
+  link.rel="noopener noreferrer";
+  return link;
 }
 function state(text, warning = false) {
   byId("status").textContent = text;
@@ -42,8 +49,7 @@ function suspendGraph(reason) {
 }
 function cancelRead() {
   active?.abort();
-  loadingGraph = false;
-  pendingRevision = null;
+  pendingRead = null;
 }
 function reset() {
   for (const item of [canvas,inspector,byId("options"),byId("more"),byId("list")]) item.inert = false;
@@ -65,10 +71,9 @@ async function load(request, remember = true, automatic = false) {
     return;
   }
   if (!automatic) graphRetry = null;
-  pendingRevision = revision;
+  pendingRead = {revision,request,remember,automatic};
   const x = canvas.scrollLeft, y = canvas.scrollTop;
   const draft = byId("query").value;
-  loadingGraph = true;
   active?.abort();
   const controller = active = new AbortController();
   const reading = request.op === "slice";
@@ -145,8 +150,7 @@ async function load(request, remember = true, automatic = false) {
     canvas.firstChild.focus();
   } finally {
     if (controller === active) {
-      loadingGraph = false;
-      pendingRevision = null;
+      pendingRead = null;
       byId("back").disabled = canvas.inert || !trail.length;
     }
   }
