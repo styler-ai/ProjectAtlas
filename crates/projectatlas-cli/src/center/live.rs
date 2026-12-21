@@ -1374,13 +1374,43 @@ mod tests {
         let read = || summary(&checkout, &Value::Null, true);
         let verify =
             |prior: Option<&super::Frame>, workers| refresh(&checkout, expires, prior, workers);
+        // Native notifications can race the read after a successful tick.
+        // Only recheck the same publication, never a failed verification.
+        let current = |observer: &mut Observer<'_>| -> io::Result<Value> {
+            let frame = observer
+                .previous
+                .clone()
+                .ok_or_else(|| io::Error::other("missing verified frame"))?;
+            let mut view = read();
+            for _ in 0..3 {
+                if view["status"] == "Current" {
+                    break;
+                }
+                require(
+                    view["status"] == "Reconciling"
+                        && view["id"].is_null()
+                        && view["catalog"].is_null(),
+                    "unverified frame exposed",
+                )?;
+                observer.tick(&admission, verify, 1);
+                require(
+                    observer
+                        .previous
+                        .as_ref()
+                        .is_some_and(|next| next.id == frame.id),
+                    "publication changed during recheck",
+                )?;
+                view = read();
+            }
+            require(
+                view["status"] == "Current" && view["id"] == frame.id,
+                "publication unavailable",
+            )?;
+            Ok(view)
+        };
         read();
         observer.tick(&admission, verify, 1);
-        let original = read();
-        require(
-            original["status"] == "Current",
-            "initial publication unavailable",
-        )?;
+        let original = current(&mut observer)?;
         let refuse = |reason| {
             Err(CliError::RefreshRequired(Box::new(
                 runtime::IndexRefreshRequired {
@@ -1436,24 +1466,36 @@ mod tests {
             },
             6,
         );
-        drop(peer);
-        let updated = read();
-        require(updated["status"] == "Current", "retry unavailable")?;
-        require(
-            updated["revision"] != original["revision"],
-            "retry missed edit",
-        )?;
         let recovered = observer
             .previous
             .as_ref()
             .ok_or_else(|| io::Error::other("missing retry frame"))?;
+        let revision = recovered.revision.clone();
+        require(original["revision"] != revision, "retry missed edit")?;
         let deadline = recovered.confirmed + Duration::from_millis(300);
         require(
             recovered.burst_until == Some(deadline),
             "retry missed fast window",
         )?;
-        observer.next = Instant::now();
-        observer.tick(&admission, verify, 1);
+        // A second notification for the same save may arrive after publication.
+        checkout.observations.inject_test_event(
+            &checkout.db,
+            &checkout.root,
+            checkout.config.as_deref(),
+            notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any))
+                .add_path(checkout.root.join("source.rs")),
+        )?;
+        let pending = read();
+        require(
+            pending["status"] == "Reconciling" && pending["id"].is_null(),
+            "unverified retry presented as current",
+        )?;
+        let updated = current(&mut observer)?;
+        drop(peer);
+        require(
+            updated["revision"] == revision,
+            "late notification changed the revision",
+        )?;
         require(
             observer.previous.as_ref().is_some_and(|frame| {
                 frame.burst_until == (frame.confirmed < deadline).then_some(deadline)
@@ -1471,7 +1513,7 @@ mod tests {
         }
         observer.next = Instant::now();
         observer.tick(&admission, verify, 1);
-        require(read()["status"] == "Current", "did not recover")?;
+        current(&mut observer)?;
         observer.next = Instant::now();
         observer.tick(
             &admission,
