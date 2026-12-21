@@ -209,6 +209,88 @@ fn model(store: &AtlasStore, agent: &Reviewer) -> Result<MemoryKey, Box<dyn Erro
 }
 
 #[test]
+fn retirement_requires_a_current_operator_decision_without_dangling_links()
+-> Result<(), Box<dyn Error>> {
+    use super::{ReviewSelection, review_page};
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let db = root.join("shop.db");
+    let mut store = AtlasStore::open_for_project(&db, root)?;
+    publish(&mut store, "empty-allowed")?;
+    let reviewer = assignment(&store, None)?;
+    let link = model(&store, &reviewer)?;
+    let orders = MemoryKey::try_from("orders".to_owned())?;
+    let child = propose(
+        &store,
+        &reviewer,
+        "checkout",
+        json!({
+            "title":"Checkout", "boundary":{"kind":"component","parent":"orders"},
+            "evidence":[{"path":"orders.rs","role":"handler"}]
+        }),
+    )?;
+    let retire = |id: &str, key: &MemoryKey| {
+        request(
+            &inspect_review(&store, key, None, 10)?,
+            id,
+            json!({"action":"retire","reason":"Responsibility moved"}),
+        )
+    };
+    let operator = ReviewAuthority::Architect;
+    let agent = ReviewAuthority::Agent(&reviewer);
+    let stale = retire("stale", &orders)?;
+    let edge = retire("remove-link", &link)?;
+    for role in [agent, ReviewAuthority::Verifier] {
+        require(
+            matches!(
+                apply_review(&store, &edge, role, 11),
+                Err(ServiceError::Review(ReviewError::OutsideScope))
+            ),
+            "unexpected removal authority",
+        )?;
+    }
+    for (id, key) in [("remove-child", &child), ("remove-link", &link)] {
+        let blocked = retire("blocked", &orders)?;
+        require(
+            matches!(
+                apply_review(&store, &blocked, operator, 11),
+                Err(ServiceError::Review(ReviewError::Referenced))
+            ),
+            "orphaned dependent",
+        )?;
+        apply_review(&store, &retire(id, key)?, operator, 12)?;
+    }
+    require(
+        matches!(
+            apply_review(&store, &stale, operator, 13),
+            Err(ServiceError::Review(ReviewError::Stale))
+        ),
+        "stale removal accepted",
+    )?;
+    let removal = retire("remove-orders", &orders)?;
+    let version = apply_review(&store, &removal, operator, 14)?;
+    drop(store);
+    let store = AtlasStore::open_current_for_memory(&db, root)?;
+    let page = review_page(&store, None, ReviewSelection::Diagram, 15)?;
+    require(
+        page.subjects.len() == 2
+            && page
+                .subjects
+                .iter()
+                .all(|row| matches!(row.subject.as_str(), "payments" | "inventory"))
+            && page.revision == version
+            && store.review_history(&orders, None)?.len() == 2
+            && matches!(
+                inspect_review(&store, &orders, None, 15),
+                Err(ServiceError::Review(ReviewError::Retired))
+            )
+            && apply_review(&store, &removal, operator, 15)? == version,
+        "retirement changed on restart or retry",
+    )?;
+    Ok(())
+}
+
+#[test]
 fn diagram_keeps_cross_page_endpoints_without_skipping_subjects() -> Result<(), Box<dyn Error>> {
     use super::{ReviewSelection, review_page};
     use std::collections::BTreeSet;

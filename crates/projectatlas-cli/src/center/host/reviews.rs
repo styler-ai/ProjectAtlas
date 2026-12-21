@@ -492,7 +492,8 @@ impl Windows {
                         .find(|row| row.context.window == window && row.expires > Instant::now())
                         .ok_or_else(wrong_checkout)?;
                     if row.context.subject != request.subject
-                        || matches!(request.change, ReviewAction::Propose { .. })
+                        // A shared review never authorizes structural changes.
+                        || matches!(request.change, ReviewAction::Propose { .. } | ReviewAction::Retire { .. })
                         || row.context.revision != request.expected_revision
                         || request.project_instance != checkout.project
                         || Instant::now() >= deadline

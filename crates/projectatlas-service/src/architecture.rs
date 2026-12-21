@@ -49,6 +49,12 @@ pub enum ReviewError {
     /// A subject has no proposed scope.
     #[error("architecture subject is unknown; inspect the current model")]
     UnknownSubject,
+    /// Retired identities remain reserved in history.
+    #[error("subject retired; inspect its history and use a new ID for a different responsibility")]
+    Retired,
+    /// Removing this subject would leave dangling containment or relationships.
+    #[error("move or retire child components and connections first")]
+    Referenced,
     /// Reopen the current evidence and compare the retained draft.
     #[error("review or evidence changed; refresh the scope before resubmitting")]
     Stale,
@@ -396,6 +402,9 @@ fn inspect(
 ) -> ServiceResult<(ReviewDetail, VerifiedFiles)> {
     let mut events = store.current_review(subject)?;
     events.sort_unstable_by_key(|event| event.revision);
+    if events.is_empty() && !store.review_history(subject, None)?.is_empty() {
+        return Err(ReviewError::Retired.into());
+    }
     let previous = proposed_scope(&events);
     if let Some(scope) = proposed {
         if previous.is_some_and(|prior| {
@@ -465,7 +474,7 @@ fn admit<'a>(
         return Err(ReviewError::OutsideScope.into());
     }
     match (authority, &request.change) {
-        (ReviewAuthority::Architect, ReviewAction::Decide { .. })
+        (ReviewAuthority::Architect, ReviewAction::Decide { .. } | ReviewAction::Retire { .. })
         | (ReviewAuthority::Verifier, ReviewAction::Verify { .. }) => Ok(None),
         (
             ReviewAuthority::Agent(agent),
@@ -538,13 +547,14 @@ fn check_tests(
 
 /// Reject invalid transitions before entering the write transaction.
 fn validate_transition(
+    store: &AtlasStore,
     detail: &ReviewDetail,
     request: &ReviewRequest,
     reviewer: Option<&Reviewer>,
 ) -> ServiceResult<()> {
     if detail.revision != request.expected_revision
         || detail.evidence_revision != request.evidence_revision
-        || detail.missing != 0
+        || (detail.missing != 0 && !matches!(request.change, ReviewAction::Retire { .. }))
     {
         return Err(ReviewError::Stale.into());
     }
@@ -555,6 +565,14 @@ fn validate_transition(
             }
             if proposed_scope(&detail.events) == Some(scope) {
                 return Err(ReviewError::InvalidTransition.into());
+            }
+        }
+        ReviewAction::Retire { .. } => {
+            if detail.state == ReviewState::InReview {
+                return Err(ReviewError::Claimed.into());
+            }
+            if store.review_has_dependents(&request.subject)? {
+                return Err(ReviewError::Referenced.into());
             }
         }
         ReviewAction::Claim => match detail.state {
@@ -672,7 +690,7 @@ pub fn prepare_review<'a>(
                 require_scope(store, agent, proposal)?;
             }
         }
-        validate_transition(&current, request, reviewer)?;
+        validate_transition(store, &current, request, reviewer)?;
         let claim_until = current.claim_until();
         Ok(ReviewAdmission::Ready(ReviewChange {
             request,

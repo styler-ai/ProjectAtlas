@@ -86,7 +86,7 @@ pub(crate) enum ArchitectureCommand {
         #[arg(long)]
         input: PathBuf,
     },
-    /// Confirm an operator decision or an observed check result interactively.
+    /// Confirm a decision, retirement or observed check result interactively.
     Confirm {
         /// JSON request to review at the terminal.
         #[arg(long)]
@@ -129,7 +129,7 @@ fn key(value: &str) -> Result<MemoryKey, CliError> {
 fn confirm(root: &Path, request: &ReviewRequest) -> Result<ReviewAuthority<'static>, CliError> {
     let refused = || CliError::Service(ReviewError::OutsideScope.into());
     let authority = match request.change {
-        ReviewAction::Decide { .. } => ReviewAuthority::Architect,
+        ReviewAction::Decide { .. } | ReviewAction::Retire { .. } => ReviewAuthority::Architect,
         ReviewAction::Verify { .. } => ReviewAuthority::Verifier,
         _ => return Err(refused()),
     };

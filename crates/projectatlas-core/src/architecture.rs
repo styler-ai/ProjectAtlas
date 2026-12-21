@@ -112,6 +112,11 @@ pub enum ReviewAction {
         /// The proposed components, relationship and evidence.
         scope: ReviewScope,
     },
+    /// Remove one leaf or relationship from the live model, preserving its history.
+    Retire {
+        /// Operator explanation for removing this identity.
+        reason: MemoryText,
+    },
     /// Reserve pending work for one active assignment.
     Claim,
     /// Answer a current claim.

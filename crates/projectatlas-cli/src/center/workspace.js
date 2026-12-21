@@ -1529,6 +1529,13 @@ if (token || embedded) {
       level=selected.review.parent ?? (selected===top?null:undefined);
       levelOffset=0;
     }
+    // A retired last child closes this branch. Stay with its parent instead of
+    // flattening every remaining layer into a misleading view of that branch.
+    if(!directory?.partial && level && (!items.has(level) || !branches.has(items.get(level)))) {
+      const parent=items.get(level);
+      level=parent?.review.parent ?? (parent===top?null:undefined);
+      levelOffset=0;
+    }
     const owner=directory?.partial?undefined:level===undefined?top:items.get(level);
     const members=branches.get(owner);
     const direct=level!==null && members && branches.size>1 ? new Set(members.map(r=>r.id)) : null;
@@ -1656,9 +1663,13 @@ if (token || embedded) {
     if (!model || (live() && s.catalogId!==s.model)) {
       outline.hidden=true;
       if(s.catalog?.hasProposals) pageControls(s);
-      surface.append(element("p",catalog?.status || s.status,"notice"));
+      if(live() && catalog?.status==="No indexed catalog") {
+        surface.append(element("p","No architecture has been proposed yet. Ask your coding agent to map the main responsibilities and connections from this checkout’s code, contracts and tests.","notice"));
+      } else {
+        surface.append(element("p",catalog?.status || s.status,"notice"));
+      }
       if (live()) {
-        tools.append(element("p","Choose a starting point for a source-derived map"));
+        tools.append(element("p","Explore source dependencies by file"));
         const list=element("section","");
         surface.append(list);
         detail({op:"find",query:"",selection:"source"},list,data=>{
@@ -1755,11 +1766,11 @@ if (token || embedded) {
       tabs.append(b);
     }
     if(model.views.length>1 || view.kind!=="components") tools.append(tabs);
-    function explain() {
+    function explain(clearSelection=true) {
       locationLabel.textContent=locationLabel.title="";
       for(const entry of tree.querySelectorAll(".leaf")) entry.setAttribute("aria-current","false");
       trace(null);
-      focus=null;
+      if(clearSelection) focus=null;
       for(const b of surface.querySelectorAll("[data-key]")) b.setAttribute("aria-pressed","false");
       const info=view.explanation;
       details.replaceChildren(element("h2",view.title),element("p",names[view.kind]+" · "+s.alias+" · "+s.status));
@@ -2011,8 +2022,15 @@ if (token || embedded) {
     }
     else {
       const missing=focus;
-      explain();
-      if(missing) details.prepend(element("p","Selected element no longer present.","warn"));
+      // Preserve the missing ID through passive redraws until the reader navigates.
+      explain(!hierarchy);
+      if(missing) {
+        sharedSelection?.stop();
+        const message=directory?.partial?"Selection outside this page.":"Selection no longer in this view.";
+        locationLabel.setAttribute("role","status");
+        locationLabel.textContent=message;
+        details.prepend(element("p",message,"warn"));
+      }
     }
   }
   // Timers can be suspended while a tab is hidden. Invalidate before

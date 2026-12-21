@@ -462,15 +462,18 @@ pub(super) fn resolve_with_declarations(
 ) -> Result<Mapping, CliError> {
     let reviews = store.review_revision()?;
     let (authored, reason) = authored(store)?;
+    // The revision also advances on the final retirement. No live proposal remains then.
+    let has_proposals =
+        reviews != MemoryRevision::INITIAL && !store.review_subjects(None, 1)?.is_empty();
     let (value, paths) = if let Some(catalog) = authored {
         // An existing catalog can legitimately use its entire selector and payload budget.
         // Keep proposal pages independent so neither can crowd out the other.
         let (mut value, paths) = bind(store, control, batch, catalog, None)?;
-        if reviews != MemoryRevision::INITIAL {
+        if has_proposals {
             value["hasProposals"] = json!(true);
         }
         (value, paths)
-    } else if reviews != MemoryRevision::INITIAL {
+    } else if has_proposals {
         return resolve_page(store, control, None, None);
     } else {
         (json!({"status":reason}), Vec::new())

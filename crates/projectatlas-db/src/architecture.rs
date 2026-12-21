@@ -46,7 +46,7 @@ pub(crate) fn create_schema(connection: &Connection) -> DbResult<()> {
 /// Each action advances only its own dimension. Prior decisions survive a new assessment.
 fn slot(change: &ReviewAction) -> i64 {
     match change {
-        ReviewAction::Propose { .. } => 1,
+        ReviewAction::Propose { .. } | ReviewAction::Retire { .. } => 1,
         ReviewAction::Claim => 2,
         ReviewAction::Assess { .. } => 3,
         ReviewAction::Decide { .. } => 4,
@@ -66,18 +66,19 @@ pub struct ReviewPublication {
 }
 
 /// Read without including private payload bytes in diagnostics.
-fn decode(row: &Row<'_>) -> DbResult<ReviewEvent> {
+fn decode(store: &AtlasStore, row: &Row<'_>) -> DbResult<ReviewEvent> {
     let payload = row
         .get_ref(5)?
         .as_blob()
         .map_err(|_kind| DbError::ReviewInvalid)?;
     let (request, reviewer): (ReviewRequest, Option<Reviewer>) =
         serde_json::from_slice(payload).map_err(|_invalid| DbError::ReviewInvalid)?;
-    if request.subject.as_str()
-        != row
-            .get_ref(1)?
-            .as_str()
-            .map_err(|_kind| DbError::ReviewInvalid)?
+    if store.validated_project_instance_id != Some(request.project_instance)
+        || request.subject.as_str()
+            != row
+                .get_ref(1)?
+                .as_str()
+                .map_err(|_kind| DbError::ReviewInvalid)?
         || request.request_id.as_str()
             != row
                 .get_ref(2)?
@@ -108,6 +109,10 @@ const PROPOSALS: &str = "SELECT revision, subject, request_id, slot, recorded_at
     FROM architecture_reviews WHERE current = 1 AND slot = 1 AND subject > ?1
     ORDER BY subject LIMIT ?2";
 
+/// Never orphan a nested component or leave a relationship pointing at a retired endpoint.
+const DEPENDENTS: &str = "SELECT EXISTS(SELECT 1 FROM architecture_inputs
+    WHERE kind IN ('parent','endpoint') AND input = ?1)";
+
 /// Bounded newest-first history without replaying unrelated subjects.
 const HISTORY: &str = "SELECT revision, subject, request_id, slot, recorded_at, payload
     FROM architecture_reviews WHERE subject = ?1 AND revision < ?2 ORDER BY revision DESC LIMIT ?3";
@@ -135,7 +140,7 @@ impl AtlasStore {
         let mut rows = statement.query([subject.as_str()])?;
         let mut events = Vec::new();
         while let Some(row) = rows.next()? {
-            events.push(decode(row)?);
+            events.push(decode(self, row)?);
         }
         Ok(events)
     }
@@ -171,13 +176,20 @@ impl AtlasStore {
         let mut rows = statement.query(params![after.map_or("", MemoryKey::as_str), limit])?;
         let mut events = Vec::new();
         while let Some(row) = rows.next()? {
-            let event = decode(row)?;
-            if self.validated_project_instance_id != Some(event.request.project_instance) {
-                return Err(DbError::ReviewInvalid);
-            }
-            events.push(event);
+            events.push(decode(self, row)?);
         }
         Ok(events)
+    }
+
+    /// Whether this live component has a child or endpoint reference.
+    ///
+    /// # Errors
+    /// Returns storage errors from the reverse-input lookup.
+    pub fn review_has_dependents(&self, subject: &MemoryKey) -> DbResult<bool> {
+        Ok(self
+            .connection
+            .prepare_cached(DEPENDENTS)?
+            .query_row([subject.as_str()], |row| row.get(0))?)
     }
 
     /// Read up to sixteen earlier events for the requested subject.
@@ -197,7 +209,7 @@ impl AtlasStore {
         ])?;
         let mut events = Vec::new();
         while let Some(row) = rows.next()? {
-            events.push(decode(row)?);
+            events.push(decode(self, row)?);
         }
         Ok(events)
     }
@@ -222,7 +234,7 @@ impl AtlasStore {
         let Some(row) = rows.next()? else {
             return Ok(None);
         };
-        let event = decode(row)?;
+        let event = decode(self, row)?;
         if event.request != *request || event.reviewer.as_ref() != reviewer {
             return Err(DbError::ReviewRequestReused);
         }
@@ -254,27 +266,44 @@ impl AtlasStore {
                 return Ok(revision);
             }
             let subject = request.subject.as_str();
-            let last: Option<i64> = connection.query_row(
-                "SELECT revision FROM architecture_reviews WHERE subject = ?1 ORDER BY revision DESC LIMIT 1",
-                [subject], |row| row.get(0),
+            let last: Option<(i64, bool)> = connection.query_row(
+                "SELECT revision, current FROM architecture_reviews WHERE subject = ?1 ORDER BY revision DESC LIMIT 1",
+                [subject], |row| Ok((row.get(0)?, row.get(1)?)),
             ).optional()?;
-            if last.unwrap_or(0) != request.expected_revision.as_i64()
+            // A retired identity cannot silently become an unrelated component.
+            if last.unwrap_or((0, true)) != (request.expected_revision.as_i64(), true)
                 || self.repository_graph_generation()? != Some(publication.generation)
                 || self.authored_purpose_revision()? != publication.purposes
                 || self.review_revision()? != publication.reviews
             {
                 return Err(DbError::ReviewConflict);
             }
-            let dimension = slot(&request.change);
-            connection.execute(
-                "UPDATE architecture_reviews SET current = 0 WHERE current = 1 AND subject = ?1 AND slot = ?2",
-                params![subject, dimension],
-            )?;
             let next = publication.reviews.next()?;
+            let dimension = slot(&request.change);
+            let retire = matches!(request.change, ReviewAction::Retire { .. });
+            if retire {
+                if reviewer.is_some() || self.review_has_dependents(&request.subject)? {
+                    return Err(DbError::ReviewConflict);
+                }
+                impact::propagate_model(connection,subject,publication.generation,next,true)?;
+                if connection.execute(
+                    "UPDATE architecture_reviews SET current=0 WHERE current=1 AND subject=?1",
+                    [subject],
+                )? == 0 {
+                    return Err(DbError::ReviewConflict);
+                }
+                connection.execute("DELETE FROM architecture_inputs WHERE subject=?1", [subject])?;
+                connection.execute("DELETE FROM architecture_impact WHERE kind='subject' AND key=?1", [subject])?;
+            } else {
+                connection.execute(
+                    "UPDATE architecture_reviews SET current = 0 WHERE current = 1 AND subject = ?1 AND slot = ?2",
+                    params![subject, dimension],
+                )?;
+            }
             connection.execute(
                 "INSERT INTO architecture_reviews(revision, subject, request_id, slot, current, recorded_at, payload)
-                 VALUES(?1, ?2, ?3, ?4, 1, ?5, ?6)",
-                params![next.as_i64(), subject, request.request_id.as_str(), dimension, now, payload],
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![next.as_i64(), subject, request.request_id.as_str(), dimension, !retire, now, payload],
             )?;
             if let ReviewAction::Propose { scope } = &request.change {
                 if last.is_some() {

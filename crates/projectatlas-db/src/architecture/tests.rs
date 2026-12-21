@@ -124,6 +124,7 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
     for (sql, index) in [
         (CURRENT, "idx_architecture_current"),
         (HISTORY, "idx_architecture_history"),
+        (super::DEPENDENTS, "idx_architecture_input"),
         (SUBJECTS, "idx_architecture_current"),
         (super::PROPOSALS, "idx_architecture_current"),
         (super::impact::SUBJECTS, "idx_architecture_input"),
@@ -145,6 +146,62 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
         {
             return Err(io::Error::other(format!("unexpected review plan {steps:?}")).into());
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn retirement_is_atomic_and_keeps_history_and_receipts() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let db = root.join("atlas.db");
+    let mut store = AtlasStore::open_for_project(&db, root)?;
+    let project = store.captured_project_binding()?.project_instance_id;
+    let mut index = store.begin_index_publication("orders")?;
+    index.replace_repository_graph(project, &[], &[], &[], &[])?;
+    index.complete()?;
+    let (mut input, first) = proposal(&store)?;
+    let one = store.commit_review(input, &first, None, 100)?;
+    input.reviews = one;
+    let retire = ReviewRequest {
+        expected_revision: one,
+        request_id: "remove".to_owned().try_into()?,
+        change: serde_json::from_value(
+            serde_json::json!({"action":"retire","reason":"Removed service"}),
+        )?,
+        ..first.clone()
+    };
+    let pending = store.begin_source_mutation()?;
+    store.commit_review(input, &retire, None, 101)?;
+    pending.rollback()?;
+    if !store.has_review_connections("orders.rs")?
+        || store.current_review(&first.subject)?.len() != 1
+    {
+        return Err(io::Error::other("rollback lost proposals or inverse references").into());
+    }
+    let two = store.commit_review(input, &retire, None, 102)?;
+    drop(store);
+    let reopened = AtlasStore::open_current_for_memory(&db, root)?;
+    input.reviews = two;
+    let replacement = ReviewRequest {
+        expected_revision: two,
+        request_id: "reuse".to_owned().try_into()?,
+        ..first.clone()
+    };
+    if reopened.commit_review(input, &retire, None, 103)? != two
+        || reopened.commit_review(input, &first, None, 104)? != one
+        || !matches!(
+            reopened.commit_review(input, &replacement, None, 105),
+            Err(DbError::ReviewConflict)
+        )
+        || reopened.review_history(&first.subject, None)?.len() != 2
+        || !reopened.current_review(&first.subject)?.is_empty()
+        || !reopened.review_subjects(None, 1)?.is_empty()
+        || !reopened.review_proposals(None, 1)?.is_empty()
+        || reopened.has_review_connections("orders.rs")?
+        || reopened.review_revision()? != two
+    {
+        return Err(io::Error::other("retired subject returned to the live model").into());
     }
     Ok(())
 }
