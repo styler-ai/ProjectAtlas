@@ -11,7 +11,7 @@ function client(port,key) {
     throw Error("Invalid local Center binding");
   return data=>new Promise((resolve,reject)=>{
     const body=JSON.stringify(data);
-    if(Buffer.byteLength(body)>8192) return reject(Error("Center input limit"));
+    if(Buffer.byteLength(body)>(data.op==="tasks" && data.action==="deliver"?256*1024:8192)) return reject(Error("Center input limit"));
     const fail=()=>reject(Error("Center request unavailable"));
     const req=request({
       host:"127.0.0.1",port,path:"/host",agent:false,method:"POST",
@@ -44,12 +44,113 @@ function recipient({port,slot,session,key}) {
     report:event=>post({op:"activity",slot,session,event}),
     claim:id=>inbox("claim",id),
     receipt:id=>inbox("receipt",id),
-    acknowledge:id=>inbox("ack",id)
+    acknowledge:id=>inbox("ack",id),
+    review:(window,request)=>post({op:"reviews",slot,action:"submit",window,request})
+  };
+}
+
+// The operator supplies one credential for this Center. Never accept an API
+// URL, credential or arbitrary request headers from a browser or repository.
+function githubIssues(token) {
+  return async ({repository,number},etag,signal)=>{
+    const part=value=>encodeURIComponent(value);
+    const url="https://api.github.com/repos/"+part(repository.owner)+"/"+part(repository.name)+"/issues/"+number;
+    const headers={Accept:"application/vnd.github+json"};
+    if(token) headers.Authorization="Bearer "+token;
+    if(etag) headers["If-None-Match"]=etag;
+    const response=await fetch(url,{headers,signal,redirect:"error",cache:"no-store"});
+    const get=key=>response.headers.get(key);
+    const wait=Number(get("retry-after")) || 0;
+    const reset=get("x-ratelimit-remaining")==="0"?Number(get("x-ratelimit-reset"))-Date.now()/1000:0;
+    const retry_after=Math.ceil(Math.max(0,wait,reset||0)) || undefined;
+    if(response.status===304) return {result:"unchanged",retry_after};
+    if(response.status!==200 && (response.status!==403 || retry_after)) {
+      await response.body?.cancel();
+      if(retry_after || response.status===429) return {result:"unavailable",retry_after};
+      return {result:[401,404,410].includes(response.status)?"denied":"unavailable"};
+    }
+    const chunks=[];
+    let size=0;
+    for await(const chunk of response.body) {
+      size+=chunk.length;
+      if(size>512*1024) return {result:"unavailable",retry_after};
+      chunks.push(chunk);
+    }
+    const issue=JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if(response.status===403) {
+      // GitHub can report a secondary limit without a Retry-After header.
+      return {result:/secondary rate limit/i.test(issue.message)?"unavailable":"denied"};
+    }
+    if(issue.pull_request || issue.number!==number || issue.url?.toLowerCase()!==url.toLowerCase() ||
+      !["open","closed"].includes(issue.state)) return {result:"denied"};
+    return {result:"issue",state:issue.state,etag:get("etag"),body:issue.body || "",retry_after};
+  };
+}
+
+// A local tick only asks Rust whether there is an authorized visible reader
+// and a due request. HTTP waits never occupy a Center worker or database lock.
+function trackerHost(post,readIssue) {
+  const running=new Map();
+  const send=(action,slot,fields)=>post({op:"tasks",action,slot,...fields});
+  function stop(window) {
+    const work=running.get(window);
+    running.delete(window);
+    if(work){clearTimeout(work.timer);work.control?.abort();}
+  }
+  return {
+    stopAll(){for(const window of running.keys()) stop(window);},
+    windows:(slot=0)=>send("list",slot,{}),
+    async grant(window,slot=0){
+      if(!readIssue) throw Error("No tracker connection");
+      const {issue}=await send("grant",slot,{window});
+      if(running.has(window)) return;
+      const work={until:performance.now()+300000};
+      running.set(window,work);
+      const active=()=>running.get(window)===work;
+      async function read({etag,attempt}){
+        const control=work.control=new AbortController();
+        const signal=AbortSignal.any([control.signal,AbortSignal.timeout(10000)]);
+        let reply;
+        try {
+          reply=await readIssue(issue,etag,signal);
+          signal.throwIfAborted();
+        } catch {reply={result:"unavailable"};}
+        if(!active() || control.signal.aborted)return;
+        try {
+          await send("deliver",slot,{window,attempt,reply});
+        } catch {
+          // A lost or oversized reply must not leave the feed looking current.
+          if(active() && !control.signal.aborted)
+            await send("deliver",slot,{window,attempt,reply:{result:"unavailable",retry_after:reply?.retry_after}}).catch(()=>{});
+        } finally {if(work.control===control)work.control=undefined;}
+      }
+      async function tick(){
+        if(performance.now()>=work.until)return stop(window);
+        let delay=1000;
+        try {
+          const {fetch,retired,hidden}=await send("fetch",slot,{window});
+          if(!active())return;
+          if(retired)return stop(window);
+          if(hidden || fetch)work.control?.abort();
+          if(fetch)void read(fetch);
+        } catch {
+          // Stop the pending HTTP read while local consent is unverifiable.
+          work.control?.abort();
+          delay=2000;
+        }
+        if(active())work.timer=setTimeout(tick,delay);
+      }
+      await tick();
+    },
+    async revoke(window,slot=0){
+      stop(window);
+      await send("revoke",slot,{window});
+    }
   };
 }
 
 // The executable and checkout must come from the trusted operator.
-async function startCenter({executable,cwd,worktrees=[]}) {
+async function startCenter({executable,cwd,worktrees=[],readIssue}) {
   if(!isAbsolute(executable) || !isAbsolute(cwd)) throw Error("Select an absolute runtime and checkout");
   const secret=randomBytes(32);
   const server=startLocal(executable,["center","--host-stdin",...worktrees.flatMap(alias=>["--worktree",alias])],
@@ -61,8 +162,13 @@ async function startCenter({executable,cwd,worktrees=[]}) {
     const url=await ready;
     const port=Number(new URL(url).port || 80);
     const post=client(port,secret.toString("hex"));
+    const tracker=trackerHost(post,readIssue);
     return {
-      url,close,
+      url,tracker,close:async()=>{tracker.stopAll();await close();},
+      reviews:(slot=0)=>post({op:"reviews",slot,action:"list"}),
+      grant:(window,grant,slot=0)=>post({op:"reviews",slot,action:"grant",window,grant}),
+      revoke:(window,slot=0)=>post({op:"reviews",slot,action:"revoke",window}),
+      verify:(window,request,slot=0)=>post({op:"reviews",slot,action:"submit",window,request}),
       steering:async()=> (await post({op:"steering"})).key,
       async admit(target,revision,slot=0) {
         const {session,recipient:key}=await post({op:"admit",slot,target,revision});
@@ -77,4 +183,4 @@ async function startCenter({executable,cwd,worktrees=[]}) {
     throw error;
   }
 }
-module.exports={startCenter,recipient};
+module.exports={startCenter,recipient,githubIssues};

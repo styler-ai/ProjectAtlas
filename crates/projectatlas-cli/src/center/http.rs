@@ -19,6 +19,8 @@ const BODY: usize = 256 * 1024;
 
 /// Origin and credentials belong to this listener only.
 struct Session {
+    /// Per-parent issue reads shared across this listener's worktrees and tabs.
+    subscriptions: Mutex<super::tracker::Subscriptions>,
     /// Bound IPv4 address and ephemeral port.
     host: String,
     /// Per-session bearer value, kept out of requests for static assets.
@@ -99,6 +101,7 @@ pub(super) fn serve(checkouts: &[Checkout], graph_only: bool, host_stdin: bool) 
     getrandom::fill(&mut handoff_key)
         .map_err(|_error| io::Error::other("Session randomness unavailable"))?;
     let session = Session {
+        subscriptions: Mutex::default(),
         handoff_key,
         steering: blake3::Hash::from_bytes(random).to_hex().to_string(),
         host,
@@ -320,6 +323,32 @@ fn handle(
     let Some(checkout) = slot.and_then(|n| checkouts.get(n)) else {
         return Ok(());
     };
+    if !graph_only && fields.get("op").is_some_and(|op| op == "tasks") {
+        let parent = actor.is_some();
+        let delivery = parent
+            && fields
+                .get("action")
+                .is_some_and(|action| action == "deliver");
+        if (parent && actor != session.parent) || (!delivery && body.len() > 8192) {
+            return reply(
+                stream,
+                "403 Forbidden",
+                "text/plain",
+                "Invalid tracker access",
+            );
+        }
+        fields.remove("slot");
+        fields.remove("op");
+        return super::tracker::respond(
+            stream,
+            checkout,
+            input,
+            &session.subscriptions,
+            parent,
+            session.parent.is_some(),
+            deadline,
+        );
+    }
     if let Some(bearer) = actor {
         fields.remove("slot");
         if session.parent.as_ref() == Some(&bearer)
@@ -340,6 +369,11 @@ fn handle(
             session.parent.as_ref() == Some(&bearer),
             deadline,
         );
+    }
+    if !graph_only && session.parent.is_some() && fields.get("op").is_some_and(|op| op == "reviews")
+    {
+        fields.remove("slot");
+        return super::host::reviews::respond(stream, checkout, &input, None, deadline);
     }
     if fields.get("op").is_some_and(|op| op == "direction") && session.parent.is_some() {
         let authorized = fields
@@ -379,7 +413,7 @@ fn handle(
     if !graph_only
         && matches!(
             fields.get("op").and_then(serde_json::Value::as_str),
-            Some("tokens" | "handoff")
+            Some("tokens" | "handoff" | "review" | "reviewPage")
         )
     {
         return live::detail(
@@ -389,6 +423,7 @@ fn handle(
             deadline,
             session.expires,
             &session.handoff_key,
+            session.parent.is_some(),
         );
     }
     fields.remove("slot");
@@ -539,6 +574,7 @@ mod tests {
     #[test]
     fn expired_session_refuses_previously_valid_request() -> Result<(), Box<dyn Error>> {
         let mut session = super::Session {
+            subscriptions: std::sync::Mutex::default(),
             handoff_key: [0; 32],
             host: "127.0.0.1:8080".into(),
             authorization: "Bearer test-only".into(),

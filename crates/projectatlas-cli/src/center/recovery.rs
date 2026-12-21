@@ -24,7 +24,7 @@ pub(crate) fn guide_memory(
     // A catalog read can fail independently of an admitted memory read.
     let mut batch = projectatlas_db::SymbolBatchRead::default();
     let catalog = match architecture::resolve_with_declarations(store, control, &mut batch) {
-        Ok(value) => value,
+        Ok(value) => value.value,
         Err(CliError::InvalidInput(_) | CliError::VerificationIncomplete(_)) => Value::Null,
         Err(error) => return Err(error),
     };
@@ -69,48 +69,25 @@ pub(crate) fn guide_memory(
 /// A file reference never implies a particular declaration. Several distinct
 /// views may intentionally illustrate one declaration at different levels.
 fn route(views: &[Value], item: &MemoryNavigation) -> MemoryArchitecture {
-    let mut ambiguous = false;
-    let mut matches = views.iter().filter_map(|view| {
-        let mut elements = view["elements"].as_array()?.iter().filter(|node| {
-            let source = &node["source"];
-            if source["path"] != item.path || !source["resource"].is_null() {
-                return false;
-            }
-            let binding = &node["binding"];
-            match &item.reference {
-                MemoryReference::File { .. } => binding["status"] == "Verified file",
-                MemoryReference::Symbol { name, .. } if source["symbol"] == name.as_str() => {
-                    if binding["status"] == "Ambiguous symbol" || binding["unique"] == false {
-                        ambiguous = true;
-                    }
-                    binding["status"] == "Verified declaration" && binding["unique"] == true
-                }
-                _ => false,
-            }
-        });
-        let element = elements.next()?;
-        if elements.next().is_some() {
-            ambiguous = true;
-            return None;
-        }
-        Some((view, element))
-    });
-    let Some((view, element)) = matches.next() else {
+    let symbol = match &item.reference {
+        MemoryReference::File { .. } => None,
+        MemoryReference::Symbol { name, .. } => Some(name.as_str()),
+        _ => return MemoryArchitecture::Unresolved,
+    };
+    let (targets, ambiguous) = architecture::locate(views, &item.path, symbol);
+    let Some(target) = targets.first() else {
         return if ambiguous {
             MemoryArchitecture::Ambiguous
         } else {
             MemoryArchitecture::Unresolved
         };
     };
-    let explanation = &view["explanation"];
-    let specification = explanation["specification"]
-        .as_str()
-        .filter(|_| explanation["binding"]["status"] == "Verified file")
-        .and_then(|path| path.to_owned().try_into().ok());
     MemoryArchitecture::Mapped {
-        view: view["id"].as_str().unwrap_or_default().to_owned(),
-        element: element["id"].as_str().unwrap_or_default().to_owned(),
-        other_views: matches.count(),
-        specification,
+        view: target.view.to_owned(),
+        element: target.node.to_owned(),
+        other_views: targets.len() - 1,
+        specification: target
+            .specification
+            .and_then(|path| path.to_owned().try_into().ok()),
     }
 }

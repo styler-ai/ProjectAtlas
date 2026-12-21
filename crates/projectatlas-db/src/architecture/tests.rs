@@ -1,0 +1,385 @@
+//! Real transaction, publication, restart, and current/history lookup tests.
+
+use super::{CURRENT, HISTORY, ReviewPublication, SUBJECTS};
+use crate::{AtlasStore, DbError};
+use projectatlas_core::architecture::ReviewRequest;
+use projectatlas_core::memory::MemoryRevision;
+use std::{error::Error, io};
+
+/// Submit a bounded review subject for storage and hydration tests.
+pub(crate) fn proposal(
+    store: &AtlasStore,
+) -> Result<(ReviewPublication, ReviewRequest), Box<dyn Error>> {
+    let publication = ReviewPublication {
+        generation: store
+            .repository_graph_generation()?
+            .ok_or(io::Error::other("missing graph"))?,
+        purposes: store.authored_purpose_revision()?,
+        reviews: store.review_revision()?,
+    };
+    let request = serde_json::from_value(serde_json::json!({
+        "project_instance": store.project_instance_id()?,
+        "request_id": "first", "subject": "orders",
+        "expected_revision": "0", "evidence_revision": "orders-hash",
+        "change": {"action":"propose","scope":{
+            "title":"Orders", "boundary":{"kind":"component"},
+            "evidence":[{"path":"orders.rs","role":"implementation"}]
+        }}
+    }))?;
+    Ok((publication, request))
+}
+
+#[test]
+fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<dyn Error>> {
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let db = root.join("atlas.db");
+    let mut store = AtlasStore::open_for_project(&db, root)?;
+    let project = store.captured_project_binding()?.project_instance_id;
+    let mut index = store.begin_index_publication("orders")?;
+    index.replace_repository_graph(project, &[], &[], &[], &[])?;
+    index.complete()?;
+    let (mut input, first) = proposal(&store)?;
+    let memory = store.memory_store_state()?;
+    let pending = store.begin_source_mutation()?;
+    store.commit_review(input, &first, None, 99)?;
+    if store.memory_store_state()? != memory || !store.has_active_transaction() {
+        return Err(io::Error::other("assignment read displaced review transaction").into());
+    }
+    pending.rollback()?;
+    if !store.current_review(&first.subject)?.is_empty() {
+        return Err(io::Error::other("assignment read committed a pending review").into());
+    }
+    let one = store.commit_review(input, &first, None, 100)?;
+    let later = ReviewRequest {
+        expected_revision: one,
+        request_id: "second".to_owned().try_into()?,
+        evidence_revision: "updated".to_owned().try_into()?,
+        ..first.clone()
+    };
+    let other = AtlasStore::open_current_for_memory(&db, root)?;
+    if !matches!(
+        other.commit_review(input, &later, None, 101),
+        Err(DbError::ReviewConflict)
+    ) {
+        return Err(io::Error::other("stale model overwrote concurrent change").into());
+    }
+    input.reviews = one;
+    store.connection.execute_batch(
+        "CREATE TEMP TRIGGER fail_append BEFORE INSERT ON architecture_reviews
+         BEGIN SELECT RAISE(ABORT, 'refuse append'); END;",
+    )?;
+    if !matches!(
+        store.commit_review(input, &later, None, 102),
+        Err(DbError::Sqlite(_))
+    ) || other
+        .current_review(&first.subject)?
+        .first()
+        .map(|event| &event.request)
+        != Some(&first)
+        || store.review_revision()? != one
+    {
+        return Err(io::Error::other("failed append displaced the previous scope").into());
+    }
+    store.connection.execute_batch("DROP TRIGGER fail_append")?;
+    let two = store.commit_review(input, &later, None, 103)?;
+    drop(store);
+    drop(other);
+    let reopened = AtlasStore::open_current_for_memory(&db, root)?;
+    let changed = ReviewRequest {
+        request_id: first.request_id.clone(),
+        ..later.clone()
+    };
+    if reopened.commit_review(input, &first, None, 104)? != one
+        || !matches!(
+            reopened.commit_review(input, &changed, None, 104),
+            Err(DbError::ReviewRequestReused)
+        )
+        || reopened.review_revision()? != two
+        || reopened.review_history(&first.subject, None)?.len() != 2
+        || reopened.review_history(&first.subject, Some(two))?.len() != 1
+        || reopened.review_subjects(None, 1)? != [first.subject.clone()]
+        || !reopened
+            .review_subjects(Some(&first.subject), 1)?
+            .is_empty()
+        || reopened
+            .current_review(&first.subject)?
+            .first()
+            .map(|event| &event.request)
+            != Some(&later)
+        || reopened.memory_store_state()?.sequence != MemoryRevision::INITIAL
+    {
+        return Err(
+            io::Error::other("retry or restart lost review identity or advanced memory").into(),
+        );
+    }
+    for (sql, index) in [
+        (CURRENT, "idx_architecture_current"),
+        (HISTORY, "idx_architecture_history"),
+        (SUBJECTS, "idx_architecture_current"),
+        (super::impact::SUBJECTS, "idx_architecture_input"),
+        (super::impact::ENDPOINTS, "idx_graph_entities_path"),
+        (super::impact::ENDPOINTS, "idx_graph_relations_source_kind"),
+        (super::impact::ENDPOINTS, "idx_graph_relations_target_kind"),
+    ] {
+        let mut plan = reopened
+            .connection
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+        let steps = plan
+            .query_map(
+                rusqlite::params_from_iter(std::iter::repeat_n(1, plan.parameter_count())),
+                |row| row.get::<_, String>(3),
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !steps.iter().any(|entry| entry.contains(index))
+            || steps.iter().any(|entry| entry.contains("TEMP B-TREE"))
+        {
+            return Err(io::Error::other(format!("unexpected review plan {steps:?}")).into());
+        }
+    }
+    Ok(())
+}
+
+/// Publish an actual dependency so removing it exercises the old adjacency index.
+fn publish_edge(
+    store: &mut AtlasStore,
+    step: u64,
+    target: &str,
+    source_edit: bool,
+) -> Result<(), Box<dyn Error>> {
+    use projectatlas_core::{
+        IndexGeneration,
+        graph::{
+            Completeness, ConfidenceClass, EntitySelector, GraphEntity, GraphRelationKind,
+            LogicalRelation, RelationResolution, RepositoryFilePath,
+        },
+        symbols::RelationKind,
+    };
+    let project = store.captured_project_binding()?.project_instance_id;
+    let generation = IndexGeneration::new(step);
+    let file = |path: &str| {
+        GraphEntity::new(
+            project,
+            EntitySelector::File {
+                path: RepositoryFilePath::new(std::path::Path::new(path))?,
+            },
+            generation,
+        )
+    };
+    let files = [file("orders.rs")?, file(target)?];
+    let edge = LogicalRelation::new(
+        &files[0],
+        GraphRelationKind::Legacy(RelationKind::Imports),
+        RelationResolution::resolved(&files[1])?,
+        ConfidenceClass::Exact,
+        Completeness::Complete,
+        generation,
+    )?;
+    let mut index = store.begin_index_publication("shop")?;
+    if source_edit {
+        let bulk = (0..535)
+            .map(|i| format!("batch/{i:03}.rs"))
+            .collect::<Vec<_>>();
+        index.stage_review_impact(bulk.iter().map(String::as_str).chain(["orders.rs"]), None)?;
+    }
+    index.upsert_scan_node_batch(&[
+        crate::tests::test_file_node("orders.rs", if source_edit { target } else { "legacy.rs" }),
+        crate::tests::test_file_node("handler.rs", "handler"),
+        crate::tests::test_file_node("legacy.rs", "handler"),
+    ])?;
+    index.replace_repository_graph(project, &files, &[edge], &[], &[])?;
+    index.complete()?;
+    Ok(())
+}
+
+#[test]
+fn cancelled_review_publication_retains_previous_graph_and_retries() -> Result<(), Box<dyn Error>> {
+    use projectatlas_core::{
+        IndexCancellation, IndexWorkControl, IndexWorkFailure, IndexWorkStage,
+    };
+    let temp = tempfile::tempdir()?;
+    let mut store = AtlasStore::open_for_project(&temp.path().join("shop.db"), temp.path())?;
+    publish_edge(&mut store, 1, "legacy.rs", true)?;
+    let (observed, first) = proposal(&store)?;
+    store.commit_review(observed, &first, None, 100)?;
+    for during_staging in [true, false] {
+        let control = IndexWorkControl::new(IndexCancellation::new(), None);
+        let mut write = store.begin_index_publication("shop")?;
+        let paths = ["orders.rs", "unmapped.rs"].into_iter().inspect(|path| {
+            if during_staging && *path == "unmapped.rs" {
+                control.cancel();
+            }
+        });
+        let result = write
+            .stage_review_impact(paths, Some(&control))
+            .and_then(|()| {
+                control.cancel();
+                write.complete_controlled(Some(&control))
+            });
+        if !matches!(
+            result,
+            Err(DbError::IndexWork(IndexWorkFailure::Cancelled {
+                stage: IndexWorkStage::Publication
+            }))
+        ) || store.repository_graph_generation()? != Some(observed.generation)
+            || store.review_impact(Some(&first.subject))?.is_some()
+            || !store.unassigned_review_paths(None, 1)?.is_empty()
+        {
+            return Err(io::Error::other("cancelled review leaked a publication").into());
+        }
+    }
+    publish_edge(&mut store, 2, "handler.rs", true)?;
+    if store
+        .unassigned_review_paths(Some("legacy.rs"), 1)?
+        .is_empty()
+    {
+        return Ok(());
+    }
+    Err(io::Error::other("stale staged path after retry").into())
+}
+
+#[cfg(feature = "sqlite-progress-test-observer")]
+#[test]
+fn active_impact_query_interruption_rolls_back_both_traversals() -> Result<(), Box<dyn Error>> {
+    use crate::sqlite_progress_test_observer::{
+        SqliteReadProgressProbe, observe_sqlite_read_progress,
+    };
+    use projectatlas_core::{
+        IndexCancellation, IndexWorkControl, IndexWorkFailure, IndexWorkStage,
+    };
+    let temp = tempfile::tempdir()?;
+    let mut store = AtlasStore::open_for_project(&temp.path().join("shop.db"), temp.path())?;
+    publish_edge(&mut store, 1, "legacy.rs", true)?;
+    let (observed, first) = proposal(&store)?;
+    store.commit_review(observed, &first, None, 100)?;
+    let bulk = (0..535)
+        .map(|i| format!("unmapped/{i}.rs"))
+        .collect::<Vec<_>>();
+    for during_stage in [true, false] {
+        let cancellation = IndexCancellation::new();
+        let control = IndexWorkControl::new(cancellation.clone(), None);
+        let mut write = store.begin_index_publication("shop")?;
+        let paths = || bulk.iter().map(String::as_str).chain(["orders.rs"]);
+        if !during_stage {
+            write.stage_review_impact(paths(), Some(&control))?;
+        }
+        let (result, observed_sql) = observe_sqlite_read_progress(
+            SqliteReadProgressProbe::CancelPublication(cancellation),
+            move || {
+                if during_stage {
+                    write.stage_review_impact(paths(), Some(&control))
+                } else {
+                    write.complete_controlled(Some(&control))
+                }
+            },
+        );
+        if observed_sql.callbacks != 1
+            || !matches!(
+                result,
+                Err(DbError::IndexWork(IndexWorkFailure::Cancelled {
+                    stage: IndexWorkStage::Publication
+                }))
+            )
+            || store.repository_graph_generation()? != Some(observed.generation)
+            || store.review_impact(Some(&first.subject))?.is_some()
+            || !store.unassigned_review_paths(None, 1)?.is_empty()
+        {
+            return Err(io::Error::other(format!("in-flight cancellation failed (stage {during_stage}, callbacks {}, result {result:?})",observed_sql.callbacks)).into());
+        }
+    }
+    publish_edge(&mut store, 2, "handler.rs", true)?;
+    if store.review_impact(Some(&first.subject))?.is_none() {
+        return Err(io::Error::other("retry failed after interruption").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn review_impact_commits_with_both_ends_of_a_replaced_connection() -> Result<(), Box<dyn Error>> {
+    use super::ImpactReason;
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("shop.db");
+    let mut store = AtlasStore::open_for_project(&db, temp.path())?;
+    publish_edge(&mut store, 1, "legacy.rs", true)?;
+    let (observed, first) = proposal(&store)?;
+    store.commit_review(observed, &first, None, 100)?;
+    store.connection.execute_batch(
+        "CREATE TEMP TRIGGER fail_hint BEFORE INSERT ON architecture_impact
+         BEGIN SELECT RAISE(ABORT, 'refuse impact'); END;",
+    )?;
+    if publish_edge(&mut store, 2, "handler.rs", true).is_ok()
+        || store.repository_graph_generation()? != Some(observed.generation)
+        || store.review_impact(Some(&first.subject))?.is_some()
+        || !store.unassigned_review_paths(None, 2)?.is_empty()
+    {
+        return Err(io::Error::other("failed hint advanced graph or pending work").into());
+    }
+    store.connection.execute_batch("DROP TRIGGER fail_hint")?;
+    publish_edge(&mut store, 2, "handler.rs", true)?;
+    drop(store);
+    let mut store = AtlasStore::open_current_for_memory(&db, temp.path())?;
+    let old_new = store.unassigned_review_paths(Some("batch/534.rs"), 3)?;
+    if !matches!(&old_new[..],[handler,legacy] if handler.path=="handler.rs" && legacy.path=="legacy.rs"
+        && handler.impact==legacy.impact && handler.impact.reason==ImpactReason::Connection)
+        || !store
+            .review_impact(Some(&first.subject))?
+            .is_some_and(|impact| {
+                impact.generation.get() == 2 && impact.reason == ImpactReason::Source
+            })
+        || store.unassigned_review_paths(Some("handler.rs"), 1)?.len() != 1
+    {
+        return Err(
+            io::Error::other(format!("incomplete impact after restart {old_new:?}")).into(),
+        );
+    }
+    publish_edge(&mut store, 3, "handler.rs", false)?;
+    let bulk = (0..535)
+        .map(|i| format!("batch/{i:03}.rs"))
+        .collect::<Vec<_>>();
+    let mut paths = Vec::<String>::new();
+    loop {
+        let changes = store.unassigned_review_paths(paths.last().map(String::as_str), 24)?;
+        if changes.is_empty() {
+            break;
+        }
+        paths.extend(changes.into_iter().map(|change| change.path));
+    }
+    if !paths.starts_with(&bulk) || paths.len() != bulk.len() + 2 {
+        return Err(io::Error::other("bulk edit lost unassigned paths after restart").into());
+    }
+    if !store
+        .review_impact(Some(&first.subject))?
+        .is_some_and(|impact| impact.generation.get() == 2 && impact.reason == ImpactReason::Source)
+    {
+        return Err(io::Error::other("a no-change graph rebuild modified impact").into());
+    }
+    Ok(())
+}
+
+#[test]
+fn review_graph_rebuild_observes_new_connections_without_file_changes() -> Result<(), Box<dyn Error>>
+{
+    let temp = tempfile::tempdir()?;
+    let mut store = AtlasStore::open_for_project(&temp.path().join("shop.db"), temp.path())?;
+    publish_edge(&mut store, 1, "legacy.rs", true)?;
+    let (observed, first) = proposal(&store)?;
+    store.commit_review(observed, &first, None, 100)?;
+    publish_edge(&mut store, 2, "legacy.rs", false)?;
+    if store.review_impact(Some(&first.subject))?.is_some() {
+        return Err(io::Error::other("unchanged reconstruction expired review").into());
+    }
+    publish_edge(&mut store, 3, "handler.rs", false)?;
+    let paths = store.unassigned_review_paths(None, 3)?;
+    if !matches!(&paths[..],[new,old] if new.path=="handler.rs"&&old.path=="legacy.rs") {
+        return Err(io::Error::other("graph-only change lost an unrepresented endpoint").into());
+    }
+    if !store
+        .review_impact(Some(&first.subject))?
+        .is_some_and(|impact| {
+            impact.generation.get() == 3 && impact.reason == super::ImpactReason::Connection
+        })
+    {
+        return Err(io::Error::other("parser-only edge change lost").into());
+    }
+    Ok(())
+}

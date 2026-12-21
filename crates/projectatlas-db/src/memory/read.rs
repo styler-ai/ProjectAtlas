@@ -10,11 +10,31 @@ use crate::{AtlasStore, DbError, DbResult};
 use projectatlas_core::graph::ProjectInstanceId;
 use projectatlas_core::memory::{
     MemoryAssignment, MemoryAssignmentProjection, MemoryAssignmentSelector,
-    MemoryAssignmentSnapshot, MemoryBudgetLimits, MemoryCheckpointSnapshot, MemoryContractError,
-    MemoryHandoffProjection, MemoryKey, MemoryRevision,
+    MemoryAssignmentSnapshot, MemoryAssignmentStatus, MemoryBudgetLimits, MemoryCheckpointSnapshot,
+    MemoryContractError, MemoryHandoffProjection, MemoryKey, MemoryRevision,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use std::num::NonZeroU32;
+
+impl AssignmentShareable {
+    /// Build the same shareable projection for exact lookups and workspace pages.
+    fn project(
+        self,
+        target: MemoryAssignmentSelector,
+        revision: MemoryRevision,
+        status: MemoryAssignmentStatus,
+    ) -> MemoryAssignmentProjection {
+        MemoryAssignmentProjection {
+            target,
+            revision,
+            status,
+            parent: self.parent,
+            attribution: self.attribution,
+            initiative: self.initiative,
+            scope: self.scope,
+        }
+    }
+}
 
 /// Private progress for an admitted agent, with independent scope stamps and project sequence.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -69,23 +89,65 @@ impl AtlasStore {
         revision: MemoryRevision,
         action: impl FnOnce() -> T,
     ) -> DbResult<T> {
+        self.require_mutation_scope()?;
+        self.connection.busy_timeout(std::time::Duration::ZERO)?;
+        let result = self.with_validated_write(|_| {
+            self.require_active_assignment(target, revision)?;
+            Ok(action())
+        });
+        self.connection.busy_timeout(crate::SQLITE_BUSY_TIMEOUT)?;
+        result
+    }
+
+    /// Validate one assignment by exact key in the caller's snapshot or write transaction.
+    ///
+    /// # Errors
+    /// Refuses a foreign, inactive or revised assignment and storage failures.
+    pub fn require_active_assignment(
+        &self,
+        target: &MemoryAssignmentSelector,
+        revision: MemoryRevision,
+    ) -> DbResult<()> {
+        self.active_assignment(target, revision, |_| Ok(()))
+    }
+
+    /// Get just the published work boundary of a current assignment.
+    ///
+    /// # Errors
+    /// Rejects a stale lifecycle or malformed shareable references.
+    pub fn active_assignment_projection(
+        &self,
+        target: &MemoryAssignmentSelector,
+        revision: MemoryRevision,
+    ) -> DbResult<MemoryAssignmentProjection> {
+        self.active_assignment(target, revision, |row| {
+            let terms: AssignmentShareable = decode_stored(column_text(row, 0)?)?;
+            Ok(terms.project(target.clone(), revision, MemoryAssignmentStatus::Active))
+        })
+    }
+
+    /// Reuse one keyed authorization predicate without reading private terms or checkpoints.
+    fn active_assignment<T>(
+        &self,
+        target: &MemoryAssignmentSelector,
+        revision: MemoryRevision,
+        read: impl FnOnce(&Row<'_>) -> DbResult<T>,
+    ) -> DbResult<T> {
         require_exact_target(
             self.validated_project_instance_id
                 .ok_or(DbError::ProjectInstanceIdentityMissing)?,
             target,
         )?;
-        self.require_mutation_scope()?;
-        self.connection.busy_timeout(std::time::Duration::ZERO)?;
-        let result=self.with_validated_write(|connection|{
-            let active:bool=connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM memory_atlas_assignments
-                 WHERE agent_instance=?1 AND assignment_key=?2 AND assignment_revision=?3 AND status='active')",
-                params![target.agent_instance.as_str(),target.assignment.as_str(),revision.as_i64()],|row|row.get(0))?;
-            if !active {return Err(MemoryContractError::ScopeNotAdmitted.into());}
-            Ok(action())
-        });
-        self.connection.busy_timeout(crate::SQLITE_BUSY_TIMEOUT)?;
-        result
+        let mut statement = self.connection.prepare_cached(
+            "SELECT shareable FROM memory_atlas_assignments
+             WHERE agent_instance=?1 AND assignment_key=?2 AND assignment_revision=?3 AND status='active'",
+        )?;
+        let mut rows = statement.query(params![
+            target.agent_instance.as_str(),
+            target.assignment.as_str(),
+            revision.as_i64()
+        ])?;
+        read(rows.next()?.ok_or(MemoryContractError::ScopeNotAdmitted)?)
     }
 
     /// Read private terms and progress for one already authorized lifecycle.
@@ -140,19 +202,15 @@ impl AtlasStore {
                     return Ok((assignments, true));
                 }
                 let shareable: AssignmentShareable = decode_stored(column_text(row, 4)?)?;
-                assignments.push(MemoryAssignmentProjection {
-                    target: MemoryAssignmentSelector {
+                assignments.push(shareable.project(
+                    MemoryAssignmentSelector {
                         project_instance,
                         agent_instance: MemoryKey::try_from(column_text(row, 0)?.to_owned())?,
                         assignment: MemoryKey::try_from(column_text(row, 1)?.to_owned())?,
                     },
-                    parent: shareable.parent,
-                    revision: MemoryRevision::try_from(row.get::<_, i64>(3)?)?,
-                    status: assignment_status(column_text(row, 2)?)?,
-                    attribution: shareable.attribution,
-                    initiative: shareable.initiative,
-                    scope: shareable.scope,
-                });
+                    MemoryRevision::try_from(row.get::<_, i64>(3)?)?,
+                    assignment_status(column_text(row, 2)?)?,
+                ));
             }
             Ok((assignments, false))
         })

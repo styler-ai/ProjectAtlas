@@ -4,6 +4,11 @@
 
 Rust services SHALL coordinate evidence, assessments, accepted intent and usage independently across ProjectAtlas and AtlasArchitect.
 
+#### Scenario: Agent builds the model from project evidence
+
+- **WHEN** an indexed application has no prepared catalog
+- **THEN** expose its entry points, boundaries, reviewed purposes, contracts and evidence gaps to the assigned agent. The agent can propose responsibilities and relationships with scoped references and a rationale. Check those references against the current checkout and keep interpretation distinct from reviewed decisions. Without an agent retain the verified evidence and show pending interpretation.
+
 #### Scenario: Cross-application edit
 
 - **WHEN** Orders changes the API used by Payments without an import edge

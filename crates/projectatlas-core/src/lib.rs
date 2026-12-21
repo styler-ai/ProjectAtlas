@@ -1,5 +1,6 @@
 //! Purpose: Define `ProjectAtlas` 3 core domain models and shared helpers.
 
+pub mod architecture;
 pub mod graph;
 pub mod health;
 pub mod index_work;
@@ -277,6 +278,36 @@ pub struct Node {
     pub mtime_ns: Option<i64>,
     /// BLAKE3 hash for file content.
     pub content_hash: Option<String>,
+}
+
+impl Node {
+    #[must_use]
+    /// Compare source-derived node identity while ignoring non-semantic mtimes.
+    pub fn same_indexed_source(&self, indexed: &Self) -> bool {
+        self.path == indexed.path
+            && self.kind == indexed.kind
+            && self.parent_path == indexed.parent_path
+            && self.extension == indexed.extension
+            && self.language == indexed.language
+            && self.size_bytes == indexed.size_bytes
+            && self.content_hash == indexed.content_hash
+    }
+
+    /// Merge one indexed row with a scan ordered by path, reporting additions before this key.
+    ///
+    /// # Errors
+    /// Propagates failure from the caller's row consumer.
+    pub fn compare_source_row<'a, E>(
+        &self,
+        current: &mut std::iter::Peekable<impl Iterator<Item = &'a Self>>,
+        mut visit: impl FnMut(Option<&Self>, Option<&Self>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        while current.peek().is_some_and(|node| node.path < self.path) {
+            visit(current.next(), None)?;
+        }
+        let live = current.next_if(|node| node.path == self.path);
+        visit(live, Some(self))
+    }
 }
 
 /// Purpose metadata attached to a node.

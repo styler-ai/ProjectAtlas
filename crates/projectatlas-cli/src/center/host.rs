@@ -1,6 +1,8 @@
 //! An opt-in local host admits exact Memory Atlas lanes. Each admission returns
 //! a fresh recipient capability through the private host route only.
 
+pub(super) mod reviews;
+
 use super::{Checkout, http, wrong_checkout};
 use crate::CliError;
 use projectatlas_core::memory::{MemoryAssignmentSelector, MemoryRevision};
@@ -9,15 +11,22 @@ use serde_json::{Value, json};
 use std::{
     io,
     net::TcpStream,
-    num::NonZeroU32,
     sync::Mutex,
     time::{Duration, Instant},
 };
 
+/// Host focus and steering expire together, including during a slow check.
+const ACTIVITY_LIFETIME: Duration = Duration::from_secs(15);
+
 /// Bounded session state. Host keys, receipt times and actor credentials never
 /// enter the graph, project files or public projections.
 #[derive(Default)]
-pub(super) struct Agents(Mutex<Vec<Lane>>);
+pub(super) struct Agents {
+    /// Host activity and recipient admission.
+    lanes: Mutex<Vec<Lane>>,
+    /// Deliberate, revocable sharing from a particular window.
+    reviews: reviews::Windows,
+}
 
 /// A new host admission rotates the capability even for an unchanged assignment.
 struct Lane {
@@ -84,7 +93,7 @@ enum Request {
 }
 
 /// Return opaque random identifiers. The public session ID is never an actor credential.
-fn random() -> Result<String, CliError> {
+pub(super) fn random() -> Result<String, CliError> {
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).map_err(|_error| wrong_checkout())?;
     Ok(blake3::Hash::from_bytes(bytes).to_hex().to_string())
@@ -111,23 +120,23 @@ impl Agents {
                 .recipient(checkout, bearer, &session, &action, id.as_deref());
         }
         let store = checkout.store()?;
-        let (rows, _) = store
-            .memory_assignment_projections(0, NonZeroU32::new(32).unwrap_or(NonZeroU32::MIN))?;
-        let mut lanes = self.0.lock().map_err(|_error| wrong_checkout())?;
-        lanes.retain(|lane| {
-            rows.iter()
-                .any(|r| r.target == lane.target && r.revision == lane.revision)
-        });
+        let mut lanes = self.lanes.lock().map_err(|_error| wrong_checkout())?;
         match request {
-            Request::Admit { target, revision }
-                if parent
-                    && rows
-                        .iter()
-                        .any(|r| r.target == target && r.revision == revision) =>
-            {
+            Request::Admit { target, revision } if parent => {
+                store.require_active_assignment(&target, revision)?;
                 let key = random()?;
                 let session = random()?;
-                lanes.retain(|lane| lane.target != target);
+                // A display page is not the authority for a live assignment.
+                lanes.retain(|lane| {
+                    lane.target != target
+                        && !matches!(
+                            store.require_active_assignment(&lane.target, lane.revision),
+                            Err(projectatlas_db::DbError::MemoryContract(_))
+                        )
+                });
+                if lanes.len() >= super::ASSIGNMENT_LIMIT as usize {
+                    return Err(wrong_checkout());
+                }
                 lanes.push(Lane {
                     target,
                     revision,
@@ -142,6 +151,7 @@ impl Agents {
                     .iter_mut()
                     .find(|l| l.session == session && (parent || l.bearer == bearer))
                     .ok_or_else(wrong_checkout)?;
+                store.require_active_assignment(&lane.target, lane.revision)?;
                 if event.sequence == 0
                     || lane
                         .event
@@ -168,7 +178,7 @@ impl Agents {
     pub(super) fn project(&self, assignments: Option<&Value>) -> (String, Value) {
         let mut items = Vec::new();
         let mut version = blake3::Hasher::new();
-        if let Ok(lanes) = self.0.lock() {
+        if let Ok(lanes) = self.lanes.lock() {
             for lane in lanes.iter() {
                 let Some((received, event)) = &lane.event else {
                     continue;
@@ -176,24 +186,22 @@ impl Agents {
                 let age = received.elapsed();
                 version.update(lane.session.as_bytes());
                 version.update(&event.sequence.to_be_bytes());
-                version.update(&[u8::from(age >= Duration::from_secs(15))]);
+                version.update(&[u8::from(age >= ACTIVITY_LIFETIME)]);
                 // A waiting tab only compares the opaque event token. The
                 // assignment join remains mandatory before returning any data.
                 let Some(assignments) = assignments else {
                     continue;
                 };
-                if !assignments["rows"].as_array().is_some_and(|rows| {
-                    rows.iter().any(|row| {
-                        row["target"] == json!(lane.target)
-                            && row["revision"] == json!(lane.revision)
-                    })
-                }) {
+                let target = json!(lane.target);
+                let revision = json!(lane.revision);
+                let Some(row) = assignments["rows"].as_array().and_then(|rows| {
+                    rows.iter()
+                        .position(|row| row["target"] == target && row["revision"] == revision)
+                }) else {
                     continue;
-                }
-                items.push(
-                    json!({"target":lane.target,"revision":lane.revision,"session":lane.session,
-                    "event":event,"age":age.as_secs(),"stale":age>=Duration::from_secs(15)}),
-                );
+                };
+                items.push(json!({"row":row,"session":lane.session,
+                    "event":event,"age":age.as_secs(),"stale":age>=ACTIVITY_LIFETIME}));
             }
         }
         (version.finalize().to_hex().to_string(), Value::Array(items))
@@ -211,6 +219,9 @@ pub(super) fn respond(
 ) -> io::Result<()> {
     if input.to_string().len() > 8192 || Instant::now() >= deadline {
         return Ok(());
+    }
+    if input["op"] == "reviews" {
+        return reviews::respond(stream, checkout, input, Some((bearer, parent)), deadline);
     }
     match checkout.agents.apply(checkout, input, bearer, parent) {
         Ok(value) if Instant::now() < deadline => {
@@ -290,17 +301,21 @@ impl Checkout {
         recipient: Option<&str>,
         require_mapping: bool,
     ) -> Result<(), CliError> {
-        let lanes = self.agents.0.lock().map_err(|_error| wrong_checkout())?;
+        let lanes = self
+            .agents
+            .lanes
+            .lock()
+            .map_err(|_error| wrong_checkout())?;
         let lane = lanes
             .iter()
             .find(|l| l.session == draft.session && recipient.is_none_or(|key| l.bearer == key))
             .ok_or_else(wrong_checkout)?;
         let (received, event) = lane.event.as_ref().ok_or_else(wrong_checkout)?;
-        if received.elapsed() >= Duration::from_secs(15) || event.status == "disconnected" {
+        if received.elapsed() >= ACTIVITY_LIFETIME || event.status == "disconnected" {
             return Err(wrong_checkout());
         }
         self.verify_route()?;
-        let writer = crate::runtime::open_existing_atlas_store_for_project(&self.db, &self.root)?;
+        let writer = crate::runtime::open_current_store(&self.db, &self.root)?;
         self.verify_store(&writer)?;
         let local = || -> Result<(), CliError> {
             writer.with_active_assignment(
@@ -309,14 +324,14 @@ impl Checkout {
                 || -> Result<(), CliError> {
                     self.verify_store(&writer)?;
                     if require_mapping
-                        && (super::graph::snapshot_id(&writer, self)? != draft.revision
-                            || !super::live::verified_target(
-                                self,
-                                &draft.revision,
-                                &draft.view,
-                                &draft.element,
-                            ))
-                        || received.elapsed() >= Duration::from_secs(15)
+                        && !super::live::verified_target(
+                            self,
+                            &writer,
+                            &draft.revision,
+                            &draft.view,
+                            &draft.element,
+                        )
+                        || received.elapsed() >= ACTIVITY_LIFETIME
                     {
                         return Err(wrong_checkout());
                     }

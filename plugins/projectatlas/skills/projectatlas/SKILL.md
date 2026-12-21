@@ -46,6 +46,10 @@ The parent owns assignment scope, constraints, and completion. Each agent owns i
 
 Use `atlas memory status` for capacity and revision state and `atlas memory validate` for deeper integrity checks. `atlas memory compact` previews reclaimable history. Apply cleanup against the preview's observed database sequence. Recovery stays read-only and routine successful maintenance stays quiet. Keep full project documents in their owning files and follow the current host and issue authorities for live tasks.
 
+## Architecture checkpoints
+
+Run `atlas architecture pending` at handoff, even without hooks or an open Center. Check responsibilities against callers, contracts and tests. Propose only what the evidence supports and state any gaps. Inspect history and claim once before assessing within your assignment. Recheck drafts if evidence or ownership changes. Leave decisions and verification to [authorized reviewers](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/agent-integration.md#recover-and-submit-an-architecture-review).
+
 ## Worktree MCP Workflow
 
 Treat `main` as the reserved alias for the explicitly selected control atlas, not as a branch or directory name. The control checkout may itself be linked, live under `.worktrees`, or live anywhere else on the filesystem. ProjectAtlas discovers existing Git structure but never creates, switches, moves, prunes, or deletes a Git worktree or branch.

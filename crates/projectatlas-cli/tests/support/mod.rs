@@ -16,6 +16,8 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+pub(super) const MCP_CONTRACT_PLUGIN_ROOT_ENV: &str = "PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT";
+pub(super) const PROJECTATLAS_PLUGIN_RELATIVE_PATH: &str = "plugins/projectatlas";
 pub(super) const MCP_CONTRACT_EXECUTABLE_ENV: &str = "PROJECTATLAS_MCP_CONTRACT_EXECUTABLE";
 pub(super) const MCP_DIAGNOSTIC_DIR_ENV: &str = "PROJECTATLAS_MCP_DIAGNOSTIC_DIR";
 pub(super) const PARSER_PACK_RELEASE_VERIFIER_ENV: &str =
@@ -1098,12 +1100,32 @@ pub(super) fn git_command_for_root(root: &Path) -> StdCommand {
 }
 
 /// Return the repository workspace root for fixture access.
-pub(super) fn workspace_root() -> Result<std::path::PathBuf, Box<dyn Error>> {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(2)
-        .map(Path::to_path_buf)
-        .ok_or_else(|| io::Error::other("workspace root not found").into())
+pub(super) fn workspace_root() -> Result<PathBuf, Box<dyn Error>> {
+    let plugin = std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV);
+    workspace_root_for(&std::env::current_exe()?, plugin.as_deref().map(Path::new))
+}
+
+/// Release jobs download the test binaries into a fresh checkout. An override
+/// can confirm that checkout, but must never choose where to read or run scripts.
+pub(super) fn workspace_root_for(
+    runner: &Path,
+    plugin: Option<&Path>,
+) -> Result<PathBuf, Box<dyn Error>> {
+    let packaged = Path::new("contract-artifacts/bin")
+        .join(env!("CARGO_CRATE_NAME"))
+        .with_extension(std::env::consts::EXE_EXTENSION);
+    let root = if runner.is_absolute() && runner.ends_with(&packaged) {
+        runner.ancestors().nth(3)
+    } else {
+        Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2)
+    }
+    .ok_or_else(|| io::Error::other("workspace root not found"))?;
+    if plugin.is_some_and(|path| path != root.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH)) {
+        return Err(
+            io::Error::other("The contract plugin must belong to the selected checkout").into(),
+        );
+    }
+    Ok(root.to_path_buf())
 }
 
 /// Release a bounded MCP stdout producer before joining its reader.

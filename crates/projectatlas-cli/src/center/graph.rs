@@ -289,6 +289,15 @@ pub(super) fn snapshot_id(store: &AtlasStore, checkout: &Checkout) -> Result<Str
     let generation = store
         .repository_graph_generation()?
         .ok_or_else(|| invalid("missing_index"))?;
+    snapshot_at(store, checkout, generation)
+}
+
+/// Check a prior graph against the same project's current purpose revision.
+pub(super) fn snapshot_at(
+    store: &AtlasStore,
+    checkout: &Checkout,
+    generation: projectatlas_core::IndexGeneration,
+) -> Result<String, CliError> {
     let revision = store.authored_purpose_revision()?;
     let binding = serde_json::to_vec(&(checkout.project, generation, revision))?;
     Ok(blake3::hash(&binding).to_hex().to_string())

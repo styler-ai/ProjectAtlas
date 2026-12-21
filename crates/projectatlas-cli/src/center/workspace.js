@@ -1,11 +1,12 @@
 "use strict";
-if (token) {
+if (token || embedded) {
   const nav = document.querySelector("nav"), picker = byId("worktrees");
   const surface = byId("surface"), details = byId("details"), tools = byId("tools");
   const pages = ["Overview","Architecture","Code & Docs Graph","Token Savings"];
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
   let following=false, expiry, pollController, detailController, stack = [], viewId, viewKey;
-  let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent;
+  let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
+  let sharedSelection;
   const rail=element("section","","lanes");
   const positions = new Map();
   const here = () => scopes[slot];
@@ -13,10 +14,11 @@ if (token) {
   const put = (parent, title, text) => parent.append(element("h3",title),element("p",text));
   const short = s => s?.slice(0,10) || "—";
   const api = async (input, control, checkout = slot) => {
+    if(embedded) throw Error("Local operation unavailable");
     const response = await fetch("/api", {method:"POST", cache:"no-store",
       headers:{"Content-Type":"application/json",Authorization:"Bearer "+token},
       body:JSON.stringify({...input,slot:checkout}),signal:control.signal});
-    if (!response.ok) throw Error("Unavailable");
+    if (!response.ok) throw Object.assign(Error("Unavailable"),{status:response.status});
     return response.json();
   };
   // Resize the existing pane. Rebuilding the view would lose manual pan,
@@ -25,6 +27,7 @@ if (token) {
   function expandDetails(expanded) {
     const panel=page===2 ? inspector : details;
     panel.hidden=!expanded;
+    if(page===0 && expanded) progress?.resume();
     toggle.setAttribute("aria-controls",panel.id);
     toggle.setAttribute("aria-expanded",String(expanded));
     toggle.textContent=expanded?"Hide details":"Show details";
@@ -36,9 +39,18 @@ if (token) {
     if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric)"))
       expandDetails(true);
   },true);
-  let cameraObserver, finder;
+  let cameraObserver, finder, drag;
+  // The surface outlives the viewport when a live report redraws the same view.
+  function stopDrag() {
+    if(!drag) return;
+    if(surface.hasPointerCapture(drag.id)) surface.releasePointerCapture(drag.id);
+    drag=null;
+    byId("viewport")?.classList.remove("dragging");
+  }
+  surface.onlostpointercapture=e=>{if(e.pointerId===drag?.id) stopDrag();};
   function remember() {
     cameraObserver?.disconnect();
+    surface.onpointermove=null;
     const pane = byId("viewport");
     if (pane && viewKey && pane.classList.contains("overview")) positions.set(viewKey,"overview");
     else if (pane && viewKey && !pane.classList.contains("manual")) positions.delete(viewKey);
@@ -52,6 +64,7 @@ if (token) {
   }
   function changeScope(next) {
     if (next===slot) return;
+    sharedSelection?.stop();
     remember();
     change++;
     clearProjection();
@@ -73,7 +86,11 @@ if (token) {
     remember();
     const changingPage=page!==next;
     page = next;
+    // Pause on a source hint. The existing grant can resume only for the same
+    // model and selection within its visibility lease. Never renew while paused.
+    if(page!==1 || dependency || (!live() && here()?.status!=="Reconciling")) sharedSelection?.stop();
     if(changingPage) expandDetails(true);
+    if(progress && (next!==0 || agent!==progress.agent || document.hidden)){progress.stop();progress=undefined;}
     if(next!==0 || agent!==handoffKey) handoffKey=undefined;
     if(!handoffKey || document.hidden) stopHandoff();
     else if(!live()) {
@@ -81,7 +98,7 @@ if (token) {
       else stopHandoff();
     }
     if(next!==1) clearProjection();
-    if(finder && (next!==1 || dependency || finder.view!==viewId || finder.slot!==slot || finder.digest!==here()?.catalog?.digest)) finder.dialog.close();
+    if(finder && (next!==1 || dependency || finder.view!==viewId || finder.slot!==slot || finder.digest!==(here()?.extra?.catalog || here()?.catalog)?.digest)) finder.dialog.close();
     clearTimeout(tokenTimer);
     resumeTokens=undefined;
     // A passive agent update does not supersede a requested source slice.
@@ -100,6 +117,9 @@ if (token) {
     rail.hidden=page!==1;
     if (page===0) overview();
     if (page===1) architecture();
+    if (page<2) updateActivityTimes();
+    if (drag && (!refresh || viewKey!==drag.key || !byId("viewport"))) stopDrag();
+    sharedSelection?.reconcile();
     if (page===2) {
       if (live()) await load(currentRequest(),false);
       else reconcileGraph();
@@ -143,6 +163,14 @@ if (token) {
   function updateLabel(field,text) {
     if(field.textContent!==text) field.textContent=text;
   }
+  function updateActivityTimes() {
+    const now=performance.now();
+    for(const field of document.querySelectorAll("time[data-at]")) {
+      const age=Math.max(0,Math.floor((now-Number(field.dataset.at))/1000));
+      updateLabel(field,age<15 || !field.closest(".lane") ? age+"s ago" :
+        age<60 ? "≥"+Math.floor(age/15)*15+"s ago" : Math.floor(age/60)+"m ago");
+    }
+  }
   function health() {
     const s = here();
     updateLabel(byId("health"),s.status+" · "+short(s.revision)+(live()?"":s.revision?" · Historical":""));
@@ -170,7 +198,7 @@ if (token) {
         // checkouts and the last verification under the outer deadline.
         const budget={signal:AbortSignal.any([control.signal,AbortSignal.timeout(320)])};
         for(let page=0;page<pages;page++) {
-          const part=await api({op:"workspacePage",id,activityId,page,includeAssignments},budget,i);
+          const part=await api({op:"workspacePage",id,activityId,page,includeAssignments,diagram:row.diagram},budget,i);
           if(part.page!==page || part.id!==id || part.activityId!==activityId) throw Error("Workspace changed");
           if(!page) row.activity=part.activity;
           if(includeAssignments) {
@@ -184,7 +212,7 @@ if (token) {
     }
     // A later checkout may have delayed a fully staged earlier one. Require
     // the same tokens in one final immediate read before exposing any row.
-    const known=result.checkouts.map(s=>({id:s.id,catalog:s.revision,activityId:s.activityId}));
+    const known=result.checkouts.map(s=>({id:s.id,catalog:s.model,activityId:s.activityId}));
     const latest=await api({op:"workspace",known},control);
     for(const [i,row] of result.checkouts.entries()) {
       if(row.status!=="Current") continue;
@@ -200,7 +228,7 @@ if (token) {
     const timeout = setTimeout(()=>control.abort(),1850);
     let repeat = true, delay = 100;
     try {
-      const known = scopes.map(s=>({id:s.id,catalog:s.catalogId,activityId:s.activityId}));
+      const known = scopes.map(s=>({id:s.id,catalog:s.catalogId,activityId:s.activityId,diagram:s.extra?.catalog?.digest}));
       // Reserve time for the response and expire independently of the connection.
       const waitMs=scopes.length && scopes.every(s=>s.status==="Current") ?
         Math.max(0,Math.floor(Math.min(...scopes.map(s=>s.until))-started-300)) : 0;
@@ -230,8 +258,15 @@ if (token) {
         if(old.status==="Current" && data.status==="Reconciling" ||
            data.revision && old.revision && data.revision!==old.revision)
           fastUntil=performance.now()+300;
-        const s = {...old,...data,until:sampled+2000-(data.age||0)};
-        if (data.catalog) s.catalogId = data.revision;
+        const s = {...old,...data,diagram:data.diagram,until:sampled+2000-(data.age||0)};
+        if (data.catalog) {
+          s.catalogId = data.model;
+          if(data.catalog.hasProposals && !old.catalog?.hasProposals && !old.extra) s.extra={trail:[null]};
+        }
+        if(data.status==="Current" && old.extra?.catalog && data.diagram!==old.extra.catalog.digest) {
+          s.extra={trail:old.extra.trail};
+          redraw=true;
+        }
         if(data.activity) for(const event of s.activity) event.at=sampled-event.age*1000;
         if (s.status==="Current" && s.until<=performance.now()) s.status="Disconnected";
         if (s.status!==old.status || s.id!==old.id || s.activityId!==old.activityId || data.catalog) redraw=true;
@@ -242,14 +277,9 @@ if (token) {
       else if(pending) delay=55;
       if (!initialized) setup();
       else if (redraw && page<2) show(page,true);
+      else if (page<2) updateActivityTimes();
       health();
       reconcileGraph();
-      const now=performance.now();
-      for(const field of document.querySelectorAll("time[data-at]")) {
-        const age=Math.max(0,Math.floor((now-Number(field.dataset.at))/1000));
-        updateLabel(field,age<15 || !field.closest(".lane") ? age+"s ago" :
-          age<60 ? "≥"+Math.floor(age/15)*15+"s ago" : Math.floor(age/60)+"m ago");
-      }
       clearTimeout(expiry);
       const until = Math.min(...scopes.filter(s=>s.status==="Current").map(s=>s.until));
       if (Number.isFinite(until)) expiry=setTimeout(expire,Math.max(1,Math.ceil(until-performance.now())));
@@ -265,7 +295,7 @@ if (token) {
       if (repeat && !document.hidden) pollTimer=setTimeout(poll,delay);
     }
   }
-  async function detail(input, destination, render) {
+  async function detail(input, destination, render, retry=false) {
     detailController?.abort();
     const id=++ticket, control=detailController=new AbortController();
     destination.replaceChildren(element("p","Reading checkout…"));
@@ -273,33 +303,39 @@ if (token) {
       const result=await api(input,control);
       if (ticket===id) {destination.replaceChildren(); render(result);}
     } catch {
-      if (ticket===id) destination.textContent="Detail unavailable. Check this checkout and revision.";
+      if(ticket!==id) return;
+      if(retry) {
+        // An observer can briefly be reconciling. Never retry a write or retarget this read.
+        await new Promise(resolve=>setTimeout(resolve,150));
+        if(ticket!==id || !destination.isConnected) return;
+        if(live() && here().model===input.model) return detail(input,destination,render);
+      }
+      destination.textContent="Detail unavailable. Check this checkout and revision.";
     }
   }
   function assignments(){
     const rows=[];
     scopes.forEach((s,i)=>{
-      for(const row of s.assignments?.rows || []) {
-        const a=s.activity?.find(x=>x.target.assignment===row.target.assignment &&
-          x.target.agent_instance===row.target.agent_instance && x.target.project_instance===row.target.project_instance && x.revision===row.revision);
+      const activity=new Map(s.activity?.map(a=>[a.row,a]));
+      for(const [index,row] of (s.assignments?.rows || []).entries()) {
+        const a=activity.get(index);
         const status=s.status!=="Current"?"Historical":!a?"Unavailable":a.stale?"Stale":a.event.status;
         rows.push({row,i,a,status,key:JSON.stringify([i,row.target,row.revision,a?.session])});
       }
     });
     return rows;
   }
+  function activityTargets(item) {
+    const s=here();
+    if(item?.i===slot && live() && s.catalogId===s.model && s.activityId!==undefined &&
+        s.diagram===s.extra?.catalog?.digest) return item.a?.targets;
+  }
   function matches(item,node) {
-    if(!live() || item.i!==slot || item.status!=="active" || !node.binding.line || !item.a.event.file) return false;
-    const event=item.a.event;
-    return !node.source.resource && (!event.symbol || node.binding.unique) && event.file===node.source.path && (event.symbol || null)===node.source.symbol;
+    return activityTargets(item)?.some(t=>t.view===viewId && t.node===node.id);
   }
   function locate(item) {
-    if(!item || here().catalogId!==here().revision) return;
-    const views=here().catalog?.model?.views || [];
-    for(const view of [...views.filter(v=>v.id===viewId),...views.filter(v=>v.id!==viewId)]){
-      const targets=view.elements.filter(e=>matches(item,e));
-      if(targets.length===1) return {view:view.id,node:targets[0].id};
-    }
+    const targets=activityTargets(item);
+    return targets?.find(t=>t.view===viewId) ?? targets?.[0];
   }
   function githubLink(label,path) {
     const link=element("a",label);
@@ -351,7 +387,7 @@ if (token) {
       const b=button("",()=>{changeScope(i);following=false;agent=key;show(0);},"agentRow");
       b.setAttribute("aria-pressed",String(key===agent));
       b.append(element("strong",(row.parent?"↳ ":"")+row.target.agent_instance),
-        element("span",a?.event.current || (status==="idle"?"No active task":"Unavailable")),element("span",scopes[i].alias),element("span",a?String(a.event.open.length):"—"));
+        element("span",a?.event.current || (status==="idle"?"No active task":"No task reported")),element("span",scopes[i].alias),element("span",a?String(a.event.open.length):"—"));
       b.append(element("small",status));
       surface.append(b);
     }
@@ -361,6 +397,7 @@ if (token) {
     }
     const selected=rows.find(x=>x.key===agent);
     if (!selected) {
+      progress?.stop();progress=undefined;
       handoffKey=undefined;
       stopHandoff();
       details.append(element("h2",here().alias),element("p",agent?"Previous assignment is historical. Select its current revision.":"Select an assignment to inspect its scope and published handoff."));
@@ -373,7 +410,7 @@ if (token) {
     put(details,"Assignment",row.target.assignment+" · "+row.status+" · r"+row.revision);
     const parent=rows.find(r=>row.parent && r.row.target.project_instance===row.parent.project_instance && r.row.target.agent_instance===row.parent.agent_instance);
     if(parent) details.append(button("Parent · "+row.parent.agent_instance,()=>{changeScope(parent.i);agent=parent.key;show(0);}));
-    else put(details,"Parent",row.parent?.agent_instance || "Unavailable");
+    else if(row.parent)put(details,"Parent",row.parent.agent_instance);
     const {a,status}=selected;
     if(a){
       details.append(element("h3","Current task"));
@@ -385,12 +422,126 @@ if (token) {
       details.append(element("h3","Open tasks · "+a.event.open.length));
       for(const task of a.event.open) details.append(taskDetail(task,selected,false));
     } else put(details,"Host activity","No current task or open task list reported.");
+    if(live())showTasks(row);
     if(row.initiative) details.append(element("h3","Issue or task"),reference(row.initiative));
     details.append(element("h3","Shared scope"));
     if(row.scope.length) details.append(...row.scope.map(reference));
     else details.append(element("p","No explicit scope"));
     if(!live()) return;
     showHandoff(row);
+  }
+  // Bind one task panel to this window and assignment. Connected issues need
+  // separate consent even if another tab already made the same request.
+  let progress;
+  function showTasks(row) {
+    if(![row.initiative,...row.scope].some(ref=>["issue","open_spec","open_spec_task"].includes(ref?.kind))) return;
+    if(progress){details.append(progress.panel);progress.resume();return;}
+    const assignment={target:row.target,assignment_revision:row.revision};
+    const panel=element("details",""), body=element("div","","taskProgress");
+    panel.append(element("summary","Task progress"),body);
+    details.append(panel);
+    const checkout=slot;
+    const watch=progress={agent,panel,stop};
+    let subscription,timer,control,known,expiry;
+    const selected=()=>progress===watch && page===0 && slot===checkout && watch.agent===agent && panel.open && !details.hidden && !document.hidden && live();
+    const send=(action,fields,ctrl=new AbortController())=>api({op:"tasks",action,...fields},ctrl,checkout);
+    const revoke=ref=>send("revoke",{window:ref.window,key:ref.key}).catch(()=>{});
+    function stop(){
+      clearTimeout(timer);timer=undefined;
+      clearTimeout(expiry);
+      control?.abort();
+      control=known=undefined;
+      if(subscription) revoke(subscription);
+      subscription=undefined;
+      body.replaceChildren();
+    }
+    function render(data){
+      const expanded=new Set([...body.querySelectorAll("details[open]")].map(node=>node.dataset.change));
+      body.replaceChildren();
+      if(data.revoked)subscription=undefined;
+      const count=group=>group.done+"/"+group.total;
+      for(const list of data.board.changes){
+        const group=element("div","","checklist");
+        group.append(element("h3",list.change));
+        if(list.rows.length){
+          group.append(element("p","Assigned "+count(list.assigned)+" · Overall "+count(list.overall)));
+          const others=element("details","");
+          others.dataset.change=list.change;
+          others.open=expanded.has(list.change);
+          let extra=0;
+          for(const row of list.rows) {
+            const item=element("p",(row.done?"✓ ":"○ ")+row.id+" "+row.label);
+            item.setAttribute("aria-label",(row.done?"Done":"Open")+(row.assigned?", assigned · ":" · ")+row.id+" "+row.label);
+            if(row.assigned)item.className="assigned";
+            if(row.assigned || !list.assigned.total)group.append(item);
+            else {others.append(item);extra++;}
+          }
+          if(extra){
+            others.prepend(element("summary",extra+(extra===1?" other task":" other tasks")));
+            group.append(others);
+          }
+        }
+        if(list.state!=="current")group.append(element("small",{
+          unavailable:"Checklist unavailable",ambiguous:"Task identity unclear",unmapped:"No confirmed issue mapping"
+        }[list.state],"warn"));
+        group.append(element("small",list.path));
+        body.append(group);
+      }
+      if(data.board.truncated)body.append(element("p","Some tasks are omitted. See the local checklists.","notice"));
+      for(const issue of data.board.issues){
+        const box=element("div","","tracker");
+        const actions=element("div","","issueActions");
+        box.append(reference({kind:"issue",issue}));
+        const current=subscription?.issue, repo=issue.repository;
+        if(!repo || !data.paired)box.append(element("small","Issue status unavailable"));
+        else if(current?.number===issue.number && current.repository.owner===repo.owner && current.repository.name===repo.name){
+          const status=data.status;
+          if(!status)box.append(element("p","Awaiting host approval"));
+          else {
+            const parts=[{current:"GitHub",waiting:"Checking GitHub…",offline:"GitHub offline",denied:"Access denied"}[status.availability]];
+            if(status.state)parts.push(status.state);
+            if(status.checked_at)parts.push("Checked "+new Date(status.checked_at*1000).toLocaleTimeString());
+            box.append(element("p",parts.join(" · ")));
+            if(status.mirror==="conflict")box.append(element("p","GitHub checklist differs from OpenSpec.","warn"));
+            if(status.mirror==="matches")box.append(element("small","Checklist matches OpenSpec"));
+            if(status.availability!=="denied")actions.append(button("Refresh issue",()=>read(true)));
+          }
+          actions.append(button("Disconnect",()=>{stop();read();}));
+        }else if(!subscription)actions.append(button("Connect #"+issue.number,async event=>{
+          event.currentTarget.disabled=true;
+          try{
+            const ref=await send("share",{assignment,issue});
+            if(!selected() || subscription){revoke(ref);return;}
+            subscription={...ref,issue};
+            read();
+          }catch{if(selected())body.append(element("p","Connection unavailable. Reopen to retry.","warn"));}
+        }));
+        if(actions.childElementCount)box.append(actions);
+        body.append(box);
+      }
+    }
+    async function read(refresh=false){
+      clearTimeout(timer);timer=undefined;
+      control?.abort();
+      if(!selected()){control=undefined;return;}
+      const request=control=new AbortController();
+      const model=here().model;
+      const timeout=setTimeout(()=>request.abort(),1500);
+      try{
+        const data=await send("read",{assignment,model,known,key:subscription?.key,refresh},request);
+        if(control!==request || !selected() || here().model!==model)return;
+        if(data.stamp!==known){render(data);known=data.stamp;}
+        clearTimeout(expiry);
+        expiry=setTimeout(()=>{known=undefined;body.textContent="Task sources unconfirmed.";},2000);
+      }catch{
+        if(control===request && !known)body.textContent="Rechecking task sources…";
+      }finally{
+        clearTimeout(timeout);
+        if(control===request && progress===watch && panel.open){control=undefined;timer=setTimeout(read,known?800:300);}
+      }
+    }
+    panel.ontoggle=()=>panel.open?read():stop();
+    watch.resume=()=>{if(!timer && !control && panel.open)read();};
   }
   // Only an explicitly opened lane renews its public handoff. Keep the
   // subscription through ordinary Overview repaints, independent of paging.
@@ -489,7 +640,7 @@ if (token) {
       tools.append(b);
     }
     scopeButton("Exact checkout",false);
-    if (!slot) scopeButton("Repository · last sync",true);
+    if (!slot) scopeButton("Repository",true);
     const select=element("select","");
     select.setAttribute("aria-label","Time range");
     for(const period of ["","day","week","month","year"]) {
@@ -512,10 +663,14 @@ if (token) {
       const control=detailController=new AbortController();
       const timeout=setTimeout(()=>control.abort(),2000);
       try {
-        const r=await api({op:"tokens",repository,range:range||undefined},control);
+        const {synchronized_at,missing,...r}=await api({op:"tokens",repository,range:range||undefined},control);
         if(id!==ticket || control.signal.aborted) return;
         const fingerprint=JSON.stringify(r);
-        stamp.textContent="Read "+new Date().toLocaleTimeString();
+        if(synchronized_at) lastRepositorySync=new Date(synchronized_at*1000).toLocaleTimeString();
+        stamp.textContent=!repository ? "Read "+new Date().toLocaleTimeString() :
+          missing.length ? "Partial · "+missing.join(", ")+" unavailable · "+
+            (lastRepositorySync?"Last full sync "+lastRepositorySync:"No full sync this session") :
+          "Synced "+lastRepositorySync;
         if(previous===fingerprint) return;
         previous=fingerprint;
         policy();
@@ -525,7 +680,7 @@ if (token) {
         if(id===ticket && detailController===control) stamp.textContent="Unavailable · retained values are historical";
       } finally {
         clearTimeout(timeout);
-        if(id===ticket && detailController===control && !document.hidden) tokenTimer=setTimeout(read,5000);
+        if(id===ticket && detailController===control && !document.hidden) tokenTimer=setTimeout(read,2500);
       }
     }
     read();
@@ -617,7 +772,7 @@ if (token) {
     const state=element("p","Draft · session inbox · expires after five minutes");
     state.setAttribute("role","status");
     let id, draft, timer, pending=false;
-    const eligible=()=>live() && s.revision===here().revision && selected.i===slot &&
+    const eligible=()=>live() && s.model===here().model && selected.i===slot &&
       assignments().some(item=>item.key===selected.key && ["active","idle"].includes(item.status));
     const review=button("Review draft",()=>submit("preview"));
     const send=button("Send direction",()=>submit("send"));
@@ -636,7 +791,7 @@ if (token) {
       }
       if(action==="preview"){
         if (!note.value.trim() || !permission.value){state.textContent="Enter an instruction and steering key, or copy a handoff.";return;}
-        draft={session:selected.a.session,revision:s.revision,view:view.id,element:row.id,text:note.value};
+        draft={session:selected.a.session,revision:s.model,view:view.id,element:row.id,text:note.value};
       }
       pending=true;
       note.readOnly=true;
@@ -676,6 +831,8 @@ if (token) {
       const b=button("",()=>{
         changeScope(i);
         clearProjection();
+        // Before the first proposal page loads the lane still points into the authored diagram.
+        if(!here().diagram && locate(item)) here().extra=null;
         agent=pendingAgent=key;
         following=false;
         focus=null;
@@ -685,7 +842,7 @@ if (token) {
       b.setAttribute("aria-pressed",String(key===agent));
       const target=locate(item);
       const location=scope.status!=="Current"?"Historical":target?.view ||
-        (a?.view || (a?.event.file?"Unmapped":"No focus"));
+        (a?.targets?.[0]?.view || (a?.ambiguous?"Ambiguous":a?.event.file?"Unmapped":"No focus"));
       b.append(element("b",row.target.agent_instance),element("span",a?.event.current || "No task reported"),
         element("small",scope.alias+" · "+scope.status+" · "+location));
       const activity=element("small",status+" ");
@@ -890,21 +1047,20 @@ if (token) {
     pane.onscroll=()=>{
       if(!pane.classList.contains("manual") && (pane.scrollLeft || pane.scrollTop)) zoom(scale());
     };
-    let drag;
+    if(drag) pane.classList.add("dragging");
     pane.onpointerdown=e=>{
       if(!e.isPrimary || e.button!==0 || e.target.closest("button") || e.pointerType==="touch") return;
-      pane.setPointerCapture(e.pointerId);
-      drag={x:e.clientX,y:e.clientY,id:e.pointerId};
+      surface.setPointerCapture(e.pointerId);
+      drag={x:e.clientX,y:e.clientY,id:e.pointerId,key:viewKey};
       pane.classList.add("dragging");
     };
-    pane.onpointermove=e=>{
+    surface.onpointermove=e=>{
       if(drag?.id!==e.pointerId) return;
       if(!pane.classList.contains("manual")) zoom(scale());
       pane.scrollBy(drag.x-e.clientX,drag.y-e.clientY);
       drag.x=e.clientX;
       drag.y=e.clientY;
     };
-    pane.onlostpointercapture=()=>{drag=null;pane.classList.remove("dragging");};
     if(saved==="overview") overview();
     else if(saved) place(saved.scale,saved.left,saved.top,saved.margin);
     else fit();
@@ -968,11 +1124,310 @@ if (token) {
     dialog.showModal();
     query.focus();
   }
+  // A grant belongs to this dialog alone. Keep a refused draft editable and
+  // never forward its contents until the operator explicitly confirms it.
+  function shareReview({record,can_decide},s,title,guide=false) {
+    sharedSelection?.stop();
+    const index=slot, {subject,revision,project_instance,evidence_revision}=record;
+    const modal=element("dialog","","direction");
+    modal.setAttribute("aria-label","Share review");
+    const state=element("p",guide?
+      "Share this boundary, status and first source path for up to five minutes. The agent cannot edit the review. Access expires three seconds after the last check-in reaches the Center.":
+      "Only this subject and its revision will be shared. The host can approve one action for five minutes.");
+    state.setAttribute("role","status");
+    const action=element("select","");
+    action.setAttribute("aria-label","Decision");
+    for(const [id,name] of Object.entries({redirect:"Request changes",accept:"Accept for verification",
+        exception:"Record exception",defer:"Defer",dismiss:"Dismiss"})) action.add(new Option(name,id));
+    const text=element("textarea","");
+    text.placeholder="Explain your decision";
+    text.setAttribute("aria-label","Reason");
+    const form=element("div","");
+    let binding,timer,request,pending=false,done=false,approved=false;
+    const lifetime=new AbortController();
+    const send=(action,fields)=>{
+      const timeout=AbortSignal.timeout(3000);
+      const signal=action==="status"?AbortSignal.any([lifetime.signal,timeout]):timeout;
+      return api({op:"reviews",action,...fields},{signal},index);
+    };
+    const sameReview=()=>slot===index && here().model===s.model;
+    const valid=()=>sameReview() && live();
+    const sameDraft=()=>request && request.change.reason===text.value.trim() && request.change.disposition===action.value;
+    // A lost reply can advance the model. Only the original request can recover its receipt.
+    const canCheck=()=>sameReview() || (request && slot===index);
+    const canSubmit=()=>canCheck() && live() && (sameReview() || sameDraft());
+    const updateConfirm=()=>{
+      confirm.disabled=!approved || pending || done || !canSubmit() || !text.value.trim();
+      updateLabel(confirm,sameDraft()?"Retry decision":"Confirm decision");
+    };
+    const target=focus, diagram=viewKey;
+    let highlighted=false;
+    const consent=element("label","");
+    const allow=element("input","");
+    allow.type="checkbox";
+    consent.append(allow,"Allow one highlight in this window");
+    const connect=button(guide?"Share selection now":"Share this review",async()=>{
+      if(!valid()){state.textContent="The model changed. Reopen the current review.";return;}
+      connect.disabled=true;
+      try{
+        binding=await send("share",{model:s.model,subject,revision,highlight_allowed:guide?allow.checked:undefined});
+        if(!modal.open){revoke();return;}
+        connect.hidden=true;
+        consent.hidden=true;
+        close.textContent="Stop sharing";
+        await check();
+      }catch{connect.disabled=false;state.textContent="Could not share. Check the connection and current revision.";}
+    });
+    function revoke(){
+      clearTimeout(timer);
+      lifetime.abort();
+      if(guide) surface.querySelectorAll(".guided").forEach(node=>node.classList.remove("guided"));
+      if(binding) send("revoke",binding).catch(()=>{});
+      binding=undefined;
+    }
+    function stop(){
+      if(sharedSelection?.stop===stop) sharedSelection=undefined;
+      revoke();
+      modal.returnValue="";
+      modal.close();
+    }
+    function reconcile(){
+      if(!guide) return;
+      if(document.hidden || page!==1 || focus!==target || viewKey!==diagram || !sameReview()) {stop();return;}
+      // A new activity frame rebuilds the cards without changing this grant.
+      if(highlighted && valid()) selectedNode()?.classList.add("guided");
+    }
+    const selectedNode=()=>surface.querySelector('[aria-pressed="true"][data-key]');
+    const close=button("Close",stop);
+    // Acknowledge the original element only after it has painted in the visible viewport.
+    async function paint(id) {
+      const node=selectedNode();
+      const current=()=>modal.open && valid() && !document.hidden && page===1 && focus===target &&
+        node?.isConnected && node.dataset.key===target;
+      if(!current()) return;
+      node.classList.add("guided");
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      if(!current()) return;
+      const box=node.getBoundingClientRect();
+      if(!node.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2))) {
+        state.textContent="The target is outside the visible map. Bring it into view to confirm.";
+        return;
+      }
+      await send("rendered",{key:binding.key,request_id:id});
+      if(sharedSelection?.stop===stop) {
+        highlighted=true;
+        reconcile();
+      }
+    }
+    async function check(){
+      if(!modal.open || done || pending) return;
+      clearTimeout(timer);
+      reconcile();
+      if(!modal.open) return;
+      if(!canCheck() || !live()){
+        confirm.disabled=true;
+        if(canCheck()) {
+          state.textContent="Checking the latest evidence. Your draft stays here.";
+          timer=setTimeout(check,500);
+        } else {
+          approved=false;
+          state.textContent="Review changed. Your draft is still here. Compare it with the current evidence.";
+        }
+        return;
+      }
+      try {
+        const {window,grant,highlight}=await send("status",{key:binding.key});
+        if(!modal.open || done || pending) return;
+        const permission={agent:"Assigned agent review",architect:"Architect decision",verifier:"Test verification",
+          guide:grant?.navigate?"Selection and highlight":"Selection only"};
+        updateLabel(state,request && !sameReview() ?
+          "Review changed. Retry the original decision to check its receipt. Reopen this review to make changes." :
+          "Window "+short(window)+" · "+(grant?permission[grant.role]:"Waiting for host approval"));
+        if(guide && grant && !modal.classList.contains("paired")) {
+          modal.close("dock");
+          return;
+        }
+        if(guide && highlight) await paint(highlight);
+        approved=grant?.role==="architect" && can_decide;
+        if(approved) form.hidden=false;
+        updateConfirm();
+        timer=setTimeout(check,1200);
+      }catch(error){
+        if(!modal.open || done || pending) return;
+        approved=false;
+        updateConfirm();
+        if(error.status===403) {
+          binding=undefined;
+          if(guide) {stop();return;}
+          state.textContent="Sharing has ended. Your draft stays in this window.";
+          close.textContent="Close";
+        } else {
+          state.textContent="Rechecking host access. Your draft stays here.";
+          timer=setTimeout(check,1200);
+        }
+      }
+    }
+    // Permission checks update the window status independently of a failed submission.
+    const notice=element("p","","warn");
+    notice.setAttribute("role","alert");
+    notice.hidden=true;
+    const confirm=button("Confirm decision",async()=>{
+      const reason=text.value.trim();
+      if(!reason || !approved || pending || done)return;
+      if(!canSubmit()){
+        notice.textContent="Decision not sent. Check the latest evidence before confirming again.";
+        notice.hidden=false;
+        await check();
+        return;
+      }
+      const change={action:"decide",disposition:action.value,reason};
+      if(!sameDraft())
+        request={subject,project_instance,evidence_revision,expected_revision:revision,request_id:crypto.randomUUID(),change};
+      clearTimeout(timer);
+      notice.hidden=true;
+      pending=confirm.disabled=action.disabled=text.readOnly=true;
+      try {
+        const receipt=await send("submit",{...binding,request});
+        done=true;
+        state.textContent="Decision recorded · r"+receipt.revision;
+        revoke();
+        close.textContent="Close";
+      } catch {
+        action.disabled=text.readOnly=false;
+        approved=false;
+        notice.textContent="Decision unconfirmed. Your draft is here. Check the revision and access before retrying.";
+        notice.hidden=false;
+        timer=setTimeout(check,1200);
+      }finally{pending=false;}
+    });
+    text.oninput=action.onchange=updateConfirm;
+    confirm.disabled=true;
+    form.hidden=true;
+    form.append(action,text,notice,confirm);
+    modal.append(element("h2",title),element("p",s.alias+" · "+subject+" · r"+revision),state);
+    if(guide) modal.append(consent);
+    modal.append(connect,form,close);
+    modal.onclose=()=>{
+      if(modal.returnValue==="dock") {
+        modal.returnValue="";
+        modal.classList.add("paired");
+        byId("bar").append(modal);
+        modal.show();
+        check();
+        return;
+      }
+      if(sharedSelection?.stop===stop) sharedSelection=undefined;
+      revoke();
+      modal.remove();
+    };
+    if(guide) sharedSelection={stop,reconcile};
+    document.body.append(modal);
+    modal.showModal();
+  }
+  function reviewLabel(state) {
+    return {
+      missing_evidence:"Evidence missing",pending:"Pending review",in_review:"In review",
+      needs_reassessment:"Needs reassessment",awaiting_decision:"Awaiting decision",
+      awaiting_verification:"Awaiting checks",verified:"Verified",failed:"Checks failed",
+      exception:"Accepted exception",deferred:"Deferred",dismissed:"Dismissed"
+    }[state] || "Review unavailable";
+  }
+  // Reuse only the open inspector. Activity-only redraws do not reread evidence.
+  let inspected;
+  function showReview(link,s) {
+    const panel=element("div","");
+    panel.setAttribute("role","region");
+    panel.setAttribute("aria-label","Architecture review");
+    details.append(panel);
+    const {subject,revision}=link;
+    function render(data) {
+      const {record,pairing}=data;
+      if(!panel.isConnected || !live() || here().model!==s.model) return;
+      inspected={model:s.model,data};
+      const events=record.events;
+      const proposal=events.find(e=>e.request.change.action==="propose");
+      const scope=proposal.request.change.scope;
+      if(pairing) panel.append(button("Share selection",()=>shareReview(data,s,scope.title,true)),
+        button("Review with host",()=>shareReview(data,s,scope.title)));
+      else panel.append(element("small","No host connected · local review only"));
+      const when=event=>new Date(event.recorded_at*1000).toLocaleString();
+      const last=events.find(e=>e.request.change.action==="assess");
+      if(last) {
+        const {assessment}=last.request.change;
+        put(panel,last.request.evidence_revision===record.evidence_revision?"Assessment":"Previous assessment",assessment.finding);
+        panel.append(element("small",last.reviewer.target.agent_instance+" · "+when(last)));
+        put(panel,"Recommendation",assessment.recommendation);
+        put(panel,"Alternatives",assessment.alternatives);
+        if(assessment.tags.length) panel.append(element("small",assessment.tags.join(" · ")));
+      }
+      for(const event of events) {
+        const action=event.request.change;
+        const prior=event.request.evidence_revision!==record.evidence_revision?"Previous ":"";
+        if(action.action==="decide") put(panel,prior+"Decision · "+action.disposition,action.reason);
+        else if(action.action==="verify") put(panel,prior+(action.passed?"Checks passed":"Checks failed"),action.summary);
+        else continue;
+        panel.append(element("small",when(event)+" · r"+event.revision));
+      }
+      const sources=element("details","");
+      sources.append(element("summary","Evidence · "+scope.evidence.length+" files"));
+      for(const item of scope.evidence) {
+        const open=button(item.path,()=>{
+          if(live() && here().model===s.model)
+            load({op:"slice",snapshot:s.revision,anchor:{kind:"file",file:item.path},line:1});
+        });
+        sources.append(element("small",item.role),open);
+      }
+      panel.append(sources,element("small","Proposed by "+proposal.reviewer.target.agent_instance+" · "+when(proposal)));
+      if(record.missing) panel.append(element("p",record.missing+" references unavailable","warn"));
+    }
+    if(inspected?.model===s.model && inspected.data.record.subject===subject && inspected.data.record.state===link.state) render(inspected.data);
+    else detail({op:"review",subject,revision,model:s.model},panel,render,true);
+  }
+  // Only the active page lives in a window. An intervening publication invalidates its links.
+  function browseProposals(trail) {
+    here().extra=trail.length?{trail}:null;
+    here().activityId=undefined;
+    viewId=focus=null;
+    following=false;
+    stack=[];
+    show(1);
+  }
+  function pageControls(s,catalog) {
+    const trail=s.extra?.trail || [];
+    if(s.catalog?.hasProposals) {
+      tools.append(trail.length?button("Authored diagrams",()=>browseProposals([])):
+        button("Agent proposals",()=>browseProposals([null])));
+    }
+    const first=s.catalog?.hasProposals?1:0;
+    if(trail.length>first) tools.append(button("Previous subjects",()=>browseProposals(trail.slice(0,-1))));
+    if(trail.length>first+1) tools.append(button("First subjects",()=>browseProposals(first?[null]:[])));
+    if(catalog?.next_after) tools.append(button("Next subjects",()=>browseProposals([...trail.slice(-11),catalog.next_after])));
+  }
   function architecture() {
-    agentList();
+    if(!embedded) agentList();
     if(dependency) {sourceMap();return;}
-    const s=here(), catalog=s.catalog, model=catalog?.model;
-    if (!model || (live() && s.catalogId!==s.revision)) {
+    const s=here(), catalog=s.extra?s.extra.catalog:s.catalog, model=catalog?.model;
+    if(s.extra && !catalog) {
+      pageControls(s);
+      if(!live()) {surface.append(element("p",s.status,"notice"));return;}
+      const extra=s.extra;
+      const panel=element("section","");
+      surface.append(panel);
+      detail({op:"reviewPage",model:s.model,id:s.id,after:extra.trail.at(-1)},panel,result=>{
+        if(!live() || here().extra!==extra || here().id!==s.id)return;
+        extra.catalog=result;
+        here().activityId=undefined;
+        // A pending heartbeat describes the previous page. Ask for its replacement immediately.
+        change++;
+        clearTimeout(pollTimer);
+        if(pollController)pollController.abort();
+        else poll();
+        show(1,true);
+      },true);
+      return;
+    }
+    if (!model || (live() && s.catalogId!==s.model)) {
+      if(s.catalog?.hasProposals) pageControls(s);
       surface.append(element("p",catalog?.status || s.status,"notice"));
       if (live()) {
         tools.append(element("p","Choose a starting point for a source-derived map"));
@@ -984,7 +1439,7 @@ if (token) {
           if(!data.files.length) list.append(element("p","No indexed source files found.","notice"));
         });
       }
-      details.append(element("h2","Architecture catalog"),element("p","Publish atlas.architecture.json in this checkout to connect diagrams to saved files."),
+      details.append(element("h2","Start an architecture review"),element("p","Ask your agent to propose components and their connections from code, contracts and tests. You can also publish diagrams in atlas.architecture.json."),
         button("Browse code and docs ↗",()=>show(2)));
       return;
     }
@@ -992,7 +1447,7 @@ if (token) {
     const people=assignments().filter(item=>item.i===slot);
     const selected=people.find(item=>item.key===agent);
     const target=locate(selected);
-    if(following && target || pendingAgent && pendingAgent===agent && live()) {
+    if(following && target || pendingAgent && pendingAgent===agent && live() && s.activityId!==undefined) {
       if(target) {
         if(target.view!==viewId || target.node!==focus) cancelRead();
         viewId=target.view;
@@ -1003,16 +1458,16 @@ if (token) {
     const view=lookup(viewId || model.root_view);
     if(finder && finder.view!==view?.id) finder.dialog.close();
     if (!view) {
+      pageControls(s,catalog);
       surface.append(element("p","This diagram is no longer available.","notice"),button("Return to root",()=>{viewId=null;stack=[];show(1);}));
       return;
     }
     viewId=view.id;
-    viewKey=JSON.stringify([slot,view.id]);
+    viewKey=JSON.stringify([slot,view.id,s.extra?.trail.at(-1)]);
     const names={system:"System",landscape:"Landscape",flow:"Flow",sequence:"Sequence",class:"UML",platform:"Platform"};
     function equivalents(row,other) {
-      if(!live() || !row?.binding.line || !row.source || !other) return [];
-      return other.elements.filter(e=>e.binding.line===row.binding.line && e.binding.hash===row.binding.hash &&
-        e.source.resource===row.source.resource && e.source.path===row.source.path && e.source.symbol===row.source.symbol && e.binding.kind===row.binding.kind);
+      if(!live() || row?.binding.identity==null || !other) return [];
+      return other.elements.filter(e=>e.binding.identity===row.binding.identity);
     }
     function open(id,explicit){
       if(id===view.id) return;
@@ -1033,6 +1488,7 @@ if (token) {
     if(stack.length) route.append((stack.length>1?"… / ":"")+trailNames.at(-1)+" / ");
     route.append(element("b",view.title),locationLabel);
     tools.append(route);
+    pageControls(s,catalog);
     const tabs=element("div","","switcher");
     for(const v of model.views){
       const b=button(model.views.filter(x=>x.kind===v.kind).length>1?v.title:names[v.kind],()=>open(v.id),"choice");
@@ -1062,11 +1518,17 @@ if (token) {
           details.append(githubLink("GitHub reference · "+repository+" @ "+short(commit),
             repository+"/commit/"+commit));
         }
+      } else if(view.elements.some(row=>row.review)) {
+        details.append(element("p","An agent proposed these boundaries from saved evidence. Select a component or connection to review its sources and decisions."));
+        for(const row of [...view.elements,...view.edges]) {
+          const key=row.id || "@"+row.review.subject;
+          details.append(button(row.label+" · "+reviewLabel(row.review.state),()=>select(row,key)));
+        }
       } else details.append(element("p","Select a component or relationship to inspect evidence."));
       put(details,"Catalog revision",short(catalog.digest));
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
     }
-    tools.append(button("About this view",()=>{expandDetails(true);explain();}));
+    if(!embedded) tools.append(button("About this view",()=>{expandDetails(true);explain();sharedSelection?.reconcile();}));
     if(selected){
       const follow=button(following?(target?"Following":"Follow paused"):"Follow agent",()=>{following=!following;show(1);});
       follow.disabled=!target&&!following;
@@ -1082,10 +1544,16 @@ if (token) {
     const cards=new Map(), links=[];
     function select(row,key) {
       focus=key;
+      sharedSelection?.reconcile();
       locationLabel.textContent=" / "+(row.from?cards.get(row.from).row.label+" → "+cards.get(row.to).row.label:row.label);
       trace(key);
       for(const b of surface.querySelectorAll("[data-key]")) b.setAttribute("aria-pressed",String(b.dataset.key===key));
       details.replaceChildren(element("h2",row.label || row.kind || "Connection"),element("p",view.title));
+      if(row.review) {
+        const label=reviewLabel(row.review.state)+" · r"+row.review.revision;
+        details.append(element("strong",live()?label:"Last known · "+label));
+        if(live() && !embedded) showReview(row.review,s);
+      }
       put(details,"Evidence",live()?row.binding.status:"Historical · pending verification");
       if (row.source) put(details,"Selector",row.source.path+((row.source.symbol||row.source.resource)?" · "+(row.source.symbol||row.source.resource):""));
       if(row.binding.namespace) put(details,"Namespace",row.binding.namespace);
@@ -1127,11 +1595,12 @@ if (token) {
       if (live() && selected?.a && !selected.a.stale && row.id && row.binding.line) {
         details.append(button("Preview direction",()=>direction(selected,s,view,row)));
       }
-      put(details,"Catalog / graph",short(catalog.digest)+" / "+short(s.catalogId));
+      put(details,view.id==="review:model"?"Proposal / graph":"Catalog / graph",short(catalog.digest)+" / "+short(s.revision));
     }
     const sequence=view.kind==="sequence";
     const columns=sequence?view.elements.length:Math.min(3,view.elements.length);
-    const pitch=view.kind==="class"?364:266;
+    // Keep the arrowhead clear of the selected link's outline between proposal cards.
+    const pitch=view.kind==="class"?364:view.id==="review:model"?(embedded?344:300):266;
     const width=columns*pitch+20;
     const height=sequence?146+view.edges.length*80:24+Math.ceil(view.elements.length/columns)*158;
     map.style.width=width+"px";
@@ -1151,7 +1620,7 @@ if (token) {
       const cx=10+pitch/2+pitch*(line%2?columns-col-1:col), cy=sequence?65:91+158*line;
       const b=button("",()=>select(row,row.id),"entity "+(row.kind==="decision"?"decision":""));
       b.dataset.key=row.id;
-      b.append(element("small",row.binding.namespace || row.kind || (row.source?.symbol?"Declaration":row.source?"File":"Authored")),
+      b.append(element("small",row.review ? reviewLabel(row.review.state) : row.binding.namespace || row.kind || (row.source?.symbol?"Declaration":row.source?"File":"Authored")),
         element("strong",row.label+(row.opens_view?" ↗":"")));
       for(const member of [...row.fields,...row.methods]) b.append(element("span",member));
       b.style.left=cx+"px"; b.style.top=cy+"px";
@@ -1166,7 +1635,7 @@ if (token) {
       if(sequence) path("M"+cx+" 100 V"+(height-24),"lifeline");
     });
     view.edges.forEach((row,i)=>{
-      const a=cards.get(row.from), b=cards.get(row.to), key="@"+i;
+      const a=cards.get(row.from), b=cards.get(row.to), key="@"+(row.review?.subject ?? i);
       const sy=sequence?158+i*80:a.cy, ey=sequence?sy:b.cy;
       const dx=b.cx-a.cx, dy=ey-sy;
       const bypass=!sequence && dy===0 && Math.abs(dx)>pitch;
@@ -1180,9 +1649,10 @@ if (token) {
       const tip="M"+ex+" "+(end+(a===b?24:0));
       const head=path(tip+arrow(1)+" "+tip+arrow(-1),"arrowhead");
       const label=sequence?(i+1)+". "+row.label:row.label||(dy===0?(dx>0?"→":"←"):dy>0?"↓":"↑");
-      const link=button(label,()=>select(row,key),"connector");
+      const link=button(label,()=>select(row,key),row.review?"connector proposal":"connector");
       link.dataset.key=key;
       link.title=a.row.label+" → "+b.row.label+" · "+label;
+      if(row.review) link.title+=" · "+reviewLabel(row.review.state);
       link.setAttribute("aria-label",link.title);
       link.style.left="0px";
       link.style.top="0px";
@@ -1228,7 +1698,7 @@ if (token) {
       }
     }
     if(overflow.childElementCount) surface.append(overflow);
-    tools.append(button("Find in diagram",()=>findInDiagram(view,catalog.digest,
+    if(!embedded) tools.append(button("Find in diagram",()=>findInDiagram(view,catalog.digest,
       [...cards.values(),...links].map(({row,b})=>({
         title:row.from?b.title:row.label, file:row.source?.path || "",
         key:b.dataset.key,kind:row.from?"Connections":"Components"
@@ -1252,6 +1722,9 @@ if (token) {
   // Timers can be suspended while a tab is hidden. Invalidate before
   // displaying cached overlays and require a new confirmation on return.
   function visibility(){
+    stopDrag();
+    sharedSelection?.stop();
+    progress?.stop();progress=undefined;
     stopHandoff();
     change++;
     clearTimeout(pollTimer);
@@ -1266,6 +1739,31 @@ if (token) {
       resumeTokens?.();
     }
   }
-  document.addEventListener("visibilitychange",visibility);
-  poll();
+  if(embedded) {
+    document.body.classList.add("center");
+    byId("graphShell").hidden=picker.parentElement.hidden=true;
+    byId("bar").hidden=false;
+    byId("health").textContent="Checking sharing…";
+    connectSelection((data,diagram)=>{
+      const {model,generation,selection}=data;
+      const until=performance.now()+4900;
+      if(here()?.model===model) { here().until=until; return; }
+      scopes=[{model,catalogId:model,revision:String(generation),status:"Current",alias:"Paired window",until,
+        catalog:{model:diagram,digest:model}}];
+      focus=(selection.boundary.kind==="relationship"?"@":"")+selection.subject;
+      show(1);
+    },()=>{
+      stopDrag();
+      remember();
+      finder?.dialog.close();
+      scopes=[];
+      tools.replaceChildren();
+      surface.replaceChildren();
+      details.replaceChildren();
+      byId("desk").hidden=true;
+    });
+  } else {
+    document.addEventListener("visibilitychange",visibility);
+    poll();
+  }
 }

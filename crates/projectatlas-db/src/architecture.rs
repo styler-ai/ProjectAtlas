@@ -1,0 +1,267 @@
+//! Checkout-local architecture review history. Only accepted writes append versions.
+
+pub(crate) mod impact;
+pub use impact::{ChangedPath, ImpactReason, ReviewImpact};
+
+use crate::{AtlasStore, DbError, DbResult};
+use projectatlas_core::IndexGeneration;
+use projectatlas_core::architecture::{ReviewAction, ReviewEvent, ReviewRequest, Reviewer};
+use projectatlas_core::memory::{MemoryKey, MemoryRevision};
+use rusqlite::{Connection, OptionalExtension, Row, params};
+
+/// Install in the caller's migration transaction. A subject has at most five current rows.
+pub(crate) fn create_schema(connection: &Connection) -> DbResult<()> {
+    connection.execute_batch(
+        "CREATE TABLE architecture_reviews (
+            revision INTEGER PRIMARY KEY CHECK(revision > 0),
+            subject TEXT NOT NULL CHECK(length(subject) BETWEEN 1 AND 96),
+            request_id TEXT NOT NULL UNIQUE CHECK(length(request_id) BETWEEN 1 AND 96),
+            slot INTEGER NOT NULL CHECK(slot BETWEEN 1 AND 5),
+            current INTEGER NOT NULL CHECK(current IN (0, 1)),
+            recorded_at INTEGER NOT NULL CHECK(recorded_at >= 0),
+            payload BLOB NOT NULL CHECK(length(payload) BETWEEN 1 AND 32768)
+         ) STRICT;
+         CREATE UNIQUE INDEX idx_architecture_current ON architecture_reviews(subject, slot)
+            WHERE current = 1;
+         CREATE INDEX idx_architecture_history ON architecture_reviews(subject, revision);
+         CREATE TABLE architecture_inputs (
+            subject TEXT NOT NULL CHECK(length(subject) BETWEEN 1 AND 96),
+            kind TEXT NOT NULL CHECK(kind IN ('file','parent','endpoint')),
+            input TEXT NOT NULL CHECK(length(input)>0),
+            PRIMARY KEY(subject,kind,input)
+         ) STRICT, WITHOUT ROWID;
+         CREATE INDEX idx_architecture_input ON architecture_inputs(kind,input,subject);
+         CREATE TABLE architecture_impact (
+            kind TEXT NOT NULL CHECK(kind IN ('subject','path','limit')),
+            key TEXT NOT NULL CHECK(length(key)>0),
+            generation INTEGER NOT NULL CHECK(generation>0),
+            reason TEXT NOT NULL CHECK(reason IN ('source','connection','scope','limit')),
+            model_revision INTEGER NOT NULL DEFAULT 0 CHECK(model_revision>=0),
+            PRIMARY KEY(kind,key)
+         ) STRICT, WITHOUT ROWID;",
+    )?;
+    Ok(())
+}
+
+/// Each action advances only its own dimension. Prior decisions survive a new assessment.
+fn slot(change: &ReviewAction) -> i64 {
+    match change {
+        ReviewAction::Propose { .. } => 1,
+        ReviewAction::Claim => 2,
+        ReviewAction::Assess { .. } => 3,
+        ReviewAction::Decide { .. } => 4,
+        ReviewAction::Verify { .. } => 5,
+    }
+}
+
+/// Evidence publication verified by the service before entering the short write transaction.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ReviewPublication {
+    /// Complete source and relation publication.
+    pub generation: IndexGeneration,
+    /// Authored purposes read with that publication.
+    pub purposes: u64,
+    /// Model sequence guarding containment and cross-component references.
+    pub reviews: MemoryRevision,
+}
+
+/// Read without including private payload bytes in diagnostics.
+fn decode(row: &Row<'_>) -> DbResult<ReviewEvent> {
+    let payload = row
+        .get_ref(5)?
+        .as_blob()
+        .map_err(|_kind| DbError::ReviewInvalid)?;
+    let (request, reviewer): (ReviewRequest, Option<Reviewer>) =
+        serde_json::from_slice(payload).map_err(|_invalid| DbError::ReviewInvalid)?;
+    if request.subject.as_str()
+        != row
+            .get_ref(1)?
+            .as_str()
+            .map_err(|_kind| DbError::ReviewInvalid)?
+        || request.request_id.as_str()
+            != row
+                .get_ref(2)?
+                .as_str()
+                .map_err(|_kind| DbError::ReviewInvalid)?
+        || slot(&request.change) != row.get::<_, i64>(3)?
+    {
+        return Err(DbError::ReviewInvalid);
+    }
+    Ok(ReviewEvent {
+        revision: MemoryRevision::try_from(row.get::<_, i64>(0)?)?,
+        request,
+        reviewer,
+        recorded_at: row.get(4)?,
+    })
+}
+
+/// Single subject lookup. Five rows at most, independent of history length.
+const CURRENT: &str = "SELECT revision, subject, request_id, slot, recorded_at, payload
+    FROM architecture_reviews WHERE current = 1 AND subject = ?1 ORDER BY slot";
+
+/// Stable continuation by subject for recovery and model projection.
+const SUBJECTS: &str = "SELECT subject FROM architecture_reviews
+    WHERE current = 1 AND slot = 1 AND subject > ?1 ORDER BY subject LIMIT ?2";
+
+/// Bounded newest-first history without replaying unrelated subjects.
+const HISTORY: &str = "SELECT revision, subject, request_id, slot, recorded_at, payload
+    FROM architecture_reviews WHERE subject = ?1 AND revision < ?2 ORDER BY revision DESC LIMIT ?3";
+
+impl AtlasStore {
+    /// Last committed review sequence, independent of graph, usage and memory activity.
+    ///
+    /// # Errors
+    /// Returns storage errors or a corrupt revision.
+    pub fn review_revision(&self) -> DbResult<MemoryRevision> {
+        let last: i64 = self.connection.query_row(
+            "SELECT coalesce(max(revision), 0) FROM architecture_reviews",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(MemoryRevision::try_from(last)?)
+    }
+
+    /// Read all dimensions of the current review for one stable subject.
+    ///
+    /// # Errors
+    /// Returns an error if any row cannot be read or decoded.
+    pub fn current_review(&self, subject: &MemoryKey) -> DbResult<Vec<ReviewEvent>> {
+        let mut statement = self.connection.prepare_cached(CURRENT)?;
+        let mut rows = statement.query([subject.as_str()])?;
+        let mut events = Vec::new();
+        while let Some(row) = rows.next()? {
+            events.push(decode(row)?);
+        }
+        Ok(events)
+    }
+
+    /// Return a bounded page of subject keys after the previous page's last key.
+    ///
+    /// # Errors
+    /// Returns read errors or an invalid subject.
+    pub fn review_subjects(
+        &self,
+        after: Option<&MemoryKey>,
+        limit: u8,
+    ) -> DbResult<Vec<MemoryKey>> {
+        let mut statement = self.connection.prepare_cached(SUBJECTS)?;
+        let mut rows = statement.query(params![after.map_or("", MemoryKey::as_str), limit])?;
+        let mut keys = Vec::new();
+        while let Some(row) = rows.next()? {
+            keys.push(MemoryKey::try_from(row.get::<_, String>(0)?)?);
+        }
+        Ok(keys)
+    }
+
+    /// Read up to sixteen earlier events for the requested subject.
+    ///
+    /// # Errors
+    /// Returns an error on storage or decoding failure.
+    pub fn review_history(
+        &self,
+        subject: &MemoryKey,
+        before: Option<MemoryRevision>,
+    ) -> DbResult<Vec<ReviewEvent>> {
+        let mut statement = self.connection.prepare_cached(HISTORY)?;
+        let mut rows = statement.query(params![
+            subject.as_str(),
+            before.map_or(i64::MAX, MemoryRevision::as_i64),
+            16
+        ])?;
+        let mut events = Vec::new();
+        while let Some(row) = rows.next()? {
+            events.push(decode(row)?);
+        }
+        Ok(events)
+    }
+
+    /// Recover the original receipt on retry, even after later decisions.
+    ///
+    /// # Errors
+    /// Rejects different inputs or actors using the same request ID, and wrong-root reads.
+    pub fn review_receipt(
+        &self,
+        request: &ReviewRequest,
+        reviewer: Option<&Reviewer>,
+    ) -> DbResult<Option<MemoryRevision>> {
+        if self.validated_project_instance_id != Some(request.project_instance) {
+            return Err(DbError::ReviewConflict);
+        }
+        let mut statement = self.connection.prepare_cached(
+            "SELECT revision, subject, request_id, slot, recorded_at, payload
+             FROM architecture_reviews WHERE request_id = ?1",
+        )?;
+        let mut rows = statement.query([request.request_id.as_str()])?;
+        let Some(row) = rows.next()? else {
+            return Ok(None);
+        };
+        let event = decode(row)?;
+        if event.request != *request || event.reviewer.as_ref() != reviewer {
+            return Err(DbError::ReviewRequestReused);
+        }
+        Ok(Some(event.revision))
+    }
+
+    /// Append one service-validated change while the author, subject and publication still match.
+    ///
+    /// # Errors
+    /// Rejects a stale publication, changed assignment, request collision or oversized payload.
+    /// A failed insert leaves the previous version current.
+    pub fn commit_review(
+        &self,
+        publication: ReviewPublication,
+        request: &ReviewRequest,
+        reviewer: Option<&Reviewer>,
+        now: i64,
+    ) -> DbResult<MemoryRevision> {
+        let payload =
+            serde_json::to_vec(&(request, reviewer)).map_err(|_invalid| DbError::ReviewInvalid)?;
+        if payload.len() > 32768 {
+            return Err(DbError::ReviewInvalid);
+        }
+        self.with_validated_write(|connection| {
+            if let Some(reviewer) = reviewer {
+                self.require_active_assignment(&reviewer.target, reviewer.assignment_revision)?;
+            }
+            if let Some(revision) = self.review_receipt(request, reviewer)? {
+                return Ok(revision);
+            }
+            let subject = request.subject.as_str();
+            let last: Option<i64> = connection.query_row(
+                "SELECT revision FROM architecture_reviews WHERE subject = ?1 ORDER BY revision DESC LIMIT 1",
+                [subject], |row| row.get(0),
+            ).optional()?;
+            if last.unwrap_or(0) != request.expected_revision.as_i64()
+                || self.repository_graph_generation()? != Some(publication.generation)
+                || self.authored_purpose_revision()? != publication.purposes
+                || self.review_revision()? != publication.reviews
+            {
+                return Err(DbError::ReviewConflict);
+            }
+            let dimension = slot(&request.change);
+            connection.execute(
+                "UPDATE architecture_reviews SET current = 0 WHERE current = 1 AND subject = ?1 AND slot = ?2",
+                params![subject, dimension],
+            )?;
+            let next = publication.reviews.next()?;
+            connection.execute(
+                "INSERT INTO architecture_reviews(revision, subject, request_id, slot, current, recorded_at, payload)
+                 VALUES(?1, ?2, ?3, ?4, 1, ?5, ?6)",
+                params![next.as_i64(), subject, request.request_id.as_str(), dimension, now, payload],
+            )?;
+            if let ReviewAction::Propose { scope } = &request.change {
+                if last.is_some() {
+                    impact::propagate_model(connection,subject,publication.generation,next,true)?;
+                }
+                impact::replace_inputs(connection,subject,scope)?;
+                impact::propagate_model(connection,subject,publication.generation,next,true)?;
+            } else if matches!(request.change,ReviewAction::Decide{..}) {
+                impact::propagate_model(connection,subject,publication.generation,next,false)?;
+            }
+            Ok(next)
+        })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

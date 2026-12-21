@@ -4696,7 +4696,7 @@ impl FullGraphReplacement<'_> {
         project: ProjectInstanceId,
         generation: IndexGeneration,
         control: Option<&IndexWorkControl>,
-    ) -> DbResult<()> {
+    ) -> DbResult<bool> {
         match &self {
             Self::Staged(staging) => validate_staged_graph(staging, project, generation)?,
             Self::InMemory {
@@ -4723,6 +4723,7 @@ impl FullGraphReplacement<'_> {
         }
         require_bound_project_identity(target, project)?;
         prepare_graph_identity_rejections(target, project, generation, None)?;
+        let reviewed = crate::architecture::impact::capture_connections(target, control)?;
         let rebuildable_indexes = graph_rebuildable_index_sql(target)?;
         drop_graph_rebuildable_indexes(target)?;
         clear_repository_graph_content(target)?;
@@ -4759,7 +4760,10 @@ impl FullGraphReplacement<'_> {
         if let Some(control) = control {
             control.check(IndexWorkStage::Publication)?;
         }
-        Ok(())
+        if reviewed {
+            crate::architecture::impact::reconcile_connections(target, control)?;
+        }
+        Ok(reviewed)
     }
 }
 
@@ -4775,13 +4779,13 @@ impl IndexPublicationGuard<'_> {
     /// Invalid input, cancellation or a storage error drops the guard and
     /// rolls back the complete publication, including preceding source writes.
     pub fn publish_full_graph(
-        self,
+        mut self,
         project: ProjectInstanceId,
         graph: FullGraphReplacement<'_>,
         control: Option<&IndexWorkControl>,
     ) -> DbResult<Self> {
         let generation = self.pending_graph_generation()?;
-        graph.write(&self.store.connection, project, generation, control)?;
+        self.review_delta |= graph.write(&self.store.connection, project, generation, control)?;
         Ok(self)
     }
 
@@ -4794,8 +4798,9 @@ impl IndexPublicationGuard<'_> {
     ) -> DbResult<()> {
         let generation = self.pending_graph_generation()?;
         let savepoint = self.store.connection.savepoint()?;
-        graph.write(&savepoint, project, generation, control)?;
+        let reviewed = graph.write(&savepoint, project, generation, control)?;
         savepoint.commit()?;
+        self.review_delta |= reviewed;
         Ok(())
     }
 

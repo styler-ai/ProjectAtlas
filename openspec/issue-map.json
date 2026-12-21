@@ -1,5 +1,6 @@
 {
   "schema_version": 2,
+  "repository": { "owner": "styler-ai", "name": "ProjectAtlas" },
   "release_graphs": {
     "v0.5.1-00": {
       "release_issue": 715,

@@ -1598,6 +1598,28 @@ fn usage_events_for_project(
     Ok(events)
 }
 
+/// Read the revision before materializing any aggregate rows.
+pub(crate) fn worktree_usage_version(
+    connection: &Connection,
+) -> DbResult<(ProjectInstanceId, u64)> {
+    let project = current_project(connection)?;
+    crate::project_identity::require_bound_project_identity(connection, project)?;
+    let revision = connection
+        .query_row(
+            "SELECT revision FROM usage_aggregate_revisions
+             WHERE project_instance_id = ?1",
+            [project.as_bytes().as_slice()],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional()?
+        .unwrap_or(0);
+    let revision =
+        u64::try_from(revision).map_err(|_source| DbError::TelemetryIntegerOverflow {
+            field: "usage_aggregate_revisions.revision",
+        })?;
+    Ok((project, revision))
+}
+
 /// Export one bounded normalized aggregate snapshot from the exact local atlas.
 pub(crate) fn export_worktree_usage_snapshot(
     connection: &Connection,
@@ -1612,22 +1634,8 @@ pub(crate) fn export_worktree_usage_snapshot(
         })
         .transpose()?;
     let connection = owned_snapshot.as_deref().unwrap_or(connection);
-    let project = current_project(connection)?;
-    crate::project_identity::require_bound_project_identity(connection, project)?;
+    let (project, revision) = worktree_usage_version(connection)?;
     let policy = TelemetryRetentionPolicy::default().validate()?;
-    let revision = connection
-        .query_row(
-            "SELECT revision FROM usage_aggregate_revisions
-             WHERE project_instance_id = ?1",
-            [project.as_bytes().as_slice()],
-            |row| row.get::<_, i64>(0),
-        )
-        .optional()?
-        .unwrap_or(0);
-    let revision =
-        u64::try_from(revision).map_err(|_source| DbError::TelemetryIntegerOverflow {
-            field: "usage_aggregate_revisions.revision",
-        })?;
     let maximum_rows = policy
         .max_daily_rows
         .checked_add(policy.max_dimensions)
@@ -7926,9 +7934,21 @@ mod tests {
             .sum::<i64>();
         require_eq(&current_calls, &2, "current aggregate calls")?;
         let reader = AtlasStore::open_read_only_for_project(&database_path, &root)?;
+        require_eq(
+            &reader.worktree_usage_version()?,
+            &(current.project_instance_id(), current.revision()),
+            "read-only aggregate version",
+        )?;
+        worktree.record_usage(&event("snapshot", 85, 20))?;
         let read_only = reader.export_worktree_usage_snapshot()?;
         require_eq(&read_only.revision(), &2, "read-only snapshot revision")?;
         reader.finish_index_read_snapshot()?;
+        let fresh = AtlasStore::open_read_only_for_project(&database_path, &root)?;
+        require_eq(
+            &fresh.worktree_usage_version()?,
+            &(current.project_instance_id(), 3),
+            "next report sees the later commit",
+        )?;
         Ok(())
     }
 

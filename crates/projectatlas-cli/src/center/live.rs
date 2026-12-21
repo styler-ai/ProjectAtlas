@@ -5,11 +5,11 @@ use crate::{
     CliError,
     runtime::{IndexRefreshReason, VerifiedReadStamp, standalone_index_work_control},
 };
+use projectatlas_core::memory::MemoryRevision;
 use serde_json::{Value, json};
 use std::{
     io,
     net::TcpStream,
-    num::NonZeroU32,
     sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
@@ -17,6 +17,9 @@ use std::{
 
 /// Last accepted read and the time of its final checkout check.
 struct Frame {
+    /// Actual freshness work for the observer regression tests.
+    #[cfg(test)]
+    work: crate::runtime::VerifiedReadWork,
     /// Epoch accepted by the shared runtime.
     stamp: VerifiedReadStamp,
     /// Monotonic receipt time.
@@ -26,7 +29,11 @@ struct Frame {
     /// Shared graph and purpose revision.
     revision: String,
     /// Immutable map reused across activity updates.
-    catalog: Arc<Value>,
+    catalog: Arc<architecture::Mapping>,
+    /// Graph and current model token, independent of activity.
+    model: String,
+    /// Includes changes to claims by assignees outside the visible assignment list.
+    memory: MemoryRevision,
     /// Only shared assignment projections.
     assignments: Value,
     /// Change token for the graph and shared assignments.
@@ -40,8 +47,39 @@ pub(super) struct Publication {
     lease: Mutex<Option<Instant>>,
     /// Last complete publication.
     latest: Mutex<Option<Arc<Frame>>>,
+    /// Extra diagram pages requested by readers, shared by windows on the same publication.
+    diagrams: Mutex<Vec<Diagram>>,
     /// Public reason for suspended updates.
     failure: Mutex<Option<&'static str>>,
+}
+
+/// Keep only a few recent projections. A missed page can be requested again by key.
+struct Diagram {
+    /// Assignment, evidence and interpretation identity.
+    id: String,
+    /// Page payload shared by focus and steering.
+    mapping: Arc<architecture::Mapping>,
+}
+
+impl Publication {
+    /// No evidence lookup or SQLite work on activity-only updates.
+    fn diagram(&self, frame: &Frame, digest: &Value) -> Option<Arc<architecture::Mapping>> {
+        let digest = digest.as_str()?;
+        let now = crate::architecture::now().ok()?;
+        self.diagrams
+            .lock()
+            .ok()?
+            .iter()
+            .find(|entry| {
+                entry.id == frame.id
+                    && entry.mapping.value["digest"] == digest
+                    && entry
+                        .mapping
+                        .lease
+                        .is_none_or(|(until, sequence)| now < until && frame.memory == sequence)
+            })
+            .map(|entry| Arc::clone(&entry.mapping))
+    }
 }
 
 /// Verify through the ordinary source runtime, never a subprocess or browser writer.
@@ -77,29 +115,64 @@ fn refresh(
                 return Err(wrong_checkout());
             }
             let revision = graph::snapshot_id(store, checkout)?;
-            let catalog = if let Some(old) = previous.filter(|f| f.revision == revision) {
+            let catalog = if let Some(old) = previous
+                && (old.revision == revision
+                    || (old.stamp.generation.checked_next() == Some(stamp.generation)
+                        && store
+                            .task_progress_path(stamp.generation)?
+                            .is_some_and(|path| !old.catalog.paths.contains(&path))
+                        && graph::snapshot_at(store, checkout, old.stamp.generation)?
+                            == old.revision))
+                && old.catalog.current(store)?
+            {
                 Arc::clone(&old.catalog)
             } else {
-                Arc::new(architecture::resolve(store, &control)?)
+                Arc::new(architecture::resolve_with_declarations(
+                    store,
+                    &control,
+                    &mut projectatlas_db::SymbolBatchRead::default(),
+                )?)
             };
-            let (rows, truncated) = store
-                .memory_assignment_projections(0, NonZeroU32::new(32).unwrap_or(NonZeroU32::MIN))?;
+            // A reused binding never renews authorization for the old source revision.
+            let model = if catalog.reviews == MemoryRevision::INITIAL {
+                revision.clone()
+            } else {
+                blake3::hash(&serde_json::to_vec(&(
+                    &revision,
+                    catalog.reviews,
+                    &catalog.value["digest"],
+                ))?)
+                .to_hex()
+                .to_string()
+            };
+            let limit =
+                std::num::NonZeroU32::new(super::ASSIGNMENT_LIMIT).ok_or_else(wrong_checkout)?;
+            let (rows, truncated) = store.memory_assignment_projections(0, limit)?;
             let assignments = json!({"rows":rows,"truncated":truncated});
-            let id = blake3::hash(&serde_json::to_vec(&(&revision, &assignments))?)
+            let id = blake3::hash(&serde_json::to_vec(&(&model, &assignments))?)
                 .to_hex()
                 .to_string();
-            Ok((revision, catalog, assignments, id))
+            let memory = if catalog.reviews == MemoryRevision::INITIAL {
+                MemoryRevision::INITIAL
+            } else {
+                store.memory_store_state()?.sequence
+            };
+            Ok((revision, catalog, model, memory, assignments, id))
         },
     )?;
     checkout.verify_route()?;
-    let (revision, catalog, assignments, id) = read.value;
+    let (revision, catalog, model, memory, assignments, id) = read.value;
     let confirmed = Instant::now();
     Ok(Frame {
+        #[cfg(test)]
+        work: read.work,
         stamp: read.stamp,
         confirmed,
         burst_until: None,
         revision,
         catalog,
+        model,
+        memory,
         assignments,
         id,
     })
@@ -371,31 +444,18 @@ impl<'a> Observer<'a> {
     }
 }
 
-/// Include a compact focus for every checkout, even when the browser has
-/// never opened its diagram. Ambiguous nodes cannot bind a live target.
-fn activity_view<'a>(catalog: &'a Value, item: &Value) -> Option<&'a str> {
+/// Resolve against the confirmed map even if this window has never opened it.
+fn project_focus(catalog: &Value, item: &mut Value) {
     let event = &item["event"];
-    if item["stale"] != false || event["status"] != "active" {
-        return None;
+    if item["stale"] == false
+        && event["status"] == "active"
+        && let Some(file) = event["file"].as_str()
+        && let Some(views) = catalog["model"]["views"].as_array()
+    {
+        let (targets, ambiguous) = architecture::locate(views, file, event["symbol"].as_str());
+        item["targets"] = json!(targets);
+        item["ambiguous"] = json!(ambiguous);
     }
-    let file = event["file"].as_str()?;
-    catalog["model"]["views"]
-        .as_array()?
-        .iter()
-        .find_map(|view| {
-            let mut found = view["elements"].as_array()?.iter().filter(|node| {
-                node["binding"]["line"].is_u64()
-                    && node["source"]["resource"].is_null()
-                    && node["source"]["path"] == file
-                    && node["source"]["symbol"] == event["symbol"]
-                    && (event["symbol"].is_null() || node["binding"]["unique"] == true)
-            });
-            found.next()?;
-            if found.next().is_some() {
-                return None;
-            }
-            view["id"].as_str()
-        })
 }
 
 /// A missed confirmation never leaves a live marker over historical evidence.
@@ -416,12 +476,17 @@ fn summary(checkout: &Checkout, known: &Value, selected: bool) -> Value {
         output["age"] = json!(frame.confirmed.elapsed().as_millis());
         output["id"] = json!(frame.id);
         output["revision"] = json!(frame.revision);
+        output["model"] = json!(frame.model);
+        let diagram = live.diagram(&frame, &known["diagram"]);
+        if let Some(page) = &diagram {
+            output["diagram"] = page.value["digest"].clone();
+        }
         let (version, mut activity) = checkout.agents.project(Some(&frame.assignments));
         output["activityId"] = json!(version);
         if known["activityId"] != version || known["id"] != frame.id {
             if let Some(items) = activity.as_array_mut() {
                 for item in items {
-                    item["view"] = json!(activity_view(&frame.catalog, item));
+                    project_focus(&diagram.as_ref().unwrap_or(&frame.catalog).value, item);
                 }
             }
             output["activity"] = activity;
@@ -429,8 +494,8 @@ fn summary(checkout: &Checkout, known: &Value, selected: bool) -> Value {
         if known["id"] != frame.id {
             output["assignments"] = frame.assignments.clone();
         }
-        if selected && known["catalog"] != frame.revision {
-            output["catalog"] = (*frame.catalog).clone();
+        if selected && known["catalog"] != frame.model {
+            output["catalog"] = frame.catalog.value.clone();
         }
     }
     output
@@ -477,10 +542,11 @@ pub(super) fn page(
     deadline: Instant,
 ) -> io::Result<()> {
     let part = input["page"].as_u64().and_then(|n| usize::try_from(n).ok());
-    let Some(part) = part.filter(|n| *n < 32 / PAGE_ROWS) else {
+    let Some(part) = part.filter(|n| *n < (super::ASSIGNMENT_LIMIT as usize).div_ceil(PAGE_ROWS))
+    else {
         return http::reply(stream, "400 Bad Request", "text/plain", "Invalid page");
     };
-    let mut row = summary(checkout, &Value::Null, false);
+    let mut row = summary(checkout, &json!({"diagram":input["diagram"]}), false);
     if row["status"] != "Current"
         || row["id"] != input["id"]
         || row["activityId"] != input["activityId"]
@@ -553,7 +619,7 @@ impl Heartbeat {
             interval = hint_interval(frame.burst_until, interval);
             known["id"] == frame.id
                 && (self.input["slot"].as_u64().unwrap_or_default() != index as u64
-                    || known["catalog"] == frame.revision)
+                    || known["catalog"] == frame.model)
                 && frame.confirmed.elapsed() < Duration::from_secs(2)
                 && c.live.failure.lock().is_ok_and(|failure| failure.is_none())
                 && c.observations.still_observed(&frame.stamp)
@@ -634,6 +700,119 @@ impl Heartbeat {
     }
 }
 
+/// Keep local reads on the selected snapshot. Only the admitted control
+/// checkout may synchronize repository aggregates.
+fn token_detail(
+    checkout: &Checkout,
+    input: &Value,
+    budget: &crate::IndexWorkControl,
+) -> Result<Value, CliError> {
+    use crate::runtime::{LiveTokenRead, load_synchronized_repository_token_report};
+    use projectatlas_service::{TokenReport, TokenReportRequest, load_token_report};
+    let repository = input["repository"] == true;
+    let window = input
+        .get("range")
+        .map(|range| {
+            range
+                .as_str()
+                .and_then(crate::CoreTokenTrendWindow::parse)
+                .ok_or_else(wrong_checkout)
+        })
+        .transpose()?;
+    let mut live = LiveTokenRead {
+        identity: &checkout.identity,
+        budget,
+        missing: Vec::new(),
+    };
+    let report = if repository {
+        if checkout.registration.is_some() {
+            return Err(wrong_checkout());
+        }
+        let request = match window {
+            Some(window) => TokenReportRequest::RepositoryTrends { window },
+            None => TokenReportRequest::RepositoryOverview {
+                benchmark_results: None,
+            },
+        };
+        load_synchronized_repository_token_report(
+            &checkout.db,
+            &checkout.root,
+            Some(checkout.project),
+            request,
+            Some(&mut live),
+        )?
+    } else {
+        let request = match window {
+            Some(window) => TokenReportRequest::Trends {
+                caller_label: None,
+                window,
+            },
+            None => TokenReportRequest::Overview {
+                caller_label: None,
+                benchmark_results: None,
+            },
+        };
+        let store = checkout.store()?;
+        let report =
+            store.with_navigation_read_control(budget, || load_token_report(&store, request))?;
+        checkout.verify_route()?;
+        checkout.verify_store(&store)?;
+        report
+    };
+    let mut data = match report {
+        TokenReport::Overview(report) => serde_json::to_value(report)?,
+        TokenReport::Trends(mut report) => {
+            // Keep the latest retained periods under the same wire budget as the map.
+            let omitted = report.periods.len().saturating_sub(12);
+            report.periods.drain(..omitted);
+            json!({"trend":report, "omitted":omitted})
+        }
+    };
+    if repository {
+        if live.missing.is_empty() {
+            data["synchronized_at"] = json!(crate::memory::now()?);
+        }
+        data["missing"] = json!(live.missing);
+    }
+    Ok(data)
+}
+
+/// Page binding owns its SQLite progress guards. Never nest them under a detail read.
+fn diagram_detail(
+    checkout: &Checkout,
+    store: &crate::AtlasStore,
+    input: &Value,
+    control: &crate::IndexWorkControl,
+) -> Result<Value, CliError> {
+    let model = input["model"].as_str().ok_or_else(wrong_checkout)?;
+    let frame = verified_frame(checkout, store, model)?;
+    if input["id"] != frame.id {
+        return Err(wrong_checkout());
+    }
+    let after: Option<_> = serde_json::from_value(input["after"].clone())?;
+    let page = Arc::new(architecture::resolve_page(store, control, after.as_ref())?);
+    if !page.value["digest"].is_string() {
+        return Err(wrong_checkout());
+    }
+    let mut pages = checkout
+        .live
+        .diagrams
+        .lock()
+        .map_err(|_error| wrong_checkout())?;
+    pages.retain(|entry| {
+        entry.id == frame.id && entry.mapping.value["digest"] != page.value["digest"]
+    });
+    if pages.len() >= 8 {
+        pages.remove(0);
+    }
+    pages.push(Diagram {
+        id: frame.id.clone(),
+        mapping: Arc::clone(&page),
+    });
+    drop(pages);
+    Ok(page.value.clone())
+}
+
 /// Resolve a requested publication against its exact current assignment, or
 /// read scoped telemetry independently of the source observer.
 pub(super) fn detail(
@@ -643,62 +822,35 @@ pub(super) fn detail(
     deadline: Instant,
     expires: Instant,
     handoff_key: &[u8; 32],
+    pairing: bool,
 ) -> io::Result<()> {
-    use projectatlas_service::{TokenReport, TokenReportRequest, load_token_report};
     let Some(result) = http::while_connected(
         stream,
         deadline,
         expires,
         |control| -> Result<String, CliError> {
+            if input["op"] == "tokens" {
+                return Ok(token_detail(checkout, input, control)?.to_string());
+            }
             let store = checkout.store()?;
             if !store.has_active_read_snapshot() {
                 store.begin_index_read_snapshot()?;
             }
-            let data =
+            let data = if input["op"] == "reviewPage" {
+                diagram_detail(checkout, &store, input, control)?
+            } else {
                 store.with_navigation_read_control(control, || -> Result<Value, CliError> {
-                    if input["op"] == "tokens" {
-                        let repository = input["repository"] == true;
-                        if repository && checkout.registration.is_some() {
+                    if input["op"]=="review" {
+                        let model=input["model"].as_str().ok_or_else(wrong_checkout)?;
+                        verified_model(checkout,&store,model)?;
+                        let subject=serde_json::from_value(input["subject"].clone())?;
+                        let review=projectatlas_service::architecture::inspect_review(
+                            &store,&subject,None,crate::architecture::now()?
+                        )?;
+                        if input["revision"]!=json!(review.revision) {
                             return Err(wrong_checkout());
                         }
-                        if let Some(range) = input.get("range") {
-                            let window = range
-                                .as_str()
-                                .and_then(crate::CoreTokenTrendWindow::parse)
-                                .ok_or_else(wrong_checkout)?;
-                            let request = if repository {
-                                TokenReportRequest::RepositoryTrends { window }
-                            } else {
-                                TokenReportRequest::Trends {
-                                    caller_label: None,
-                                    window,
-                                }
-                            };
-                            let TokenReport::Trends(mut report) =
-                                load_token_report(&store, request)?
-                            else {
-                                return Err(wrong_checkout());
-                            };
-                            // Show the latest retained periods under the same wire budget as the map.
-                            let omitted = report.periods.len().saturating_sub(12);
-                            report.periods.drain(..omitted);
-                            return Ok(json!({"trend":report, "omitted":omitted}));
-                        }
-                        let request = if repository {
-                            TokenReportRequest::RepositoryOverview {
-                                benchmark_results: None,
-                            }
-                        } else {
-                            TokenReportRequest::Overview {
-                                caller_label: None,
-                                benchmark_results: None,
-                            }
-                        };
-                        let TokenReport::Overview(report) = load_token_report(&store, request)?
-                        else {
-                            return Err(wrong_checkout());
-                        };
-                        return Ok(serde_json::to_value(report)?);
+                        return Ok(json!({"record":review,"pairing":pairing, "can_decide":review.state.can_decide()}));
                     }
                     let target = serde_json::from_value(input["target"].clone())?;
                     let assignment = serde_json::from_value(input["revision"].clone())?;
@@ -719,7 +871,8 @@ pub(super) fn detail(
                         "published_at":h.published_at, "attribution":h.attribution, "handoff":h.handoff
                     }));
                     Ok(json!({"stamp":stamp,"handoff":public}))
-                })?;
+                })?
+            };
             store.finish_index_read_snapshot()?;
             checkout.verify_route()?;
             Ok(data.to_string())
@@ -744,30 +897,57 @@ pub(super) fn detail(
     }
 }
 
-/// Confirm the exact diagram target under assignment and publication exclusion.
-pub(super) fn verified_target(
+/// Validate both the saved source and the interpretation the caller saw.
+pub(super) fn verified_model(
     checkout: &Checkout,
-    revision: &str,
-    view: &str,
-    element: &str,
-) -> bool {
-    let Some(frame) = checkout
+    store: &crate::AtlasStore,
+    model: &str,
+) -> Result<std::sync::Arc<architecture::Mapping>, CliError> {
+    Ok(Arc::clone(&verified_frame(checkout, store, model)?.catalog))
+}
+
+/// Obtain one checked publication, including the assignment revision used for focus.
+fn verified_frame(
+    checkout: &Checkout,
+    store: &crate::AtlasStore,
+    model: &str,
+) -> Result<Arc<Frame>, CliError> {
+    let frame = checkout
         .live
         .latest
         .lock()
         .ok()
         .and_then(|frame| frame.clone())
-    else {
+        .ok_or_else(wrong_checkout)?;
+    if frame.model != model
+        || frame.confirmed.elapsed() >= Duration::from_secs(2)
+        || !checkout
+            .live
+            .failure
+            .lock()
+            .is_ok_and(|failure| failure.is_none())
+        || !checkout.observations.still_observed(&frame.stamp)
+        || graph::snapshot_id(store, checkout)? != frame.revision
+        || !frame.catalog.current(store)?
+    {
+        return Err(wrong_checkout());
+    }
+    Ok(frame)
+}
+
+/// Confirm the exact diagram target under assignment and publication exclusion.
+pub(super) fn verified_target(
+    checkout: &Checkout,
+    store: &crate::AtlasStore,
+    revision: &str,
+    view: &str,
+    element: &str,
+) -> bool {
+    let Ok(frame) = verified_frame(checkout, store, revision) else {
         return false;
     };
-    checkout
-        .live
-        .failure
-        .lock()
-        .is_ok_and(|failure| failure.is_none())
-        && frame.revision == revision
-        && frame.confirmed.elapsed() < Duration::from_secs(2)
-        && frame.catalog["model"]["views"]
+    let matches = |catalog: &architecture::Mapping| {
+        catalog.value["model"]["views"]
             .as_array()
             .is_some_and(|views| {
                 views.iter().any(|v| {
@@ -779,7 +959,17 @@ pub(super) fn verified_target(
                         })
                 })
             })
-        && checkout.observations.still_observed(&frame.stamp)
+    };
+    if matches(&frame.catalog) {
+        return true;
+    }
+    let page = checkout.live.diagrams.lock().ok().and_then(|pages| {
+        pages
+            .iter()
+            .find(|entry| entry.id == frame.id && matches(&entry.mapping))
+            .map(|entry| Arc::clone(&entry.mapping))
+    });
+    page.is_some_and(|mapping| matches!(mapping.current(store), Ok(true)))
 }
 
 /// Infrastructure source access is limited to the exact mapped declaration in
@@ -795,7 +985,7 @@ pub(super) fn declaration_end(
     if frame.revision != revision || !checkout.observations.still_observed(&frame.stamp) {
         return None;
     }
-    let element = frame.catalog["model"]["views"]
+    let element = frame.catalog.value["model"]["views"]
         .as_array()?
         .iter()
         .filter(|v| v["kind"] == "platform")
@@ -818,6 +1008,34 @@ mod tests {
     };
     use crate::runtime;
     use std::{error::Error, fs, io};
+
+    #[test]
+    fn focus_requires_one_current_source_per_view() {
+        use serde_json::json;
+        let node = json!({"id":"payment","source":{"path":"pay.ts","symbol":"charge"},
+            "binding":{"status":"Verified declaration","line":2,"unique":true}});
+        let catalog = json!({"model":{"views":[
+            {"id":"ambiguous","elements":[node, { "id":"other","source":node["source"],"binding":node["binding"] }]},
+            {"id":"flow","elements":[node]},
+            {"id":"system","elements":[node]}
+        ]}});
+        let mut item =
+            json!({"stale":false,"event":{"status":"active","file":"pay.ts","symbol":"charge"}});
+        super::project_focus(&catalog, &mut item);
+        assert_eq!(item["ambiguous"], true);
+        assert_eq!(
+            item["targets"],
+            json!([{"view":"flow","node":"payment"},{"view":"system","node":"payment"}])
+        );
+        for mut absent in [
+            json!({"stale":true,"event":item["event"]}),
+            json!({"stale":false,"event":{"status":"active","file":"pay.ts"}}),
+            json!({"stale":false,"event":{"status":"idle","file":"pay.ts","symbol":"charge"}}),
+        ] {
+            super::project_focus(&catalog, &mut absent);
+            assert!(absent["targets"].as_array().is_none_or(Vec::is_empty));
+        }
+    }
 
     #[test]
     fn only_a_new_revision_extends_fast_observation() {
@@ -911,15 +1129,8 @@ mod tests {
         }
     }
 
-    /// Use the real store and current-read route with a deterministic refusal
-    /// at the boundary between the verifier and the browser publication.
-    #[test]
-    fn observer_withholds_failed_frame_and_recovers_while_peer_is_busy()
-    -> Result<(), Box<dyn Error>> {
-        let temp = tempfile::tempdir()?;
-        let root = temp.path().canonicalize()?;
-        fs::create_dir(root.join(".projectatlas"))?;
-        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+    /// One real publication with independently controlled files and an admitted observer.
+    fn observed_checkout(root: std::path::PathBuf) -> Result<Checkout, Box<dyn Error>> {
         let db = root.join(crate::DEFAULT_DB_PATH);
         let mut store = runtime::open_atlas_store_for_project(&db, &root)?;
         let plan = runtime::ScanRuntimePlan::for_path(None, &root, None)?;
@@ -945,19 +1156,261 @@ mod tests {
             live: super::Publication::default(),
         };
         drop(store);
+        Ok(checkout)
+    }
+
+    #[test]
+    fn progress_only_reuses_mapping_and_rekeys_permissions() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        fs::create_dir(root.join(".projectatlas"))?;
+        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+        let path = "openspec/changes/reader/tasks.md";
+        fs::create_dir_all(root.join("openspec/changes/reader"))?;
+        fs::write(root.join(path), "- [ ] 1.1 Test reader\n")?;
+        fs::write(
+            root.join("atlas.architecture.json"),
+            r#"{"version":1,"root_view":"system","views":[{"id":"system","title":"Reader","kind":"system","elements":[{"id":"reader","label":"Read","source":{"path":"source.rs"}}],"edges":[]}]}"#,
+        )?;
+        let checkout = observed_checkout(root)?;
+        let read = |previous: Option<&super::Frame>| {
+            checkout.observations.release_idle_observers();
+            refresh(
+                &checkout,
+                Instant::now() + Duration::from_secs(15),
+                previous,
+                1,
+            )
+        };
+        let initial = read(None)?;
+        require(
+            initial.catalog.value["status"] == "Mapped",
+            "initial mapping unavailable",
+        )?;
+        fs::write(checkout.root.join(path), "- [x] 1.1 Test reader\n")?;
+        let done = read(Some(&initial))?;
+        require(
+            initial.stamp.generation.checked_next() == Some(done.stamp.generation)
+                && initial.model != done.model,
+            "checklist authorization was not renewed",
+        )?;
+        require(
+            checkout
+                .store()?
+                .unassigned_review_paths(None, 1)?
+                .is_empty(),
+            "checkbox requested a review",
+        )?;
+        require(
+            std::sync::Arc::ptr_eq(&initial.catalog, &done.catalog),
+            "rebound isolated edit",
+        )?;
+        let publish = || -> Result<(), CliError> {
+            drop(runtime::open_fresh_atlas_store_for_project(
+                &checkout.db,
+                &checkout.root,
+                None,
+            )?);
+            Ok(())
+        };
+        fs::write(checkout.root.join(path), "- [ ] 1.1 Test reader\n")?;
+        publish()?;
+        let external = read(Some(&done))?;
+        require(
+            external.model != done.model
+                && std::sync::Arc::ptr_eq(&external.catalog, &done.catalog),
+            "missed independent task publication",
+        )?;
+
+        // A task publication cannot conceal a source publication the Center missed.
+        fs::write(checkout.root.join("source.rs"), "fn revised() {}\n")?;
+        publish()?;
+        fs::write(checkout.root.join(path), "- [x] 1.1 Test reader\n")?;
+        publish()?;
+        let skipped = read(Some(&external))?;
+        require(
+            !std::sync::Arc::ptr_eq(&external.catalog, &skipped.catalog)
+                && external.catalog.value["digest"] != skipped.catalog.value["digest"],
+            "reused after skipped edit",
+        )?;
+        fs::write(
+            checkout.root.join(path),
+            "- [x] 1.1 Test [reader](../../../source.rs)\n",
+        )?;
+        let linked = read(Some(&skipped))?;
+        require(
+            !std::sync::Arc::ptr_eq(&linked.catalog, &skipped.catalog)
+                && checkout
+                    .store()?
+                    .unassigned_review_paths(None, 10)?
+                    .iter()
+                    .any(|change| change.path == path),
+            "lost new documentation link",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn readers_and_telemetry_reuse_the_observed_model() -> Result<(), Box<dyn Error>> {
+        use projectatlas_core::telemetry::usage_from_text;
+        use std::sync::Arc;
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        fs::create_dir(root.join(".projectatlas"))?;
+        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+        let checkout = observed_checkout(root)?;
+        let mut observer = Observer::new(&checkout, Instant::now());
+        let admission = Mutex::new(());
+        let expires = Instant::now() + Duration::from_secs(30);
+        let verify =
+            |prior: Option<&super::Frame>, workers| refresh(&checkout, expires, prior, workers);
+        let revisions = || -> Result<_, CliError> {
+            let store = checkout.store()?;
+            Ok((
+                store.review_revision()?,
+                store.memory_store_state()?.sequence,
+                store.worktree_usage_version()?,
+            ))
+        };
+        let before = revisions()?;
+        summary(&checkout, &Value::Null, false);
+        observer.tick(&admission, verify, 1);
+        let first = observer
+            .previous
+            .clone()
+            .ok_or_else(super::wrong_checkout)?;
+        require(
+            first.work.exact_verifications > 0,
+            "missing initial verification",
+        )?;
+        let selected = summary(&checkout, &Value::Null, true);
+        require(
+            !selected["catalog"].is_null(),
+            "selection did not load the catalog",
+        )?;
+        let mut known = selected.clone();
+        known["catalog"] = selected["model"].clone();
+        let second = summary(&checkout, &known, true);
+        require(
+            second["id"] == selected["id"]
+                && second["catalog"].is_null()
+                && second["activity"].is_null(),
+            "unchanged tab fetched another projection",
+        )?;
+        // Ask for the activity delta alone, then verify both a quiet tick and a telemetry wake.
+        known["activityId"] = Value::Null;
+        let delta = summary(&checkout, &known, false);
+        require(
+            delta["activity"].is_array() && delta["catalog"].is_null(),
+            "activity reloaded the diagram",
+        )?;
+        for usage in [false, true] {
+            if usage {
+                let store = runtime::open_atlas_store_for_project(&checkout.db, &checkout.root)?;
+                store.record_usage(&usage_from_text(
+                    "reader",
+                    "atlas_overview",
+                    None,
+                    None,
+                    "fn original() {}",
+                    "overview",
+                ))?;
+            }
+            observer.next = Instant::now();
+            observer.tick(&admission, verify, 1);
+            let current = observer
+                .previous
+                .as_ref()
+                .ok_or_else(super::wrong_checkout)?;
+            require(
+                !Arc::ptr_eq(current, &first)
+                    && Arc::ptr_eq(&current.catalog, &first.catalog)
+                    && current.stamp == first.stamp
+                    && current.id == first.id,
+                "observer rebuilt the model",
+            )?;
+            let work = current.work;
+            require(
+                work.exact_verifications == 0
+                    && work.filesystem_entries == 0
+                    && work.filesystem_bytes == 0
+                    && work.decoded_nodes == 0,
+                "repeated source work",
+            )?;
+            let (reviews, memory, tokens) = revisions()?;
+            require(
+                (reviews, memory) == (before.0, before.1) && (tokens != before.2) == usage,
+                "unexpected review, memory or usage write",
+            )?;
+        }
+        fs::write(checkout.root.join("source.rs"), "fn changed() {}\n")?;
+        checkout.observations.release_idle_observers();
+        observer.next = Instant::now();
+        observer.tick(&admission, verify, 1);
+        let changed = observer
+            .previous
+            .as_ref()
+            .ok_or_else(super::wrong_checkout)?;
+        require(
+            changed.work.exact_verifications > 0
+                && changed.stamp.generation != first.stamp.generation
+                && !Arc::ptr_eq(&changed.catalog, &first.catalog),
+            "missed saved source",
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    fn observer_withholds_failed_frame_and_recovers_while_peer_is_busy()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path().canonicalize()?;
+        fs::create_dir(root.join(".projectatlas"))?;
+        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+        let checkout = observed_checkout(root)?;
         let expires = Instant::now() + Duration::from_secs(20);
         let mut observer = Observer::new(&checkout, Instant::now());
         let admission = Mutex::new(());
         let read = || summary(&checkout, &Value::Null, true);
         let verify =
             |prior: Option<&super::Frame>, workers| refresh(&checkout, expires, prior, workers);
+        // Native notifications can race the read after a successful tick.
+        // Only recheck the same publication, never a failed verification.
+        let current = |observer: &mut Observer<'_>| -> io::Result<Value> {
+            let frame = observer
+                .previous
+                .clone()
+                .ok_or_else(|| io::Error::other("missing verified frame"))?;
+            let mut view = read();
+            for _ in 0..3 {
+                if view["status"] == "Current" {
+                    break;
+                }
+                require(
+                    view["status"] == "Reconciling"
+                        && view["id"].is_null()
+                        && view["catalog"].is_null(),
+                    "unverified frame exposed",
+                )?;
+                observer.tick(&admission, verify, 1);
+                require(
+                    observer
+                        .previous
+                        .as_ref()
+                        .is_some_and(|next| next.id == frame.id),
+                    "publication changed during recheck",
+                )?;
+                view = read();
+            }
+            require(
+                view["status"] == "Current" && view["id"] == frame.id,
+                "publication unavailable",
+            )?;
+            Ok(view)
+        };
         read();
         observer.tick(&admission, verify, 1);
-        let original = read();
-        require(
-            original["status"] == "Current",
-            "initial publication unavailable",
-        )?;
+        let original = current(&mut observer)?;
         let refuse = |reason| {
             Err(CliError::RefreshRequired(Box::new(
                 runtime::IndexRefreshRequired {
@@ -1013,24 +1466,36 @@ mod tests {
             },
             6,
         );
-        drop(peer);
-        let updated = read();
-        require(updated["status"] == "Current", "retry unavailable")?;
-        require(
-            updated["revision"] != original["revision"],
-            "retry missed edit",
-        )?;
         let recovered = observer
             .previous
             .as_ref()
             .ok_or_else(|| io::Error::other("missing retry frame"))?;
+        let revision = recovered.revision.clone();
+        require(original["revision"] != revision, "retry missed edit")?;
         let deadline = recovered.confirmed + Duration::from_millis(300);
         require(
             recovered.burst_until == Some(deadline),
             "retry missed fast window",
         )?;
-        observer.next = Instant::now();
-        observer.tick(&admission, verify, 1);
+        // A second notification for the same save may arrive after publication.
+        checkout.observations.inject_test_event(
+            &checkout.db,
+            &checkout.root,
+            checkout.config.as_deref(),
+            notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any))
+                .add_path(checkout.root.join("source.rs")),
+        )?;
+        let pending = read();
+        require(
+            pending["status"] == "Reconciling" && pending["id"].is_null(),
+            "unverified retry presented as current",
+        )?;
+        let updated = current(&mut observer)?;
+        drop(peer);
+        require(
+            updated["revision"] == revision,
+            "late notification changed the revision",
+        )?;
         require(
             observer.previous.as_ref().is_some_and(|frame| {
                 frame.burst_until == (frame.confirmed < deadline).then_some(deadline)
@@ -1048,7 +1513,7 @@ mod tests {
         }
         observer.next = Instant::now();
         observer.tick(&admission, verify, 1);
-        require(read()["status"] == "Current", "did not recover")?;
+        current(&mut observer)?;
         observer.next = Instant::now();
         observer.tick(
             &admission,

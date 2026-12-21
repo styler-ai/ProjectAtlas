@@ -61,8 +61,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::error::Error;
-use std::ffi::OsStr;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read as IoRead, Write as IoWrite};
@@ -78,14 +77,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 use support::{
     MCP_CONTRACT_METADATA_CANARY, McpDatabaseSnapshot, McpStdioCleanupPacket,
-    assert_planted_community_values, complete_mcp_test_after_shutdown, git_command_for_root,
-    json_at, json_community_values, json_summary_command, mcp_contract_executable,
-    mcp_database_snapshot, mcp_tool_text, reap_mcp_stdio_packet, require_json_array_len,
-    require_json_bool, require_json_contains, require_json_string, require_json_usize,
-    require_json_usize_at_least, require_json_usize_greater_than, run_mcp_stdio,
-    run_mcp_stdio_with_env, run_mcp_stdio_with_env_and_test_delay,
+    PROJECTATLAS_PLUGIN_RELATIVE_PATH, assert_planted_community_values,
+    complete_mcp_test_after_shutdown, git_command_for_root, json_at, json_community_values,
+    json_summary_command, mcp_contract_executable, mcp_database_snapshot, mcp_tool_text,
+    reap_mcp_stdio_packet, require_json_array_len, require_json_bool, require_json_contains,
+    require_json_string, require_json_usize, require_json_usize_at_least,
+    require_json_usize_greater_than, run_mcp_stdio, run_mcp_stdio_with_env,
+    run_mcp_stdio_with_env_and_test_delay,
     run_mcp_stdio_with_env_and_test_delay_and_kill_and_handoff, sha256_hex, sqlite_table_digests,
-    synchronize_prompt_exit_before_delayed_observation, workspace_root,
+    synchronize_prompt_exit_before_delayed_observation, workspace_root, workspace_root_for,
 };
 use yaml_rust2::{Yaml, YamlLoader};
 #[cfg(windows)]
@@ -179,7 +179,6 @@ const FILTERED_CUSTOM_HARNESS_COMMAND: &str = "cargo test --locked -p projectatl
 const CODEX_CONFIG_DIR: &str = ".codex";
 const AGENT_INSTRUCTIONS_RELATIVE_PATH: &str = "hooks/agent-instructions.txt";
 const CODEX_HOOKS_CONFIG_RELATIVE_PATH: &str = "hooks/hooks.json";
-const PROJECTATLAS_PLUGIN_RELATIVE_PATH: &str = "plugins/projectatlas";
 const CODEX_PLUGIN_BASELINE_ASSETS: &[&str] =
     &[".codex-plugin/plugin.json", "skills/projectatlas/SKILL.md"];
 const CODEX_PLUGIN_CURRENT_ASSETS: &[&str] = &[
@@ -489,10 +488,8 @@ const SKILL_REFERENCES_DIR: &str = "references";
 const LANGUAGE_SUPPORT_FILE_NAME: &str = "language-support.md";
 const SHORT_CLI_FILE_NAME: &str = "short-cli.md";
 
-const MCP_CONTRACT_PLUGIN_ROOT_ENV: &str = "PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT";
-
 const CURRENT_MCP_TOOL_COUNT: usize = 45;
-const CURRENT_CLI_CONTRACT: &str = "v0.6.0-rc1";
+const CURRENT_CLI_CONTRACT: &str = "v0.6.0-rc2";
 const MCP_TOOLS_SHA256: &str = "f9ede53c7a4e38cd65b553bfc8eed151f3fc8f78d434e55c3760360ea22b4aaf";
 
 const WRONG_PROJECT_OWNER_DIR_NAME: &str = "wrong-owner";
@@ -576,7 +573,7 @@ const CLI_E2E_SELECTORS_BEFORE_MOVE_DIGEST: &str =
     "cc3a43c320d863ce3f42e42488959b8e2195b28504835289174c7544f1869689";
 
 const CLI_E2E_SUPPORT_SHA256: &str =
-    "432ece2b99e132be18514d9e0e524441e8c6bafef6dac607c9fd20bb7e9faf8e";
+    "c5d7970cc9a3bff6e76bc4cc0cdbff64a3ebdbf8b690e21da625e817735263e7";
 const CLI_E2E_INVENTORY_LIST_SEPARATOR: &str = "\u{1d}";
 
 const CLI_E2E_SOURCE_PATHS: &[&str] = &[
@@ -876,6 +873,8 @@ fn inventory_selector_before_move_digest(
 
 fn cli_e2e_support_owners(name: &str) -> Option<&'static [&'static str]> {
     match name {
+        // The original delivery fixture now also protects lifecycle plugin reads.
+        "MCP_CONTRACT_PLUGIN_ROOT_ENV" => Some(&["e2e_delivery"]),
         "workspace_root" => Some(CLI_E2E_SUPPORT_WORKSPACE_ROOT_OWNERS),
         "require_json_usize_at_least" => Some(CLI_E2E_SUPPORT_USIZE_AT_LEAST_OWNERS),
         "require_json_usize_greater_than" => Some(CLI_E2E_SUPPORT_USIZE_GREATER_THAN_OWNERS),
@@ -3378,6 +3377,22 @@ fn filtered_custom_harness_contract_rejects_timeout_borrowed_from_unnamed_step()
     assert!(assert_filtered_custom_harness_step(&drifted).is_err());
 }
 
+/// Temporary projects inside a checkout must never write the enclosing project's host files.
+fn isolate_nested_project(repo: &Path) -> Result<(), Box<dyn Error>> {
+    if inside_checkout(repo) {
+        git_success(repo, &["init", "--quiet"])?;
+    }
+    Ok(())
+}
+
+/// A Gitless test cannot operate inside another checkout. Reject it before
+/// discovery can place generated configuration in the outer project.
+fn inside_checkout(repo: &Path) -> bool {
+    repo.ancestors()
+        .skip(1)
+        .any(|dir| dir.join(GIT_DIR_NAME).exists())
+}
+
 fn git_success(root: &Path, arguments: &[&str]) -> Result<(), Box<dyn Error>> {
     let output = git_command_for_root(root).args(arguments).output()?;
     if output.status.success() {
@@ -5396,9 +5411,11 @@ gate_status={gate_status}
             function == "bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation";
         let has_fail_closed_source_fallback = is_bundled_hook_contract
             && body.contains("assert_cmd::cargo::cargo_bin(\"projectatlas\")")
-            && body.contains("MCP_CONTRACT_EXECUTABLE_ENV")
-            && body.contains("PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT")
-            && body.contains("(Some(_), Some(plugin_root))")
+            && body.contains("var_os(MCP_CONTRACT_EXECUTABLE_ENV)")
+            && body.contains("var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV)")
+            && body.contains("workspace_root()?")
+            && body.contains("workspace.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH)")
+            && body.contains("(Some(_), Some(_))")
             && body.contains("(None, None)")
             && body.contains("must be supplied together");
         if !uses_contract_runtime
@@ -7453,6 +7470,7 @@ fn plugin_installer_writes_real_harness_configs() -> Result<(), Box<dyn Error>> 
     let temp = tempfile::tempdir()?;
     let repo = temp.path().join(TEST_REPO_DIR);
     fs::create_dir(&repo)?;
+    isolate_nested_project(&repo)?;
     fs::create_dir_all(repo.join(ATLAS_DIR_NAME))?;
     fs::write(
         repo.join(ATLAS_DIR_NAME).join("config.toml"),
@@ -19228,6 +19246,19 @@ fn windows_plugin_snapshot_cleanup_failure_retains_usable_direct_snapshot()
     Ok(())
 }
 
+#[cfg(windows)]
+fn windows_installer_fixture_paths() -> io::Result<[PathBuf; 2]> {
+    let system = PathBuf::from(
+        std::env::var_os("SystemRoot")
+            .ok_or_else(|| io::Error::other("SystemRoot is unavailable"))?,
+    )
+    .join(WINDOWS_SYSTEM32_DIR);
+    let powershell = system
+        .join(WINDOWS_POWERSHELL_DIR)
+        .join(WINDOWS_POWERSHELL_VERSION_DIR);
+    Ok([system, powershell])
+}
+
 #[test]
 #[cfg(windows)]
 fn windows_installer_without_codex_reports_clean_skip() -> Result<(), Box<dyn Error>> {
@@ -19240,18 +19271,8 @@ fn windows_installer_without_codex_reports_clean_skip() -> Result<(), Box<dyn Er
     fs::create_dir_all(&app_data)?;
     fs::create_dir_all(&local_app_data)?;
 
-    let system_root = PathBuf::from(
-        std::env::var_os("SystemRoot")
-            .ok_or_else(|| io::Error::other("SystemRoot is unavailable"))?,
-    );
-    let powershell_dir = system_root
-        .join(WINDOWS_SYSTEM32_DIR)
-        .join(WINDOWS_POWERSHELL_DIR)
-        .join(WINDOWS_POWERSHELL_VERSION_DIR);
-    let restricted_path = std::env::join_paths([
-        system_root.join(WINDOWS_SYSTEM32_DIR),
-        powershell_dir.clone(),
-    ])?;
+    let [system, powershell_dir] = windows_installer_fixture_paths()?;
+    let restricted_path = std::env::join_paths([&system, &powershell_dir])?;
     let output = StdCommand::new(powershell_dir.join(WINDOWS_POWERSHELL_EXECUTABLE))
         .arg("-NoProfile")
         .arg("-ExecutionPolicy")
@@ -20027,7 +20048,7 @@ fn packaged_cli_upgrades_published_predecessor_without_losing_state() -> Result<
     let codex_home = home.join(CODEX_CONFIG_DIR);
     fs::create_dir_all(&codex_home)?;
     fs::write(
-        repo.join("src/lib.rs"),
+        repo.join(SRC_DIR_NAME).join(LIB_RS_FILE_NAME),
         "pub fn released_upgrade_marker() {}\n",
     )?;
     fs::write(repo.join(".gitignore"), ".projectatlas/\n")?;
@@ -21211,6 +21232,25 @@ fn released_upgrade_authority(database: &Path) -> Result<BTreeMap<String, String
 
 #[test]
 fn packaged_cli_surface_preserves_frozen_routes_and_defaults() -> Result<(), Box<dyn Error>> {
+    let source = workspace_root()?;
+    let sibling = source.join("other");
+    let plugin = sibling.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH);
+    let runner = Path::new("e2e_delivery").with_extension(std::env::consts::EXE_EXTENSION);
+    require(
+        workspace_root_for(&source.join("target").join(&runner), Some(&plugin)).is_err()
+            && workspace_root_for(&sibling.join("bin").join(&runner), Some(&plugin)).is_err(),
+        "a plugin from another checkout selected the contract workspace",
+    )?;
+    let relocated = sibling.join("contract-artifacts/bin").join(runner);
+    require(
+        workspace_root_for(&relocated, Some(&plugin))? == sibling
+            && workspace_root_for(
+                &relocated,
+                Some(&source.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH)),
+            )
+            .is_err(),
+        "the packaged runner must use its own checkout",
+    )?;
     let executable = mcp_contract_executable();
     assert_mcp_contract_runtime_and_skill(&executable)?;
     let fixture: Value = serde_json::from_str(include_str!("fixtures/cli-surfaces.json"))?;
@@ -21472,6 +21512,13 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
         CliContractCase {
             name: "overview",
             arguments: vec!["overview".to_string()],
+            output: CliContractOutput::JsonObject,
+            effect: McpSqliteEffect::None,
+            expected_exit_code: 0,
+        },
+        CliContractCase {
+            name: "architecture",
+            arguments: vec!["architecture".to_string(), "overview".to_string()],
             output: CliContractOutput::JsonObject,
             effect: McpSqliteEffect::None,
             expected_exit_code: 0,
@@ -21856,6 +21903,13 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
     assert_cli_snapshot_archive(&snapshot_archive)?;
 
     assert_packaged_cli_legacy_leaf_contracts(
+        &executable,
+        &repo,
+        &database,
+        temp.path(),
+        &mut tested_routes,
+    )?;
+    check_review_commands(
         &executable,
         &repo,
         &database,
@@ -23835,9 +23889,10 @@ fn ordered_subsequence(expected: &[String], actual: &[String]) -> bool {
 
 /// Require the selected runtime and plugin skill to be the exact workspace release candidate.
 fn assert_mcp_contract_runtime_and_skill(executable: &Path) -> Result<(), Box<dyn Error>> {
+    let root = workspace_root()?;
     let runtime = run_mcp_contract_json(
         executable,
-        Path::new(env!("CARGO_MANIFEST_DIR")),
+        &root,
         &[
             "--require-version".to_string(),
             env!("CARGO_PKG_VERSION").to_string(),
@@ -23845,16 +23900,7 @@ fn assert_mcp_contract_runtime_and_skill(executable: &Path) -> Result<(), Box<dy
         ],
     )?;
     require_json_string(&runtime, &["version"], env!("CARGO_PKG_VERSION"))?;
-    let plugin_root = if let Some(plugin_root) = std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV) {
-        PathBuf::from(plugin_root)
-    } else {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .ok_or_else(|| io::Error::other("MCP contract workspace root was not found"))?
-            .join("plugins")
-            .join("projectatlas")
-    };
+    let plugin_root = root.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH);
     let manifest: Value = serde_json::from_slice(&fs::read(
         plugin_root.join(".codex-plugin").join("plugin.json"),
     )?)?;
@@ -23885,7 +23931,7 @@ fn assert_mcp_contract_runtime_and_skill(executable: &Path) -> Result<(), Box<dy
     require_json_string(
         &hooks,
         &["hooks", "SessionStart", "0", "matcher"],
-        "startup|resume|clear|compact",
+        "startup|resume|clear|compact|fork",
     )?;
     if json_at(&hooks, &["hooks", "SubagentStart", "0", "hooks", "0"])?
         != json_at(&hooks, &["hooks", "SessionStart", "0", "hooks", "0"])?
@@ -24126,17 +24172,10 @@ fn run_center_contract(
 
 /// Keep the installer and the packaged CLI on the same bounded browser suite.
 fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> {
-    // Release contracts run on another machine. Resolve the matching checkout
-    // from the supplied plugin path instead of the compiler's manifest path.
-    let workspace_root = match std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV) {
-        Some(plugin) => PathBuf::from(plugin)
-            .ancestors()
-            .nth(2)
-            .ok_or_else(|| io::Error::other("missing Center contract workspace"))?
-            .to_path_buf(),
-        None => workspace_root()?,
-    };
-    let suite = workspace_root.join("docs/design/architecture-steering");
+    let root = workspace_root()?;
+    let suite = root.join("docs/design/architecture-steering");
+    let installed = executable.canonicalize()?;
+    let runtime_dir = installed.parent().ok_or("runtime has no parent")?;
     for script in [
         "check_browser_exit.cjs",
         "check_graph.cjs",
@@ -24146,17 +24185,19 @@ fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> 
         "check_platform.cjs",
         "check_recovery.cjs",
         "check_workspace.cjs",
+        "check_reviews.cjs",
         "check_worktrees.cjs",
         "check_handoff.cjs",
         "check_heartbeat.cjs",
     ] {
         let mut command = StdCommand::new("node");
-        command.arg(suite.join(script)).arg(executable);
+        command
+            .arg(suite.join(script))
+            .env("PROJECTATLAS_NATIVE", &installed);
         if script == "check_fanout.cjs" {
-            // Leave the optional screenshot path empty.
-            command.args(["", "--graph-only"]);
+            command.arg("--graph-only");
         }
-        command.current_dir(&workspace_root).stdin(Stdio::null());
+        command.current_dir(runtime_dir).stdin(Stdio::null());
         // Use the installer process group or Windows job on every return path,
         // including an early parent exit while the local server is still alive.
         let output = wait_for_plugin_installer_output(
@@ -24369,6 +24410,7 @@ fn assert_cli_contract_payload(name: &str, payload: &Value) -> Result<(), Box<dy
         }
         "strip-legacy-purpose" => require_json_bool(payload, &["applied"], false)?,
         "reset-index" => require_json_bool(payload, &["dry_run"], true)?,
+        "architecture" => require_json_array_len(payload, &["subjects"], 0)?,
         "memory" => require_json_string(payload, &["outcome", "view"], "status")?,
         "mcp" => require_json_array_len(payload, &["result", "tools"], CURRENT_MCP_TOOL_COUNT)?,
         "mcp-config" => {
@@ -24471,6 +24513,7 @@ fn assert_packaged_cli_first_init_filesystem(
 ) -> Result<(), Box<dyn Error>> {
     let repo = temp.join("cli-first-init-contract");
     fs::create_dir_all(repo.join(SRC_DIR_NAME))?;
+    isolate_nested_project(&repo)?;
     fs::write(
         repo.join(SRC_DIR_NAME).join("lib.rs"),
         "pub fn init_contract() {}\n",
@@ -24631,6 +24674,165 @@ fn assert_cli_contract_filesystem_delta(
         "{name} changed an undeclared repository filesystem path: before={before:?} after={after:?}"
     ))
     .into())
+}
+
+/// Exercise actual local review writes and prove a noninteractive actor cannot accept them.
+fn check_review_commands(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    temp: &Path,
+    tested: &mut BTreeSet<String>,
+) -> Result<(), Box<dyn Error>> {
+    let input = temp.join("review-request.json");
+    let path = input.to_string_lossy();
+    let mut run = |route: &str, args: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let mut command = vec!["architecture", route];
+        command.extend_from_slice(args);
+        let value = run_packaged_cli_json(executable, repo, database, &command)?;
+        tested.insert(format!("architecture {route}"));
+        Ok(value)
+    };
+    let pending = run("pending", &[])?;
+    require_json_array_len(&pending, &["subjects"], 0)?;
+    let project = json_at(&pending, &["project_instance"])?;
+    // The earlier memory reflection consumed the first project sequence.
+    let target = serde_json::json!({"project_instance":project,"agent_instance":"reader","assignment":"2-reader"});
+    fs::write(
+        &input,
+        serde_json::to_vec(&serde_json::json!({
+            "scope":"assignment","target":target,"expected_revision":"0",
+            "change":{"action":"admit","terms":{"outcome":"Inspect reader","completion":"Identify source"}}
+        }))?,
+    )?;
+    let assignment = run_packaged_cli_json(
+        executable,
+        repo,
+        database,
+        &["memory", "update", "--input", &path],
+    )?;
+    require_json_string(&assignment, &["status"], "changed")?;
+    require_json_string(&assignment, &["revision"], "2")?;
+    let before = mcp_database_snapshot(database)?;
+    let reviewer =
+        serde_json::json!({"target":target,"assignment_revision":assignment["revision"]});
+    fs::write(&input, serde_json::to_vec(&reviewer)?)?;
+    let board = run("tasks", &["--input", &path])?;
+    require_json_string(&board, &["revision"], "2")?;
+    require_json_array_len(&board, &["changes"], 0)?;
+    require_json_array_len(&board, &["issues"], 0)?;
+    let scope = serde_json::json!({"title":"Reader","boundary":{"kind":"component"},
+        "evidence":[{"path":"src/lib.rs","role":"implementation"}]});
+    fs::write(&input, serde_json::to_vec(&scope)?)?;
+    let inspected = run("inspect", &["reader", "--scope", &path])?;
+    require_json_string(&inspected, &["revision"], "0")?;
+    let mut request = serde_json::json!({"project_instance":project,"subject":"reader","expected_revision":"0",
+        "request_id":"propose","evidence_revision":inspected["evidence_revision"],
+        "change":{"action":"propose","scope":scope}});
+    fs::write(
+        &input,
+        serde_json::to_vec(&serde_json::json!({
+            "reviewer":reviewer,"request":request
+        }))?,
+    )?;
+    let accepted = run("update", &["--input", &path])?;
+    require_json_string(&accepted, &["revision"], "1")?;
+    let after = mcp_database_snapshot(database)?;
+    let remaining = run("pending", &[])?;
+    let changes = changed_snapshot_keys(&before.authoritative, &after.authoritative);
+    let uncovered = pending["unassigned"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("missing uncovered files"))?;
+    let expected = uncovered
+        .iter()
+        .filter(|row| row["path"] != "src/lib.rs")
+        .collect::<Vec<_>>();
+    require(
+        expected.len() + 1 == uncovered.len()
+            && remaining["unassigned"] == serde_json::json!(expected)
+            && changes
+                == BTreeSet::from([
+                    "architecture_reviews".to_string(),
+                    "architecture_inputs".to_string(),
+                    "architecture_impact".to_string(),
+                ])
+            && before.usage == after.usage,
+        format!(
+            "proposal should cover only its evidence, changed {changes:?}, prior paths {uncovered:?}, remaining {}",
+            remaining["unassigned"]
+        ),
+    )?;
+    // Neither a Center observer nor a hook is running when the file changes.
+    let source = repo.join(SRC_DIR_NAME).join(LIB_RS_FILE_NAME);
+    let original = fs::read(&source)?;
+    fs::write(&source, b"pub fn changed_while_closed() {}\n")?;
+    let recovery = run("pending", &[])?;
+    require_json_string(&recovery, &["refresh_required", "reason"], "source_changed")?;
+    require_json_string(
+        &recovery,
+        &["refresh_required", "sample_paths", "0"],
+        "src/lib.rs",
+    )?;
+    require_json_string(&recovery, &["next", "command"], "watch")?;
+    require_json_bool(&recovery, &["next", "once"], true)?;
+    require(
+        recovery.get("subjects").is_none()
+            && recovery["last_confirmed"] == remaining
+            && after == mcp_database_snapshot(database)?,
+        "pending must separate the last confirmed queue without repairing the index".to_string(),
+    )?;
+    fs::write(&source, original)?;
+    let history = run("history", &["reader"])?;
+    require_json_string(&history, &["0", "request", "subject"], "reader")?;
+    request["expected_revision"] = accepted["revision"].clone();
+    request["request_id"] = "accept".into();
+    request["change"] =
+        serde_json::json!({"action":"decide","disposition":"accept","reason":"Unattended test"});
+    fs::write(&input, serde_json::to_vec(&request)?)?;
+    let denied = StdCommand::new(executable)
+        .current_dir(repo)
+        .env("PROJECTATLAS_NO_TELEMETRY", "1")
+        .args(["--format", "json", "--db"])
+        .arg(database)
+        .args(["architecture", "confirm", "--input", &path])
+        .stdin(Stdio::null())
+        .output()?;
+    require_json_string(
+        &serde_json::from_slice(&denied.stderr)?,
+        &["error", "reason"],
+        "outside_scope",
+    )?;
+    require(
+        denied.status.code() == Some(1)
+            && denied.stdout.is_empty()
+            && after == mcp_database_snapshot(database)?,
+        "noninteractive review confirmation must fail closed".to_string(),
+    )?;
+    tested.insert("architecture confirm".to_string());
+    // Installed browser checks exercise the positive route. Neither command
+    // may start a listener or create authority from a window ID on its own.
+    for route in ["embed", "context", "navigate"] {
+        let mut command = StdCommand::new(executable);
+        command
+            .current_dir(repo)
+            .env_remove("PROJECTATLAS_CENTER_BINDING")
+            .args(["--format", "json", "--db"])
+            .arg(database)
+            .args(["center", route, "--session", &"a".repeat(64)]);
+        if route == "navigate" {
+            command.args(["--input", &path]);
+        }
+        let result = command.stdin(Stdio::null()).output()?;
+        require(
+            result.status.code() == Some(1)
+                && result.stdout.is_empty()
+                && String::from_utf8_lossy(&result.stderr).contains("Center unavailable")
+                && after == mcp_database_snapshot(database)?,
+            format!("unpaired center {route} must fail closed"),
+        )?;
+        tested.insert(format!("center {route}"));
+    }
+    Ok(())
 }
 
 /// Execute and record nested routes through the real packaged executable.
@@ -25195,8 +25397,11 @@ fn assert_cli_non_git_freshness(executable: &Path) -> Result<(), Box<dyn Error>>
         repo.join(SRC_DIR_NAME).join(LIB_RS_FILE_NAME),
         "pub fn baseline() {}\n",
     )?;
-    if repo.join(GIT_DIR_NAME).exists() {
-        return Err(io::Error::other("non-Git CLI fixture unexpectedly contained .git").into());
+    if repo.join(GIT_DIR_NAME).exists() || inside_checkout(&repo) {
+        return Err(io::Error::other(
+            "non-Git CLI proof requires a temporary directory outside a checkout",
+        )
+        .into());
     }
     let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
     for arguments in [
@@ -25559,8 +25764,11 @@ fn assert_mcp_non_git_freshness(executable: &Path) -> Result<(), Box<dyn Error>>
         repo.join(SRC_DIR_NAME).join(LIB_RS_FILE_NAME),
         "pub fn baseline() {}\n",
     )?;
-    if repo.join(GIT_DIR_NAME).exists() {
-        return Err(io::Error::other("non-Git MCP fixture unexpectedly contained .git").into());
+    if repo.join(GIT_DIR_NAME).exists() || inside_checkout(&repo) {
+        return Err(io::Error::other(
+            "non-Git MCP proof requires a temporary directory outside a checkout",
+        )
+        .into());
     }
     let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
     run_mcp_contract_json(
@@ -25700,6 +25908,7 @@ fn mcp_source_publication_table(table: &str) -> bool {
     matches!(
         table,
         "metadata"
+            | "architecture_impact"
             | "nodes"
             | "summaries"
             | "symbols"
@@ -33515,13 +33724,21 @@ fn projectatlas_plugin_installer_command_with_optional_path_and_home(
                     .any(|candidate| entry.join(candidate).exists())
         }))?;
     if let Some(path_shadow) = path_shadow {
+        let fake_codex = path_shadow.join(if cfg!(windows) { "codex.cmd" } else { "codex" });
+        let has_fixture = fake_codex.is_file();
+        // cmd.exe discards an oversized Cargo PATH, hiding xcopy and icacls from codex.cmd.
+        #[cfg(windows)]
+        let inherited_path = if has_fixture {
+            std::env::join_paths(windows_installer_fixture_paths()?)?
+        } else {
+            inherited_path
+        };
         let shadowed_path = std::env::join_paths(
             std::iter::once(path_shadow.to_path_buf())
                 .chain(std::env::split_paths(&inherited_path)),
         )?;
         command.env("PATH", shadowed_path);
-        let fake_codex = path_shadow.join(if cfg!(windows) { "codex.cmd" } else { "codex" });
-        if fake_codex.exists() {
+        if has_fixture {
             command
                 .env("PROJECTATLAS_CODEX_COMMAND", fake_codex)
                 .env_remove("PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE")

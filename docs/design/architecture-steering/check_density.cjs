@@ -1,7 +1,8 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise the full element, connection and shared binding limits.
 const {chromium}=require("playwright"),{execFileSync}=require("node:child_process"),{join}=require("node:path"),fs=require("node:fs"),assert=require("node:assert/strict");
-const exe=require("node:path").resolve(process.argv[2]), cwd=fs.mkdtempSync(join(require("node:os").tmpdir(),"center-scale-"));
+const {executable:exe,screenshot}=require("./native.cjs")({capture:true}), cwd=checkout("center-scale-");
 let server,browser;
 async function run(){
  const source={path:"entry.ts",symbol:"run"};
@@ -36,7 +37,7 @@ async function run(){
   console.log(name,{count,links,zoom,font,layout:(after-before)*1000});
   assert.equal(count,50);
   assert.equal(links,name==="Flow"?0:100);
-  if(process.argv[3]) await page.screenshot({path:join(process.argv[3],"dense-"+name+".png")});
+  if(screenshot) await page.screenshot({path:join(screenshot,"dense-"+name+".png")});
   assert.ok(font>=12);
   await btn("Fit").click();
   assert.ok(parseInt(await page.locator(".magnification").innerText(),10)<50);

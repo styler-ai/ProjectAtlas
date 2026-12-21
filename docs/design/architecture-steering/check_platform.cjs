@@ -1,16 +1,16 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise declared infrastructure and negative variants without any provider or cluster.
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
-const {join,dirname,resolve}=require("node:path");
-const {tmpdir}=require("node:os");
-const {mkdtempSync,mkdirSync,writeFileSync,rmSync}=require("node:fs");
+const {join,dirname}=require("node:path");
+const {mkdirSync,writeFileSync,rmSync}=require("node:fs");
 const fixture=require("./browser-fixture.json");
 const assert=require("node:assert/strict");
 
 async function check(){
-  const exe=resolve(process.argv[2]);
-  const cwd=mkdtempSync(join(tmpdir(),"atlas-platform-"));
+  const {executable:exe}=require("./native.cjs")();
+  const cwd=checkout("atlas-platform-");
   const options={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const write=(file,content)=>{
     mkdirSync(dirname(join(cwd,file)),{recursive:true});

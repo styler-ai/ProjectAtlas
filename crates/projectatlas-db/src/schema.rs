@@ -34,7 +34,7 @@ pub(crate) fn schema_inspection_count() -> usize {
 }
 
 /// Current `SQLite` schema version supported by this crate.
-pub(crate) const SCHEMA_VERSION: i64 = MEMORY_SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = ARCHITECTURE_REVIEW_SCHEMA_VERSION;
 /// Released 0.3.26 schema accepted by the migration inventory.
 pub(crate) const PREVIOUS_SCHEMA_VERSION: i64 = 8;
 /// First internal schema with explicit publication invalidation.
@@ -69,6 +69,8 @@ const GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION: i64 = 22;
 const WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION: i64 = 23;
 /// First schema with independently revised authored Memory Atlas state.
 const MEMORY_SCHEMA_VERSION: i64 = 24;
+/// Checkout-scoped architecture reviews and conditional request receipts.
+const ARCHITECTURE_REVIEW_SCHEMA_VERSION: i64 = 25;
 /// Metadata key for the durable schema version.
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
 /// Metadata key for the owning project root.
@@ -215,6 +217,11 @@ const MIGRATIONS: &[Migration] = &[
         from: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
         to: MEMORY_SCHEMA_VERSION,
         apply: crate::memory::create_schema,
+    },
+    Migration {
+        from: MEMORY_SCHEMA_VERSION,
+        to: ARCHITECTURE_REVIEW_SCHEMA_VERSION,
+        apply: crate::architecture::create_schema,
     },
 ];
 
@@ -364,6 +371,8 @@ static WORKTREE_NATIVE_IDENTITY_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaCont
     OnceLock::new();
 /// Frozen schema contract immediately before Memory Atlas storage.
 static MEMORY_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaContract> = OnceLock::new();
+/// Frozen schema contract immediately before architecture reviews.
+static REVIEW_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaContract> = OnceLock::new();
 
 /// Immutable physical schema emitted by the released 0.3.26 runtime.
 #[cfg(test)]
@@ -2542,8 +2551,8 @@ fn create_fresh(
     expected_root: Option<&str>,
     expected_identity: Option<&CanonicalProjectRoot>,
 ) -> DbResult<()> {
-    create_native_worktree_schema(connection)?;
-    crate::memory::create_schema(connection)?;
+    create_review_predecessor_schema(connection)?;
+    crate::architecture::create_schema(connection)?;
     set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
     set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
     crate::telemetry::initialize_empty_storage(connection)?;
@@ -2957,33 +2966,10 @@ fn legacy_worktree_native_identity(
     CanonicalProjectRoot::from_persisted_path(path).map_err(DbError::from)
 }
 
-/// Remove the worktree identity extension and subsequent authored memory
-/// tables when projecting a fresh fixture onto a released predecessor.
 #[cfg(test)]
-pub(crate) fn drop_worktree_native_identity_schema(connection: &Connection) -> DbResult<()> {
-    drop_memory_atlas_schema(connection)?;
-    connection.execute_batch(
-        "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
-         DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
-         ALTER TABLE worktree_registrations DROP COLUMN git_common_directory_identity;
-         ALTER TABLE worktree_registrations DROP COLUMN git_administrative_directory_identity;
-         ALTER TABLE worktree_registrations DROP COLUMN last_root_identity;",
-    )?;
-    Ok(())
-}
-
-/// Project a fresh fixture onto the schema before Memory Atlas existed.
+mod fixtures;
 #[cfg(test)]
-pub(crate) fn drop_memory_atlas_schema(connection: &Connection) -> DbResult<()> {
-    connection.execute_batch(
-        "DROP TABLE IF EXISTS memory_atlas_handoffs;
-         DROP TABLE IF EXISTS memory_atlas_checkpoints;
-         DROP TABLE IF EXISTS memory_atlas_assignments;
-         DROP TABLE IF EXISTS memory_atlas_facts;
-         DROP TABLE IF EXISTS memory_atlas_state;",
-    )?;
-    Ok(())
-}
+pub(crate) use fixtures::{drop_memory_atlas_schema, drop_worktree_native_identity_schema};
 
 /// Prepare a fixture from before worktree, root identity and Memory Atlas storage.
 #[cfg(test)]
@@ -3132,6 +3118,7 @@ fn validate_schema_shape(connection: &Connection, state: SchemaState) -> DbResul
                     worktree_native_identity_predecessor_schema_contract()?
                 }
                 WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION => memory_predecessor_schema_contract()?,
+                MEMORY_SCHEMA_VERSION => review_predecessor_schema_contract()?,
                 found => {
                     return Err(DbError::SchemaVersion {
                         found,
@@ -3512,10 +3499,27 @@ fn schema_contract() -> DbResult<&'static SchemaContract> {
         return Ok(contract);
     }
     let connection = Connection::open_in_memory()?;
-    create_native_worktree_schema(&connection)?;
-    crate::memory::create_schema(&connection)?;
+    create_review_predecessor_schema(&connection)?;
+    crate::architecture::create_schema(&connection)?;
     let contract = read_schema_contract(&connection)?;
     Ok(SCHEMA_CONTRACT.get_or_init(|| contract))
+}
+
+/// Create the schema shared by RC1 and the base of a fresh installation.
+fn create_review_predecessor_schema(connection: &Connection) -> DbResult<()> {
+    create_native_worktree_schema(connection)?;
+    crate::memory::create_schema(connection)
+}
+
+/// Build the frozen schema-24 contract without the new review table.
+fn review_predecessor_schema_contract() -> DbResult<&'static SchemaContract> {
+    if let Some(contract) = REVIEW_PREDECESSOR_SCHEMA_CONTRACT.get() {
+        return Ok(contract);
+    }
+    let connection = Connection::open_in_memory()?;
+    create_review_predecessor_schema(&connection)?;
+    let contract = read_schema_contract(&connection)?;
+    Ok(REVIEW_PREDECESSOR_SCHEMA_CONTRACT.get_or_init(|| contract))
 }
 
 /// Build the frozen schema-23 contract immediately before Memory Atlas.
@@ -4280,10 +4284,12 @@ mod tests {
         fs::create_dir(&other)?;
         let identity = CanonicalProjectRoot::from_path(&root)?;
         let other_identity = CanonicalProjectRoot::from_path(&other)?;
-        for version in CANONICAL_ROOT_SCHEMA_VERSION..=WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+        for version in CANONICAL_ROOT_SCHEMA_VERSION..SCHEMA_VERSION {
             let database = temp.path().join(format!("native-predecessor-{version}.db"));
             let store = AtlasStore::open_for_project(&database, &root)?;
-            if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+            if version == MEMORY_SCHEMA_VERSION {
+                fixtures::drop_review_schema(&store.connection)?;
+            } else if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
                 drop_memory_atlas_schema(&store.connection)?;
             } else {
                 drop_worktree_native_identity_schema(&store.connection)?;
@@ -4371,6 +4377,60 @@ mod tests {
     }
 
     #[test]
+    fn review_migration_preserves_authored_memory_on_failure_and_retry()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let database = root.join("memory.db");
+        let store = AtlasStore::open_for_project(&database, root)?;
+        let goal = serde_json::json!({
+            "scope": "shared_context", "expected_revision": "0",
+            "upsert": [{"key":"intent","summary":"Preserve reviewed decisions","review":"reviewed",
+                "lifecycle":{"state":"current"},"body":{"kind":"project_goal"}}]
+        });
+        store.apply_memory_update(
+            projectatlas_core::memory::decode_memory_request(&serde_json::to_vec(&goal)?)?,
+            &crate::MemoryWriteAuthority::LocalOperator,
+            projectatlas_core::memory::MemoryBudgetLimits::default(),
+            100,
+        )?;
+        let memory = store.memory_store_state()?;
+        fixtures::drop_review_schema(&store.connection)?;
+        set_metadata(
+            &store.connection,
+            SCHEMA_VERSION_KEY,
+            &MEMORY_SCHEMA_VERSION.to_string(),
+        )?;
+        drop(store);
+        let connection = Connection::open(&database)?;
+        configure_writable(&connection)?;
+        let expected = normalize_native_path_display(root);
+        let before = current_schema_snapshot(&connection)?;
+        connection.execute_batch(
+            "CREATE TEMP TRIGGER refuse_review_schema BEFORE UPDATE OF value ON metadata
+             WHEN OLD.key = 'schema_version' BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )?;
+        if !matches!(
+            initialize(&connection, Some(&expected)),
+            Err(DbError::Sqlite(_))
+        ) || current_schema_snapshot(&connection)? != before
+        {
+            return Err(io::Error::other("partial review migration changed RC1").into());
+        }
+        connection.execute_batch("DROP TRIGGER refuse_review_schema")?;
+        initialize(&connection, Some(&expected))?;
+        drop(connection);
+        let ready = AtlasStore::open_read_only_for_project(&database, root)?;
+        if ready.memory_store_state()? != memory
+            || memory.usage.rows != 1
+            || ready.review_revision()? != projectatlas_core::memory::MemoryRevision::INITIAL
+        {
+            return Err(io::Error::other("review upgrade changed authored memory").into());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn memory_migration_from_native_worktree_schema_is_atomic_and_preserves_generation()
     -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
@@ -4418,7 +4478,7 @@ mod tests {
             attempted,
             Err(DbError::SchemaVersion {
                 found: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
-                expected: MEMORY_SCHEMA_VERSION
+                expected: SCHEMA_VERSION
             })
         ) || fs::read(&database)? != before_open
         {
