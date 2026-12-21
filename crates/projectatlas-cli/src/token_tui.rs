@@ -2147,7 +2147,8 @@ fn file_handling_token_mix(overview: &TokenOverview) -> TokenMix {
 }
 
 /// One visible aggregate row for savings-source telemetry.
-struct SavingsSourceRow {
+#[derive(serde::Serialize)]
+pub(crate) struct SavingsSourceRow {
     /// Human label shown in the source table.
     label: &'static str,
     /// Number of telemetry steps represented by the row.
@@ -2157,13 +2158,18 @@ struct SavingsSourceRow {
     /// Plain-language explanation for humans.
     meaning: &'static str,
     /// Compact row icon.
+    #[serde(skip)]
     icon: &'static str,
     /// Row color used by Ratatui.
+    #[serde(skip)]
     color: Color,
 }
 
 /// Aggregate visible accounting with screenshot-aligned labels.
-fn savings_source_rows_for_width(overview: &TokenOverview, compact: bool) -> Vec<SavingsSourceRow> {
+pub(crate) fn savings_source_rows_for_width(
+    overview: &TokenOverview,
+    compact: bool,
+) -> Vec<SavingsSourceRow> {
     let mut rows = Vec::new();
     let observed_steps = observed_source_steps(overview);
     if observed_steps > 0 || overview.measured_tokens_saved != 0 {
@@ -2440,7 +2446,7 @@ fn split_signed_by_ratio(value: isize, part: usize, total: usize) -> isize {
 }
 
 /// Return the screenshot hero's reconciled conservative baseline operand.
-fn reconciled_without_projectatlas(overview: &TokenOverview) -> isize {
+pub(crate) fn reconciled_without_projectatlas(overview: &TokenOverview) -> isize {
     usize_to_isize_saturating(overview.estimated_with_projectatlas)
         .saturating_add(overview.average_tokens_avoided)
 }

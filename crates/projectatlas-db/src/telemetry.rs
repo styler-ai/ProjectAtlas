@@ -2048,12 +2048,7 @@ pub(crate) fn repository_token_overview(connection: &Connection) -> DbResult<Tok
     let worktree_aggregates = load_worktree_overview_aggregates(connection, None, true)?;
     let has_worktree_aggregates = worktree_aggregates_exist(connection)?;
     aggregates.extend(worktree_aggregates);
-    let (buckets, totals, average_policy_complete) = aggregate_report_rows(aggregates)?;
-    let mut overview = TokenOverview::from_buckets(buckets);
-    overview.apply_accounting_totals(totals);
-    if !average_policy_complete {
-        overview.average_policy.evidence = TOKEN_AVERAGE_POLICY_OVERFLOW_EVIDENCE.to_string();
-    }
+    let mut overview = overview_from_rows(aggregates)?;
     let native_detail = detail_availability(connection, project, None)?;
     overview.set_detail_availability(if has_worktree_aggregates {
         UsageDetailAvailability::Partial
@@ -2069,12 +2064,7 @@ pub(crate) fn worktree_token_overview(
     registration_id: i64,
 ) -> DbResult<TokenOverview> {
     let aggregates = load_worktree_overview_aggregates(connection, Some(registration_id), false)?;
-    let (buckets, totals, average_policy_complete) = aggregate_report_rows(aggregates)?;
-    let mut overview = TokenOverview::from_buckets(buckets);
-    overview.apply_accounting_totals(totals);
-    if !average_policy_complete {
-        overview.average_policy.evidence = TOKEN_AVERAGE_POLICY_OVERFLOW_EVIDENCE.to_string();
-    }
+    let mut overview = overview_from_rows(aggregates)?;
     overview.set_detail_availability(UsageDetailAvailability::Partial);
     Ok(overview)
 }
@@ -2087,14 +2077,149 @@ fn token_overview_for_project(
 ) -> DbResult<TokenOverview> {
     crate::project_identity::require_bound_project_identity(connection, project)?;
     let aggregates = load_overview_aggregates(connection, project, caller_label)?;
-    let (buckets, totals, average_policy_complete) = aggregate_report_rows(aggregates)?;
-    let mut overview = TokenOverview::from_buckets(buckets);
-    overview.apply_accounting_totals(totals);
-    if !average_policy_complete {
-        overview.average_policy.evidence = TOKEN_AVERAGE_POLICY_OVERFLOW_EVIDENCE.to_string();
-    }
+    let mut overview = overview_from_rows(aggregates)?;
     overview.set_detail_availability(detail_availability(connection, project, caller_label)?);
     Ok(overview)
+}
+
+/// Retained calendar periods supported by the interactive report.
+#[derive(Clone, Copy, Debug)]
+pub enum SavingsRange {
+    /// Today and six earlier UTC days.
+    SevenDays,
+    /// Today and twenty-nine earlier UTC days.
+    ThirtyDays,
+}
+
+/// One interval of the retained ledger, with gross rows and recorded dedupe adjustments.
+#[derive(Debug, Serialize)]
+pub struct SavingsReport {
+    /// First included midnight, UTC seconds.
+    pub start: i64,
+    /// Last included midnight, UTC seconds.
+    pub through: i64,
+    /// Contributions recorded during this range, using the existing lifetime baseline policy.
+    pub overview: TokenOverview,
+    /// Signed daily gross totals for the same dates, estimator and checkouts.
+    pub days: Vec<SavingsDay>,
+}
+
+/// Daily gross accounting. Retain the actual ledger split even for overflow dimensions.
+#[derive(Debug, Serialize)]
+pub struct SavingsDay {
+    /// Calendar date in UTC.
+    pub period: String,
+    /// Operations with retained telemetry.
+    pub calls: usize,
+    /// Estimated original payload.
+    pub baseline: usize,
+    /// Atlas payload.
+    pub emitted: usize,
+    /// Signed change before baseline deduplication.
+    pub saved: isize,
+    /// Gross change divided by the original payload, if nonzero.
+    pub rate: Option<f64>,
+    /// Observed compression delta.
+    pub measured: isize,
+    /// Modeled navigation delta before baseline deduplication.
+    pub modeled: isize,
+    /// Compact evidence for the selected date, separate from range allocations.
+    pub categories: Vec<SavingsCategory>,
+}
+
+/// Gross bucket evidence without repeating tokenizer metadata for every day.
+#[derive(Debug, Serialize)]
+pub struct SavingsCategory {
+    /// Source of the gross estimate.
+    pub token_savings_bucket: String,
+    /// Baseline scenario.
+    pub baseline_kind: String,
+    /// Confidence assigned to the baseline.
+    pub confidence: String,
+    /// Number of operations in the bucket.
+    pub calls: usize,
+    /// Estimated change before deduplication.
+    pub estimated_saved: isize,
+}
+
+/// Report from one read snapshot. Never re-deduplicate a subset of usage history.
+pub(crate) fn savings_report(
+    connection: &Connection,
+    range: SavingsRange,
+    repository: bool,
+    now: i64,
+) -> DbResult<SavingsReport> {
+    let days = match range {
+        SavingsRange::SevenDays => 7,
+        SavingsRange::ThirtyDays => 30,
+    };
+    let through = now - now.rem_euclid(SECONDS_PER_DAY);
+    let start = (through - (days - 1) * SECONDS_PER_DAY).max(0);
+    let project = current_project(connection)?;
+    crate::project_identity::require_bound_project_identity(connection, project)?;
+    let window = TokenTrendWindow::Day;
+    let mut rows = daily_rows(
+        connection,
+        DailyScope::Local(project, None),
+        window,
+        (start, through),
+    )?;
+    if repository {
+        rows.extend(daily_rows(
+            connection,
+            DailyScope::Synchronized,
+            window,
+            (start, through),
+        )?);
+    }
+    let detail = if repository && worktree_aggregates_exist(connection)? {
+        UsageDetailAvailability::Partial
+    } else {
+        detail_availability(connection, project, None)?
+    };
+    let mut overview = overview_from_rows(
+        rows.iter()
+            .map(|(_, dimension, counters)| (dimension.clone(), *counters)),
+    )?;
+    overview.set_detail_availability(detail);
+    let mut by_day = BTreeMap::<_, Vec<_>>::new();
+    for (period, dimension, counters) in rows {
+        by_day
+            .entry(period)
+            .or_default()
+            .push((dimension, counters));
+    }
+    let mut days = Vec::with_capacity(by_day.len());
+    for (period, rows) in by_day {
+        let day = overview_from_rows(rows)?;
+        days.push(SavingsDay {
+            period,
+            calls: day.calls,
+            baseline: day.estimated_without_projectatlas,
+            emitted: day.estimated_with_projectatlas,
+            saved: day.legacy_gross_estimated_saved,
+            rate: day.savings_rate,
+            measured: day.measured_tokens_saved,
+            modeled: day.gross_modeled_tokens_avoided,
+            categories: day
+                .buckets
+                .into_iter()
+                .map(|bucket| SavingsCategory {
+                    token_savings_bucket: bucket.token_savings_bucket,
+                    baseline_kind: bucket.baseline_kind,
+                    confidence: bucket.confidence,
+                    calls: bucket.calls,
+                    estimated_saved: bucket.estimated_saved,
+                })
+                .collect(),
+        });
+    }
+    Ok(SavingsReport {
+        start,
+        through,
+        overview,
+        days,
+    })
 }
 
 /// Build trends from bounded daily component aggregates.
@@ -2114,8 +2239,13 @@ pub(crate) fn repository_token_trends(
 ) -> DbResult<TokenTrendReport> {
     let project = current_project(connection)?;
     crate::project_identity::require_bound_project_identity(connection, project)?;
-    let mut rows = load_daily_aggregates(connection, project, None, window)?;
-    let worktree_rows = load_worktree_daily_aggregates(connection, None, true, window)?;
+    let mut rows = daily_rows(
+        connection,
+        DailyScope::Local(project, None),
+        window,
+        (0, i64::MAX),
+    )?;
+    let worktree_rows = daily_rows(connection, DailyScope::Synchronized, window, (0, i64::MAX))?;
     let has_worktree_rows = worktree_aggregates_exist(connection)?;
     rows.extend(worktree_rows);
     token_trend_report(
@@ -2136,7 +2266,12 @@ pub(crate) fn worktree_token_trends(
     registration_id: i64,
     window: TokenTrendWindow,
 ) -> DbResult<TokenTrendReport> {
-    let rows = load_worktree_daily_aggregates(connection, Some(registration_id), false, window)?;
+    let rows = daily_rows(
+        connection,
+        DailyScope::Registration(registration_id),
+        window,
+        (0, i64::MAX),
+    )?;
     token_trend_report(rows, None, window, UsageDetailAvailability::Partial)
 }
 
@@ -2148,7 +2283,12 @@ fn token_trends_for_project(
     window: TokenTrendWindow,
 ) -> DbResult<TokenTrendReport> {
     crate::project_identity::require_bound_project_identity(connection, project)?;
-    let rows = load_daily_aggregates(connection, project, caller_label, window)?;
+    let rows = daily_rows(
+        connection,
+        DailyScope::Local(project, caller_label),
+        window,
+        (0, i64::MAX),
+    )?;
     token_trend_report(
         rows,
         caller_label.map(str::to_owned),
@@ -4654,9 +4794,22 @@ fn worktree_aggregates_exist(connection: &Connection) -> DbResult<bool> {
         .map_err(DbError::from)
 }
 
+/// Keep the signed average and maximum policy identical across calendar and lifetime reads.
+fn overview_from_rows(
+    aggregates: impl IntoIterator<Item = (DimensionValues, AggregateCounters)>,
+) -> DbResult<TokenOverview> {
+    let (buckets, totals, average_policy_complete) = aggregate_report_rows(aggregates)?;
+    let mut overview = TokenOverview::from_buckets(buckets);
+    overview.apply_accounting_totals(totals);
+    if !average_policy_complete {
+        overview.average_policy.evidence = TOKEN_AVERAGE_POLICY_OVERFLOW_EVIDENCE.to_string();
+    }
+    Ok(overview)
+}
+
 /// Combine normalized aggregate rows into one overview and bounded buckets.
 fn aggregate_report_rows(
-    rows: Vec<(DimensionValues, AggregateCounters)>,
+    rows: impl IntoIterator<Item = (DimensionValues, AggregateCounters)>,
 ) -> DbResult<(Vec<TokenBucketOverview>, TokenAccountingTotals, bool)> {
     let mut by_dimension = BTreeMap::<DimensionValues, AggregateCounters>::new();
     for (dimension, counters) in rows {
@@ -4804,12 +4957,23 @@ fn bucket_from_counters(
     ))
 }
 
-/// Load retained daily aggregates for one project or caller label.
-fn load_daily_aggregates(
+/// Source of a calendar series. Repository reports include only synchronized peers.
+#[derive(Clone, Copy)]
+enum DailyScope<'a> {
+    /// Native ledger, optionally filtered to one caller.
+    Local(ProjectInstanceId, Option<&'a str>),
+    /// Routed and synchronized rows for a single origin.
+    Registration(i64),
+    /// Peer rows only, since routed usage already exists on the control ledger.
+    Synchronized,
+}
+
+/// Use the same dimensions, accounting counters and UTC boundaries for every scope.
+fn daily_rows(
     connection: &Connection,
-    project: ProjectInstanceId,
-    caller_label: Option<&str>,
+    scope: DailyScope<'_>,
     window: TokenTrendWindow,
+    (first, last): (i64, i64),
 ) -> DbResult<Vec<(String, DimensionValues, AggregateCounters)>> {
     let period_expression = match window {
         TokenTrendWindow::Day => "strftime('%Y-%m-%d', a.day_epoch, 'unixepoch')",
@@ -4817,14 +4981,22 @@ fn load_daily_aggregates(
         TokenTrendWindow::Month => "strftime('%Y-%m', a.day_epoch, 'unixepoch')",
         TokenTrendWindow::Year => "strftime('%Y', a.day_epoch, 'unixepoch')",
     };
-    let (table, join, predicate) = if caller_label.is_some() {
-        (
+    let (table, join, predicate) = match scope {
+        DailyScope::Local(_, Some(_)) => (
             "usage_instance_daily_aggregates",
             "JOIN usage_instances AS i USING(instance_row_id)",
             "i.project_instance_id = ?1 AND i.caller_label = ?2",
-        )
-    } else {
-        ("usage_daily_aggregates", "", "a.project_instance_id = ?1")
+        ),
+        DailyScope::Local(_, None) => ("usage_daily_aggregates", "", "a.project_instance_id = ?1"),
+        DailyScope::Registration(_) | DailyScope::Synchronized => (
+            "worktree_usage_aggregates",
+            "INDEXED BY idx_worktree_usage_aggregates_day_registration",
+            if matches!(scope, DailyScope::Synchronized) {
+                "a.source_kind = ?1"
+            } else {
+                "a.registration_id = ?1"
+            },
+        ),
     };
     let sql = format!(
         "SELECT grouped.period,
@@ -4853,90 +5025,26 @@ fn load_daily_aggregates(
                         AS observed_file_read_replacements,
                     SUM(a.modeled_file_reads_avoided) AS modeled_file_reads_avoided
              FROM {table} AS a {join}
-             WHERE {predicate}
+             WHERE {predicate} AND a.day_epoch BETWEEN ?3 AND ?4
              GROUP BY period, a.dimension_id
          ) AS grouped
          JOIN usage_bucket_dimensions AS d USING(dimension_id)
          ORDER BY grouped.period, grouped.dimension_id"
     );
     let mut statement = connection.prepare(&sql)?;
-    let mut rows = if let Some(label) = caller_label {
-        statement.query(params![project.as_bytes().as_slice(), label])?
-    } else {
-        statement.query([project.as_bytes().as_slice()])?
-    };
-    let mut result = Vec::new();
-    while let Some(row) = rows.next()? {
-        result.push((
-            row.get::<_, String>(0)?,
-            read_dimension(row, 1)?,
-            read_counters_offset(row, 13)?,
-        ));
-    }
-    Ok(result)
-}
-
-/// Load bounded worktree daily aggregates for combined or exact-origin trends.
-fn load_worktree_daily_aggregates(
-    connection: &Connection,
-    registration_id: Option<i64>,
-    synchronized_only: bool,
-    window: TokenTrendWindow,
-) -> DbResult<Vec<(String, DimensionValues, AggregateCounters)>> {
-    let period_expression = match window {
-        TokenTrendWindow::Day => "strftime('%Y-%m-%d', a.day_epoch, 'unixepoch')",
-        TokenTrendWindow::Week => "strftime('%Y-W%W', a.day_epoch, 'unixepoch')",
-        TokenTrendWindow::Month => "strftime('%Y-%m', a.day_epoch, 'unixepoch')",
-        TokenTrendWindow::Year => "strftime('%Y', a.day_epoch, 'unixepoch')",
-    };
-    let predicate = if registration_id.is_some() {
-        "a.registration_id = ?1"
-    } else if synchronized_only {
-        "a.source_kind = ?1"
-    } else {
-        return Err(DbError::WorktreeRegistrationRow {
-            reason: "worktree trend scope is unbounded",
-        });
-    };
-    let sql = format!(
-        "SELECT grouped.period,
-                d.token_savings_bucket, d.provider, d.model, d.tokenizer_backend,
-                d.accuracy, d.baseline_kind, d.confidence, d.accounting_layer,
-                d.estimate_method, d.denominator_kind, d.dedupe_scope, d.overflow,
-                grouped.calls, grouped.estimated_without, grouped.estimated_with,
-                grouped.observed_without, grouped.observed_with,
-                grouped.modeled_without, grouped.modeled_with,
-                grouped.deduped_modeled_without, grouped.deduped_modeled_with,
-                grouped.repeated_baselines, grouped.observed_file_read_replacements,
-                grouped.modeled_file_reads_avoided
-         FROM (
-             SELECT {period_expression} AS period, a.dimension_id,
-                    SUM(a.calls) AS calls,
-                    SUM(a.estimated_without) AS estimated_without,
-                    SUM(a.estimated_with) AS estimated_with,
-                    SUM(a.observed_without) AS observed_without,
-                    SUM(a.observed_with) AS observed_with,
-                    SUM(a.modeled_without) AS modeled_without,
-                    SUM(a.modeled_with) AS modeled_with,
-                    SUM(a.deduped_modeled_without) AS deduped_modeled_without,
-                    SUM(a.deduped_modeled_with) AS deduped_modeled_with,
-                    SUM(a.repeated_baselines) AS repeated_baselines,
-                    SUM(a.observed_file_read_replacements)
-                        AS observed_file_read_replacements,
-                    SUM(a.modeled_file_reads_avoided) AS modeled_file_reads_avoided
-             FROM worktree_usage_aggregates AS a
-                  INDEXED BY idx_worktree_usage_aggregates_day_registration
-             WHERE a.day_epoch >= 0 AND {predicate}
-             GROUP BY period, a.dimension_id
-         ) AS grouped
-         JOIN usage_bucket_dimensions AS d USING(dimension_id)
-         ORDER BY grouped.period, grouped.dimension_id"
-    );
-    let mut statement = connection.prepare(&sql)?;
-    let mut rows = if let Some(registration_id) = registration_id {
-        statement.query([registration_id])?
-    } else {
-        statement.query([WORKTREE_USAGE_SYNCHRONIZED])?
+    let mut rows = match scope {
+        DailyScope::Local(project, label) => {
+            statement.query(params![project.as_bytes().as_slice(), label, first, last])?
+        }
+        DailyScope::Registration(id) => {
+            statement.query(params![id, rusqlite::types::Null, first, last])?
+        }
+        DailyScope::Synchronized => statement.query(params![
+            WORKTREE_USAGE_SYNCHRONIZED,
+            rusqlite::types::Null,
+            first,
+            last
+        ])?,
     };
     let mut result = Vec::new();
     while let Some(row) = rows.next()? {
@@ -5220,7 +5328,7 @@ fn epoch_cutoff(now: i64, seconds: u64, field: &'static str) -> DbResult<i64> {
 }
 
 /// Read the current Unix epoch in the persisted integer range.
-fn now_epoch_seconds() -> DbResult<i64> {
+pub(crate) fn now_epoch_seconds() -> DbResult<i64> {
     let duration = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_source| DbError::TelemetryIntegerOverflow {
@@ -5801,6 +5909,110 @@ mod tests {
             result.is_ok(),
             "SQLite average/maximum parity test failed: {result:?}"
         );
+    }
+
+    #[test]
+    fn retained_savings_bound_utc_days_and_keep_prior_baseline_adjustments()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let store = store_at(temp.path())?;
+        let conn = &store.connection;
+        let today = 20_000 * SECONDS_PER_DAY;
+        let read = |range| savings_report(conn, range, false, today + SECONDS_PER_DAY - 1);
+        require(
+            read(SavingsRange::SevenDays)?.days.is_empty(),
+            "invented empty days",
+        )?;
+        for (offset, usage) in [
+            (-30, event("ledger", 900, 1)),
+            (
+                -29,
+                usage_from_text(
+                    "ledger",
+                    "summary",
+                    None,
+                    None,
+                    &"a".repeat(400),
+                    &"b".repeat(40),
+                ),
+            ),
+            (-7, directory_event("ledger", 200, 10)),
+            (-6, directory_event("ledger", 200, 20)),
+            (
+                0,
+                usage_from_text(
+                    "ledger",
+                    "summary",
+                    None,
+                    None,
+                    &"a".repeat(40),
+                    &"b".repeat(160),
+                ),
+            ),
+            (1, event("ledger", 900, 1)),
+        ] {
+            record_transaction_at(
+                conn,
+                current_project(conn)?,
+                instance(51)?,
+                UsageInstanceOwner::McpProcess,
+                &usage,
+                TelemetryRetentionPolicy::default(),
+                false,
+                today + offset * SECONDS_PER_DAY,
+            )?;
+        }
+        let week = read(SavingsRange::SevenDays)?;
+        require_eq(
+            &(week.start, week.through),
+            &(today - 6 * SECONDS_PER_DAY, today),
+            "UTC week",
+        )?;
+        require_eq(
+            &(week.overview.calls, week.days.len()),
+            &(2, 2),
+            "sparse week",
+        )?;
+        require_eq(
+            &week.overview.average_tokens_avoided,
+            &-50,
+            "prior baseline adjustment",
+        )?;
+        let first = week.days.first().ok_or("missing first day")?;
+        require_eq(
+            &(first.saved, first.modeled, first.measured),
+            &(180, 180, 0),
+            "gross modeled",
+        )?;
+        let last = week.days.last().ok_or("missing last day")?;
+        require_eq(
+            &(last.saved, last.modeled, last.measured),
+            &(-30, 0, -30),
+            "negative observed",
+        )?;
+        require_eq(&last.rate, &Some(-3.0), "signed rate")?;
+        require_eq(
+            &last.categories.first().map(|item| item.estimated_saved),
+            &Some(-30),
+            "daily category",
+        )?;
+        let month = read(SavingsRange::ThirtyDays)?;
+        require_eq(
+            &(month.overview.calls, month.days.len()),
+            &(4, 4),
+            "monthly boundaries",
+        )?;
+        require_eq(
+            &month.overview.average_tokens_avoided,
+            &130,
+            "monthly deduplication",
+        )?;
+        require_eq(
+            &month.overview.legacy_gross_estimated_saved,
+            &430,
+            "monthly gross",
+        )?;
+        Ok(())
     }
 
     #[test]
@@ -7593,6 +7805,20 @@ mod tests {
             &control.repository_token_overview()?.calls,
             &2,
             "first combined total",
+        )?;
+        let exact = control.savings_report(SavingsRange::SevenDays, false)?;
+        require_eq(&exact.overview.calls, &1, "local calendar scope")?;
+        let combined = control.savings_report(SavingsRange::SevenDays, true)?;
+        require_eq(&combined.overview.calls, &2, "synchronized calendar scope")?;
+        require_eq(
+            &combined.days.iter().map(|day| day.calls).sum::<usize>(),
+            &2,
+            "no routed double count",
+        )?;
+        require_eq(
+            &combined.overview.detail_availability,
+            &UsageDetailAvailability::Partial,
+            "peer detail",
         )?;
         require_eq(
             &control.registered_worktree_token_overview(&alias)?.calls,

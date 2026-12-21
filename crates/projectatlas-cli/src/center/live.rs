@@ -711,7 +711,10 @@ fn token_detail(
     input: &Value,
     budget: &crate::IndexWorkControl,
 ) -> Result<Value, CliError> {
-    use crate::runtime::{LiveTokenRead, load_synchronized_repository_token_report};
+    use crate::runtime::{
+        LiveTokenRead, load_synchronized_repository_token_report, read_synchronized_usage,
+    };
+    use projectatlas_db::SavingsRange;
     use projectatlas_service::{TokenReport, TokenReportRequest, load_token_report};
     let repository = input["repository"] == true;
     let window = input
@@ -728,48 +731,81 @@ fn token_detail(
         budget,
         missing: Vec::new(),
     };
-    let report = if repository {
-        if checkout.registration.is_some() {
-            return Err(wrong_checkout());
-        }
-        let request = match window {
-            Some(window) => TokenReportRequest::RepositoryTrends { window },
-            None => TokenReportRequest::RepositoryOverview {
-                benchmark_results: None,
-            },
+    if repository && checkout.registration.is_some() {
+        return Err(wrong_checkout());
+    }
+    let mut data = if let Some(days) = input.get("days") {
+        let range = match (days.as_u64(), window) {
+            (Some(7), None) => SavingsRange::SevenDays,
+            (Some(30), None) => SavingsRange::ThirtyDays,
+            _ => return Err(wrong_checkout()),
         };
-        load_synchronized_repository_token_report(
-            &checkout.db,
-            &checkout.root,
-            Some(checkout.project),
-            request,
-            Some(&mut live),
-        )?
+        let report = if repository {
+            read_synchronized_usage(
+                &checkout.db,
+                &checkout.root,
+                Some(checkout.project),
+                Some(&mut live),
+                |store| store.savings_report(range, true),
+            )?
+        } else {
+            let store = checkout.store()?;
+            let report = store
+                .with_navigation_read_control(budget, || store.savings_report(range, false))?;
+            checkout.verify_route()?;
+            checkout.verify_store(&store)?;
+            report
+        };
+        let mut data = serde_json::to_value(&report)?;
+        data["baseline"] = json!(crate::token_tui::reconciled_without_projectatlas(
+            &report.overview
+        ));
+        data["sources"] = json!(crate::token_tui::savings_source_rows_for_width(
+            &report.overview,
+            false
+        ));
+        data
     } else {
-        let request = match window {
-            Some(window) => TokenReportRequest::Trends {
-                caller_label: None,
-                window,
-            },
-            None => TokenReportRequest::Overview {
-                caller_label: None,
-                benchmark_results: None,
-            },
+        let report = if repository {
+            let request = match window {
+                Some(window) => TokenReportRequest::RepositoryTrends { window },
+                None => TokenReportRequest::RepositoryOverview {
+                    benchmark_results: None,
+                },
+            };
+            load_synchronized_repository_token_report(
+                &checkout.db,
+                &checkout.root,
+                Some(checkout.project),
+                request,
+                Some(&mut live),
+            )?
+        } else {
+            let request = match window {
+                Some(window) => TokenReportRequest::Trends {
+                    caller_label: None,
+                    window,
+                },
+                None => TokenReportRequest::Overview {
+                    caller_label: None,
+                    benchmark_results: None,
+                },
+            };
+            let store = checkout.store()?;
+            let report = store
+                .with_navigation_read_control(budget, || load_token_report(&store, request))?;
+            checkout.verify_route()?;
+            checkout.verify_store(&store)?;
+            report
         };
-        let store = checkout.store()?;
-        let report =
-            store.with_navigation_read_control(budget, || load_token_report(&store, request))?;
-        checkout.verify_route()?;
-        checkout.verify_store(&store)?;
-        report
-    };
-    let mut data = match report {
-        TokenReport::Overview(report) => serde_json::to_value(report)?,
-        TokenReport::Trends(mut report) => {
-            // Keep the latest retained periods under the same wire budget as the map.
-            let omitted = report.periods.len().saturating_sub(12);
-            report.periods.drain(..omitted);
-            json!({"trend":report, "omitted":omitted})
+        match report {
+            TokenReport::Overview(report) => serde_json::to_value(report)?,
+            TokenReport::Trends(mut report) => {
+                // Keep the latest retained periods under the same wire budget as the map.
+                let omitted = report.periods.len().saturating_sub(12);
+                report.periods.drain(..omitted);
+                json!({"trend":report, "omitted":omitted})
+            }
         }
     };
     if repository {

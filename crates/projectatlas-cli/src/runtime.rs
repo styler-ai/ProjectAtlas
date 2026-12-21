@@ -1210,13 +1210,11 @@ pub(crate) fn load_synchronized_repository_token_report(
             ));
         }
     };
-    let mut report = synchronize_registered_worktree_usage_with_catalog_validation(
+    let mut report = read_synchronized_usage(
         control_db,
         control_root,
         expected_control_project,
         live,
-        |_, _| Ok(()),
-        || Ok(()),
         |control| match trend_window {
             None => Ok(TokenReport::Overview(Box::new(
                 control.repository_token_overview()?,
@@ -1238,6 +1236,25 @@ pub(crate) fn load_synchronized_repository_token_report(
     Ok(report)
 }
 
+/// Run related telemetry reads on one validated catalog and aggregate snapshot.
+pub(crate) fn read_synchronized_usage<T>(
+    control_db: &Path,
+    control_root: &Path,
+    expected_control_project: Option<ProjectInstanceId>,
+    live: Option<&mut LiveTokenRead<'_>>,
+    read: impl FnOnce(&AtlasStore) -> DbResult<T>,
+) -> Result<T, CliError> {
+    synchronize_registered_worktree_usage_with_catalog_validation(
+        control_db,
+        control_root,
+        expected_control_project,
+        live,
+        |_, _| Ok(()),
+        || Ok(()),
+        read,
+    )
+}
+
 /// Synchronize active registrations without a following repository aggregate read.
 #[cfg(test)]
 pub(crate) fn synchronize_registered_worktree_usage(
@@ -1245,13 +1262,11 @@ pub(crate) fn synchronize_registered_worktree_usage(
     control_root: &Path,
     expected_control_project: Option<ProjectInstanceId>,
 ) -> Result<(), CliError> {
-    synchronize_registered_worktree_usage_with_catalog_validation(
+    read_synchronized_usage(
         control_db,
         control_root,
         expected_control_project,
         None,
-        |_, _| Ok(()),
-        || Ok(()),
         |_| Ok(()),
     )
 }

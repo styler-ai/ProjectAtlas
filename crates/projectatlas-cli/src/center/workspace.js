@@ -684,7 +684,7 @@ if (token || embedded) {
     details.append(watch.node);
     refresh();
   }
-  function tokens(repository,range="") {
+  function tokens(repository,range="7d") {
     clearTimeout(tokenTimer);
     const id=++ticket;
     detailController?.abort();
@@ -698,8 +698,8 @@ if (token || embedded) {
     if (!slot) scopeButton("Repository",true);
     const select=element("select","");
     select.setAttribute("aria-label","Time range");
-    for(const period of ["","day","week","month","year"]) {
-      const option=element("option",period?"By "+period:"All time");
+    for(const period of ["7d","30d","","day","week","month","year"]) {
+      const option=element("option",period.endsWith("d")?period.slice(0,-1)+" days":period?"By "+period:"All time");
       option.value=period;
       select.append(option);
     }
@@ -718,7 +718,8 @@ if (token || embedded) {
       const control=detailController=new AbortController();
       const timeout=setTimeout(()=>control.abort(),2000);
       try {
-        const {synchronized_at,missing,...r}=await api({op:"tokens",repository,range:range||undefined},control);
+        const interval=range.endsWith("d")?{days:parseInt(range,10)}:{range:range||undefined};
+        const {synchronized_at,missing,...r}=await api({op:"tokens",repository,...interval},control);
         if(id!==ticket || control.signal.aborted) return;
         const fingerprint=JSON.stringify(r);
         if(synchronized_at) lastRepositorySync=new Date(synchronized_at*1000).toLocaleTimeString();
@@ -727,10 +728,22 @@ if (token || embedded) {
             (lastRepositorySync?"Last full sync "+lastRepositorySync:"No full sync this session") :
           "Synced "+lastRepositorySync;
         if(previous===fingerprint) return;
-        previous=fingerprint;
-        policy();
+        const focused=surface.contains(document.activeElement)?document.activeElement:null;
+        const open=surface.querySelector(".dayInfo details[open]");
+        if(!r.days || previous===undefined) policy();
         surface.replaceChildren();
-        render(r);
+        if(r.days) {
+          calendar(r);
+          if(!details.hidden) surface.querySelector(".metric").onclick();
+        } else render(r);
+        previous=fingerprint;
+        if(open) surface.querySelector(".dayInfo details")?.setAttribute("open","");
+        if(focused) {
+          const key=["period","source","metric"].find(k=>focused.dataset[k]);
+          const restore=key?surface.querySelector("[data-"+key+"='"+CSS.escape(focused.dataset[key])+"']"):
+            surface.querySelector(focused.matches("summary")?".dayInfo summary":focused.closest(".trend")?".heading>button":".metric");
+          restore?.focus({preventScroll:true});
+        }
       } catch {
         if(id===ticket && detailController===control) stamp.textContent="Unavailable · retained values are historical";
       } finally {
@@ -752,6 +765,230 @@ if (token || embedded) {
       const raw=element("details","");
       raw.append(element("summary","Report fields"),element("pre",JSON.stringify(bucket,null,2)));
       panel.append(raw);
+    }
+    function explainMetric(r,name,explain) {
+      details.replaceChildren(element("h2",name),element("p",explain));
+      put(details,"Estimator",r.estimator);
+      const policy=r.average_policy;
+      put(details,"Policy",policy.directory_walk_baseline_percent+"% of folder baseline · "+
+        policy.atlas_payload_percent+"% of Atlas payload");
+      put(details,"Evidence",policy.evidence);
+      put(details,"Retained detail",r.detail_availability);
+      put(details,"Attribution","Unavailable by agent");
+    }
+    const fmt=n=>n.toLocaleString();
+    const pct=n=>n==null?"—":n.toLocaleString(undefined,{style:"percent",maximumFractionDigits:1});
+    const date=(iso,options={day:"numeric",month:"short"})=>new Date(iso).toLocaleDateString(undefined,{...options,timeZone:"UTC"});
+    let mode="saved",table=false,selectedDay,selectedSource;
+    function calendar({overview:r,days,start,through,baseline,sources}) {
+      const root=element("div","","savings");
+      surface.append(root);
+      const heading=element("div","","savingsHead");
+      const scope=repository?"Repository":scopeLabel(here());
+      heading.append(element("p",scope+" · "+date(start*1000)+" – "+date(through*1000)+" UTC · Local estimates, separate from provider billing"));
+      root.append(heading);
+      const card=(title,cls="")=>{
+        const box=element("div","","ledger "+cls);
+        if(title) box.append(element("h2",title));
+        root.append(box);
+        return box;
+      };
+      const total=card("","total");
+      const headline=button("Estimated tokens avoided · deduplicated",()=>{
+        explainMetric(r,"Average tokens avoided","Uses the running baseline. Earlier calls can affect adjustments recorded in these days.");
+      },"metric");
+      headline.append(element("strong",r.calls?fmt(r.average_tokens_avoided):"—",r.average_tokens_avoided<0?"negative":""));
+      total.append(headline);
+      if(!r.calls) {
+        total.append(element("p","No retained activity in this range. Try 30 days or All time to check earlier records."));
+        return;
+      }
+      if(baseline>0) {
+        const rate=r.average_tokens_avoided/baseline;
+        total.append(element("b",pct(Math.abs(rate))+(rate<0?" estimated increase":" estimated reduction"),rate<0?"warn":""));
+      }
+      const stats=element("div","","ledgerStats");
+      for(const [name,n] of [["Without Atlas",baseline],["With Atlas",r.estimated_with_projectatlas],
+        ["Maximum estimate",r.maximum_tokens_avoided],["Calls",r.calls]]) {
+        const stat=element("div",name,"stat");
+        stat.append(element("strong",fmt(n)));
+        stats.append(stat);
+      }
+      total.append(stats);
+      const trend=card("","trend");
+      const controls=element("div","","heading");
+      const tabs=element("div","","switcher");
+      const swap=button(table?"Chart":"Table",()=>{table=!table;draw();},"choice");
+      controls.append(element("h2","Daily trend"),tabs,swap);
+      for(const key of ["saved","rate","calls"]) {
+        const tab=button(key[0].toUpperCase()+key.slice(1),()=>{mode=key;draw();},"choice");
+        tab.dataset.metric=key;
+        tabs.append(tab);
+      }
+      const plot=element("div","","plot"),info=element("div","","dayInfo");
+      info.setAttribute("aria-live","polite");
+      trend.append(controls,element("small","Gross estimates can overlap. Gaps mean no retained data."),plot,info);
+      const history=new Map(days.map(day=>[day.period,day]));
+      const dates=[];
+      for(let t=start;t<=through;t+=86400) dates.push(new Date(t*1000).toISOString().slice(0,10));
+      function select(day) {
+        selectedDay=day.period;
+        for(const b of plot.querySelectorAll("button[data-period]"))
+          b.setAttribute("aria-pressed",String(b.dataset.period===selectedDay));
+        const label=date(day.period)+" · "+fmt(Math.abs(day.saved))+(day.saved<0?" extra tokens":" tokens saved");
+        info.replaceChildren(element("b",label,day.saved<0?"warn":""),
+          element("p",fmt(day.baseline)+" baseline − "+fmt(day.emitted)+" emitted = "+fmt(day.saved)+" · "+pct(day.rate)+" · "+callCount(day.calls)),
+          element("p",fmt(day.measured)+" measured · "+fmt(day.modeled)+" modeled"));
+        const extra=element("details","");
+        extra.append(element("summary","Categories and confidence"));
+        for(const bucket of day.categories)
+          extra.append(element("p",category(bucket)+" · "+callCount(bucket.calls)+" · "+fmt(bucket.estimated_saved)+" tokens · "+
+            bucket.baseline_kind.replaceAll("_"," ")+" · "+bucket.confidence));
+        info.append(extra);
+      }
+      function dayButton(day,text,cls) {
+        const b=button(text,()=>select(day),cls);
+        b.dataset.period=day.period;
+        b.title=day.period+" · "+fmt(day.saved)+" saved · "+pct(day.rate)+" · "+callCount(day.calls);
+        b.setAttribute("aria-label",b.title);
+        return b;
+      }
+      function draw() {
+        for(const tab of tabs.children) tab.setAttribute("aria-pressed",String(tab.dataset.metric===mode));
+        swap.textContent=table?"Chart":"Table";
+        tabs.hidden=table;
+        plot.replaceChildren();
+        if(table) {
+          const grid=element("table","");
+          const row=grid.createTHead().insertRow();
+          for(const label of ["Day (UTC)","Measured","Modeled","Saved","Rate","Calls"]) row.append(element("th",label));
+          const body=grid.createTBody();
+          for(const key of dates) {
+            const day=history.get(key),line=body.insertRow(),cell=line.insertCell();
+            if(day) cell.append(dayButton(day,date(key),"choice"));
+            else cell.textContent=date(key);
+            for(const column of ["measured","modeled","saved","rate","calls"])
+              line.insertCell().textContent=!day?"—":column==="rate"?pct(day.rate):fmt(day[column]);
+          }
+          plot.append(grid);
+        } else drawChart(plot,dates,history,dayButton);
+        select(history.get(selectedDay)||days.at(-1));
+      }
+      draw();
+      function composition(title,a,b,first,second,foot) {
+        const box=card(title,"composition");
+        if(a>=0 && b>=0 && a+b>0) {
+          const bar=element("div","","mix");
+          const measured=element("span","");
+          measured.style.width=100*a/(a+b)+"%";
+          bar.append(measured);
+          box.append(bar);
+        }
+        box.append(element("p",fmt(a)+" "+first,"observed"),element("p",fmt(b)+" "+second,"modeled"),element("small",foot));
+      }
+      composition("Savings composition",r.measured_tokens_saved,r.average_modeled_tokens_avoided,
+        "measured","modeled after adjustments",fmt(r.legacy_gross_estimated_saved)+" gross · "+fmt(r.repeated_baselines_deduped)+" repeated baselines · "+
+        r.average_policy.directory_walk_baseline_percent+"% of folder baseline");
+      composition(fmt(r.likely_file_reads_avoided)+" likely reads avoided",r.observed_file_read_replacements,r.modeled_file_reads_avoided,
+        "observed replacements","modeled reads","Confidence · "+r.read_avoidance_confidence.replaceAll("_"," "));
+      if(sources.length) {
+        const box=card("Where savings came from"),note=element("p","","dayInfo");
+        const peak=Math.max(1,...sources.map(row=>Math.abs(row.tokens)));
+        const choose=row=>{
+          selectedSource=row.label;
+          for(const b of box.querySelectorAll("button")) b.setAttribute("aria-pressed",String(b.dataset.source===row.label));
+          note.textContent=row.meaning+" · "+callCount(row.steps);
+        };
+        box.append(element("small","Estimated allocation across the selected range."));
+        for(const row of sources) {
+          const b=button(row.label,()=>choose(row),"sourceBar");
+          b.dataset.source=row.label;
+          const bar=element("span","",row.tokens<0?"overhead":"");
+          bar.style.width=100*Math.abs(row.tokens)/peak+"%";
+          b.append(bar,element("b",fmt(row.tokens)));
+          box.append(b);
+        }
+        box.append(note);
+        choose(sources.find(r=>r.label===selectedSource)||sources[0]);
+      }
+      root.append(element("small","Retained activity · "+(r.calibration?"Tokenizer audit available":"No tokenizer audit in this report")+
+        ". The maximum is an alternative estimate."));
+    }
+    function drawChart(plot,dates,history,dayButton) {
+      const rate=mode==="rate",week=dates.length===7;
+      const compact=n=>n.toLocaleString("en",{notation:"compact",maximumFractionDigits:1})+(rate?"%":"");
+      const value=day=>day?.[mode]==null?null:day[mode]*(rate?100:1);
+      const values=Array.from(history.values(),value).filter(n=>n!=null);
+      if(!values.length) {
+        plot.append(element("p","No rate is available without a baseline."));
+        return;
+      }
+      const top=Math.max(0,...values),bottom=Math.min(0,...values);
+      const step=Math.pow(10,Math.floor(Math.log10((top-bottom||1)/4)));
+      const tick=Math.max(rate?0:1,Math.ceil((top-bottom||1)/4/step)*step);
+      const high=Math.ceil(top/tick)||1,low=Math.floor(bottom/tick);
+      const y=n=>100*(high-n/tick)/(high-low);
+      const chart=element("div","","daily"+(week?" week":""));
+      for(let mark=low;mark<=high;mark++) {
+        const rule=element("div","","rule"+(mark?"":" zero"));
+        rule.append(element("span",compact(mark*tick)));
+        rule.style.top=y(mark*tick)+"%";
+        chart.append(rule);
+      }
+      let path="",connect=false,split=false,net=false;
+      for(const [index,key] of dates.entries()) {
+        const day=history.get(key),n=value(day);
+        const b=day?dayButton(day,"","day"):element("div","","day gap");
+        chart.append(b);
+        if(week || index%7===0) b.append(element("span",date(key,week?{weekday:"short"}:{month:"numeric",day:"numeric"}),"dayLabel"));
+        if(n==null) {
+          connect=false;
+          continue;
+        }
+        const add=(cls,from,to)=>{
+          if(from===to) return;
+          const part=element("span","",cls);
+          part.style.top=y(Math.max(from,to))+"%";
+          part.style.height=Math.abs(y(to)-y(from))+"%";
+          b.append(part);
+        };
+        if(rate) {
+          path+=(connect?"L":"M")+100*(index+.5)/dates.length+" "+y(n)+" ";
+          connect=true;
+          const dot=element("span","","dot");
+          dot.style.top=y(n)+"%";
+          b.append(dot);
+        } else if(mode==="saved" && day.measured>=0 && day.modeled>=0 && day.measured+day.modeled===n) {
+          split=true;
+          add("bar",0,day.measured);
+          add("bar model",day.measured,n);
+        } else {
+          if(n>=0 && mode==="saved") net=true;
+          add("bar "+(n<0?"overhead":"net"),0,n);
+        }
+        if(week) {
+          const label=element("b",compact(n),n<0?"warn":"");
+          label.style.top=y(n)+"%";
+          b.append(label);
+        }
+      }
+      if(rate) {
+        const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+        svg.setAttribute("viewBox","0 0 100 100");
+        svg.setAttribute("preserveAspectRatio","none");
+        svg.setAttribute("aria-hidden","true");
+        const line=document.createElementNS(svg.namespaceURI,"path");
+        line.setAttribute("d",path);
+        svg.append(line);
+        chart.append(svg);
+      }
+      plot.append(chart);
+      const legend=element("div","","chartKey");
+      if(split) legend.append(element("span","Measured compression","observed"),element("span","Modeled navigation","modeled"));
+      if(net) legend.append(element("span","Net total · mixed contributions","net"));
+      if(mode==="saved" && bottom<0) legend.append(element("span","Net overhead","warn"));
+      if(mode!=="saved") legend.append(element("span",rate?"Gross savings rate":"Calls","observed"));
+      plot.append(legend);
     }
     function render(r) {
       if(repository || scopes.length>1) surface.append(element("h2",
@@ -788,14 +1025,7 @@ if (token || embedded) {
         ["maximum_tokens_avoided","Maximum avoided","Assumes reading all files in folder scope."],
         ["calls","Calls","Recorded operations in this scope."]]) {
         const b=button(name,()=>{
-          details.replaceChildren(element("h2",name),element("p",explain));
-          put(details,"Estimator",r.estimator);
-          const policy=r.average_policy;
-          put(details,"Policy",policy.directory_walk_baseline_percent+"% of folder baseline · "+
-            policy.atlas_payload_percent+"% of Atlas payload");
-          put(details,"Evidence",policy.evidence);
-          put(details,"Retained detail",r.detail_availability);
-          put(details,"Attribution","Unavailable by agent");
+          explainMetric(r,name,explain);
         },"metric");
         b.append(element("strong",r[key]?.toLocaleString()??"Unavailable",r[key]<0?"negative":""));
         surface.append(b);

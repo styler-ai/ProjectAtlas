@@ -176,6 +176,12 @@ These workspace views show sample data from the clickable local design prototype
 
 ### Token Savings
 
+Start with the seven most recent UTC dates or choose 30 days. **Exact checkout** reads only the selected ledger. **Repository** synchronizes registered checkouts from the control window. A missing checkout leaves its retained totals visible and the sync status identifies the gap. A blank date has no retained record. It does not prove that the agent was idle.
+
+**Estimated tokens avoided** uses the same policy as the terminal dashboard. The report counts changes to a running baseline during those dates. An earlier lookup can affect the result. Folder navigation uses the share shown under Savings composition and charges the full Atlas response. The headline can be negative. A large modeled folder walk can outweigh many measured file reads. These estimates cannot establish provider charges or attribute usage to an individual agent.
+
+**Daily trend** shows gross values before deduplication. Use Saved, Rate or Calls and choose a date to inspect its baseline, response, categories and confidence. The table gives the same values. A negative bar means extra tokens. A single net bar replaces the stack when contributions have opposite signs. The source bars allocate the adjusted estimate across categories for the whole range. Use **All time** for lifetime totals and the grouped reports to inspect older retained periods.
+
 ![Worktree token-savings estimates, timeline, observed compression and modeled navigation breakdown](design/architecture-steering/workspace-tokens.png)
 
 The earlier [landscape](design/architecture-steering/enterprise-landscape.png), [system](design/architecture-steering/system-overview.png), [adapter flow](design/architecture-steering/component-detail.png), [shared checkpoint](design/architecture-steering/agent-checkpoint.png), and [graph](design/architecture-steering/code-graph.png) studies remain references for palette, scale, and detail hierarchy. Use the current visual references for navigation and view boundaries.

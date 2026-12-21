@@ -58,9 +58,9 @@ pub use repository_graph::{
 };
 pub use sqlite_profile::validate_database_location;
 pub use telemetry::{
-    PlannerStatisticsPolicy, PlannerStatisticsState, SpillCleanupState, TelemetryCheckpointState,
-    TelemetryRetentionPolicy, TelemetryRetentionState, WorktreeUsageSnapshot,
-    WorktreeUsageSyncState,
+    PlannerStatisticsPolicy, PlannerStatisticsState, SavingsCategory, SavingsDay, SavingsRange,
+    SavingsReport, SpillCleanupState, TelemetryCheckpointState, TelemetryRetentionPolicy,
+    TelemetryRetentionState, WorktreeUsageSnapshot, WorktreeUsageSyncState,
 };
 pub use worktree_registry::{
     ActiveWorktreeRegistrationGuard, MAIN_WORKTREE_ALIAS, MAX_WORKTREE_ALIAS_BYTES, WorktreeAlias,
@@ -6607,6 +6607,20 @@ impl AtlasStore {
     /// Returns an error if loading fails.
     pub fn usage_events(&self, session_id: Option<&str>) -> DbResult<Vec<UsageEvent>> {
         telemetry::usage_events(&self.connection, session_id)
+    }
+
+    /// Read gross and adjusted usage for the same retained UTC calendar days.
+    /// The caller owns registration synchronization for repository scope.
+    ///
+    /// # Errors
+    /// Returns storage, identity and aggregate arithmetic errors without partial totals.
+    pub fn savings_report(&self, range: SavingsRange, repository: bool) -> DbResult<SavingsReport> {
+        telemetry::savings_report(
+            &self.connection,
+            range,
+            repository,
+            telemetry::now_epoch_seconds()?,
+        )
     }
 
     /// Build a token overview.
