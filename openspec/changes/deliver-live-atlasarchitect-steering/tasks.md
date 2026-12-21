@@ -13,3 +13,12 @@
 - [ ] 2.7 Complete desktop and embedded hosts, themes, token reports and installed acceptance through #857. Record the revision, limitations and independent review under #493.
 - [ ] 2.8 Run `openspec validate deliver-live-atlasarchitect-steering --strict` and `cargo test --workspace --all-features --locked`. Record focused reproduction, installed results and limitations under #859.
 - [ ] 2.9 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
+
+## Architecture Monitor verification
+
+Use the [Monitor design](design.md#4-architecture-monitor) and [acceptance scenarios](specs/atlasarchitect-workspace/spec.md#scenario-opportunities-in-architecture-monitor) with the existing tasks.
+
+- **2.3** checks scoped SQLite history, replay, gaps, access changes and deduplication after restart.
+- **2.5** checks agent-designed views, the step line, topic bars and accessible table against the same Rust results. Check screen reader output and focus with charts shown and hidden.
+- **2.6** checks Opportunities, candidate review, live updates and verified fixes. Change intent without changing imports. Test a burst of saves without a model call.
+- **2.7** repeats the workflow on the [installed candidate](../verify-installed-rc2-architecture-workflows/tasks.md) in two windows, at narrow and desktop widths and in light and dark themes.

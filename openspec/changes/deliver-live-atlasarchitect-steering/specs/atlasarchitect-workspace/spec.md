@@ -19,6 +19,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** two services communicate only by HTTP or the project has no catalog
 - **THEN** show supported boundaries and directional evidence, distinguish proposed from accepted structure and unknowns, and reflect removed evidence without inventing calls or class nodes.
 
+#### Scenario: An agent interprets the design
+
+- **WHEN** an API contract changes but the imports stay the same
+- **THEN** the assigned agent revisits the affected views and findings using source, decisions, contracts and tests. Distinguish intentional checks at both service boundaries from inconsistent behavior. Rust verifies references. With no agent show pending work and any last confirmed model without inventing a view or diagnosis.
+
 #### Scenario: Agent activity
 
 - **WHEN** a lead and workers share Orders across worktrees and one moves or expires
@@ -44,10 +49,30 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader replays a branch across reindexing and pruning
 - **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity.
 
-#### Scenario: Architecture opportunities
+#### Scenario: Opportunities in Architecture Monitor
 
 - **WHEN** a finding spans two validators and carries DRY and Factory tags
 - **THEN** count it once, filter by scope, quality, security, performance or pattern, jump to affected architecture and return to the same list. Require justification and alternatives before proposing a pattern.
+
+#### Scenario: Health checks and evidence
+
+- **WHEN** a reader opens Architecture Monitor from Architecture or Graph
+- **THEN** show an open findings trend and labeled horizontal bars for Security, DRY, YAGNI, Patterns, Dead code and Architecture above Opportunities. Include impact, coverage and last check. Distinguish unchecked, partial, pending and stale results from zero. Selecting a bar or time point reveals the corresponding authorized findings and evidence. Provide the same values and actions by keyboard and in a labeled semantic table. With charts shown or hidden, screen readers can identify scope, topic or period, count, impact, coverage, last check and selection. Announce the filtered result count without moving focus.
+
+#### Scenario: Candidate with no visible callers
+
+- **WHEN** an unused helper, a public export and a dynamically registered handler have no visible callers
+- **THEN** reuse Atlas dead code analysis and preserve its coverage limits. Keep candidates and inconclusive results distinct from assessed findings. Require agent review of external and dynamic uses before recommending removal.
+
+#### Scenario: Open findings over time
+
+- **WHEN** one finding is reported, fails verification, passes verification, reopens and receives an accepted exception in successive periods
+- **THEN** the step line shows 1, 1, 0, 1, 0. Record one new finding, one verified fix, one reopening and one exception. A dismissal also counts separately from a fix. Ignore duplicate deliveries. Show only comparable recorded observations, with a single point for one sample and gaps for unavailable history. Preserve the same totals after restart.
+
+#### Scenario: Live changes without interrupting the agent
+
+- **WHEN** an editor saves repeatedly while two windows show the same finding
+- **THEN** show pending evidence in both windows and coalesce the affected review. Saves, polling and chart interactions start no model work. After a requested review or assigned checkpoint, update the scoped charts, table and list together. Preserve each window’s filters, focus and historical selection. Recheck access before showing counts or details.
 
 #### Scenario: Controlled Apply
 

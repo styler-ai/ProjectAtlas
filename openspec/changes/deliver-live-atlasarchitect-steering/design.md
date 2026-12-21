@@ -45,7 +45,9 @@ None.
 
 #### 1. Start with a map and keep the reader oriented
 
-Open Architecture at the highest useful level. Keep #767’s slim rail, checkout, freshness, canvas and separate agent Overview. Show Opportunities in Architecture and Graph.
+Open Architecture at the highest useful level. Keep #767’s slim rail, checkout, freshness, canvas and separate agent Overview. Open **Architecture Monitor** from Architecture and Graph.
+
+V3 illustrates interaction. Its example projects, findings and charts supply no product data. The agent chooses meaningful views, groups responsibilities and explains relationships using code, contracts, documented intent and tests. Rust checks the cited evidence and lays out the proposed model. Imports alone cannot tell whether two services share a business rule or why they validate it independently. With no agent, keep the last confirmed model labeled with its age and pending work. On first use show available evidence and how to request a proposal.
 
 **V3 interaction rules.** Keep the map dominant. One count per active component opens a compact roster. Keep findings on demand. Distinguish selection and Follow by shape, label and color. Avoid repeated rosters and animation.
 
@@ -128,14 +130,24 @@ Use the [early network study](https://github.com/styler-ai/ProjectAtlas/blob/v0.
 4. Preserve identities and positions. Rust computes clusters, centrality and bounded global summaries from the scoped index. Never extrapolate global metrics from a page. Compose Focus depths 3–4 from cancellable, deduplicated traversals of at most two hops per read on one revision. Bound total work and expose continuation.
 5. If the selected architecture object has no indexed match, state that explicitly. Keep the original selection and offer the global graph with its actual coverage. Disable local traversal until a verified object is selected. Never substitute an unrelated node.
 
-#### 4. Make opportunities visible and actionable
+#### 4. Architecture Monitor
 
-On relevant changes, queue scoped reviews per #860. Fresh source can have pending agent judgment. Show **Opportunities** at project, application and selection scope. Include design issues that cross applications, even if they can only be observed at the API boundary. Group by impact and system. Combine search with filters for component, topic, impact, confidence, status, agent and worktree. Keep one stable finding ID across categories and affected locations. Allow overlapping tags so a factory proposal that removes duplication is found under both Factory and DRY.
+Lead with the open finding count and a step line over time. Align the time axis and directly labeled topic bars on a quiet background. Put **Opportunities** below them. On narrow screens stack the charts and keep the selected scope and period visible. Use text and shape as well as color, readable tick spacing and an equivalent keyboard-accessible table. Respect themes and reduced motion.
+
+The line, bars, table and list share a project, application or selection scope. Include issues visible only at an API boundary. Group by impact and system. Combine search with component, topic, impact, confidence, status, agent and worktree filters. Select a period to inspect the findings open at its end and the changes during it. Select a bar to narrow the results. Label historical results and offer a return to Live. Preserve reading position and focus during updates.
+
+**What counts.** Count each open finding once by stable identity, even with multiple locations or tags. Factory and DRY can both include it. Never sum the bars for the total. Count first reports, reopenings and verified fixes separately per period. A retry or reassessment alone adds nothing. Deferred work stays open. A failed check keeps the finding open. A dismissal or accepted exception removes the finding from the open count. Preserve the reason in history and count the event separately from fixes. A later confirmed regression reopens the same finding.
+
+**History.** Use #860 review events and the existing SQLite architecture timeline. Record scoped counts with the supporting revision and coverage when publishing changes. Rust computes the summary from the same authorized state as the list. Reuse bounded replay for drill-down. Exclude inaccessible evidence from counts as well as details. Start with one labeled observation. Leave gaps where history was pruned or comparable scope or coverage is missing. Never reconstruct earlier totals from current state. Refreshing a chart performs no writes or model calls.
+
+**Health checks.** Show Security, DRY, YAGNI, Patterns, Dead code and Architecture with open counts, impact, coverage and last check. Mark pending, stale, partial and unchecked separately. A zero needs a completed check in scope. Avoid an overall health score. Reuse [Rust relation analysis](../../../crates/projectatlas-service/src/analysis.rs) and [dead code candidates](../../../crates/projectatlas-service/src/analysis/impact.rs). A missing edge on the displayed graph proves nothing about reachability. Keep inconclusive evidence visible. The agent checks exports, registrations, dynamic callers and tests before recommending removal.
+
+**Live review.** Coalesce relevant changes through #860. Mark affected evidence pending across windows immediately. Reassess at the next assigned checkpoint or explicit review. Never wake an agent on a save, timer or chart interaction. Publish the scoped result once and leave unrelated findings undisturbed.
 
 | Review area | Examples and evidence |
 | --- | --- |
 | Architecture | Coupling, cycles, mixed responsibilities, boundary violations, resilience, redundant cross-app calls and performance. Separate measured behavior from possible bottlenecks. |
-| Code quality | DRY, YAGNI, complexity, missed reuse and unnecessary abstraction. Check external consumers and intentional differences. |
+| Code quality | DRY, YAGNI, dead code, complexity, missed reuse and unnecessary abstraction. Check external consumers and intentional differences. |
 | Security | Authorization, trust boundaries and data exposure. Distinguish missing evidence from a confirmed defect. Respect access limits and omit secrets. |
 | Patterns | Appropriate, missing, unnecessary or misapplied patterns. Show the problem, simplest alternative, proposed shape, trade-offs and verification. |
 
@@ -475,6 +487,8 @@ Use the installed candidate. Record the platform, host, checkout, revision, view
 | Explain across levels | Ask for the landscape, a component, a contract edge and a leaf. Verify every factual claim against linked evidence. Test a recorded rationale, missing decision, disputed interpretation, unavailable host, canceled question, stale evidence and duplicate response. Follow an agent into Payments while waiting for Orders. Preserve the reader’s selection and draft. A reply alone cannot update reviewed intent. |
 | Context and navigation | Connect two windows in different worktrees. Read the selected symbol, field, evidence range and finding from a named session, highlight a path and navigate with permission. Check the returned state. Reject a stale revision, a revoked connection and an ambiguous window. Verify no private fields, feedback loops or silent camera changes. Close both windows and repeat a headless architecture query. |
 | Agent review | Move a responsibility and verify the corrected map survives refresh and restart. Introduce a forbidden call and retain the original design decision. Test a concurrent correction, ambiguous name, renamed file, deleted symbol and an intentional exception. |
+| Agent judgment | Change documented intent without changing imports. Have the agent revisit a cross-service view and distinguish deliberate validation at both boundaries from a contract violation. |
+| Architecture Monitor | Compare the trend, bars, accessible table and Opportunities in two live windows and after restart. Check labels, contrast, keyboard focus and spacing against V3 in narrow and desktop layouts, light and dark. With a screen reader, select a topic and period with charts visible and hidden. Check the spoken values and result count. Exercise a failed check, fix, reopening, exception, history gap and an access change. Test unused, exported and dynamically registered code. |
 | Opportunities | Reproduce the two-validator example. From a filtered list, visit both branches and return to the same position. Verify that a Factory + DRY finding appears in both filters and is counted once. Test YAGNI, an architecture-wide dependency and an unconfirmed security concern. Exercise Discuss, review, Apply, cancellation, stale assignment, duplicate delivery, offline handoff, failed checks and verified resolution. Dismiss an intentional difference and change the evidence to test reconsideration. |
 | Graph correctness | Compare the global summary, local graph, list and exact source in both directions. Include a cycle, shared dependency, isolated file, document backlink, external link and two distinct unresolved references. A real but unrelated declaration must fail call-path verification. |
 | Dense graph | Repeat the RC1 reproduction with 1, 24 and 201 connections. The anchor and a connected result must be visible together at first paint. Test search, filtering, hover, keyboard focus, paging, Fit, drag, wheel, Back and refresh without fetching every page. |

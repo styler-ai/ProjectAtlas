@@ -8,6 +8,8 @@ An architect watching agents change an app or monorepo needs to compare intended
 
 Keep the architecture hierarchy, observed graph, agent focus and reader selection distinct. Use stable IDs across navigation, filters and revisions. Deliver the shared Rust path in #860 before expanding the UI. Retain the host conversation for discussion. Use V3 for interaction and the written cases below for full RC2 scope.
 
+An agent proposes views and explains findings from the actual project. Atlas verifies the evidence and reuses its existing analyses. Open **Architecture Monitor** from the map or graph to see what needs attention, what changed and which fixes passed verification. Keep **Opportunities** as the list behind the charts.
+
 ## Capabilities
 
 - `atlasarchitect-workspace` adds requirements to support evidence-backed architectural navigation, agent collaboration and reviewed steering using the V3 interaction model.
