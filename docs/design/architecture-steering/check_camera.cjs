@@ -4,7 +4,7 @@ const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
 const {copyFileSync,rmSync}=require("node:fs");
-const {join,resolve}=require("node:path");
+const {join}=require("node:path");
 const assert=require("node:assert/strict");
 
 // Selecting a node can wrap the toolbar. ResizeObserver fits the changed
@@ -26,7 +26,7 @@ async function settledBox(node) {
 }
 
 async function check(gutters){
-  const exe=resolve(process.argv[2]);
+  const {executable:exe}=require("./native.cjs")();
   const cwd=checkout("atlas-camera-");
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   let server,browser;

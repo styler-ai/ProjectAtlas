@@ -24186,10 +24186,11 @@ fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> 
         "check_heartbeat.cjs",
     ] {
         let mut command = StdCommand::new("node");
-        command.arg(suite.join(script)).arg(executable);
+        command
+            .arg(suite.join(script))
+            .env("PROJECTATLAS_NATIVE", executable);
         if script == "check_fanout.cjs" {
-            // Leave the optional screenshot path empty.
-            command.args(["", "--graph-only"]);
+            command.arg("--graph-only");
         }
         command.current_dir(&workspace_root).stdin(Stdio::null());
         // Use the installer process group or Windows job on every return path,

@@ -4,12 +4,12 @@ const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process
 const {mcpEvidence}=require("./check_graph.cjs");
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
-const {join,resolve}=require("node:path");
+const {join}=require("node:path");
 const {writeFileSync,rmSync}=require("node:fs");
 const assert=require("node:assert/strict");
 
 async function check(){
-  const exe=resolve(process.argv[2]);
+  const {executable:exe,screenshot,graphOnly}=require("./native.cjs")({capture:true,fanout:true});
   const cwd=checkout("atlas-frontier-");
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const write=(file,content)=>writeFileSync(join(cwd,file),content);
@@ -21,7 +21,7 @@ async function check(){
     write("fan.ts","export const anchor=1;\n");
     for(let i=0;i<201;i++) write("file"+i+".ts","import { anchor } from './fan';\nexport const v"+i+"=anchor;\n");
     execFileSync(exe,["init"],opts);
-    server=startLocal(exe,["center",...process.argv.slice(4)],opts);
+    server=startLocal(exe,graphOnly?["center","--graph-only"]:["center"],opts);
     const url=await server.link(10000);
     browser=await chromium.launch();
     const page=await browser.newPage({viewport:{width:1440,height:900}});
@@ -95,7 +95,7 @@ async function check(){
         await page.locator(".edge").first().focus();
         await page.locator(".map.previewing .edge.related").first().waitFor();
         assert.ok(await page.locator(".map.previewing .node:not(.related)").count()>1);
-        if(process.argv[3]) await page.screenshot({path:process.argv[3]});
+        if(screenshot) await page.screenshot({path:screenshot});
       }
       const pending=graph();
       await button("Next page →").click();

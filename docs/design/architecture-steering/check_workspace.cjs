@@ -4,11 +4,11 @@ const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process
 const { chromium } = require("playwright");
 const { execFileSync } = require("node:child_process");
 const { writeFileSync, renameSync, rmSync, copyFileSync, existsSync, readFileSync } = require("node:fs");
-const { join, resolve } = require("node:path");
+const { join } = require("node:path");
 const assert = require("node:assert/strict");
 
 async function check() {
-  const executable=resolve(process.argv[2]);
+  const {executable}=require("./native.cjs")();
   const cwd=checkout("atlas-live-");
   const options={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const cli=(args,data)=>JSON.parse(execFileSync(executable,["--format","json",...args],

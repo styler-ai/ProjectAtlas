@@ -4,7 +4,7 @@ const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process
 const { chromium } = require("playwright");
 const { execFileSync } = require("node:child_process");
 const { writeFileSync, rmSync } = require("node:fs");
-const { join, resolve } = require("node:path");
+const { join } = require("node:path");
 const { once } = require("node:events");
 const assert = require("node:assert/strict");
 
@@ -56,7 +56,7 @@ async function verifyMcp(executable, options, args, expected) {
 }
 
 async function check() {
-  const executable = resolve(process.argv[2]);
+  const {executable,screenshot}=require("./native.cjs")({capture:true});
   const cwd = checkout("atlas-browser-");
   const options = { cwd, env: {...process.env, PROJECTATLAS_NO_TELEMETRY:"1"} };
   const cli = (...args) => JSON.parse(execFileSync(executable, ["--format","json",...args], options));
@@ -103,7 +103,7 @@ async function check() {
     await button("Find communities").click();
     await page.getByText("Community 1",{exact:true}).waitFor();
     await page.getByText(/complete · converged/).waitFor();
-    if (process.argv[3]) await page.screenshot({path:process.argv[3]+".community.png"});
+    if (screenshot) await page.screenshot({path:screenshot+".community.png"});
     await page.locator(".result").filter({hasText:"read.ts"}).click();
     await page.getByRole("complementary").getByRole("heading",{name:"read.ts"}).waitFor();
     await button("← Back").first().click();
@@ -159,7 +159,7 @@ async function check() {
       assert.deepEqual(bounds,{overflow:0,visible:true,lines:1,keyboard:true});
     }
     await page.setViewportSize(original);
-    if (process.argv[3]) await page.screenshot({path:process.argv[3]});
+    if (screenshot) await page.screenshot({path:screenshot});
     writeFileSync(join(cwd,"design.md"),"# Reader\n");
     await button("Refresh").click();
     await page.getByRole("status").getByText(/Saved files changed/).waitFor();

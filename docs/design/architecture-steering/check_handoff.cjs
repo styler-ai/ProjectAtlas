@@ -3,12 +3,12 @@ const checkout=require("./checkout.cjs");
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
 const {writeFileSync,rmSync}=require("node:fs");
-const {join,resolve}=require("node:path");
+const {join}=require("node:path");
 const assert=require("node:assert/strict");
 const {startCenter}=require("../../../plugins/projectatlas/scripts/center-host.cjs");
 
 async function check(){
-  const executable=resolve(process.argv[2]);
+  const {executable}=require("./native.cjs")();
   const cwd=checkout("atlas-publication-");
   const cli=(args,data)=>JSON.parse(execFileSync(executable,["--format","json",...args],
     {cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"},input:JSON.stringify(data)}));

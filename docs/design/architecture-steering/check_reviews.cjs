@@ -5,11 +5,11 @@ const { chromium }=require("playwright");
 const { startCenter,recipient }=require("../../../plugins/projectatlas/scripts/center-host.cjs");
 const {execFileSync,spawnSync}=require("node:child_process");
 const {writeFileSync,rmSync}=require("node:fs");
-const {resolve,join}=require("node:path");
+const {join}=require("node:path");
 const assert=require("node:assert/strict");
 
 async function check(){
-  const exe=resolve(process.argv[2]);
+  const {executable:exe}=require("./native.cjs")();
   const cwd=checkout("atlas-review-");
   let server,browser;
   function cli(args,data) {

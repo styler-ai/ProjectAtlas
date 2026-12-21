@@ -2,7 +2,7 @@ const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process
 // Use Git lifecycle authority, native MCP registration and browser selection together.
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
-const {join,resolve}=require("node:path");
+const {join}=require("node:path");
 const {tmpdir}=require("node:os");
 const {once}=require("node:events");
 const {mkdtempSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync}=require("node:fs");
@@ -323,7 +323,7 @@ function checkComparisons(local,cwd,other,lane,siblingId){
 }
 
 async function check(){
-  const exe=resolve(process.argv[2]);
+  const {executable:exe}=require("./native.cjs")();
   const root=mkdtempSync(join(tmpdir(),"atlas-routing-"));
   const cwd=join(root,"control"), other=join(root,"feature");
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
