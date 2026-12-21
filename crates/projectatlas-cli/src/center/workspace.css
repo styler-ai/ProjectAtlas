@@ -93,6 +93,9 @@ nav .brand{margin:0 6px 22px}
 .entity,.connector{position:absolute;transform:translate(-50%,-50%);overflow-wrap:anywhere}
 .entity{text-align:left;width:182px;display:grid;align-content:center;gap:3px;min-height:68px;max-height:154px;overflow:auto;background:var(--theme-field,#203b38)}
 .entity small,.entity span{font-size:12px;color:var(--sub)}
+.entity.singleChild{width:360px;gap:8px;padding:18px 20px}
+.entity.singleChild strong{font-size:18px}
+.entity.singleChild code{font:13px/1.5 var(--code-font,ui-monospace),monospace;color:var(--sub)}
 .entity[aria-pressed=true],.connector[aria-pressed=true]{outline:2px solid var(--gold);outline-offset:3px}
 .entity.unresolved{border:1px dashed var(--gold)}
 .entity.decision{border-radius:28px}

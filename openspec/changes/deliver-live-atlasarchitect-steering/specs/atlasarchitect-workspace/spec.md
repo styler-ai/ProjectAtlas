@@ -12,7 +12,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Choose a diagram at the current scope
 
 - **WHEN** a checkout contains proposed components and a repository catalog, and the reader changes diagrams after a live refresh
-- **THEN** offer the published views directly in Architecture. Use a labeled selector for narrow windows or long lists. Identify the actual scope of each diagram and distinguish repeated types by title. Transfer selection only through a unique verified match. Back restores the previous view and camera. Omit unsupported views.
+- **THEN** offer the published views directly in Architecture. Use a labeled selector for narrow windows or long lists. Identify the actual scope of each diagram and distinguish repeated types by title. Transfer selection only through a unique verified match. Back restores the previous view and camera. Omit unsupported views. In the local workspace, keep a searchable outline in each diagram. A flat diagram lists only its own objects. Keyboard selection identifies the same object on the map. A single isolated child shows its source reference and status without opening the inspector. In a narrow 420 px window, both branches of a two-column component flow remain visible at the initial readable zoom.
 
 #### Scenario: Fit a diagram without losing the reader
 

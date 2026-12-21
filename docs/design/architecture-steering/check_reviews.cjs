@@ -482,6 +482,21 @@ async function check(){
     await count(0);
     const series=cli(["architecture","monitor","--topic","dry"]);
     assert.deepEqual(series.trend.map(p=>[p.change,p.open]),[["reported",1],["exception",0],["reopened",1],["failed",1],["fixed",0]]);
+    // Two targets of one caller should fit side by side without a manual zoom.
+    const availability={title:"Check stock",boundary:{kind:"relationship",from:"orders",to:"inventory"},
+      evidence:[{path:"orders.cjs",role:"caller"},{path:"inventory.cjs",role:"handler"}]};
+    update(inspect("stock-check",availability),"propose-stock-check",{action:"propose",scope:availability});
+    await button(monitor,"Architecture").click();
+    await monitor.locator('[data-key="@stock-check"]').waitFor();
+    await monitor.waitForFunction(()=>{
+      const pane=document.querySelector("#viewport");
+      if(!pane || pane.querySelectorAll(".entity").length!==3) return false;
+      const x=pane.getBoundingClientRect().left+pane.clientLeft;
+      return [...pane.querySelectorAll(".entity")].every(node=>{
+        const box=node.getBoundingClientRect();
+        return box.left>=x && box.right<=x+pane.clientWidth;
+      });
+    });
     await monitor.close();
     await close();
     // Linked by parent ID only. A matching name or file does not create a child.
@@ -501,6 +516,8 @@ async function check(){
     await nested.waitFor();
     assert.ok(await inspector(page).isHidden());
     assert.equal(await page.locator(".entity").count(),1);
+    assert.equal(await nested.locator("code").innerText(),"inventory.cjs");
+    assert.equal(await page.locator("#source[open]").count(),0);
     await button(page,"← Back").click();
     assert.equal(await branch.getAttribute("aria-pressed"),"true");
     await button(page,"Collapse Inventory").click();

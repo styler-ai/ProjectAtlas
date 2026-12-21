@@ -65,12 +65,14 @@ async function check(gutters){
         assert.ok(selfCall && message && message.x>selfCall.right,"self-call label covers the return path");
       }
       await page.setViewportSize({width:420,height:800});
-      await page.waitForFunction(()=>parseInt(document.querySelector(".magnification").textContent,10)>=65 && document.documentElement.scrollWidth<=innerWidth);
+      // matchMedia collapses the desktop outline after the viewport changes.
+      await page.waitForFunction(()=>!document.querySelector(".outline").open &&
+        parseInt(document.querySelector(".magnification").textContent,10)>=65 && document.documentElement.scrollWidth<=innerWidth);
       await page.evaluate(()=>window.scrollTo(0,0));
       const menu=page.getByRole("combobox",{name:"Diagram type"});
       assert.equal(await menu.locator("option:checked").textContent(),name);
-      const picker=await page.getByRole("combobox",{name:"Worktree",exact:true}).boundingBox();
-      const disclosure=await page.locator("#toggleDetails").boundingBox();
+      const [picker,disclosure]=await page.evaluate(()=>["#worktrees","#toggleDetails"].map(selector=>
+        document.querySelector(selector).getBoundingClientRect().toJSON()));
       assert.ok(Math.abs(picker.y-disclosure.y)<2 && picker.width>50,name+" worktree and inspector split rows");
       // Measure the live footer in one browser turn, before another redraw can detach it.
       const fit=await page.evaluate(()=>Array.from(document.querySelectorAll("#desk footer button"))
@@ -86,8 +88,18 @@ async function check(gutters){
       });
       await page.setViewportSize({width:1280,height:800});
       await page.waitForFunction(()=>parseInt(document.querySelector(".magnification").textContent,10)>=65);
-      await node.click();
+      const entries=page.locator(".outline .leaf");
+      const filter=page.getByRole("searchbox",{name:"Filter outline"});
+      assert.equal(await entries.count(),await pane.locator(".entity").count(),name+" outline scope");
       const label=await node.locator("strong").innerText();
+      const text=label.replace(" ↗","");
+      const locate=page.getByRole("button",{name:"Locate "+text,exact:true});
+      await filter.fill(text);
+      await locate.press("Enter");
+      assert.equal(await filter.inputValue(),"");
+      assert.equal(await locate.getAttribute("aria-current"),"true");
+      assert.equal(await node.getAttribute("aria-pressed"),"true");
+      await node.click();
       assert.ok((await page.locator(".location").innerText()).includes(label.replace(" ↗","")));
       const before=await settledBox(node);
       const x=before.x+before.width/2,y=before.y+before.height/2;

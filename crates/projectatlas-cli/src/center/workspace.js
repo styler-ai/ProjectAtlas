@@ -1994,16 +1994,18 @@ if (token || embedded) {
     if(!selection) expandDetails(false);
     show(1);
   }
-  function bindOutline(hierarchy,key,select,groups,tracked) {
-    if(!hierarchy) {outline.hidden=true;return;}
+  function bindOutline(view,hierarchy,key,select,groups,tracked) {
     if(outlineKey!==key) {
       openBranches.clear();
-      if(hierarchy.top) openBranches.add(hierarchy.top.id);
+      if(hierarchy?.top) openBranches.add(hierarchy.top.id);
       filterTree.value="";
       outlineKey=key;
     }
     outline.hidden=false;
-    const {branches,view,path,items}=hierarchy;
+    // A published diagram has an ordered list, not inferred containment.
+    const {branches,path,items}=hierarchy || {
+      branches:new Map([[undefined,view.elements]]),path:row=>row.label,items:new Map()
+    };
     function reveal(row) {
       const visited=new Set();
       while(row && !visited.has(row)) {
@@ -2012,7 +2014,7 @@ if (token || embedded) {
         row=items.get(row.review?.parent);
       }
     }
-    if(hierarchy.owner && hierarchy.owner!==hierarchy.top) reveal(hierarchy.owner);
+    if(hierarchy?.owner && hierarchy.owner!==hierarchy.top) reveal(hierarchy.owner);
     function render() {
       const term=filterTree.value.trim().toLowerCase();
       const active=tree.contains(document.activeElement)?document.activeElement:null;
@@ -2041,7 +2043,7 @@ if (token || embedded) {
             reveal(items.get(row.review?.parent));
             stopFollowing();
             filterTree.value="";
-            if(!view.elements.includes(row)) changeLevel(row.review?.parent ?? (hierarchy.top===row?null:undefined),row.id);
+            if(hierarchy && !view.elements.includes(row)) changeLevel(row.review?.parent ?? (hierarchy.top===row?null:undefined),row.id);
             else {select(row,row.id);render();}
             if(!wide.matches) outline.open=false;
             const card=surface.querySelector('[data-key="'+CSS.escape(row.id)+'"]');
@@ -2058,7 +2060,7 @@ if (token || embedded) {
             pick.classList.add("followed");
             pick.setAttribute("aria-description","Following agent");
           }
-          pick.setAttribute("aria-label",path(row));
+          pick.setAttribute("aria-label",hierarchy?path(row):"Locate "+row.label);
           pick.setAttribute("aria-current",String(row.id===focus));
           item.append(pick);
           if(children.childElementCount) item.append(children);
@@ -2066,7 +2068,7 @@ if (token || embedded) {
         }
       }
       append(undefined,fragment);
-      if(!fragment.childElementCount) fragment.append(element("li","No matching components"));
+      if(!fragment.childElementCount) fragment.append(element("li","No matches in this view"));
       tree.replaceChildren(fragment);
       if(id) (Array.from(tree.querySelectorAll("button")).find(b=>b.dataset.subject===id && b.className===key) || filterTree).focus({preventScroll:true});
     }
@@ -2477,7 +2479,7 @@ if (token || embedded) {
     surface.append(viewport);
 
     const cards=new Map(), links=[];
-    bindOutline(directory?.partial?null:hierarchy,key,select,groups,tracked);
+    if(!embedded && !(components && directory?.partial)) bindOutline(view,hierarchy,key,select,groups,tracked);
     function select(row,key) {
       focus=key;
       selectedComponent=hierarchy && !row.from ? {id:key,parent:row.review.parent} : null;
@@ -2560,8 +2562,12 @@ if (token || embedded) {
     }
     const columns=directed ? Math.max(...rows.map(group=>group.length)) :
       sequence?view.elements.length:Math.min(3,view.elements.length);
-    // Keep the arrowhead clear of the selected link's outline between proposal cards.
-    const pitch=view.kind==="class"?364:view.id==="review:model"?(embedded?344:300):266;
+    const single=owner && view.elements.length===1 && !view.edges.length &&
+      (!hierarchy.total || hierarchy.total===1) && level!==null;
+    // Layered pairs have no horizontal arrows. A 32px gap between 182px
+    // cards keeps both visible at readable zoom in a narrow window.
+    const proposalPitch=embedded?344:directed && columns===2?214:300;
+    const pitch=single?396:view.kind==="class"?364:view.id==="review:model"?proposalPitch:266;
     const width=columns*pitch+20;
     const height=sequence?146+view.edges.length*80:24+(directed?rows.length:Math.ceil(view.elements.length/columns))*158;
     map.style.width=width+"px";
@@ -2585,6 +2591,11 @@ if (token || embedded) {
       b.dataset.key=row.id;
       if(!row.review) b.append(element("small",row.binding.namespace || row.kind || (row.source?.symbol?"Declaration":row.source?"File":"Authored")));
       b.append(element("strong",row.label+(row.opens_view?" ↗":"")));
+      if(single) {
+        b.classList.add("singleChild");
+        if(row.source) b.append(element("code",row.source.path));
+        b.append(element("small",live()?row.binding.status:"Historical · pending verification"));
+      }
       const children=directory?.partial?null:hierarchy?.branches.get(row);
       if(children) {
         b.append(element("small",children.length+(children.length===1?" component":" components")));
