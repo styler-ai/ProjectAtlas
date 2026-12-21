@@ -102,7 +102,11 @@ In Overview, select an assignment and choose **Show published handoff**. Only th
 
 Open **History** in Architecture to see recorded proposals, revisions, reviews, checks and retirements for this checkout. Select a revision to read the names, parent components and directed connections recorded then. Use **Older changes** for earlier events and **More components** for larger models. **Return to Live** restores the map. A history read cannot change a review, run tests or contact an agent.
 
-The recorded boundaries show the agent's model at that time. The index number identifies the source publication used for that change. Older records may say **Original index unknown**. A historical view does not reconstruct the old files or running services. Missing history is a gap. Host selection grants exclude the checkout's history.
+The index number identifies the publication used for a change. **Evidence matches this index** means the cited files and their approved purposes still match. Changes and missing files have separate labels. Older entries may have no comparison or say **Original index unknown**. History keeps the recorded model even if the files disappear. It cannot reconstruct old files or running services. Sharing a selection excludes checkout history.
+
+Where available, the branch, short commit and Git change status describe the checkout observed before the write. Git status excludes submodules. A switch of branch or detached commit can begin a new period in Monitor. History stays on your chosen revision while it refreshes. See [how History compares evidence](../openspec/changes/deliver-live-atlasarchitect-steering/design.md#recorded-architecture-and-source-evidence).
+
+To limit stored source metadata, preview `atlas architecture compact --keep-days 90`. You can also use `--max-bytes` alone or with the age limit. Review the range and bytes. To confirm, repeat the same command with `--apply --preview-token <preview_token>`. Preview again if the checkout changed or `more` is true. Each batch removes metadata from at most 512 older revisions and keeps the newest publication. This permanently removes those source comparisons and Git observations. Earlier components, decisions and receipts remain readable.
 
 ## Read Architecture Monitor
 
@@ -112,7 +116,7 @@ Choose a topic or open **Filters** to narrow the results. A single finding can a
 
 Each step on the line represents a recorded change. A failed check leaves the finding open. Only a successful verification after acceptance counts as a fix. Dismissals and exceptions have separate labels. Choose a point or its row in **Change table** for a read-only snapshot. **Return to Live** restores the latest results. A live status filter hides the trend because earlier reports cannot establish today's review status.
 
-The local view checks up to 64 assessed subjects, returns eight findings per page and reads the last 129 review changes. Earlier records or retirement can shorten the comparable period. Partial coverage hides the line and disables historical drill-down. An unavailable source never counts as a verified fix. A shared selection gives no access to the Monitor.
+The local view checks up to 64 assessed subjects, returns eight findings per page and reads the last 129 review changes. Earlier records, retirement and a branch change can shorten the comparable period. After a break, existing findings stay visible. The trend resumes at a new baseline once the affected subjects have been reassessed. Partial coverage hides the line and disables historical drill-down. An unavailable source never counts as a verified fix. A shared selection gives no access to the Monitor.
 
 ## Review a component or relationship
 

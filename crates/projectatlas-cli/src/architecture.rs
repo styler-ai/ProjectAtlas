@@ -116,6 +116,21 @@ pub(crate) enum ArchitectureCommand {
         #[arg(long, requires = "at")]
         after: Option<String>,
     },
+    /// Preview or confirm cleanup of old publication stamps. Preserve authored history.
+    Compact {
+        /// Keep publication metadata for this many days.
+        #[arg(long, required_unless_present = "max_bytes")]
+        keep_days: Option<u32>,
+        /// Bound retained publication bytes, keeping the latest revision.
+        #[arg(long)]
+        max_bytes: Option<u64>,
+        /// Apply one batch after previewing the same policy.
+        #[arg(long, requires = "preview_token")]
+        apply: bool,
+        /// Pass the exact token returned by the preview.
+        #[arg(long, requires = "apply")]
+        preview_token: Option<String>,
+    },
     /// Propose a scope, claim a review or submit the assigned agent's assessment.
     Update {
         /// JSON with reviewer and request. Pass `-` for stdin.
@@ -202,6 +217,8 @@ pub(crate) struct PreparedReview {
     pub(crate) writer: AtlasStore,
     /// Observation revalidated inside the final transaction.
     admission: runtime::VerifiedMutationAdmission,
+    /// Optional Git context collected before the final source witness.
+    checkout: Option<projectatlas_core::architecture::ReviewCheckout>,
 }
 
 impl PreparedReview {
@@ -218,8 +235,14 @@ impl PreparedReview {
         if writer.project_instance_id()? != Some(request.project_instance) {
             return Err(CliError::Service(ReviewError::OutsideScope.into()));
         }
+        let checkout =
+            projectatlas_service::architecture::timeline::observe_review_checkout(root, control);
         let admission = observations.admit_mutation(db, root, config, control)?;
-        Ok(Self { writer, admission })
+        Ok(Self {
+            writer,
+            admission,
+            checkout,
+        })
     }
 
     /// Commit only while the checkout and caller's authority are still current.
@@ -233,7 +256,9 @@ impl PreparedReview {
         let writer = &self.writer;
         let revision = crate::with_source_commit(writer, || {
             before(writer)?;
-            let revision = change.commit(writer, now()?)?;
+            let revision = change
+                .with_checkout(self.checkout.clone())
+                .commit(writer, now()?)?;
             self.admission.verify(writer)?;
             after(writer)?;
             Ok(revision)
@@ -361,6 +386,27 @@ pub(crate) fn run(cli: &Cli, command: &ArchitectureCommand) -> Result<(), CliErr
         ArchitectureCommand::Confirm { input } => {
             let request = read_input(input)?;
             update(&request, confirm(&root, &request)?)
+        }
+        ArchitectureCommand::Compact {
+            keep_days,
+            max_bytes,
+            apply,
+            preview_token,
+        } => {
+            let store = if *apply {
+                runtime::open_current_store(&cli.db, &root)?
+            } else {
+                runtime::open_atlas_store_read_only_for_project(&cli.db, &root)?
+            };
+            output(
+                cli,
+                &store.compact_review_origins(
+                    now()?,
+                    *keep_days,
+                    *max_bytes,
+                    preview_token.as_deref(),
+                )?,
+            )
         }
         ArchitectureCommand::History {
             subject,

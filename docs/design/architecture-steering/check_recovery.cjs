@@ -15,6 +15,9 @@ async function check(){
   const point=name=>write("entry.ts","import { step } from './"+name+"';\nexport function run(){step();}\n");
   let browser,server,release;
   try {
+    execFileSync("git",["init","-q"],opts);
+    write(".git/info/exclude",".projectatlas/\n");
+    execFileSync("git",["config","core.autocrlf","false"],opts);
     for(const name of ["first","second","third","last"]) write(name+".ts","export function step(){}\n");
     point("first");
     execFileSync(exe,["init"],opts);
@@ -149,6 +152,79 @@ async function check(){
     assert.equal(await page.locator(".firstMap summary").count(),0);
     point("first");
     await entry.waitFor();
+    // A Git fixture exercises source availability without switching the surrounding checkout.
+    const git=(...args)=>execFileSync("git",args,{...opts,timeout:15000,encoding:"utf8"}).trim();
+    const cli=(args,data)=>JSON.parse(execFileSync(exe,["--format","json",...args],
+      {...opts,input:JSON.stringify(data),timeout:30000,encoding:"utf8"}));
+    git("add","--","entry.ts");
+    git("-c","user.name=Atlas test","-c","user.email=atlas@example.invalid","-c","commit.gpgSign=false",
+      "commit","-qm","Record initial entry");
+    const branch=git("branch","--show-current"),commit=git("rev-parse","HEAD");
+    const target={project_instance:cli(["memory","status"]).project_instance,agent_instance:"reader",assignment:"1-entry"};
+    const assigned=cli(["memory","update","--input","-"],{scope:"assignment",target,expected_revision:"0",
+      change:{action:"admit",terms:{outcome:"Trace entry",completion:"Describe one component"}}});
+    const reviewer={target,assignment_revision:assigned.revision};
+    const propose=(title,request_id)=>{
+      const scope={title,boundary:{kind:"component"},evidence:[{path:"entry.ts",role:"implementation"}]};
+      const {project_instance,subject,revision,evidence_revision}=cli(["architecture","inspect","entry","--scope","-"],scope);
+      return cli(["architecture","update","--input","-"],{reviewer,request:{project_instance,subject,
+        expected_revision:revision,evidence_revision,request_id,change:{action:"propose",scope}}});
+    };
+    const initial=propose("Pipeline entry","entry-start");
+    const at=()=>cli(["architecture","history","--at",initial.revision]);
+    assert.equal(at().event.origin.checkout.branch,branch);
+    assert.equal(at().event.origin.checkout.commit,commit);
+    assert.equal(at().event.origin.checkout.dirty,false);
+    assert.equal(at().event.evidence,"indexed");
+    const entity=page.locator('.entity[data-key="entry"]');
+    await entity.click();
+    const zoom=await page.locator(".magnification").textContent();
+    await button("History").click();
+    const dialog=page.getByRole("dialog",{name:"Architecture history"});
+    await dialog.locator(".checkoutStamp").filter({hasText:branch}).waitFor();
+    git("switch","-qc","codex/replay-source");
+    point("second");
+    await dialog.locator(".recorded p").filter({hasText:"Evidence changed"}).waitFor();
+    assert.equal(at().entries[0].evidence,"changed");
+    const pendingHistory=delay("reviewHistory");
+    await dialog.locator("[data-revision]").first().click();
+    await pendingHistory;
+    const latest=propose("Updated pipeline","entry-next");
+    await dialog.getByText("Checkout context changed",{exact:true}).waitFor();
+    release();
+    await dialog.locator(".recorded h3").filter({hasText:"Pipeline entry"}).waitFor();
+    const history=()=>cli(["architecture","history"]);
+    const record=history().entries[0];
+    assert.equal(record.origin.checkout.branch,"codex/replay-source");
+    assert.ok(record.origin.checkout.dirty);
+    assert.deepEqual(history().segments,[latest.revision]);
+    rmSync(join(cwd,"entry.ts"));
+    await dialog.locator(".recorded p").filter({hasText:"Evidence missing"}).waitFor();
+    assert.equal(at().event.evidence,"missing");
+    assert.equal(at().event.title,"Pipeline entry");
+    point("first");
+    git("switch","-q",branch);
+    cli(["scan","."]);
+    await dialog.locator(".recorded p").filter({hasText:"Evidence matches this index"}).waitFor();
+    assert.equal(at().event.evidence,"indexed");
+    const policy=["architecture","compact","--max-bytes","0"];
+    const plan=cli(policy);
+    assert.equal(plan.through,initial.revision);
+    assert.ok(plan.bytes>0);
+    assert.equal(at().event.evidence,"indexed");
+    cli([...policy,"--apply","--preview-token",plan.preview_token]);
+    await dialog.locator(".recorded p").filter({hasText:"Source metadata removed"}).waitFor();
+    assert.equal(at().event.evidence,"pruned");
+    assert.equal(at().entries[0].title,"Pipeline entry");
+    assert.equal(history().entries[0].revision,latest.revision);
+    assert.equal(history().gap,false);
+    assert.deepEqual(history().segments,[]);
+    assert.equal(await dialog.getByText("Checkout context changed",{exact:true}).count(),0);
+    await button("Return to Live").click();
+    await entity.filter({hasText:"Updated pipeline"}).waitFor();
+    assert.equal(await entity.getAttribute("aria-pressed"),"true");
+    assert.equal(await page.locator(".magnification").textContent(),zoom);
+    console.log("Verified branch switch, missing source, restored index, explicit compaction and Return to Live");
     assert.deepEqual(errors,[]);
     console.log("Verified automatic recovery from 503 and 409, delayed graph and source over publication and disconnect");
   } finally {

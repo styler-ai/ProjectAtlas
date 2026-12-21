@@ -229,7 +229,10 @@ if (token || embedded) {
   }
   function health() {
     const s = here();
-    if(!live() && s.status!=="Reconciling") timeline?.close();
+    if(!live() && timeline?.open) {
+      if(s.status==="Reconciling") timeline.suspend();
+      else timeline.close();
+    }
     const health=byId("health");
     updateLabel(health,s.status+(!live() && s.revision?" · Historical":""));
     if(health.title!==(s.revision || "")) health.title=s.revision || "";
@@ -347,8 +350,11 @@ if (token || embedded) {
       else if(pending) delay=55;
       if (!initialized) setup();
       else if (redraw && page<2) show(page,true);
-      else if(page===4 && (here().model!==prior?.model || here().status!==prior?.status)) monitor();
+      else if(page===4 && (here().model!==prior?.model || here().status!==prior?.status || here().compacted!==prior?.compacted)) monitor();
       else if (page<2) updateActivityTimes();
+      if(timeline?.open && live() && (here().status!==prior?.status ||
+         here().compacted!==prior?.compacted || here().model!==prior?.model))
+        timeline.refresh();
       health();
       reconcileGraph();
       clearTimeout(expiry);
@@ -2062,7 +2068,7 @@ if (token || embedded) {
         const response=await api({op:"reviewHistory",model:here().model,...input},
           {signal:AbortSignal.any([request.signal,AbortSignal.timeout(6000)])},index);
         if(valid() && live()) render(response);
-        else if(valid()) modal.close();
+        else if(valid()) health();
       } catch(error) {
         if(!valid()) return;
         if(retry && error.status===409) {
@@ -2077,7 +2083,11 @@ if (token || embedded) {
       }
     }
     const label=row=>names[row.change.action]+" · "+row.title;
+    const evidence={indexed:"Evidence matches this index",changed:"Evidence changed",missing:"Evidence missing",pruned:"Source metadata removed",recorded:"Recorded only",unknown:"Original index unknown"};
+    let selectedAt,selectedPage;
     function showModel(at,after=null) {
+      selectedAt=at;
+      selectedPage=after;
       for(const row of list.querySelectorAll("[data-revision]")) row.setAttribute("aria-pressed",String(row.dataset.revision===at));
       if(detail.contains(document.activeElement)) change.focus({preventScroll:true});
       change.textContent="Reading revision "+at+"…";
@@ -2085,7 +2095,10 @@ if (token || embedded) {
       fetchHistory({at,after},({event,entries,next_after,names:namesById})=>{
         change.textContent="r"+at+" · "+label(event);
         const date=new Date(event.recorded_at*1000).toLocaleString();
-        detail.append(element("p",date+" · "+(event.origin?"Index "+event.origin.generation:"Original index unknown")));
+        const source=event.origin?.checkout;
+        const publication=event.origin?"Index "+event.origin.generation:"";
+        detail.append(element("p",[date,publication,evidence[event.evidence] || "Recorded only"].filter(Boolean).join(" · ")));
+        if(source) detail.append(element("p",[source.branch || "Detached",source.commit?.slice(0,10) || "No commit",source.dirty?"Local changes":"No reported changes"].join(" · "),"checkoutStamp"));
         if(event.change.reason) detail.append(element("p",(event.change.disposition?event.change.disposition+" · ":"")+event.change.reason));
         if(event.change.action==="checked") detail.append(element("p",event.change.passed?"Checks passed":"Checks failed"));
         detail.append(element("small","Recorded boundaries only"));
@@ -2096,6 +2109,7 @@ if (token || embedded) {
           line.title=item.subject;
           if(item.subject===event.subject) line.dataset.changed="";
           line.append(element("strong",item.title));
+          if(item.evidence!=="indexed" && evidence[item.evidence] && item.evidence!==event.evidence) line.append(element("small",evidence[item.evidence]));
           if(where.kind==="relationship") line.append(element("span",namesById[where.from]+" → "+namesById[where.to]));
           else if(where.parent) line.append(element("span","In "+namesById[where.parent]));
           rows.append(line);
@@ -2108,25 +2122,33 @@ if (token || embedded) {
       });
     }
     const cursors=[null];
-    function changes() {
+    modal.suspend=()=>{
+      read?.abort();
+      updateLabel(change,"Verifying checkout…");
+      detail.replaceChildren();
+    };
+    modal.refresh=()=>changes(selectedAt,selectedPage);
+    function changes(at,after) {
       const paging=list.contains(document.activeElement);
       if(paging) change.focus({preventScroll:true});
       list.replaceChildren(element("p","Reading changes…"));
       detail.replaceChildren();
       change.textContent="";
-      fetchHistory({before:cursors.at(-1)},({entries,next_before,gap})=>{
+      fetchHistory({before:cursors.at(-1)},({entries,next_before,gap,incomplete,segments,compacted_through})=>{
         list.replaceChildren();
-        if(gap) list.append(element("p","Some revisions are unavailable.","warn"));
+        if(gap) list.append(element("p",incomplete.length?"Missing context for r"+incomplete.join(", r"):"Some revisions are unavailable.","warn"));
+        if(compacted_through!=="0") list.append(element("p","Source metadata removed through r"+compacted_through+"."));
         if(cursors.length>1) list.append(button("Newer changes",()=>{cursors.pop();changes();}));
         for(const row of entries) {
           const pick=button(label(row),()=>showModel(row.revision));
           pick.dataset.revision=row.revision;
           pick.prepend(element("small","r"+row.revision));
           list.append(pick);
+          if(segments.includes(row.revision)) list.append(element("small","Checkout context changed"));
         }
         if(next_before) list.append(button("Older changes",()=>{cursors.push(next_before);changes();}));
         list.scrollTop=0;
-        if(entries.length) showModel(entries[0].revision);
+        if(entries.length) showModel(at || entries[0].revision,after);
         if(paging && document.activeElement===change)
           list.querySelector("button")?.focus({preventScroll:true});
       });

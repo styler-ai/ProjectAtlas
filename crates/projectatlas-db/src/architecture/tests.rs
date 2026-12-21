@@ -6,6 +6,88 @@ use projectatlas_core::architecture::ReviewRequest;
 use projectatlas_core::memory::MemoryRevision;
 use std::{error::Error, io};
 
+#[test]
+fn compact_publications_preserves_replay_receipts_and_the_latest_stamp()
+-> Result<(), Box<dyn Error>> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    let db = root.join("history.db");
+    let mut store = AtlasStore::open_for_project(&db, root)?;
+    let project = store.captured_project_binding()?.project_instance_id;
+    let mut index = store.begin_index_publication("app")?;
+    index.replace_repository_graph(project, &[], &[], &[], &[])?;
+    index.complete()?;
+    let (mut input, first) = proposal(&store)?;
+    let one = store.commit_review(input, &first, None, 1)?;
+    let old = store.compact_review_origins(100_000, Some(1), None, None)?;
+    let later = ReviewRequest {
+        request_id: "later".to_owned().try_into()?,
+        expected_revision: one,
+        ..first.clone()
+    };
+    input.reviews = one;
+    let two = store.commit_review(input, &later, None, 100_000)?;
+    if !matches!(
+        store.compact_review_origins(100_000, Some(1), None, old.preview_token.as_deref()),
+        Err(DbError::ReviewConflict)
+    ) {
+        return Err(io::Error::other("stale preview accepted").into());
+    }
+    let plan = store.compact_review_origins(100_000, Some(1), None, None)?;
+    let token = plan
+        .preview_token
+        .as_deref()
+        .ok_or("missing preview token")?;
+    let apply = || store.compact_review_origins(100_000, Some(1), None, Some(token));
+    if plan.through != one
+        || plan.bytes == 0
+        || plan.more
+        || store
+            .compact_review_origins(1, None, Some(0), None)?
+            .through
+            != one
+        || !matches!(
+            store.compact_review_origins(100_000, None, Some(0), Some(token)),
+            Err(DbError::ReviewConflict)
+        )
+    {
+        return Err(io::Error::other("wrong retention preview").into());
+    }
+    store.connection.execute_batch(
+        "CREATE TEMP TRIGGER fail_floor BEFORE INSERT ON metadata
+        WHEN NEW.key='architecture_origin_through' BEGIN SELECT RAISE(ABORT,'floor'); END;",
+    )?;
+    if !matches!(apply(), Err(DbError::Sqlite(_)))
+        || store.compacted_review_origin()? != MemoryRevision::INITIAL
+        || store
+            .review_changes(one, 1)?
+            .first()
+            .is_none_or(|row| row.origin.is_none())
+    {
+        return Err(io::Error::other("partial compaction").into());
+    }
+    store.connection.execute_batch("DROP TRIGGER fail_floor")?;
+    apply()?;
+    drop(store);
+    let reopened = AtlasStore::open_current_for_memory(&db, root)?;
+    if reopened.compacted_review_origin()? != one
+        || reopened.review_revision()? != two
+        || reopened.commit_review(input, &first, None, 100_001)? != one
+        || !reopened
+            .review_changes(one, 1)?
+            .first()
+            .is_some_and(|row| row.origin.is_none() && row.request == first)
+        || !reopened
+            .current_review(&first.subject)?
+            .first()
+            .is_some_and(|row| row.origin.is_some() && row.revision == two)
+        || reopened.historical_proposals(one, None, 1)?.len() != 1
+    {
+        return Err(io::Error::other("lost history or receipt").into());
+    }
+    Ok(())
+}
+
 /// Submit a bounded review subject for storage and hydration tests.
 pub(crate) fn proposal(
     store: &AtlasStore,
@@ -118,7 +200,7 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
         || reopened.review_at(&first.subject, two)? != current
         || !current
             .first()
-            .and_then(|event| event.origin)
+            .and_then(|event| event.origin.as_ref())
             .is_some_and(|stamp| {
                 stamp.generation == input.generation && stamp.purposes == input.purposes
             })

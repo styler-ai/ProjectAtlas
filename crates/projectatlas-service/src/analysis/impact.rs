@@ -443,7 +443,6 @@ pub(super) fn load_vcs_paths(
             ]);
         }
     }
-    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     match run_git(command, command_budget, deadline, control) {
         Ok(output) => match parse_git_paths(&selection, &output, command_budget, control) {
             Ok(normalized) => LoadedVcs {
@@ -494,6 +493,58 @@ fn clear_git_repository_environment(command: &mut Command) {
     }
 }
 
+/// Capture local branch and dirtiness before write exclusion. Keep no paths or diagnostics.
+/// A missing repository, unavailable Git or truncated result leaves provenance unknown.
+pub fn observe_review_checkout(
+    root: &Path,
+    control: &IndexWorkControl,
+) -> Option<projectatlas_core::architecture::ReviewCheckout> {
+    let marker = root.join(".git").symlink_metadata().ok()?;
+    if !(marker.is_file() || marker.is_dir()) {
+        return None;
+    }
+    let mut command = git_command(root);
+    command.args([
+        "-c",
+        "core.fsmonitor=false",
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "-z",
+        "--no-ahead-behind",
+        "--untracked-files=normal",
+        "--ignore-submodules=all",
+    ]);
+    let output = run_git(
+        command,
+        64 * 1024,
+        Instant::now() + Duration::from_secs(1),
+        Some(control),
+    )
+    .ok()?;
+    parse_review_checkout(&output.stdout)
+}
+
+/// Decode only NUL-terminated porcelain headers. Changed paths may not be UTF-8.
+fn parse_review_checkout(bytes: &[u8]) -> Option<projectatlas_core::architecture::ReviewCheckout> {
+    let mut rows = bytes.strip_suffix(&[0])?.split(|byte| *byte == 0);
+    let id = std::str::from_utf8(rows.next()?.strip_prefix(b"# branch.oid ")?).ok()?;
+    let name = std::str::from_utf8(rows.next()?.strip_prefix(b"# branch.head ")?).ok()?;
+    if id != "(initial)"
+        && (!matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+        || name.is_empty()
+        || name.len() > 256
+        || name.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(projectatlas_core::architecture::ReviewCheckout {
+        branch: (name != "(detached)").then(|| name.to_owned()),
+        commit: (id != "(initial)").then(|| id.to_owned()),
+        dirty: rows.any(|row| !row.starts_with(b"# ")),
+    })
+}
+
 /// Run one shell-free bounded Git command with cancellation and deadline checks.
 fn run_git(
     mut command: Command,
@@ -522,6 +573,7 @@ fn run_git(
             reason: "VCS stdout has no remaining analysis byte budget".to_string(),
             peak_bytes: 0,
         })?;
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command.spawn().map_err(|error| GitCommandError {
         reason: format!("git could not start: {error}"),
         peak_bytes: 0,
@@ -816,6 +868,27 @@ mod tests {
     use std::ffi::OsStr;
     use std::fs;
     use std::io;
+
+    #[test]
+    fn review_checkout_bounds_porcelain_headers_and_ignores_path_contents()
+    -> Result<(), Box<dyn Error>> {
+        let head = "a".repeat(40);
+        let clean = format!(
+            "# branch.oid {head}\0# branch.head feature/parser\0# branch.upstream origin/feature/parser\0"
+        );
+        let stamp = parse_review_checkout(clean.as_bytes()).ok_or("missing branch context")?;
+        if stamp.dirty
+            || stamp.commit != Some(head)
+            || stamp.branch.as_deref() != Some("feature/parser")
+            || !parse_review_checkout(b"# branch.oid (initial)\0# branch.head main\0? \xff\0")
+                .is_some_and(|s| s.dirty && s.commit.is_none())
+            || parse_review_checkout(b"# branch.oid broken\0# branch.head main\0").is_some()
+            || parse_review_checkout(b"# branch.oid (initial)\0# branch.head main").is_some()
+        {
+            return Err("unreliable checkout observation".into());
+        }
+        Ok(())
+    }
 
     #[test]
     fn git_command_removes_ambient_repository_selection() -> Result<(), Box<dyn Error>> {

@@ -367,7 +367,9 @@ pub fn read_monitor(store: &AtlasStore, now: i64, query: &MonitorQuery) -> Servi
             partial,
             unclassified: 0,
         };
+        let compacted = store.compacted_review_origin()?;
         let mut history = store.review_changes(head, 129)?;
+        history.retain(|event| event.revision > compacted);
         history.reverse();
         let start = history.first().map_or(0, |event| event.revision.as_i64());
         let gap = (head != MemoryRevision::INITIAL && history.is_empty())
@@ -376,10 +378,15 @@ pub fn read_monitor(store: &AtlasStore, now: i64, query: &MonitorQuery) -> Servi
                 .zip(start..)
                 .any(|(event, rev)| event.revision.as_i64() != rev)
             || history.last().is_some_and(|event| event.revision != head);
-        let mut floor = start;
+        let segment = history
+            .windows(2)
+            .rev()
+            .find(|pair| super::timeline::checkout_changed(&pair[0], &pair[1]) != Some(false))
+            .map(|pair| &pair[1]);
+        let mut floor = segment.map_or(start, |event| event.revision.as_i64());
         for event in &history {
             if matches!(event.request.change, ReviewAction::Retire { .. }) {
-                floor = event.revision.as_i64();
+                floor = floor.max(event.revision.as_i64());
             }
         }
         report.gap = gap || floor > 1;
@@ -389,6 +396,8 @@ pub fn read_monitor(store: &AtlasStore, now: i64, query: &MonitorQuery) -> Servi
             return Err(ReviewError::HistoryGap.into());
         }
         let mut states = BTreeMap::new();
+        let mut baseline = floor;
+        let mut comparable = true;
         for key in subjects {
             let (detail, _) = inspect(store, &key, None, now, project, published.generation)?;
             if detail.missing > 0 {
@@ -412,16 +421,39 @@ pub fn read_monitor(store: &AtlasStore, now: i64, query: &MonitorQuery) -> Servi
             let initial = if floor > 1 {
                 let base =
                     MemoryRevision::try_from(floor).map_err(projectatlas_db::DbError::from)?;
-                Finding::reconstruct(&store.review_at(&key, base)?, query)
+                let prior = store.review_at(&key, base)?;
+                // A finding from an earlier branch cannot seed this period. Resume
+                // only once each affected subject has been assessed here.
+                if let Some(old) = prior
+                    .iter()
+                    .find(|e| matches!(e.request.change, ReviewAction::Assess { .. }))
+                    && (old.revision <= compacted
+                        || segment.is_some_and(|first| old.revision < first.revision)
+                        || history.first().is_some_and(|first| {
+                            old.revision < first.revision
+                                && super::timeline::checkout_changed(old, first) != Some(false)
+                        }))
+                {
+                    if let Some(fresh) = history.iter().find(|e| {
+                        e.revision > base
+                            && e.request.subject == key
+                            && matches!(e.request.change, ReviewAction::Assess { .. })
+                    }) {
+                        baseline = baseline.max(fresh.revision.as_i64());
+                    } else {
+                        comparable = false;
+                    }
+                }
+                Finding::reconstruct(&prior, query)
             } else {
                 Finding::default()
             };
             states.insert(key, initial);
         }
-        if report.partial && at.is_some() {
+        if at.is_some_and(|rev| report.partial || !comparable || rev.as_i64() < baseline) {
             return Err(ReviewError::HistoryGap.into());
         }
-        if report.partial || gap {
+        if report.partial || gap || !comparable {
             report.gap = true;
             return Ok(report);
         }
@@ -436,22 +468,23 @@ pub fn read_monitor(store: &AtlasStore, now: i64, query: &MonitorQuery) -> Servi
             if event.revision.as_i64() < floor {
                 continue;
             }
-            let change = if floor > 1 && event.revision.as_i64() == floor {
-                None
-            } else {
-                let Some(state) = states.get_mut(&event.request.subject) else {
-                    continue;
-                };
+            let revision = event.revision.as_i64();
+            let mut change = None;
+            if (floor <= 1 || revision > floor)
+                && let Some(state) = states.get_mut(&event.request.subject)
+            {
                 let before = state.matches();
-                let Some(change) = state.apply(event, query) else {
-                    continue;
-                };
+                let effect = state.apply(event, query);
                 let current = state.matches();
-                if !before && !current || before && current && change == FindingChange::Reassessed {
-                    continue;
+                if before != current || current && effect != Some(FindingChange::Reassessed) {
+                    change = effect;
                 }
-                Some(change)
-            };
+            }
+            if baseline > 1 && revision == baseline {
+                change = None;
+            } else if revision < baseline || change.is_none() {
+                continue;
+            }
             let open = states.values().filter(|state| state.matches()).count();
             report.trend.push(Observation {
                 revision: event.revision,

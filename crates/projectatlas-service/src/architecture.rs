@@ -397,6 +397,12 @@ fn evidence_files(
     Ok(files)
 }
 
+/// Compare the same files after a reindex without equating graph impact with file content.
+fn files_stamp(files: &VerifiedFiles) -> ServiceResult<MemoryKey> {
+    let digest = blake3::hash(&serde_json::to_vec(files)?);
+    Ok(MemoryKey::try_from(digest.to_hex().to_string()).map_err(DbError::from)?)
+}
+
 /// Hash the selected paths in stable order. Timestamps and unrelated generations are excluded.
 fn evidence_revision(
     store: &AtlasStore,
@@ -731,11 +737,25 @@ pub struct ReviewChange<'a> {
     reviewer: Option<&'a Reviewer>,
     /// Revalidated atomically by the store on insert.
     input: ReviewPublication,
+    /// Independent of mutable graph impact and reindex counters.
+    files: MemoryKey,
+    /// Observed by the caller before entering the writer.
+    checkout: Option<projectatlas_core::architecture::ReviewCheckout>,
     /// An assessment may not outlive the exclusive claim, even with no other commits.
     claim_until: Option<i64>,
 }
 
 impl ReviewChange<'_> {
+    /// Attach optional source-control context. Never use it to authorize the update.
+    #[must_use]
+    pub fn with_checkout(
+        mut self,
+        checkout: Option<projectatlas_core::architecture::ReviewCheckout>,
+    ) -> Self {
+        self.checkout = checkout;
+        self
+    }
+
     /// Commit only on the same checkout, evidence publication and active assignment.
     ///
     /// # Errors
@@ -747,7 +767,14 @@ impl ReviewChange<'_> {
         {
             return Err(ReviewError::ClaimRequired.into());
         }
-        Ok(store.commit_review(self.input, self.request, self.reviewer, now)?)
+        Ok(store.commit_observed_review(
+            self.input,
+            self.request,
+            self.reviewer,
+            now,
+            Some(self.files),
+            self.checkout,
+        )?)
     }
 }
 
@@ -773,7 +800,7 @@ pub fn prepare_review<'a>(
             ReviewAction::Propose { scope } => Some(scope),
             _ => None,
         };
-        let (current, _) = inspect(
+        let (current, files) = inspect(
             store,
             &request.subject,
             proposed,
@@ -795,6 +822,8 @@ pub fn prepare_review<'a>(
             request,
             reviewer,
             input,
+            files: files_stamp(&files)?,
+            checkout: None,
             claim_until,
         }))
     })

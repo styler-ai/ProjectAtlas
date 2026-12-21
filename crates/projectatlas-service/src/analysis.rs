@@ -1,6 +1,7 @@
 //! Closed, bounded architecture, impact, and static-trace projections.
 
 mod impact;
+pub use impact::observe_review_checkout;
 
 #[cfg(test)]
 mod analysis_test_observer {

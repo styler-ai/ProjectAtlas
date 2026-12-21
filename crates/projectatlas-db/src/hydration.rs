@@ -518,6 +518,7 @@ fn clear_nontransferable_state(
              DELETE FROM health_resolutions;
              DELETE FROM architecture_inputs;
              DELETE FROM architecture_impact;
+             DELETE FROM metadata WHERE key='architecture_origin_through';
              DELETE FROM architecture_reviews;",
         )?;
         crate::telemetry::reset_usage_storage_for_hydration(connection)?;

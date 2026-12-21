@@ -108,7 +108,10 @@ fn decode(store: &AtlasStore, row: &Row<'_>) -> DbResult<ReviewEvent> {
             serde_json::from_slice::<ReviewOrigin>(bytes).map_err(|_invalid| DbError::ReviewInvalid)
         })
         .transpose()?;
-    if origin.is_some_and(|stamp| stamp.generation == IndexGeneration::ZERO) {
+    if origin
+        .as_ref()
+        .is_some_and(|stamp| stamp.generation == IndexGeneration::ZERO)
+    {
         return Err(DbError::ReviewInvalid);
     }
     Ok(ReviewEvent {
@@ -363,11 +366,29 @@ impl AtlasStore {
         reviewer: Option<&Reviewer>,
         now: i64,
     ) -> DbResult<MemoryRevision> {
+        self.commit_observed_review(publication, request, reviewer, now, None, None)
+    }
+
+    /// Commit the review with the service's scoped file fingerprint and optional Git observation.
+    ///
+    /// # Errors
+    /// Same conditional write and receipt checks as [`Self::commit_review`].
+    pub fn commit_observed_review(
+        &self,
+        publication: ReviewPublication,
+        request: &ReviewRequest,
+        reviewer: Option<&Reviewer>,
+        now: i64,
+        files: Option<MemoryKey>,
+        checkout: Option<projectatlas_core::architecture::ReviewCheckout>,
+    ) -> DbResult<MemoryRevision> {
         let payload =
             serde_json::to_vec(&(request, reviewer)).map_err(|_invalid| DbError::ReviewInvalid)?;
         let origin = serde_json::to_vec(&ReviewOrigin {
             generation: publication.generation,
             purposes: publication.purposes,
+            files,
+            checkout,
         })
         .map_err(|_invalid| DbError::ReviewInvalid)?;
         if payload.len() > 32768 {
@@ -430,6 +451,143 @@ impl AtlasStore {
                 impact::propagate_model(connection,subject,publication.generation,next,false)?;
             }
             Ok(next)
+        })
+    }
+}
+
+/// The local operator may discard optional publication stamps, never the audit or receipts.
+#[derive(Debug, serde::Serialize)]
+pub struct ReviewCompaction {
+    /// Checkout observed for this preview.
+    pub project_instance: projectatlas_core::graph::ProjectInstanceId,
+    /// Latest authored revision, always retained.
+    pub head: MemoryRevision,
+    /// Last revision already compacted before the operation.
+    pub previous: MemoryRevision,
+    /// Inclusive end of the bounded cleanup batch.
+    pub through: MemoryRevision,
+    /// Approximate provenance bytes eligible in this batch, excluding SQLite overhead.
+    pub bytes: u64,
+    /// A later batch can release more metadata.
+    pub more: bool,
+    /// Echo this value with the same limits to confirm the preview.
+    pub preview_token: Option<String>,
+}
+
+impl AtlasStore {
+    /// Last compacted publication. Authored records remain readable on both sides.
+    ///
+    /// # Errors
+    /// Returns storage errors or invalid retention metadata.
+    pub fn compacted_review_origin(&self) -> DbResult<MemoryRevision> {
+        let value: Option<String> = self
+            .connection
+            .prepare_cached("SELECT value FROM metadata WHERE key='architecture_origin_through'")?
+            .query_row([], |row| row.get(0))
+            .optional()?;
+        value.map_or(Ok(MemoryRevision::INITIAL), |v| {
+            Ok(MemoryRevision::try_from(v)?)
+        })
+    }
+
+    /// Preview or apply one batch of optional provenance cleanup, outside the review writer.
+    /// The indexed latest slot at any revision remains a complete authored checkpoint.
+    ///
+    /// # Errors
+    /// Returns an error on a stale preview, missing project binding, inconsistent sequence or failed write.
+    pub fn compact_review_origins(
+        &self,
+        now: i64,
+        keep_days: Option<u32>,
+        max_bytes: Option<u64>,
+        token: Option<&str>,
+    ) -> DbResult<ReviewCompaction> {
+        const BATCH: i64 = 512;
+        if keep_days.is_none() && max_bytes.is_none() || now < 0 {
+            return Err(DbError::ReviewInvalid);
+        }
+        let project_instance = self.captured_project_binding()?.project_instance_id;
+        let head = self.review_revision()?;
+        let previous = self.compacted_review_origin()?;
+        let cutoff = keep_days.map(|days| now.saturating_sub(i64::from(days) * 86_400));
+        let end = previous.as_i64().saturating_add(BATCH);
+        let mut through = previous;
+        let mut bytes = 0;
+        let mut remaining = max_bytes.unwrap_or(u64::MAX);
+        let mut more = false;
+        {
+            // Stream only lengths and timestamps before taking any writer lock.
+            let mut query = self.connection.prepare(
+                "SELECT revision, recorded_at, coalesce(length(publication),0)
+                 FROM architecture_reviews WHERE revision > ?1 ORDER BY revision DESC",
+            )?;
+            let mut rows = query.query([previous.as_i64()])?;
+            let mut expected = head.as_i64();
+            let mut expired = false;
+            while let Some(row) = rows.next()? {
+                let revision: i64 = row.get(0)?;
+                if revision != expected {
+                    return Err(DbError::ReviewConflict);
+                }
+                expected -= 1;
+                let recorded: i64 = row.get(1)?;
+                let size = u64::from(row.get::<_, u32>(2)?);
+                if revision != head.as_i64() {
+                    expired |= cutoff.is_some_and(|time| recorded < time) || size > remaining;
+                }
+                if expired {
+                    if revision > end {
+                        more = true;
+                        continue;
+                    }
+                    if through == previous {
+                        through = MemoryRevision::try_from(revision)?;
+                    }
+                    bytes += size;
+                } else {
+                    remaining = remaining.saturating_sub(size);
+                }
+            }
+            if expected != previous.as_i64()
+                || previous != MemoryRevision::INITIAL && previous >= head
+            {
+                return Err(DbError::ReviewInvalid);
+            }
+        }
+        let mut plan = ReviewCompaction {
+            project_instance,
+            head,
+            previous,
+            through,
+            bytes,
+            more,
+            preview_token: None,
+        };
+        let stamp = serde_json::to_vec(&(&plan, keep_days, max_bytes))
+            .map_err(|_encoding| DbError::ReviewInvalid)?;
+        let tag = blake3::hash(&stamp).to_hex();
+        let Some(token) = token else {
+            plan.preview_token = Some(tag.to_string());
+            return Ok(plan);
+        };
+        if tag.as_str() != token {
+            return Err(DbError::ReviewConflict);
+        }
+        self.with_validated_write(|connection|{
+            if self.review_revision()?!=head || self.compacted_review_origin()?!=previous {
+                return Err(DbError::ReviewConflict);
+            }
+            if through!=previous {
+                let count=connection.execute(
+                    "UPDATE architecture_reviews SET publication=NULL WHERE revision>?1 AND revision<=?2",
+                    params![previous.as_i64(),through.as_i64()],
+                )?;
+                if i64::try_from(count).ok()!=Some(through.as_i64()-previous.as_i64()) {
+                    return Err(DbError::ReviewConflict);
+                }
+                crate::set_metadata(connection,"architecture_origin_through",&through.as_i64().to_string())?;
+            }
+            Ok(plan)
         })
     }
 }

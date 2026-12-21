@@ -34,7 +34,7 @@ pub(crate) fn schema_inspection_count() -> usize {
 }
 
 /// Current `SQLite` schema version supported by this crate.
-pub(crate) const SCHEMA_VERSION: i64 = ARCHITECTURE_TIMELINE_SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = REVIEW_EVIDENCE_SCHEMA_VERSION;
 /// Released 0.3.26 schema accepted by the migration inventory.
 pub(crate) const PREVIOUS_SCHEMA_VERSION: i64 = 8;
 /// First internal schema with explicit publication invalidation.
@@ -73,6 +73,8 @@ const MEMORY_SCHEMA_VERSION: i64 = 24;
 const ARCHITECTURE_REVIEW_SCHEMA_VERSION: i64 = 25;
 /// Bound authored changes to their observed publication and support retirement.
 const ARCHITECTURE_TIMELINE_SCHEMA_VERSION: i64 = 26;
+/// Publication stamps can now contain a file digest and optional Git observation.
+const REVIEW_EVIDENCE_SCHEMA_VERSION: i64 = 27;
 /// Metadata key for the durable schema version.
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
 /// Version at first initialization. Never backfill an unknown origin during an upgrade.
@@ -231,6 +233,12 @@ const MIGRATIONS: &[Migration] = &[
         from: ARCHITECTURE_REVIEW_SCHEMA_VERSION,
         to: ARCHITECTURE_TIMELINE_SCHEMA_VERSION,
         apply: crate::architecture::add_timeline,
+    },
+    Migration {
+        from: ARCHITECTURE_TIMELINE_SCHEMA_VERSION,
+        to: REVIEW_EVIDENCE_SCHEMA_VERSION,
+        // Physical schema unchanged. Older readers reject new publication fields.
+        apply: |_| Ok(()),
     },
 ];
 
@@ -3130,6 +3138,7 @@ fn validate_schema_shape(connection: &Connection, state: SchemaState) -> DbResul
                 WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION => memory_predecessor_schema_contract()?,
                 MEMORY_SCHEMA_VERSION => review_predecessor_schema_contract()?,
                 ARCHITECTURE_REVIEW_SCHEMA_VERSION => timeline_predecessor_schema_contract()?,
+                ARCHITECTURE_TIMELINE_SCHEMA_VERSION => schema_contract()?,
                 found => {
                     return Err(DbError::SchemaVersion {
                         found,
@@ -4347,7 +4356,7 @@ mod tests {
                 fixtures::drop_review_schema(&store.connection)?;
             } else if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
                 drop_memory_atlas_schema(&store.connection)?;
-            } else {
+            } else if version < WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
                 drop_worktree_native_identity_schema(&store.connection)?;
             }
             if version < GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION {
@@ -4428,6 +4437,45 @@ mod tests {
                 )
                 .into());
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn evidence_migration_preserves_publication_without_backfilling_git_or_files()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let db = root.join("evidence.db");
+        let mut store = AtlasStore::open_for_project(&db, root)?;
+        let project = store.captured_project_binding()?.project_instance_id;
+        let mut index = store.begin_index_publication("reader")?;
+        index.replace_repository_graph(project, &[], &[], &[], &[])?;
+        index.complete()?;
+        let (input, first) = crate::architecture::tests::proposal(&store)?;
+        let revision = store.commit_review(input, &first, None, 100)?;
+        let history = store.current_review(&first.subject)?;
+        set_metadata(
+            &store.connection,
+            SCHEMA_VERSION_KEY,
+            &ARCHITECTURE_TIMELINE_SCHEMA_VERSION.to_string(),
+        )?;
+        drop(store);
+        let upgraded = AtlasStore::open_for_project(&db, root)?;
+        if upgraded.review_at(&first.subject, revision)? != history
+            || !history
+                .first()
+                .and_then(|event| event.origin.as_ref())
+                .is_some_and(|origin| {
+                    origin.files.is_none()
+                        && origin.checkout.is_none()
+                        && origin.generation == input.generation
+                })
+            || upgraded.commit_review(input, &first, None, 101)? != revision
+        {
+            return Err(
+                io::Error::other("migration lost a publication or invented evidence").into(),
+            );
         }
         Ok(())
     }

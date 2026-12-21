@@ -202,14 +202,32 @@ pub struct ReviewRequest {
     pub change: ReviewAction,
 }
 
+/// Best-effort Git observation for a local review. Neither a source snapshot nor a grant.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewCheckout {
+    /// Symbolic name at observation time. None for a detached head.
+    pub branch: Option<String>,
+    /// Full commit ID. None before the first commit.
+    pub commit: Option<String>,
+    /// Git reported a tracked or untracked change.
+    pub dirty: bool,
+}
+
 /// The checkout evidence observed for one accepted action. Source content is not retained.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewOrigin {
     /// Complete indexed source and relation publication.
     pub generation: crate::IndexGeneration,
     /// Authored responsibility revision within this checkout.
     pub purposes: u64,
+    /// Fingerprint of the cited file contents and approved responsibilities only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<MemoryKey>,
+    /// Optional local observation. Absence does not imply a clean tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkout: Option<ReviewCheckout>,
 }
 
 /// One immutable version. Retrying a request returns the same committed revision.

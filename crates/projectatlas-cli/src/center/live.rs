@@ -35,6 +35,8 @@ struct Frame {
     model: String,
     /// Includes changes to claims by assignees outside the visible assignment list.
     memory: MemoryRevision,
+    /// Publication metadata changes refresh history and Monitor without revoking a live grant.
+    compacted: MemoryRevision,
     /// Only shared assignment projections.
     assignments: ActiveAssignments,
     /// Collect bindings from the outline already being read, scoped to this model.
@@ -152,7 +154,8 @@ fn refresh(
                 std::num::NonZeroU32::new(super::ASSIGNMENT_LIMIT).ok_or_else(wrong_checkout)?;
             let (rows, truncated) = store.memory_assignment_projections(0, limit)?;
             let assignments = ActiveAssignments { rows, truncated };
-            let id = blake3::hash(&serde_json::to_vec(&(&model, &assignments))?)
+            let compacted = store.compacted_review_origin()?;
+            let id = blake3::hash(&serde_json::to_vec(&(&model, &assignments, compacted))?)
                 .to_hex()
                 .to_string();
             let memory = if catalog.reviews == MemoryRevision::INITIAL {
@@ -160,11 +163,11 @@ fn refresh(
             } else {
                 store.memory_store_state()?.sequence
             };
-            Ok((revision, catalog, model, memory, assignments, id))
+            Ok((revision, catalog, model, memory, assignments, compacted, id))
         },
     )?;
     checkout.verify_route()?;
-    let (revision, catalog, model, memory, assignments, id) = read.value;
+    let (revision, catalog, model, memory, assignments, compacted, id) = read.value;
     let confirmed = Instant::now();
     Ok(Frame {
         #[cfg(test)]
@@ -180,6 +183,7 @@ fn refresh(
             .unwrap_or_default(),
         model,
         memory,
+        compacted,
         assignments,
         id,
     })
@@ -505,6 +509,7 @@ fn summary(checkout: &Checkout, known: &Value, selected: bool) -> Value {
         output["id"] = json!(frame.id);
         output["revision"] = json!(frame.revision);
         output["model"] = json!(frame.model);
+        output["compacted"] = json!(frame.compacted);
         output["hasHistory"] = json!(frame.catalog.reviews != MemoryRevision::INITIAL);
         let diagram = live.diagram(&frame, &known["diagram"]);
         if let Some(page) = &diagram {

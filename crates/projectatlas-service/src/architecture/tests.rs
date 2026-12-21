@@ -450,6 +450,14 @@ fn timeline_replays_only_recorded_boundaries_across_reindex_and_restart()
     let current = replay(head)?;
     require(
         original_rows.len() == 4
+            && original_rows.iter().any(|e| {
+                e.subject.as_str() == "orders"
+                    && e.evidence == super::timeline::HistoricalEvidence::Changed
+            })
+            && original_rows.iter().any(|e| {
+                e.subject.as_str() == "payments"
+                    && e.evidence == super::timeline::HistoricalEvidence::Indexed
+            })
             && without_link.len() == 3
             && current.len() == 30
             && original_rows.iter().any(|row| row.subject == link)
@@ -482,6 +490,34 @@ fn timeline_replays_only_recorded_boundaries_across_reindex_and_restart()
             && !rendered.contains("request_id")
             && store.review_revision()? == head,
         "reading the timeline changed history or exposed private fields",
+    )?;
+    let preview = store.compact_review_origins(1000, None, Some(0), None)?;
+    store.compact_review_origins(1000, None, Some(0), preview.preview_token.as_deref())?;
+    drop(store);
+    let reopened = AtlasStore::open_current_for_memory(&db, root)?;
+    let history = review_timeline(&reopened, Some(next))?;
+    let base = review_model_at(&reopened, at, None)?;
+    let latest = review_model_at(&reopened, head, None)?;
+    require(
+        !history.gap
+            && history.compacted_through == preview.through
+            && history.entries.len() == older.entries.len()
+            && base.entries.len() == 4
+            && base.entries.iter().any(|e| e.subject == link)
+            && base
+                .entries
+                .iter()
+                .all(|e| e.evidence == super::timeline::HistoricalEvidence::Pruned)
+            && matches!(
+                review_model_at(&reopened, removed, None)?.event.change,
+                RecordedChange::Retired { .. }
+            )
+            && latest.event.origin.is_some()
+            && latest
+                .entries
+                .iter()
+                .any(|e| e.title.as_str() == "New inventory"),
+        "compaction displaced the authored baseline or newer changes",
     )?;
     Ok(())
 }
@@ -664,6 +700,95 @@ fn outline_keeps_stable_parents_across_pages_and_hydrates_only_selected_subjects
 fn assessment() -> Value {
     json!({"action":"assess","assessment":{"finding":"Reference validation differs",
         "recommendation":"Share contract tests", "alternatives":"A shared library couples releases", "tags":["dry","contracts"]}})
+}
+
+#[test]
+fn monitor_waits_for_a_comparable_assessment_after_a_switch() -> Result<(), Box<dyn Error>> {
+    use super::monitor::{MonitorQuery, read_monitor};
+    use super::timeline::review_timeline;
+    use projectatlas_core::architecture::ReviewCheckout;
+    let fixture = tempfile::tempdir()?;
+    let mut store =
+        AtlasStore::open_for_project(&fixture.path().join("branch.db"), fixture.path())?;
+    publish(&mut store, "entry")?;
+    let reviewer = assignment(&store, None)?;
+    model(&store, &reviewer)?;
+    let submit = |store: &AtlasStore,
+                  name: &str,
+                  branch: &str,
+                  id: &str,
+                  action: Value|
+     -> Result<_, Box<dyn Error>> {
+        let detail = inspect_review(store, &MemoryKey::try_from(name.to_owned())?, None, 10)?;
+        let input = request(&detail, id, action)?;
+        let ReviewAdmission::Ready(write) =
+            prepare_review(store, &input, ReviewAuthority::Agent(&reviewer), 10)?
+        else {
+            return Err(io::Error::other("unexpected receipt").into());
+        };
+        Ok(write
+            .with_checkout(Some(ReviewCheckout {
+                branch: Some(branch.to_owned()),
+                commit: None,
+                dirty: true,
+            }))
+            .commit(store, 10)?)
+    };
+    let mut finding = assessment();
+    finding["assessment"]["outcome"] =
+        json!({"kind":"finding","impact":"high","confidence":"reproduced"});
+    let claim = json!({"action":"claim"});
+    submit(&store, "orders", "alpha", "first", claim.clone())?;
+    submit(&store, "orders", "alpha", "report", finding.clone())?;
+    let query = MonitorQuery::default();
+    require(
+        read_monitor(&store, 10, &query)?
+            .trend
+            .last()
+            .is_some_and(|row| row.open == 1),
+        "initial finding missing",
+    )?;
+    let moved = submit(&store, "payments", "beta", "second", claim.clone())?;
+    let after = read_monitor(&store, 10, &query)?;
+    require(
+        after.gap
+            && after.trend.is_empty()
+            && after.open == 1
+            && review_timeline(&store, None)?.segments == [moved]
+            && matches!(
+                read_monitor(
+                    &store,
+                    10,
+                    &MonitorQuery {
+                        at: Some(moved),
+                        ..MonitorQuery::default()
+                    }
+                ),
+                Err(ServiceError::Review(ReviewError::HistoryGap))
+            ),
+        "monitor carried an earlier judgment into the new branch",
+    )?;
+    publish(&mut store, "changed")?;
+    submit(&store, "orders", "beta", "again", claim)?;
+    let assessed = submit(&store, "orders", "beta", "confirmed", finding)?;
+    let resumed = read_monitor(&store, 10, &query)?;
+    require(
+        resumed.trend.len() == 1
+            && resumed.trend.first().is_some_and(|point| {
+                point.revision == assessed && point.change.is_none() && point.open == 1
+            }),
+        "monitor did not resume at a verified baseline",
+    )?;
+    let preview = store.compact_review_origins(20, None, Some(0), None)?;
+    store.compact_review_origins(20, None, Some(0), preview.preview_token.as_deref())?;
+    let retained = read_monitor(&store, 10, &query)?;
+    require(
+        review_timeline(&store, None)?.segments.is_empty()
+            && retained.trend.len() == 1
+            && retained.open == 1,
+        "pruning invented a branch change or erased a comparable baseline",
+    )?;
+    Ok(())
 }
 
 #[test]

@@ -90,6 +90,16 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader replays a branch across reindexing and pruning
 - **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity.
 
+#### Scenario: Replay a review during a branch switch
+
+- **WHEN** a reader keeps a revision selected as another review arrives or a cited file changes, disappears or returns
+- **THEN** preserve that revision and its recorded names. Compare its original evidence with the verified index, discard superseded replies and mark any observed change of checkout context. Allow projects without Git. Resume the live map at its prior selection and camera when still available.
+
+#### Scenario: Limit optional history metadata
+
+- **WHEN** the local operator previews a retention policy and confirms it against the same checkout, revision and cleanup boundary
+- **THEN** remove only eligible source metadata in a bounded atomic batch. Preserve the latest publication, decisions, receipts and recorded model. Reject a stale preview, roll back a failed write and show the loss of source context separately from a gap in authored history.
+
 #### Scenario: Opportunities in Architecture Monitor
 
 - **WHEN** a finding spans two validators and carries DRY and Factory tags
@@ -114,6 +124,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 
 - **WHEN** one finding is reported, fails verification, passes verification, reopens and receives an accepted exception in successive periods
 - **THEN** the step line shows 1, 1, 0, 1, 0. Record one new finding, one verified fix, one reopening and one exception. A dismissal also counts separately from a fix. Ignore duplicate deliveries. Show only comparable recorded observations, with a single point for one sample and gaps for unavailable history. Preserve the same totals after restart.
+
+#### Scenario: Findings at a branch boundary
+
+- **WHEN** a finding on one branch is followed by a review of a different subject on another branch
+- **THEN** keep the current finding visible. Withhold the trend and historical selection across the break until affected subjects have a comparable assessment. Begin with a baseline count. Missing or removed metadata alone cannot establish that the branch changed.
 
 #### Scenario: Live changes without interrupting the agent
 

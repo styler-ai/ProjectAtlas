@@ -27,6 +27,7 @@ Use `atlas` in the selected checkout. It forwards to `projectatlas`. For scripts
 | `atlas architecture pending` | Page subjects and unmapped paths separately. On `refresh_required`, treat `last_confirmed` as historical and follow `next`. |
 | `atlas architecture pending --worktree <alias>` | Compare a control review with one current sibling. Page by control subject using `--after`. |
 | `atlas architecture overview`, `inspect`, `history` | Check the proposed model, scoped evidence, exceptions and earlier decisions before responding. |
+| `atlas architecture compact --keep-days <days>` | Preview optional source metadata removal. Only the operator confirms the same limits with `--apply --preview-token <token>`. Decisions and receipts remain. |
 | `atlas architecture tasks --input -` | Check OpenSpec progress by assignment target and revision. |
 | `atlas architecture update --input -` | Propose, claim or assess at the current revision. Retry with identical ID and payload. |
 | `atlas architecture confirm --input <file>` | Operator confirms a decision or observed checks in the terminal. |

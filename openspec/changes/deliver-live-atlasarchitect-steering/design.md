@@ -317,8 +317,27 @@ flowchart TD
 
 - Extend [catalog resolution](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/architecture.rs) using index evidence if absent. Reuse [graph reads](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/graph.rs) by stable ID.
 - In AtlasStore, atomically record accepted architecture deltas with the expected revision, parent, checkout, branch when available, commit, dirty state and stable object IDs. Include decisions, mappings, findings and verification links. Keep reviewed intent separate from derived facts. Publish only after a successful commit. On conflict return current revision and changed scope. Activity-only changes reuse the projection without appending history.
-- Periodically checkpoint the projection. Replay from the nearest snapshot. Configure age and byte limits, compact before pruning and preserve a valid base. On reindex or branch divergence, retain verified identities only. Record gaps instead of inventing history. Never copy a full graph per save.
+- Each recorded proposal, claim, assessment, decision or check is a complete checkpoint for that part of a subject. Seek the last version of each at or before the requested revision using the existing SQLite index. Never copy the graph per save. Keep missing revisions distinct from missing source metadata.
 - Keep admissions, inbox and live activity in sessions. Scope camera, selection, pins and drafts to windows. Share opted-in context only. Deduplicate authorized counts without merging checkout snapshots. Refresh tokens separately.
+
+#### Recorded architecture and source evidence
+
+A revision belongs to its checkout. Before an authorized write, observe the Git branch, commit and reported local changes when available. Skip submodule contents, bound the read and discard paths. A missing or slow Git installation leaves that context unknown. Verify the source separately. Keep a digest of the cited paths, file hashes and approved purposes with the publication. A match after reindexing establishes only that those inputs still match.
+
+```mermaid
+flowchart TD
+    Write["Verified review"] --> Record["SQLite revision"]
+    Record --> Authored["Boundaries and decisions"]
+    Record --> Stamp["Optional source metadata"]
+    Authored --> Replay["Model at selected revision"]
+    Stamp --> Compare["Compare cited evidence"]
+    Index["Current index"] --> Compare
+    Replay --> History["Local History"]
+    Compare --> History
+    Stamp --> Segment["Comparable period in Monitor"]
+```
+
+Only two observed, different branches or detached commits establish a checkout change. An interruption in Git context or a pruned stamp cannot prove a switch. Monitor keeps the current findings available and withholds a trend across a break until the affected subjects have a comparable assessment. Begin that period with a count, without inferring an opening or a fix. Keep the selected revision while the checkout refreshes. The local operator can preview age and byte limits for publication metadata with [architecture compact](../../../docs/architecture-steering-center.md#read-earlier-architecture-changes). In a short transaction, recheck the preview and remove at most 512 old stamps, keeping the newest revision. Retain the authored checkpoints, retired IDs and retry receipts. Source metadata removal never implies a missing decision.
 
 #### From a saved file to a live outline
 
