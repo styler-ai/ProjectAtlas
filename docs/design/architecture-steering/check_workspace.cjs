@@ -179,8 +179,20 @@ async function check() {
     assert.equal(await paused.locator(".entity.activity").count(),0);
     const move=activity(worker,2,"Inspect next");
     Object.assign(move.event,{file:"next.ts",symbol:"next"});
+    // Keep dragging in the independent window while a new worker report arrives.
+    const diagram=tabs[0].locator("#viewport"), mouse=tabs[0].mouse;
+    const {x,y}=await diagram.boundingBox();
+    await mouse.move(x+12,y+12);
+    await mouse.down();
+    await mouse.move(x+23,y+17);
+    await tabs[0].locator("#viewport.dragging").waitFor();
     await send(worker.recipient,move);
     await tabs[0].locator(".entity.activity[data-key=next]").waitFor();
+    const left=await diagram.evaluate(p=>p.scrollLeft);
+    await mouse.move(x+67,y+38,{steps:4});
+    await mouse.up();
+    assert.ok(Math.abs(left-await diagram.evaluate(p=>p.scrollLeft)-44)<3,"Activity interrupted the drag");
+    assert.equal(await tabs[0].locator("#viewport.dragging").count(),0);
     await tabs[0].waitForResponse(r=>r.url().endsWith("/api") &&
       r.request().postDataJSON().op==="workspace" && r.ok());
     paused.off("request",countRenewals);

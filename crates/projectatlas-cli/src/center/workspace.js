@@ -39,9 +39,18 @@ if (token || embedded) {
     if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric)"))
       expandDetails(true);
   },true);
-  let cameraObserver, finder;
+  let cameraObserver, finder, drag;
+  // The surface outlives the viewport when a live report redraws the same view.
+  function stopDrag() {
+    if(!drag) return;
+    if(surface.hasPointerCapture(drag.id)) surface.releasePointerCapture(drag.id);
+    drag=null;
+    byId("viewport")?.classList.remove("dragging");
+  }
+  surface.onlostpointercapture=e=>{if(e.pointerId===drag?.id) stopDrag();};
   function remember() {
     cameraObserver?.disconnect();
+    surface.onpointermove=null;
     const pane = byId("viewport");
     if (pane && viewKey && pane.classList.contains("overview")) positions.set(viewKey,"overview");
     else if (pane && viewKey && !pane.classList.contains("manual")) positions.delete(viewKey);
@@ -108,6 +117,7 @@ if (token || embedded) {
     rail.hidden=page!==1;
     if (page===0) overview();
     if (page===1) architecture();
+    if (drag && (!refresh || viewKey!==drag.key || !byId("viewport"))) stopDrag();
     sharedSelection?.reconcile();
     if (page===2) {
       if (live()) await load(currentRequest(),false);
@@ -1033,21 +1043,20 @@ if (token || embedded) {
     pane.onscroll=()=>{
       if(!pane.classList.contains("manual") && (pane.scrollLeft || pane.scrollTop)) zoom(scale());
     };
-    let drag;
+    if(drag) pane.classList.add("dragging");
     pane.onpointerdown=e=>{
       if(!e.isPrimary || e.button!==0 || e.target.closest("button") || e.pointerType==="touch") return;
-      pane.setPointerCapture(e.pointerId);
-      drag={x:e.clientX,y:e.clientY,id:e.pointerId};
+      surface.setPointerCapture(e.pointerId);
+      drag={x:e.clientX,y:e.clientY,id:e.pointerId,key:viewKey};
       pane.classList.add("dragging");
     };
-    pane.onpointermove=e=>{
+    surface.onpointermove=e=>{
       if(drag?.id!==e.pointerId) return;
       if(!pane.classList.contains("manual")) zoom(scale());
       pane.scrollBy(drag.x-e.clientX,drag.y-e.clientY);
       drag.x=e.clientX;
       drag.y=e.clientY;
     };
-    pane.onlostpointercapture=()=>{drag=null;pane.classList.remove("dragging");};
     if(saved==="overview") overview();
     else if(saved) place(saved.scale,saved.left,saved.top,saved.margin);
     else fit();
@@ -1709,6 +1718,7 @@ if (token || embedded) {
   // Timers can be suspended while a tab is hidden. Invalidate before
   // displaying cached overlays and require a new confirmation on return.
   function visibility(){
+    stopDrag();
     sharedSelection?.stop();
     progress?.stop();progress=undefined;
     stopHandoff();
@@ -1739,6 +1749,7 @@ if (token || embedded) {
       focus=(selection.boundary.kind==="relationship"?"@":"")+selection.subject;
       show(1);
     },()=>{
+      stopDrag();
       remember();
       finder?.dialog.close();
       scopes=[];
