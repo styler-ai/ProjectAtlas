@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="/center.css">
 <link rel="stylesheet" href="/workspace.css">
 <script src="/center.js" defer></script>
+<script src="/network.js" defer></script>
 <script src="/agents.js" defer></script>
 <script src="/monitor.js" defer></script>
 <script src="/appearance.js" defer></script>
@@ -27,6 +28,7 @@ AtlasArchitect</strong></nav>
 <select aria-label="Content" id="selection"><option value="both">Code + docs</option><option value="source">Code</option><option value="documentation">Docs</option></select>
 <input type="search" aria-label="File or purpose" placeholder="Find a file or purpose" maxlength="256" id="query">
 <button>Find</button>
+<button type="button" id="network" hidden>Network</button>
 </form>
 <form id="options" hidden>
 <input id="symbol" aria-label="Exact symbol" placeholder="Exact symbol" maxlength="256">
@@ -35,6 +37,7 @@ AtlasArchitect</strong></nav>
 <select aria-label="Depth" id="depth"><option value="1">1 hop</option><option value="2">2 hops</option></select>
 <button>Apply</button>
 </form>
+<div id="networkTools" hidden></div>
 <div id="canvas" tabindex="-1" aria-label="Graph results"></div>
 <div id="preview" aria-live="polite"></div>
 <footer><span id="summary"></span><button hidden id="list">List view</button><button id="more" hidden>Next page →</button></footer>

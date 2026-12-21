@@ -1,12 +1,12 @@
 //! Purpose: Render token telemetry as package-backed terminal dashboards.
 
 use projectatlas_core::graph::{GraphRelationKind, LogicalRelation};
-use projectatlas_core::symbols::RelationKind;
 use projectatlas_core::telemetry::{
     TOKEN_ACCOUNTING_OBSERVED_DELTA, TOKEN_BASELINE_DIRECTORY_WALK, TOKEN_BASELINE_FULL_FILE,
     TOKEN_BASELINE_SELECTED_CANDIDATES, TOKEN_BUCKET_FULL_FILE_COMPRESSION, TokenBucketOverview,
     TokenOverview, TokenTrendPeriod, TokenTrendReport,
 };
+pub(crate) use projectatlas_service::network::network_relation as token_atlas_network_relation;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::{Buffer, CellWidth};
 use ratatui::layout::{Alignment, Constraint, Direction, Layout, Rect};
@@ -193,11 +193,6 @@ pub(crate) struct TokenAtlasPreview {
     truncated: bool,
     /// Whether the optional graph read completed successfully.
     available: bool,
-}
-
-/// Return whether a relation belongs in the cross-entity atlas network.
-pub(crate) const fn token_atlas_network_relation(kind: GraphRelationKind) -> bool {
-    !matches!(kind, GraphRelationKind::Legacy(RelationKind::Contains))
 }
 
 impl TokenAtlasPreview {

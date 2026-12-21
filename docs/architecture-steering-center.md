@@ -55,7 +55,13 @@ The repository file supplies the design intent for the current branch. ProjectAt
 
 ## Explore a local graph
 
-The graph opens with your selection in view. When several direct connections share a type, one label describes the group. Each unresolved reference keeps its own status. Hover or tab to an arrow to highlight its endpoints. Select the arrow to inspect the individual connection. **Next page** loads another bounded set of results on request.
+**Code & Docs Graph** starts in **Network**. Each point represents a file. Lines connect files through resolved indexed relationships. Dashed lines link documentation. An empty circle means the file has no visible connections in this sample. Choose a group to focus on its files. The read-only `--graph-only` browser starts with search and offers **Network** after discovery.
+
+Choose **Neighbors** to size points by their number of distinct neighbors. **PageRank** follows the direction of links. Repeated occurrences between the same two files carry no extra votes. Both measures and connected groups describe the returned sample before visual filtering. The overview samples up to 96 links per relationship type and displays at most 96 files and 192 logical relationships. A partial result can omit files, links or locations. It cannot establish that a file is unused.
+
+Drag to pan or choose **3D** and drag to orbit. Use the arrow keys while a point has focus. Scroll to zoom, or use **+**, **−** and **Fit**. Choose **List view** to inspect file names and directed links without moving the camera. Select a link to inspect its available source locations. Double-click a file or press Shift+Enter to explore its connections. A single click selects it. **Show details** opens the inspector without changing the selection. Use **Back** to return to the network.
+
+The local graph opens with your selection in view. When several direct connections share a type, one label describes the group. Each unresolved reference keeps its own status. Hover or tab to an arrow to highlight its endpoints. Select the arrow to inspect the individual connection. **Next page** loads another bounded set of results on request.
 
 Search for a path or purpose, select a result and choose a direction and depth. Select an edge to inspect its evidence and occurrence. Select a symbol to open its declaration. Use **Documentation backlinks** to find authored links to a file. Choose **List view** for a linear reading order. An empty page with a continuation can still have later matches. A node limit can end a partial traversal. Narrow the request or use **Back** to return to a previous page.
 
@@ -69,7 +75,7 @@ Commit [atlas.architecture.json](../atlas.architecture.json) at the checkout roo
 
 Use a repository-relative `source.path` and, for declarations, a `symbol` and optional `kind`. A named declaration must resolve uniquely. Unqualified activity also requires a unique name in the indexed file. A missing or ambiguous binding remains visible without a live marker. Class members and authored connections describe intent. Use the source and graph inspector to verify behavior.
 
-The viewer admits at most 16 views, 50 elements and 100 edges per view, 100 selectors over 64 files, and a 128 KiB catalog. A source-derived map or graph page has at most 24 rows and the request has a 256 KiB output ceiling. See the [performance protocol](design/architecture-steering/performance.md) for acceptance workloads and the remaining measurements.
+The viewer admits at most 16 views, 50 elements and 100 edges per view, 100 selectors over 64 files, and a 128 KiB catalog. A source-derived map or local dependency page has at most 24 rows and the request has a 256 KiB output ceiling. See the [performance protocol](design/architecture-steering/performance.md) for acceptance workloads and the remaining measurements.
 
 For infrastructure, bind `source.resource` to the exact static address, such as `module.cluster`, `kubernetes_storage_class_v1.atlas`, `Deployment/architecture-demo/atlas` or `StorageClass/atlas-storage`. The current reader recognizes a limited literal subset of Terraform and Kubernetes YAML. It checks declared mounts, explicit storage classes and nonempty Service selectors against workloads in the same namespace. It leaves unsupported expressions, external modules and missing targets unresolved. It never runs providers, reads Terraform state or queries a live cluster. Runtime health is unavailable.
 
@@ -233,7 +239,7 @@ The current checkout verifies the agent proposal and any optional authored views
 ```mermaid
 flowchart TD
     Files["Saved files"] --> Index["Checkout index"]
-    Index --> Graph["Code and Docs Graph"]
+    Index --> SQL["SQLite links"] --> Graph["Rust network and local graph"]
     Index --> Bind["Verify source references"]
     Catalog["Repository diagrams"] --> Bind
     Store["Proposals and reviews"] --> Bind
@@ -244,6 +250,7 @@ flowchart TD
     Bind --> Focus
     Focus --> Map
     Map --> View["Window selection and camera"]
+    Graph --> View
     Match --> Overview["Overview"]
     Tasks["OpenSpec and authorized GitHub reads"] --> Overview
     Usage["Worktree token ledger"] --> Savings["Token Savings"]

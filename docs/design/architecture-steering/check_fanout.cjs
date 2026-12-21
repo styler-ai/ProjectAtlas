@@ -20,6 +20,9 @@ async function check(){
     write("end.ts","export function work(){}\n");
     write("fan.ts","export const anchor=1;\n");
     for(let i=0;i<201;i++) write("file"+i+".ts","import { anchor } from './fan';\nexport const v"+i+"=anchor;\n");
+    // External and unresolved references must not fill the cross-file sample
+    // before real imports are admitted.
+    write("external.ts",Array.from({length:420},(_,i)=>"import {v"+i+"} from 'pkg-"+i+"';").join("\n"));
     execFileSync(exe,["init"],opts);
     server=startLocal(exe,graphOnly?["center","--graph-only"]:["center"],opts);
     const url=await server.link(10000);
@@ -122,6 +125,18 @@ async function check(){
     await button("← Back").click();
     await page.locator(".result").first().waitFor();
     assert.ok(await button("← Back").isDisabled());
+    const overview=page.waitForResponse(response=>response.url().endsWith("/api") &&
+      response.request().postDataJSON().op==="network");
+    await button("Network").click();
+    const response=await overview;
+    assert.ok(response.ok());
+    const {network}=await response.json();
+    assert.ok(network.truncated);
+    assert.ok(network.files.length<=96);
+    const imports=network.links.filter(edge=>edge.kind.value==="imports");
+    assert.ok(imports.length>=90 && imports.length<=96,imports.length+" imports in the bounded network");
+    assert.ok(imports.every(link=>network.files[link.source].path!=="external.ts"));
+    await page.locator("#summary").filter({hasText:"Partial results"}).waitFor();
     assert.deepEqual(errors,[]);
     console.log("Verified second hop, keyboard emphasis and",seen.size,"distinct admitted links over",pages,"pages from 201 candidates");
   } finally {

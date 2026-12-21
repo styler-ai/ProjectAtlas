@@ -29,7 +29,7 @@ async function check(){
     const errors=[];
     page.on("pageerror",error=>errors.push(error.message));
     let failures=0,hold,offline=false,reconciling=false;
-    const initialGraphs=[];
+    const initialGraphs=[],networks=[];
     const delay=op=>new Promise((resolve,reject)=>{
       const timer=setTimeout(()=>reject(Error("No held "+op)),7500);
       hold={op,ready:()=>{clearTimeout(timer);resolve();}};
@@ -37,6 +37,7 @@ async function check(){
     await page.route("**/api",async route=>{
       const op=route.request().postDataJSON().op;
       if(op==="graph" && initialGraphs.length<2) initialGraphs.push(route.request().postDataJSON());
+      if(op==="network") networks.push(route.request().postDataJSON());
       if(offline && op==="workspace") return route.abort();
       if(reconciling && op==="workspace") return route.fulfill({json:{heldMs:0,graphOnly:false,
         checkouts:[{alias:"main",status:"Reconciling"}]}});
@@ -96,6 +97,8 @@ async function check(){
     await page.getByText("No map yet",{exact:true}).waitFor();
     await entry.waitFor();
     await button("Code & Docs Graph").click();
+    await page.locator(".networkPlot").waitFor();
+    await button("Find").click();
     // A verification hint can arrive between selection and the first graph.
     // A fresh read at the same revision must still honor that selection.
     const health=page.locator("#health");
@@ -112,19 +115,26 @@ async function check(){
     release();
     await page.locator("#canvas .result").filter({hasText:"entry.ts"}).waitFor();
     assert.equal(initialGraphs.length,1,"replayed an interrupted choice against a new publication");
-    initialGraphs.length=0;
-    const pending=delay("graph");
-    await page.locator(".result").filter({hasText:"entry.ts"}).click();
-    await pending;
-    const selected=await health.getAttribute("title");
-    reconciling=true;
-    await health.filter({hasText:"Reconciling"}).waitFor();
-    assert.ok(await page.locator("#canvas").evaluate(node=>node.inert));
-    release();
-    reconciling=false;
-    await edge("first").waitFor();
-    assert.equal(await health.getAttribute("title"),selected);
-    assert.deepEqual(initialGraphs[1],initialGraphs[0]);
+    for(const [op,requests,target,view] of [
+      ["network",networks,button("Network"),page.locator(".networkPlot")],
+      ["graph",initialGraphs,page.locator(".result").filter({hasText:"entry.ts"}),edge("first")]
+    ]) {
+      requests.length=0;
+      const pending=delay(op);
+      await target.click();
+      await pending;
+      const selected=await health.getAttribute("title");
+      reconciling=true;
+      await health.filter({hasText:"Reconciling"}).waitFor();
+      assert.ok(await page.locator("#canvas").evaluate(node=>node.inert));
+      release();
+      reconciling=false;
+      await view.waitFor();
+      assert.equal(await health.getAttribute("title"),selected);
+      assert.equal(requests.length,2);
+      assert.deepEqual(requests[1],requests[0]);
+      if(op==="network") await button("← Back").click();
+    }
     assert.ok(await button("← Back").isEnabled());
     failures=2;
     point("second");

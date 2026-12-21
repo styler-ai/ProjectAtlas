@@ -266,6 +266,14 @@ fn handle(
                     include_str!("center.js"),
                 );
             }
+            (Some("GET"), Some("/network.js")) => {
+                return reply(
+                    stream,
+                    "200 OK",
+                    "text/javascript",
+                    include_str!("network.js"),
+                );
+            }
             (Some("GET"), Some("/appearance.js")) => {
                 return reply(
                     stream,

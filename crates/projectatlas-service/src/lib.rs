@@ -6,6 +6,7 @@ pub mod architecture;
 mod declaration_identity;
 mod federation;
 pub mod memory;
+pub mod network;
 mod relations;
 mod summary_callers;
 pub mod tasks;

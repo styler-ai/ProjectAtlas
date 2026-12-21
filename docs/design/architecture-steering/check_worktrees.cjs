@@ -563,13 +563,18 @@ async function check(){
     // The same path resolves differently on each side. Switching from an
     // open graph must drop the previous source, search and Back history.
     await page.getByRole("button",{name:"Code & Docs Graph",exact:true}).click();
+    const file=page.locator(".networkFile[title='source.ts']");
+    const openFromNetwork=async()=>{
+      await file.press("Enter");
+      await page.getByRole("button",{name:"Explore connections",exact:true}).click();
+    };
     const snapshots=new Map();
     const responseFor=op=>page.waitForResponse(r=>r.url().endsWith("/api") &&
       r.request().postDataJSON().op===op && r.ok());
     for(const [alias,declaration] of [["feature","renamed"],["main","select"],["feature","renamed"]]){
       if(await picker.inputValue()!==alias) await picker.selectOption(alias);
       const graph=responseFor("graph");
-      await page.locator("#canvas .result").filter({hasText:"source.ts"}).click();
+      await file.dblclick();
       const slice=responseFor("slice");
       await page.getByRole("button",{name:"Open file",exact:true}).click();
       // Same relative path, two independent checkout snapshots. A return
@@ -584,9 +589,10 @@ async function check(){
       assert.equal(text.trim(),"export function "+declaration+"(){}");
       await page.keyboard.press("Escape");
       await page.getByRole("button",{name:"← Back",exact:true}).click();
-      await page.locator("#canvas .result").first().waitFor();
+      await file.waitFor();
+      assert.equal(await file.getAttribute("aria-pressed"),"true");
       assert.ok(await page.getByRole("button",{name:"← Back",exact:true}).isDisabled());
-      await page.locator("#canvas .result").filter({hasText:"source.ts"}).click();
+      await openFromNetwork();
       await page.getByRole("button",{name:"Open file",exact:true}).waitFor().catch(async error=>{
         const state=await page.locator("#health,#summary,#status,#inspector h2").allTextContents();
         throw new Error(alias+" after Back · "+state.join(" · ")+" · "+error.message);
@@ -609,7 +615,7 @@ async function check(){
     await open.click();
     await page.waitForFunction(()=>typeof window.releaseSlice==="function");
     await picker.selectOption("main");
-    await page.locator("#canvas .result").filter({hasText:"source.ts"}).click();
+    await openFromNetwork();
     await open.click();
     const currentSource=page.locator("#source[open] pre");
     assert.equal((await currentSource.innerText()).trim(),"export function select(){}");

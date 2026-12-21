@@ -87,13 +87,18 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 
 #### Scenario: A checkout check interrupts a graph selection
 
-- **WHEN** a reader chooses a graph anchor and a source notification interrupts the request
+- **WHEN** a reader opens Network or chooses a graph anchor and a source notification interrupts the request
 - **THEN** suspend the graph and discard the response. Read that selection again only after confirming the same visible checkout and graph snapshot. A different checkout, changed snapshot or hidden tab cancels the interrupted choice. Never reopen a source dialog automatically.
 
 #### Scenario: A file has more links than fit on screen
 
 - **WHEN** a reader opens a file or declaration with one, 24 or 201 links
 - **THEN** show the anchor and a connected result together on first paint. Keep direct links aligned with their targets. For a uniform group, show the relationship once and keep each edge accessible by keyboard and pointer. Mark partial results and fetch a continuation only on request. Preserve manual position across an unchanged live refresh.
+
+#### Scenario: Start with the repository network
+
+- **WHEN** a checkout contains a cycle, a shared dependency, an isolated file, a document backlink and an unresolved import
+- **THEN** show verified directed file links, include the isolated file when it fits, and retain separate source occurrences. Show unresolved references in local evidence. Calculate groups, neighbor counts and PageRank in Rust for the displayed scope. Identify partial input or evidence, refuse stale source reads and avoid claims about runtime reachability.
 
 #### Scenario: Compare graph modes
 

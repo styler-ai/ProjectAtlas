@@ -2319,6 +2319,33 @@ impl AtlasStore {
         limit: u32,
         control: Option<&IndexWorkControl>,
     ) -> DbResult<RepositoryGraphPage<RepositoryGraphClassifiedRelationRow>> {
+        self.classified_relations(relation, selection, limit, control, false)
+    }
+
+    /// Select only resolved cross-file links before limiting a network page.
+    /// Both file owners must match the requested content selection.
+    ///
+    /// # Errors
+    /// Returns an error on invalid limits, cancellation or invalid persisted data.
+    pub fn repository_graph_file_links(
+        &self,
+        relation: GraphRelationKind,
+        selection: ContentSelection,
+        limit: u32,
+        control: &IndexWorkControl,
+    ) -> DbResult<RepositoryGraphPage<RepositoryGraphClassifiedRelationRow>> {
+        self.classified_relations(relation, selection, limit, Some(control), true)
+    }
+
+    /// Hydrate one bounded page in relation key order using the selected scope.
+    fn classified_relations(
+        &self,
+        relation: GraphRelationKind,
+        selection: ContentSelection,
+        limit: u32,
+        control: Option<&IndexWorkControl>,
+        cross_file: bool,
+    ) -> DbResult<RepositoryGraphPage<RepositoryGraphClassifiedRelationRow>> {
         let limit_plus_one = validated_limit_plus_one(
             limit,
             GraphLimits::MAX_ROWS,
@@ -2330,7 +2357,7 @@ impl AtlasStore {
         let project =
             load_project_identity(&self.connection)?.ok_or(DbError::GraphPublicationUnavailable)?;
         let (scope, kind) = relation_parts(relation);
-        let sql = classified_relation_family_sql(selection);
+        let sql = classified_relation_family_sql(selection, cross_file);
         let mut bindings = vec![
             Value::Blob(project.as_bytes().to_vec()),
             Value::Text(scope.to_string()),
@@ -7075,13 +7102,42 @@ fn graph_relation_hydration_sql(relation_count: usize) -> String {
 }
 
 /// Build one indexed family query with source classification projected once.
-fn classified_relation_family_sql(selection: ContentSelection) -> String {
-    let selection_predicate = match selection {
-        ContentSelection::UnspecifiedLegacy => "",
+fn classified_relation_family_sql(selection: ContentSelection, cross_file: bool) -> String {
+    // Share the content bindings with both endpoints. Keep the ordinary family
+    // query free of the destination join so unresolved evidence survives.
+    let predicate = |alias: &str| match selection {
+        ContentSelection::UnspecifiedLegacy => String::new(),
         ContentSelection::Source | ContentSelection::Documentation => {
-            "AND source_classification.classification = ?"
+            format!("AND {alias}.classification = ?4")
         }
-        ContentSelection::Both => "AND source_classification.classification IN (?, ?)",
+        ContentSelection::Both => format!("AND {alias}.classification IN (?4, ?5)"),
+    };
+    let selection_predicate = predicate("source_classification");
+    let (index, resolution, destination) = if cross_file {
+        let admitted = predicate("destination");
+        (
+            "idx_graph_relations_kind_resolution",
+            format!("AND relation.resolution_status = '{RESOLUTION_STATUS_RESOLVED}'"),
+            format!(
+                "JOIN graph_entities AS target
+             ON target.project_instance_id = relation.project_instance_id
+            AND target.entity_key = relation.target_entity_key
+           JOIN file_content_classifications AS destination
+             ON destination.path = CASE target.entity_kind
+                    WHEN 'file' THEN target.repository_path
+                    WHEN 'symbol' THEN target.repository_path
+                    WHEN 'package' THEN target.manifest_path
+                END
+            AND destination.path <> source_classification.path
+            {admitted}"
+            ),
+        )
+    } else {
+        (
+            "idx_graph_relations_kind_order",
+            String::new(),
+            String::new(),
+        )
     };
     format!(
         "SELECT relation.relation_key, relation.project_instance_id,
@@ -7092,7 +7148,7 @@ fn classified_relation_family_sql(selection: ContentSelection) -> String {
                 relation.document_unresolved_reason,
                 relation.confidence, relation.completeness,
                 source_classification.classification
-           FROM graph_relations AS relation INDEXED BY idx_graph_relations_kind_order
+           FROM graph_relations AS relation INDEXED BY {index}
            JOIN graph_entities AS source
              ON source.project_instance_id = relation.project_instance_id
             AND source.entity_key = relation.source_entity_key
@@ -7102,9 +7158,11 @@ fn classified_relation_family_sql(selection: ContentSelection) -> String {
                     WHEN 'symbol' THEN source.repository_path
                     WHEN 'package' THEN source.manifest_path
                 END
-          WHERE relation.project_instance_id = ?
-            AND relation.relation_scope = ?
-            AND relation.relation_kind = ?
+           {destination}
+          WHERE relation.project_instance_id = ?1
+            AND relation.relation_scope = ?2
+            AND relation.relation_kind = ?3
+            {resolution}
             {selection_predicate}
           ORDER BY relation.relation_key
           LIMIT ?"
@@ -9960,31 +10018,39 @@ mod tests {
                 ]),
             }
             bindings.push(Value::Integer(3));
-            let sql = format!(
-                "EXPLAIN QUERY PLAN {}",
-                classified_relation_family_sql(selection)
-            );
-            let mut statement = store.connection.prepare(&sql)?;
-            let details = statement
-                .query_map(params_from_iter(bindings.iter()), |row| {
-                    row.get::<_, String>(3)
-                })?
-                .collect::<Result<Vec<_>, _>>()?;
-            require(
-                details
-                    .iter()
-                    .any(|detail| detail.contains("idx_graph_relations_kind_order"))
-                    && details
+            for cross_file in [false, true] {
+                let sql = format!(
+                    "EXPLAIN QUERY PLAN {}",
+                    classified_relation_family_sql(selection, cross_file)
+                );
+                let mut statement = store.connection.prepare(&sql)?;
+                let details = statement
+                    .query_map(params_from_iter(bindings.iter()), |row| {
+                        row.get::<_, String>(3)
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?;
+                require(
+                    details.iter().any(|detail| {
+                        if cross_file {
+                            detail.contains("idx_graph_relations_kind_resolution")
+                                && detail.contains("resolution_status=?")
+                        } else {
+                            detail.contains("idx_graph_relations_kind_order")
+                        }
+                    }) && details
                         .iter()
                         .any(|detail| detail.contains("file_content_classifications"))
-                    && details
-                        .iter()
-                        .all(|detail| !detail.contains("SCAN relation"))
-                    && details
-                        .iter()
-                        .all(|detail| !detail.contains("USE TEMP B-TREE")),
-                &format!("classified family query did not retain indexed ordering: {details:?}"),
-            )?;
+                        && details
+                            .iter()
+                            .all(|detail| !detail.contains("SCAN relation"))
+                        && details
+                            .iter()
+                            .all(|detail| !detail.contains("USE TEMP B-TREE")),
+                    &format!(
+                        "classified family query did not retain indexed ordering: {details:?}"
+                    ),
+                )?;
+            }
         }
 
         let invalid = require_db_error(
@@ -10090,6 +10156,43 @@ mod tests {
                 generation,
             )?,
         ];
+        // Same four endpoints, separate family. A small Network page must
+        // still see both directions among many ineligible references.
+        let imports = GraphRelationKind::Legacy(RelationKind::Imports);
+        let mut relations = relations;
+        let mut cycles = Vec::new();
+        for (a, b, other) in [
+            (&source_source, &source_target, &doc_target),
+            (&doc_source, &doc_target, &source_target),
+        ] {
+            let import = |from: &GraphEntity, resolution| {
+                LogicalRelation::new(
+                    from,
+                    imports,
+                    resolution,
+                    ConfidenceClass::Exact,
+                    Completeness::Complete,
+                    generation,
+                )
+            };
+            for i in 0..192 {
+                relations.push(import(
+                    a,
+                    RelationResolution::Unresolved {
+                        reference: GraphIdentityText::new(format!("missing-{i}"))?,
+                    },
+                )?);
+            }
+            relations.push(import(a, RelationResolution::resolved(a)?)?);
+            relations.push(import(a, RelationResolution::resolved(other)?)?);
+            let mut pair = [
+                import(a, RelationResolution::resolved(b)?)?,
+                import(b, RelationResolution::resolved(a)?)?,
+            ];
+            pair.sort_by(|x, y| x.key().digest().cmp(y.key().digest()));
+            relations.extend(pair.iter().cloned());
+            cycles.push(pair);
+        }
         let mut publication = store.begin_index_publication("filtered-terminal-probe")?;
         publication.begin_scan_replacement()?;
         publication.upsert_scan_node_batch(&[
@@ -10135,6 +10238,35 @@ mod tests {
         )?;
         publication.complete()?;
 
+        let control = IndexWorkControl::new(projectatlas_core::IndexCancellation::new(), None);
+        for (selection, cycle) in [ContentSelection::Source, ContentSelection::Documentation]
+            .into_iter()
+            .zip(cycles)
+        {
+            let page = store.repository_graph_file_links(imports, selection, 2, &control)?;
+            require(
+                !page.truncated
+                    && page
+                        .rows
+                        .iter()
+                        .map(|row| &row.detail.relation)
+                        .eq(cycle.iter()),
+                "cross-file selection did not preserve the exact ordered cycle",
+            )?;
+            let first = store.repository_graph_file_links(imports, selection, 1, &control)?;
+            require(
+                first.truncated
+                    && first.rows.len() == 1
+                    && first.rows[0].detail.relation == cycle[0],
+                "missing cross-file sentinel",
+            )?;
+        }
+        let all =
+            store.repository_graph_file_links(imports, ContentSelection::Both, 96, &control)?;
+        require(
+            !all.truncated && all.rows.len() == 6,
+            "combined scope lost cross-role links or admitted same-file references",
+        )?;
         require(
             store.repository_graph_adjacency_is_empty_filtered(
                 source_target.key(),

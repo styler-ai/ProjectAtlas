@@ -60,8 +60,8 @@ if (token || embedded) {
   for(const container of [surface,canvas,rail]) container.addEventListener("click",event=>{
     // Resizing the diagram between the two clicks would move the branch
     // out from under the pointer. The inspector remains available on demand.
-    if(event.detail && event.target.closest("button.entity")?.ondblclick) return;
-    if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric)"))
+    if(event.detail && event.target.closest("button")?.ondblclick) return;
+    if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric,.networkFile,.networkEdge)"))
       expandDetails(true);
   },true);
   let cameraObserver, finder, drag, timeline, openActions;
@@ -97,7 +97,7 @@ if (token || embedded) {
     pollController?.abort();
     cancelRead();
     trail.length = 0;
-    current = projectPath = renderedRevision = historyRevision = sourceRevision = graphRetry = null;
+    current = projectPath = renderedRevision = historyRevision = sourceRevision = graphRetry = networkCamera = null;
     reset();
     byId("source").close();
     byId("query").value = "";
@@ -178,9 +178,10 @@ if (token || embedded) {
   }
   // Continuations are valid on one exact publication. Keep the anchor and
   // filters, never replay a cursor against a newer publication.
+  const graphView=request=>["network","graph"].includes(request.op);
   function currentRequest() {
-    if (!current) return find();
-    if (current.op!=="graph" || !live() || current.snapshot===here().revision) return current;
+    if (!current) return networkRequest();
+    if (!graphView(current) || !live() || current.snapshot===here().revision) return current;
     return {...current,snapshot:here().revision,cursor:undefined};
   }
   function reconcileGraph() {
@@ -189,7 +190,7 @@ if (token || embedded) {
     if (pendingRead && (!live() || pendingRead.revision!==revision)) {
       // Preserve a deliberate graph choice across a verification hint. Never
       // reopen a source dialog or replay the interrupted response.
-      if(page===2 && !pendingRead.automatic && pendingRead.request.op==="graph" && pendingRead.request.snapshot===revision)
+      if(page===2 && !pendingRead.automatic && graphView(pendingRead.request) && pendingRead.request.snapshot===revision)
         graphRetry=pendingRead;
       cancelRead();
     }

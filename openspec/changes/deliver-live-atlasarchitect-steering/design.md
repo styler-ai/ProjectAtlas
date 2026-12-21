@@ -136,6 +136,10 @@ Support continuous wheel zoom, drag to pan, Fit, keyboard focus and click to sel
 
 Use the [early network study](https://github.com/styler-ai/ProjectAtlas/blob/v0.6.0-rc1/docs/design/architecture-steering/code-graph.png), [Obsidian Graph view](https://obsidian.md/help/plugins/graph), [Advanced Graph View](https://community.obsidian.md/plugins/graph-insight) and [Rust Atlas Map](https://github.com/styler-ai/ProjectAtlas/blob/v0.6.0-rc1/crates/projectatlas-cli/src/token_tui.rs) as references. `atlas token --view tui` samples at most 48 nodes and 64 links. Keep #466 local browsing and use real global coverage.
 
+The Network overview reads the verified checkout across relation families in Rust. Reuse the TUI’s exclusion of containment, the indexed classification and relationship pages, and batched source occurrences. Include independently sampled files so a disconnected file can still be selected. Draw a directed file-level link only for a resolved cross-file relation. Keep the relation type and occurrence locations. File boundaries are the navigation level, not an assertion about deployed services. Open a file to inspect internal and unresolved references.
+
+Bound each family read, the total displayed files and relations, the response and the work deadline. Report partial coverage whenever a limit drops input or evidence. Label weakly connected groups, distinct neighbors and PageRank as measures of this displayed network. Never infer dead code or project-wide reachability from them. Keep positions and the reader’s camera when the same files return.
+
 **Connection rules**
 
 1. Group verified links by source boundary, target boundary, relationship and direction. Retain the distinct underlying evidence. Collapsing internal links must not invent a direct call, merge opposite directions or erase cross-boundary cycles. A shared service appears once and can be referenced by several apps.
@@ -306,7 +310,7 @@ flowchart TD
     Catalog["Optional repository diagrams"] --> Bind
     Store["SQLite review history"] -->|Proposed boundaries| Bind
     Store -->|Decisions and checks| Monitor["Architecture Monitor"]
-    Index --> Graph["Code and Docs Graph"]
+    Index --> SQL["SQLite links"] --> Graph["Rust network and local graph"]
     Bind --> Map["Verified checkout model"]
     Host["Host reports"] --> Activity["Join session to assignment"]
     Memory["Memory Atlas"] --> Activity

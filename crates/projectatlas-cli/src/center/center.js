@@ -6,7 +6,10 @@ const token = embedded?"":location.hash.slice(1);
 if(!embedded)history.replaceState(null, "", "/");
 const trail = [];
 let slot = 0, renderedRevision, sourceRevision;
-let openMap, graphContext, graphRetry, pendingRead;
+let openMap, graphContext, graphRetry, pendingRead, networkCamera;
+function networkRequest(){
+  return {op:"network",snapshot:graphContext?.() || historyRevision,selection:byId("selection").value};
+}
 let historyRevision, projectPath, current, active, asList = false, drawing;
 function element(tag, text, cls) {
   const item = document.createElement(tag);
@@ -45,6 +48,8 @@ function find() {
 function suspendGraph(reason) {
   for (const item of [canvas,inspector,byId("options"),byId("more"),byId("list")]) item.inert = true;
   byId("back").disabled = true;
+  byId("networkTools").inert=true;
+  byId("network").hidden=true;
   state(reason,true);
 }
 function cancelRead() {
@@ -54,6 +59,10 @@ function cancelRead() {
 function reset() {
   for (const item of [canvas,inspector,byId("options"),byId("more"),byId("list")]) item.inert = false;
   drawing?.disconnect();
+  const bar=byId("networkTools");
+  bar.inert=false;
+  bar.replaceChildren();
+  bar.hidden=byId("network").hidden=true;
   byId("preview").textContent = "";
   byId("list").hidden = true;
   canvas.replaceChildren();
@@ -126,7 +135,19 @@ async function load(request, remember = true, automatic = false) {
     current = request;
     renderedRevision = data.snapshot;
     byId("selection").value = request.selection;
-    if (data.analysis) { showCheckout(data); communities(data.analysis); }
+    byId("network").hidden=!!data.network;
+    if (data.network) {
+      showCheckout(data);
+      networkCamera ??= {};
+      drawing=drawNetwork(data.network,networkCamera,{
+        open:file=>{
+          if(inspector.hidden)byId("toggleDetails").click();
+          load(options({kind:"file",file},data.snapshot));
+        },
+        source:(file,line)=>openSlice({kind:"file",file},line),
+      });
+    }
+    else if (data.analysis) { showCheckout(data); communities(data.analysis); }
     else if (data.graph) { showCheckout(data); graph(data.graph); }
     else files(data);
     if (automatic) {
@@ -326,7 +347,8 @@ function graph(page) {
   }
 }
 byId("search").onsubmit = e => { e.preventDefault(); load(find()); };
-byId("selection").onchange = () => load(find());
+byId("selection").onchange = () => load(current?.op==="network" ? networkRequest() : find());
+byId("network").onclick = () => load(networkRequest());
 byId("options").onsubmit = e => {
   e.preventDefault();
   const name = byId("symbol").value.trim(), file = current.anchor.file;

@@ -32,6 +32,7 @@ fn html() -> String {
     let mut page = include_str!("../index.html")
         .replace(r#"<script src="/appearance.js" defer></script>"#, "")
         .replace(r#"<script src="/agents.js" defer></script>"#, "")
+        .replace(r#"<script src="/network.js" defer></script>"#, "")
         .replace(r#"<script src="/monitor.js" defer></script>"#, "")
         .replace("<html lang=\"en\">", "<html lang=\"en\" data-embedded>");
     for (name, css) in [

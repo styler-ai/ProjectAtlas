@@ -27,6 +27,13 @@ pub(super) enum Request {
         /// The exact structural and purpose revision selected in the workspace.
         snapshot: String,
     },
+    /// Read a bounded repository network at one verified revision.
+    Network {
+        /// Worktree revision selected in the live workspace.
+        snapshot: String,
+        /// Admitted file classifications.
+        selection: ContentSelection,
+    },
     /// Resolve file names and approved purposes through the existing ranked file funnel.
     Find {
         /// Bounded path or purpose query.
@@ -110,6 +117,7 @@ fn project(
 ) -> Result<String, CliError> {
     match request {
         Request::StartingPoints { snapshot }
+        | Request::Network { snapshot, .. }
         | Request::Graph { snapshot, .. }
         | Request::Slice { snapshot, .. }
             if snapshot != id =>
@@ -130,6 +138,14 @@ fn project(
             })?;
             Ok(serde_json::to_string(&json!({
                 "snapshot":id,"source":source,"documents":documents,
+            }))?)
+        }
+        Request::Network { selection, .. } => {
+            let network = projectatlas_service::network::overview(store, *selection, control)?;
+            Ok(serde_json::to_string(&json!({
+                "snapshot":id,"network":network,"checkout":checkout.name(),
+                "project":checkout.project,
+                "project_path":checkout.root.to_str().ok_or_else(||invalid("non_utf8_root"))?,
             }))?)
         }
         Request::Find { query, selection } => {
