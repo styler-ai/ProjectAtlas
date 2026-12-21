@@ -19245,6 +19245,19 @@ fn windows_plugin_snapshot_cleanup_failure_retains_usable_direct_snapshot()
     Ok(())
 }
 
+#[cfg(windows)]
+fn windows_installer_fixture_paths() -> io::Result<[PathBuf; 2]> {
+    let system = PathBuf::from(
+        std::env::var_os("SystemRoot")
+            .ok_or_else(|| io::Error::other("SystemRoot is unavailable"))?,
+    )
+    .join(WINDOWS_SYSTEM32_DIR);
+    let powershell = system
+        .join(WINDOWS_POWERSHELL_DIR)
+        .join(WINDOWS_POWERSHELL_VERSION_DIR);
+    Ok([system, powershell])
+}
+
 #[test]
 #[cfg(windows)]
 fn windows_installer_without_codex_reports_clean_skip() -> Result<(), Box<dyn Error>> {
@@ -19257,18 +19270,8 @@ fn windows_installer_without_codex_reports_clean_skip() -> Result<(), Box<dyn Er
     fs::create_dir_all(&app_data)?;
     fs::create_dir_all(&local_app_data)?;
 
-    let system_root = PathBuf::from(
-        std::env::var_os("SystemRoot")
-            .ok_or_else(|| io::Error::other("SystemRoot is unavailable"))?,
-    );
-    let powershell_dir = system_root
-        .join(WINDOWS_SYSTEM32_DIR)
-        .join(WINDOWS_POWERSHELL_DIR)
-        .join(WINDOWS_POWERSHELL_VERSION_DIR);
-    let restricted_path = std::env::join_paths([
-        system_root.join(WINDOWS_SYSTEM32_DIR),
-        powershell_dir.clone(),
-    ])?;
+    let [system, powershell_dir] = windows_installer_fixture_paths()?;
+    let restricted_path = std::env::join_paths([&system, &powershell_dir])?;
     let output = StdCommand::new(powershell_dir.join(WINDOWS_POWERSHELL_EXECUTABLE))
         .arg("-NoProfile")
         .arg("-ExecutionPolicy")
@@ -33715,13 +33718,21 @@ fn projectatlas_plugin_installer_command_with_optional_path_and_home(
                     .any(|candidate| entry.join(candidate).exists())
         }))?;
     if let Some(path_shadow) = path_shadow {
+        let fake_codex = path_shadow.join(if cfg!(windows) { "codex.cmd" } else { "codex" });
+        let has_fixture = fake_codex.is_file();
+        // cmd.exe discards an oversized Cargo PATH, hiding xcopy and icacls from codex.cmd.
+        #[cfg(windows)]
+        let inherited_path = if has_fixture {
+            std::env::join_paths(windows_installer_fixture_paths()?)?
+        } else {
+            inherited_path
+        };
         let shadowed_path = std::env::join_paths(
             std::iter::once(path_shadow.to_path_buf())
                 .chain(std::env::split_paths(&inherited_path)),
         )?;
         command.env("PATH", shadowed_path);
-        let fake_codex = path_shadow.join(if cfg!(windows) { "codex.cmd" } else { "codex" });
-        if fake_codex.exists() {
+        if has_fixture {
             command
                 .env("PROJECTATLAS_CODEX_COMMAND", fake_codex)
                 .env_remove("PROJECTATLAS_SKIP_CODEX_PLUGIN_UPDATE")

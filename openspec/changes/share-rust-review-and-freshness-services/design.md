@@ -86,6 +86,10 @@ The Reader fixture checks repeated labels across views. RC1 selected the first u
 
 Run `cargo test --locked -p projectatlas-db --all-features worktree_usage` for aggregate publication, `cargo test --locked -p projectatlas-cli --all-features --bin projectatlas synchronization` for control replacement and catalog races, and `node docs/design/architecture-steering/check_workspace.cjs <installed-executable>` for browser interaction. Compare the same Orders and Payments changes through the local commands (#797), paired and embedded windows (#823) and installed matrix (#857). Keep source publication, agent response and rendered confirmation times separate.
 
+On Windows, the installed development build passed the browser tests for two simultaneous readers, source changes, scoped review, revocation, worktree totals and recovery. With hooks and Atlas MCP disabled, Codex CLI found the Orders to Payments call from the HTTP request, handler, contract and tests. The original checkout kept its exception. In a sibling, the agent diagnosed the broken input check and corrected it after a failed test and a request for changes. Both windows showed the verified decision. After shutdown the local CLI returned the same history.
+
+The Codex in-app browser also rendered a highlight on the approved relationship, kept the selection during an activity change and refused another read after sharing stopped. A local test host supplied that grant. The restricted resource ran in a browser iframe with a test host. Neither exercise establishes delivery by the installed chat hosts. That work remains with #823 and the installed candidate checks in #857.
+
 ### Capabilities
 
 #### What updates, when, and who decides
