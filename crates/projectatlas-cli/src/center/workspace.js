@@ -190,7 +190,9 @@ if (token || embedded) {
       b.append(element("span",name,"full"),element("span",["Overview","Architecture","Graph","Tokens"][i],"short"));
       nav.append(b);
     });
-    nav.append(rail,outline);
+    nav.append(outline,rail);
+    picker.disabled=scopes.length===1;
+    picker.setAttribute("aria-label","Worktree");
     expandDetails(false);
     scopes.forEach(s=>picker.append(new Option(scopeLabel(s),s.alias)));
     picker.onchange = () => {changeScope(picker.selectedIndex); show(page);};
@@ -748,7 +750,8 @@ if (token || embedded) {
       panel.append(raw);
     }
     function render(r) {
-      surface.append(element("h2",repository?"Retained repository totals":scopeLabel(here())+" · local events"));
+      if(repository || scopes.length>1) surface.append(element("h2",
+        repository?"Retained repository totals":scopeLabel(here())+" · local events"));
       if(r.trend) {
         const t=r.trend;
         surface.append(element("p","Estimated savings by "+range+" · "+t.estimator+" · "+t.detail_availability));
@@ -874,7 +877,8 @@ if (token || embedded) {
     const previous=rail.contains(document.activeElement)?document.activeElement.dataset.lane:null;
     const top=nav.scrollTop;
     rail.hidden=!rows.length;
-    updateLabel(roster,"Agents · "+rows.filter(item=>item.status==="active").length+" active");
+    const activeCount=rows.filter(item=>item.status==="active").length;
+    updateLabel(roster,activeCount?"Agents · "+activeCount+" active":"Agents");
     for(const lane of rail.querySelectorAll(".lane")) lane.remove();
     for(const item of rows) {
       const {row,key,i,a,status}=item;
@@ -1029,7 +1033,8 @@ if (token || embedded) {
   }
   // Keep the canvas point under the cursor fixed. Extra space around a
   // manually positioned diagram lets even its outer nodes reach the center.
-  function camera(pane,map,footer,width,height,saved) {
+  function camera(pane,map,footer,width,height,saved,entryX) {
+    let restingLeft=0;
     const percent=element("span","","magnification");
     const scale=()=>Number(map.style.zoom || 1);
     const center=()=>[pane.clientWidth/2,pane.clientHeight/2];
@@ -1045,10 +1050,13 @@ if (token || embedded) {
         // Keep tall or wide maps readable. Re-evaluate on resize.
         const readable=Math.max(.85,Math.min(1,(pane.clientWidth-4)/width));
         setScale(readable);
-        pane.scrollTo(0,0);
+        // Keep the entry point of a directed map visible without shrinking its labels.
+        pane.scrollTo(entryX*readable-pane.clientWidth/2,0);
+        restingLeft=pane.scrollLeft;
         return;
       }
       setScale(z);
+      restingLeft=0;
       pane.scrollTo(0,0);
     }
     function place(z,x,y,margin) {
@@ -1072,6 +1080,7 @@ if (token || embedded) {
       const z=Math.min(1,(pane.clientWidth-4)/width,(pane.clientHeight-4)/height);
       pane.classList.remove("manual");
       pane.classList.add("overview");
+      restingLeft=0;
       map.style.margin="";
       setScale(z);
       pane.scrollTo(0,0);
@@ -1096,7 +1105,7 @@ if (token || embedded) {
     };
     // A native scrollbar, touch pan or keyboard scroll is also a user position.
     pane.onscroll=()=>{
-      if(!pane.classList.contains("manual") && (pane.scrollLeft || pane.scrollTop)) zoom(scale());
+      if(!pane.classList.contains("manual") && (pane.scrollLeft!==restingLeft || pane.scrollTop)) zoom(scale());
     };
     if(drag) pane.classList.add("dragging");
     pane.onpointerdown=e=>{
@@ -1481,10 +1490,10 @@ if (token || embedded) {
     }
     read(null);
   }
-  function pageControls(s,catalog,hierarchy) {
+  function pageControls(s,catalog,hierarchy,viewActions=tools) {
     const trail=s.extra?.trail || [];
     if(s.catalog?.hasProposals) {
-      tools.append(trail.length?button("Authored diagrams",()=>browseProposals([])):
+      viewActions.append(trail.length?button("Authored diagrams",()=>browseProposals([])):
         button("Agent proposals",()=>browseProposals([null])));
     }
     if(hierarchy?.subjects) {
@@ -1651,6 +1660,7 @@ if (token || embedded) {
     const report=element("div","","recorded");
     const change=element("h3","");
     change.setAttribute("role","status");
+    change.tabIndex=-1;
     const detail=element("div","");
     const body=element("div","","historyBody");
     body.append(list,report);
@@ -1698,6 +1708,7 @@ if (token || embedded) {
     const label=row=>names[row.change.action]+" · "+row.title;
     function showModel(at,after=null) {
       for(const row of list.querySelectorAll("[data-revision]")) row.setAttribute("aria-pressed",String(row.dataset.revision===at));
+      if(detail.contains(document.activeElement)) change.focus({preventScroll:true});
       change.textContent="Reading revision "+at+"…";
       detail.replaceChildren();
       fetchHistory({at,after},({event,entries,next_after,names:namesById})=>{
@@ -1727,6 +1738,8 @@ if (token || embedded) {
     }
     const cursors=[null];
     function changes() {
+      const paging=list.contains(document.activeElement);
+      if(paging) change.focus({preventScroll:true});
       list.replaceChildren(element("p","Reading changes…"));
       detail.replaceChildren();
       change.textContent="";
@@ -1743,6 +1756,8 @@ if (token || embedded) {
         if(next_before) list.append(button("Older changes",()=>{cursors.push(next_before);changes();}));
         list.scrollTop=0;
         if(entries.length) showModel(entries[0].revision);
+        if(paging && document.activeElement===change)
+          list.querySelector("button")?.focus({preventScroll:true});
       });
     }
     changes();
@@ -1862,17 +1877,17 @@ if (token || embedded) {
     const trailNames=stack.map(item=>lookup(item.id)?.title || "Historical");
     route.title=trailNames.concat(view.title).join(" / ");
     if(stack.length) route.append((stack.length>1?"… / ":"")+trailNames.at(-1)+" / ");
+    const viewActions=element("div","","viewOptions");
     const owner=hierarchy?.owner;
     route.append(element("b",owner?hierarchy.path(owner):view.title));
     if(!hierarchy) route.append(locationLabel);
     if(hierarchy?.branches.size>1 && !directory?.partial) {
       if(owner && owner!==hierarchy.top)
         tools.append(button("← Back",()=>changeLevel(owner.review.parent ?? undefined,owner.id)));
-      tools.append(button(level===null?"Top level":"All levels",()=>changeLevel(level===null?undefined:null)));
+      viewActions.append(button(level===null?"Top level":"All levels",()=>changeLevel(level===null?undefined:null)));
     }
     tools.append(route);
-    pageControls(s,catalog,hierarchy);
-    history();
+    pageControls(s,catalog,hierarchy,viewActions);
     const tabs=element("div","","switcher");
     for(const v of model.views){
       const b=button(model.views.filter(x=>x.kind===v.kind).length>1?v.title:names[v.kind],()=>open(v.id),"choice");
@@ -1909,7 +1924,7 @@ if (token || embedded) {
       put(details,"Catalog revision",short(catalog.digest));
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
     }
-    if(!embedded) tools.append(button("About this view",()=>{expandDetails(true);explain();sharedSelection?.reconcile();}));
+    if(!embedded) viewActions.append(button("About this view",()=>{expandDetails(true);explain();sharedSelection?.reconcile();}));
     if(selected){
       const follow=button(following?(target?"Following":"Follow paused"):"Follow agent",()=>{following=!following;show(1);});
       follow.disabled=!target&&!following;
@@ -2118,17 +2133,34 @@ if (token || embedded) {
       }
     }
     if(overflow.childElementCount) surface.append(overflow);
-    if(!embedded) tools.append(button("Find in diagram",()=>findInDiagram(view,catalog.digest,
-      [...cards.values(),...links].map(({row,b})=>({
-        title:row.from?b.title:row.label, file:row.source?.path || "",
-        key:b.dataset.key,kind:row.from?"Connections":"Components"
-      })))));
+    if(!embedded) {
+      history();
+      const findButton=button("Find",()=>findInDiagram(view,catalog.digest,
+        [...cards.values(),...links].map(({row,b})=>({
+          title:row.from?b.title:row.label, file:row.source?.path || "",
+          key:b.dataset.key,kind:row.from?"Connections":"Components"
+        }))));
+      findButton.setAttribute("aria-label","Find in diagram");
+      tools.append(findButton);
+    }
+    if(viewActions.childElementCount>1 && "popover" in viewActions) {
+      const more=button("…",null,"moreViews");
+      more.title="More view options";
+      more.setAttribute("aria-label",more.title);
+      viewActions.popover="auto";
+      more.popoverTargetElement=viewActions;
+      viewActions.addEventListener("click",event=>{
+        if(event.target.closest("button")) viewActions.hidePopover();
+      },true);
+      tools.append(more,viewActions);
+    } else tools.append(...viewActions.children);
 
     const footer=element("footer","");
     if(hierarchy) footer.append(locationLabel);
     if(!live()) footer.append(element("span","Historical · "+s.status));
     surface.append(footer);
-    cameraObserver=camera(viewport,map,footer,width,height,positions.get(viewKey));
+    cameraObserver=camera(viewport,map,footer,width,height,positions.get(viewKey),
+      directed && rows[0].length===1 ? width/2 : 0);
     const chosen=cards.get(focus) || links.find(l=>l.b.dataset.key===focus);
     if(chosen){
       select(chosen.row,focus);

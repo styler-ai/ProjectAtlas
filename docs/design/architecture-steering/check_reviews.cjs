@@ -520,8 +520,9 @@ async function check(){
     assert.equal(await history.locator(".recorded").getByText(moved.title,{exact:true}).count(),0);
     assert.equal(await history.locator("textarea,[data-key]").count(),0);
     assert.equal(await tabs[1].getByRole("dialog").count(),0);
-    await button(page,"Older changes").click();
+    await button(page,"Older changes").press("Enter");
     await button(page,"Newer changes").waitFor();
+    assert.ok(await button(page,"Newer changes").evaluate(b=>b===document.activeElement));
     await button(page,"Return to Live").click();
     assert.equal(await page.locator(".magnification").textContent(),liveScale);
     assert.equal(await item.getAttribute("aria-pressed"),"true");
@@ -557,10 +558,18 @@ async function check(){
     writeFileSync(join(cwd,"atlas.architecture.json"),JSON.stringify({version:1,root_view:"a",views}));
     // Publishing 64 new source files together can exceed the observer's incremental limit.
     cli(["scan","."]);
+    const options=button(page,"More view options");
+    await page.locator(".viewOptions").getByText("Authored diagrams").waitFor({state:"attached"});
+    await options.press("Enter");
+    await button(page,"Authored diagrams").waitFor();
+    await page.keyboard.press("Escape");
+    assert.ok(await options.evaluate(node=>node===document.activeElement));
+    await options.click();
     await button(page,"Authored diagrams").click();
     await page.locator('[data-key="a49"]').waitFor();
     await button(page,"Authored b").click();
     await page.locator('[data-key="b49"]').waitFor();
+    await options.click();
     await button(page,"Agent proposals").click();
     await page.locator('[data-key="@reference"]').waitFor();
     await server.close();

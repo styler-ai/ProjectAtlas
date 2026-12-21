@@ -21,7 +21,30 @@ nav .brand{margin:0 6px 22px}
 #tools:empty{display:none}
 .switcher{margin-left:auto;border:1px solid var(--line);border-radius:7px;padding:3px;gap:2px}
 .choice{width:auto;min-height:31px;font-size:13px;font-weight:500;margin:0;padding:4px 10px}
-#surface,#details{min-height:520px;min-width:0}
+#surface,#details{min-width:0}
+#surface:has(.agentRow,.metric){overflow:hidden}
+#surface:has(.metric)>p{padding:10px 16px}
+#surface:has(.metric)>.action{width:calc(100% - 24px);margin:8px 12px}
+#surface .metric,#surface .agentRow{padding-block:12px}
+#surface :is(.agentRow,.metric):last-child{border-bottom:0}
+#surface :is(.agentRow,.metric):focus-visible{outline-offset:-3px}
+#bar label:has(select:disabled) span{display:none}
+#worktrees:disabled{appearance:none;opacity:1;color:var(--ink);font-weight:600;background:none;border:none;padding:0;cursor:default}
+#tools .route{margin-right:auto;min-width:0;overflow-wrap:anywhere}
+#tools .route b{font-size:17px}
+#tools:has(.route)>.action:not(:hover),#tools .moreViews:not(:hover),#toggleDetails:not(:hover){background:none;border-color:transparent}
+.moreViews{font-size:20px;line-height:1;min-width:38px;anchor-name:--view-options}
+.viewOptions{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:7px;box-shadow:0 10px 24px #0003;max-width:90vw}
+.viewOptions .action{color:var(--ink);margin:0;border-color:transparent}
+.viewOptions .action:not(:hover){background:none}
+@supports (position-area:bottom span-left){
+  .viewOptions{position-anchor:--view-options;inset:auto;position-area:bottom span-left;justify-self:end;margin:5px 0;position-try-fallbacks:flip-block}
+}
+.center #canvas:has(>.result){background:var(--panel);padding:0 12px}
+.center .result{border:0;border-bottom:1px solid var(--line);margin:0;border-radius:0;padding:10px 8px;overflow-wrap:anywhere}
+.center .result:not(:hover){background:transparent}
+.center .result:focus-visible{outline-offset:-3px}
+.center #graphShell .heading button:not(:hover){border-color:transparent;background:none}
 #desk .workspace{align-items:stretch}
 #details .action{margin:10px 0 0;width:100%}
 #details h3{border-top:1px solid var(--line);padding-top:15px}
@@ -144,14 +167,21 @@ dialog.timeline{padding:20px;width:min(94vw,850px);color:var(--ink)}
 .recorded .action{display:inline-block;margin:4px 8px 0 0}
 .historyBody{display:grid;grid-template-columns: minmax(0,2fr) minmax(0,3fr);gap:20px}
 .timeline button{margin:0}
-.revisions,.recorded{overflow:auto;max-height:60vh;padding:4px}
+.revisions,.recorded{overflow:auto;max-height:60vh;padding:6px;scroll-padding:6px;scrollbar-gutter:stable;
+  background:linear-gradient(var(--panel) 30%,transparent) top/100% 24px local,
+    linear-gradient(transparent,var(--panel) 70%) bottom/100% 24px local,
+    linear-gradient(#0004,transparent) top/100% 10px scroll,
+    linear-gradient(transparent,#0004) bottom/100% 10px scroll;
+  background-repeat:no-repeat}
+.recorded h3:focus-visible{outline-offset:0}
+.revisions button:focus-visible{outline-offset:-3px}
 .revisions button{width:100%;margin-bottom:4px;text-align:left;overflow-wrap:anywhere}
 .revisions [aria-pressed=false]:not(:hover){background:transparent;border-color:transparent;color:var(--ink)}
 .timeline small{color:var(--sub)}
 .revisions small{display:inline-block;font-variant-numeric:tabular-nums;margin-right:8px}
 .recorded p{margin-block:8px}
 .recorded li{display:flex;flex-direction:column;gap:3px;padding:10px 0;border-bottom:1px solid var(--line)}
-.recorded li[data-changed]{color:var(--mint)}
+.recorded li[data-changed]{color:var(--mint);border-inline-start:3px solid currentColor;padding-inline-start:10px}
 .recorded ul{padding:0;list-style:none}
 .recorded li span{display:block;color:var(--sub)}
 @media(max-width:680px){
@@ -179,9 +209,14 @@ dialog.finder{width:min(700px,94vw);padding:20px}
   .tab .short{display:inline}
   .tab .full{display:none}
   .lane{width:100%}
-  .center #bar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:5px 10px;gap:6px}
+  .center #bar{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;padding:5px 10px;gap:6px}
   #bar label span,#bar .brand{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  html:not([data-embedded]) #health{grid-row:2;grid-column:1/-1;text-align:left}
+  html:not([data-embedded]) #health.warn{grid-row:2;grid-column:1/-1;text-align:left}
+  #toggleDetails{grid-column:3;grid-row:1}
+  #tools .route b{font-size:15px}
+  .center #graphShell .heading{gap:4px}
+  .center #graphShell .heading h1{width:auto;font-size:18px;margin-right:auto}
+  .center #graphShell .heading button{font-size:13px;padding:4px 6px}
   #bar .paired{grid-column:1/-1}
   #worktrees{width:100%;max-width:none;padding-inline:6px}
   #health{margin:0;text-align:center;overflow-wrap:anywhere;font-size:13px}
