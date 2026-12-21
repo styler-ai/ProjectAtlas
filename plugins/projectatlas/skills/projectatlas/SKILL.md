@@ -48,9 +48,7 @@ Use `atlas memory status` for capacity and revision state and `atlas memory vali
 
 ## Architecture checkpoints
 
-For architecture work, recover the current assignment and run `atlas architecture pending` in the same checkout at a checkpoint or handoff. Follow the subject and path continuations separately. Inspect the proposal and history before assessing it. On a project with no model, identify the responsibility, callers, contracts and tests from the checkout. Explain the evidence and gaps before proposing a component or relationship. A file name or graph edge cannot establish intent.
-
-Submit only within the assigned scope and current evidence revision. Claim once before assessing. If ownership or evidence changes, compare your draft with a fresh inspection. Keep decisions and test attestations with their authorized reviewers. See the [command guide](references/short-cli.md) and [review workflow](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/agent-integration.md#recover-and-submit-an-architecture-review). Recovery works with the Center closed and without hook delivery.
+Run `atlas architecture pending` at handoff, even without hooks or an open Center. Check responsibilities against callers, contracts and tests. Propose only what the evidence supports and state any gaps. Inspect history and claim once before assessing within your assignment. Recheck drafts if evidence or ownership changes. Leave decisions and verification to [authorized reviewers](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/agent-integration.md#recover-and-submit-an-architecture-review).
 
 ## Worktree MCP Workflow
 

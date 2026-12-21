@@ -4380,16 +4380,24 @@ fn supported_predecessor_recovery_preserves_explicit_database_selection()
             return Err(io::Error::other("CLI recovery created the default database").into());
         }
 
+        let before = fs::read(&mcp_db)?;
         let mut mcp = McpContractSession::spawn(&executable, &repo, &mcp_db)?;
         let mcp_result = (|| -> Result<(), Box<dyn Error>> {
-            let migration = mcp.call_tool_error("atlas_token_report", &json!({}))?;
-            if !migration.contains("schema_migration_required")
-                || !migration.contains("same MCP server/database binding")
-            {
-                return Err(io::Error::other(format!(
-                    "MCP recovery did not preserve the configured database binding: {migration}"
-                ))
-                .into());
+            for arguments in [
+                json!({}),
+                json!({"trend_window":"day"}),
+                json!({"session":"a"}),
+            ] {
+                let migration = mcp.call_tool_error("atlas_token_report", &arguments)?;
+                if !migration.contains("schema_migration_required")
+                    || !migration.contains("same MCP server/database binding")
+                    || fs::read(&mcp_db)? != before
+                {
+                    return Err(io::Error::other(format!(
+                        "MCP report {arguments} changed the predecessor or lost recovery: {migration}"
+                    ))
+                    .into());
+                }
             }
             mcp.call_tool("atlas_init", &json!({"no_scan": true}))?;
             let settings = mcp.call_tool("atlas_settings", &json!({}))?;

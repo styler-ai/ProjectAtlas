@@ -1266,7 +1266,8 @@ fn synchronize_registered_worktree_usage_with_catalog_validation<T>(
     before_catalog_validation: impl FnOnce() -> Result<(), CliError>,
     read: impl FnOnce(&AtlasStore) -> DbResult<T>,
 ) -> Result<T, CliError> {
-    let control = open_existing_atlas_store_for_project(control_db, control_root)?;
+    // Publishing a usage snapshot requires a writer, but a report cannot authorize migration.
+    let control = open_current_store(control_db, control_root)?;
     require_synchronization_control_identity(&control, expected_control_project)?;
     let verify = |session: &LiveTokenRead<'_>| -> Result<(), CliError> {
         session.budget.check(IndexWorkStage::Publication)?;
@@ -3044,21 +3045,28 @@ pub(crate) fn open_atlas_store_for_project(
     open_atlas_store_for_project_with_location_validator(path, root, validate_database_location)
 }
 
-/// Open the exact current checkout for authored writes, without creating or migrating it.
+/// Open the exact current checkout for writes without creating or migrating it.
 pub(crate) fn open_current_store(path: &Path, root: &Path) -> Result<AtlasStore, CliError> {
-    let admission = preflight_managed_database(path, root)?;
-    let path = admitted_database_path(path, admission.as_ref());
-    AtlasStore::open_current_for_project(path, root).map_err(project_store_error)
+    open_initialized_store(path, root, AtlasStore::open_current_for_project)
 }
 
-/// Open initialized storage without permitting absent or empty schema creation.
+/// Open initialized storage for an operation that permits schema migration.
 pub(crate) fn open_existing_atlas_store_for_project(
     path: &Path,
     root: &Path,
 ) -> Result<AtlasStore, CliError> {
+    open_initialized_store(path, root, AtlasStore::open_existing_for_project)
+}
+
+/// Enforce location checks and preserve init guidance for every initialized-store policy.
+fn open_initialized_store(
+    path: &Path,
+    root: &Path,
+    open: fn(&Path, &Path) -> DbResult<AtlasStore>,
+) -> Result<AtlasStore, CliError> {
     let admission = preflight_managed_database(path, root)?;
     let path = admitted_database_path(path, admission.as_ref());
-    AtlasStore::open_existing_for_project(path, root).map_err(|source| {
+    open(path, root).map_err(|source| {
         if matches!(source, projectatlas_db::DbError::InitializationRequired) {
             index_init_required(root, path)
         } else {
@@ -3088,15 +3096,7 @@ pub(crate) fn open_atlas_store_read_only_for_project(
     path: &Path,
     root: &Path,
 ) -> Result<AtlasStore, CliError> {
-    let admission = preflight_managed_database(path, root)?;
-    let path = admitted_database_path(path, admission.as_ref());
-    AtlasStore::open_read_only_for_project(path, root).map_err(|source| {
-        if matches!(source, projectatlas_db::DbError::InitializationRequired) {
-            index_init_required(root, path)
-        } else {
-            project_store_error(source)
-        }
-    })
+    open_initialized_store(path, root, AtlasStore::open_read_only_for_project)
 }
 
 /// Preserve typed selected-root mismatch diagnostics across store adapters.
