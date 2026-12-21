@@ -10,6 +10,9 @@ mod mcp;
 mod memory;
 mod project_state;
 mod runtime;
+#[cfg(test)]
+#[path = "../../projectatlas-db/src/schema/fixtures.rs"]
+mod schema_fixtures;
 mod structural;
 mod token_tui;
 

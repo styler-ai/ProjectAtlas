@@ -11181,20 +11181,6 @@ mod tests {
         Ok(())
     }
 
-    /// Downgrade a current fixture to the released schema-19 worktree shape.
-    fn drop_native_worktree_identity_schema(
-        connection: &rusqlite::Connection,
-    ) -> rusqlite::Result<()> {
-        crate::memory::drop_fixture_schema(connection)?;
-        connection.execute_batch(
-            "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
-             DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
-             ALTER TABLE worktree_registrations DROP COLUMN git_common_directory_identity;
-             ALTER TABLE worktree_registrations DROP COLUMN git_administrative_directory_identity;
-             ALTER TABLE worktree_registrations DROP COLUMN last_root_identity;",
-        )
-    }
-
     #[test]
     fn synchronization_control_identity_rejects_replacement_without_caller_identity()
     -> Result<(), Box<dyn Error>> {
@@ -11304,7 +11290,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            crate::memory::drop_fixture_schema(&connection)?;
+            crate::schema_fixtures::drop_memory_atlas_schema(&connection)?;
             connection.execute(
                 "UPDATE metadata SET value = ?1 WHERE key = 'schema_version'",
                 [NATIVE_WORKTREE_SCHEMA.to_string()],
@@ -11358,7 +11344,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            drop_native_worktree_identity_schema(&connection)?;
+            crate::schema_fixtures::drop_worktree_native_identity_schema(&connection)?;
             connection.execute_batch(
                 "DROP TABLE project_root_identity;
                  DROP TABLE IF EXISTS graph_identity_rejections;
@@ -11624,7 +11610,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &bound_root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            drop_native_worktree_identity_schema(&connection)?;
+            crate::schema_fixtures::drop_worktree_native_identity_schema(&connection)?;
             connection.execute_batch(
                 "DROP TABLE project_root_identity;
                  DROP TABLE IF EXISTS graph_identity_rejections;
@@ -11692,7 +11678,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &raw_root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            drop_native_worktree_identity_schema(&connection)?;
+            crate::schema_fixtures::drop_worktree_native_identity_schema(&connection)?;
             connection.execute_batch(
                 "DROP TABLE project_root_identity;
                  DROP TABLE IF EXISTS graph_identity_rejections;

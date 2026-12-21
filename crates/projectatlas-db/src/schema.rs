@@ -2966,36 +2966,10 @@ fn legacy_worktree_native_identity(
     CanonicalProjectRoot::from_persisted_path(path).map_err(DbError::from)
 }
 
-/// Remove the worktree identity extension and subsequent authored memory
-/// tables when projecting a fresh fixture onto a released predecessor.
 #[cfg(test)]
-pub(crate) fn drop_worktree_native_identity_schema(connection: &Connection) -> DbResult<()> {
-    drop_memory_atlas_schema(connection)?;
-    connection.execute_batch(
-        "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
-         DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
-         ALTER TABLE worktree_registrations DROP COLUMN git_common_directory_identity;
-         ALTER TABLE worktree_registrations DROP COLUMN git_administrative_directory_identity;
-         ALTER TABLE worktree_registrations DROP COLUMN last_root_identity;",
-    )?;
-    Ok(())
-}
-
-/// Project a fresh fixture onto the schema before Memory Atlas existed.
+mod fixtures;
 #[cfg(test)]
-pub(crate) fn drop_memory_atlas_schema(connection: &Connection) -> DbResult<()> {
-    connection.execute_batch(
-        "DROP TABLE IF EXISTS architecture_inputs;
-         DROP TABLE IF EXISTS architecture_impact;
-         DROP TABLE IF EXISTS architecture_reviews;
-         DROP TABLE IF EXISTS memory_atlas_handoffs;
-         DROP TABLE IF EXISTS memory_atlas_checkpoints;
-         DROP TABLE IF EXISTS memory_atlas_assignments;
-         DROP TABLE IF EXISTS memory_atlas_facts;
-         DROP TABLE IF EXISTS memory_atlas_state;",
-    )?;
-    Ok(())
-}
+pub(crate) use fixtures::{drop_memory_atlas_schema, drop_worktree_native_identity_schema};
 
 /// Prepare a fixture from before worktree, root identity and Memory Atlas storage.
 #[cfg(test)]
@@ -4314,9 +4288,7 @@ mod tests {
             let database = temp.path().join(format!("native-predecessor-{version}.db"));
             let store = AtlasStore::open_for_project(&database, &root)?;
             if version == MEMORY_SCHEMA_VERSION {
-                store
-                    .connection
-                    .execute_batch("DROP TABLE architecture_inputs; DROP TABLE architecture_impact; DROP TABLE architecture_reviews;")?;
+                fixtures::drop_review_schema(&store.connection)?;
             } else if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
                 drop_memory_atlas_schema(&store.connection)?;
             } else {
@@ -4423,9 +4395,7 @@ mod tests {
             100,
         )?;
         let memory = store.memory_store_state()?;
-        store
-            .connection
-            .execute_batch("DROP TABLE architecture_inputs; DROP TABLE architecture_impact; DROP TABLE architecture_reviews;")?;
+        fixtures::drop_review_schema(&store.connection)?;
         set_metadata(
             &store.connection,
             SCHEMA_VERSION_KEY,

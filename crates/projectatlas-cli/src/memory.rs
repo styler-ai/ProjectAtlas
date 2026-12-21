@@ -62,19 +62,6 @@ pub(crate) enum MemoryCommand {
     },
 }
 
-/// Remove the unreleased authored tables from a test fixture prepared as an older schema.
-#[cfg(test)]
-pub(crate) fn drop_fixture_schema(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "DROP TABLE IF EXISTS architecture_reviews;
-         DROP TABLE IF EXISTS memory_atlas_handoffs;
-         DROP TABLE IF EXISTS memory_atlas_checkpoints;
-         DROP TABLE IF EXISTS memory_atlas_assignments;
-         DROP TABLE IF EXISTS memory_atlas_facts;
-         DROP TABLE IF EXISTS memory_atlas_state;",
-    )
-}
-
 /// Capability and accounting that can be included in ordinary settings without private content.
 #[derive(Debug, Serialize)]
 pub(crate) struct MemorySettings {

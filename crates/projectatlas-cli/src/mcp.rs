@@ -10787,20 +10787,6 @@ mod tests {
         )
     }
 
-    /// Downgrade a current fixture to the released schema-19 worktree shape.
-    fn drop_native_worktree_identity_schema(
-        connection: &rusqlite::Connection,
-    ) -> rusqlite::Result<()> {
-        crate::memory::drop_fixture_schema(connection)?;
-        connection.execute_batch(
-            "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
-             DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
-             ALTER TABLE worktree_registrations DROP COLUMN git_common_directory_identity;
-             ALTER TABLE worktree_registrations DROP COLUMN git_administrative_directory_identity;
-             ALTER TABLE worktree_registrations DROP COLUMN last_root_identity;",
-        )
-    }
-
     /// Execute one test-owned Git fixture command and retain exact diagnostics on failure.
     fn run_fixture_command(command: &mut StdCommand) -> Result<String, Box<dyn std::error::Error>> {
         let output = command.output()?;
@@ -14933,7 +14919,7 @@ mod tests {
         // display is lossless (Windows); Unix must reject that non-injective
         // predecessor before any write. Schema 20 retains the typed singleton
         // and is the common predecessor for this alias-routed lifecycle test.
-        drop_native_worktree_identity_schema(&incomplete_current)?;
+        crate::schema_fixtures::drop_worktree_native_identity_schema(&incomplete_current)?;
         incomplete_current.execute_batch(
             "DROP TABLE graph_identity_rejections;
              UPDATE metadata SET value = '20' WHERE key = 'schema_version';",
@@ -18013,7 +17999,7 @@ mod tests {
         drop(writer);
         let database = root.join(".projectatlas/projectatlas.db");
         let predecessor = rusqlite::Connection::open(&database)?;
-        drop_native_worktree_identity_schema(&predecessor)?;
+        crate::schema_fixtures::drop_worktree_native_identity_schema(&predecessor)?;
         predecessor.execute_batch(
             "DROP TABLE graph_identity_rejections;
              UPDATE metadata SET value = '20' WHERE key = 'schema_version';",
@@ -18449,7 +18435,7 @@ mod tests {
         let store = open_atlas_store_for_project(&database, &root)?;
         drop(store);
         let predecessor = rusqlite::Connection::open(&database)?;
-        drop_native_worktree_identity_schema(&predecessor)?;
+        crate::schema_fixtures::drop_worktree_native_identity_schema(&predecessor)?;
         predecessor.execute_batch(
             "DROP TABLE project_root_identity;
              DROP TABLE IF EXISTS graph_identity_rejections;
@@ -18590,7 +18576,7 @@ mod tests {
         let store = AtlasStore::open_for_project(&database, &raw_root)?;
         drop(store);
         let predecessor = rusqlite::Connection::open(&database)?;
-        drop_native_worktree_identity_schema(&predecessor)?;
+        crate::schema_fixtures::drop_worktree_native_identity_schema(&predecessor)?;
         predecessor.execute_batch(
             "DROP TABLE project_root_identity;
              DROP TABLE IF EXISTS graph_identity_rejections;
@@ -18753,7 +18739,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &bound_root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            drop_native_worktree_identity_schema(&connection)?;
+            crate::schema_fixtures::drop_worktree_native_identity_schema(&connection)?;
             connection.execute_batch(
                 "DROP TABLE project_root_identity;
                  DROP TABLE IF EXISTS graph_identity_rejections;
@@ -18862,7 +18848,7 @@ mod tests {
         let store = open_atlas_store_for_project(&raw_database, &raw_root)?;
         drop(store);
         let predecessor = rusqlite::Connection::open(&raw_database)?;
-        drop_native_worktree_identity_schema(&predecessor)?;
+        crate::schema_fixtures::drop_worktree_native_identity_schema(&predecessor)?;
         predecessor.execute_batch(
             "DROP TABLE project_root_identity;
              DROP TABLE IF EXISTS graph_identity_rejections;
@@ -18924,7 +18910,7 @@ mod tests {
             "UPDATE metadata SET value = ?1 WHERE key = 'project_root'",
             [collision_slash_root.to_string_lossy().into_owned()],
         )?;
-        drop_native_worktree_identity_schema(&collision_predecessor)?;
+        crate::schema_fixtures::drop_worktree_native_identity_schema(&collision_predecessor)?;
         collision_predecessor.execute_batch(
             "DROP TABLE project_root_identity;
              DROP TABLE IF EXISTS graph_identity_rejections;
