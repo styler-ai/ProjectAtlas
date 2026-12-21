@@ -95,6 +95,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** the user changes date range or worktree coverage
 - **THEN** reconcile accessible charts, table and inspector against Rust overview and gross trend with signed estimates, missing origins and sync time.
 
+#### Scenario: Center identity
+
+- **WHEN** the local or embedded header appears in a light or dark theme
+- **THEN** show Ani beside AtlasArchitect when space permits. Expose one accessible product name. Preserve navigation and project controls in narrow windows and when artwork is unavailable.
+
 #### Scenario: Portable themes
 
 - **WHEN** the user imports Tokyo Night Sky, selects it and reopens the app
