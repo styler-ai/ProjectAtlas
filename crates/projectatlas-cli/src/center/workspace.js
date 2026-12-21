@@ -2783,7 +2783,7 @@ if (token || embedded) {
       byId("desk").hidden=true;
     });
   } else {
-    setupAppearance(data=>api({op:"appearance",save:data},new AbortController()));
+    openGraphPresets=setupAppearance(data=>api({op:"appearance",save:data},new AbortController()));
     document.addEventListener("visibilitychange",visibility);
     poll();
   }

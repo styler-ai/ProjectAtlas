@@ -59,7 +59,7 @@ pub(super) enum Request {
         selection: ContentSelection,
         /// Optional service relation family.
         relation: Option<String>,
-        /// One or two hops.
+        /// Up to four cursor-bound levels for a local graph. Other projections keep their own bound.
         depth: u32,
         /// Opaque service continuation for this query.
         cursor: Option<String>,
@@ -175,7 +175,7 @@ fn project(
             cursor,
             ..
         } => {
-            if !(1..=2).contains(depth) {
+            if !(1..=4).contains(depth) || ((*map || *communities) && *depth > 2) {
                 return Err(invalid("depth_limit"));
             }
             let limits = GraphLimits::new(24, 4, *depth, OUTPUT)
@@ -233,6 +233,7 @@ fn project(
             }
             let draft = load_detailed_relation_page(store, &query, Some(control))?;
             let mut eligibility = Vec::new();
+            let mut links = None;
             let (_, output) =
                 draft.fit_output(Some(control), |page| -> Result<String, CliError> {
                     // The service fits the full report first, then shorter prefixes.
@@ -240,8 +241,11 @@ fn project(
                     if *map && eligibility.is_empty() {
                         eligibility = focus_eligibility(store, page, control)?;
                     }
+                    if !*map && links.is_none() {
+                        links = Some(projectatlas_service::network::local_links(store, page, control)?);
+                    }
                     Ok(serde_json::to_string(
-                        &json!({"snapshot":id, "graph":page,
+                        &json!({"snapshot":id, "graph":page, "links":links,
                             "focus":eligibility.get(..=page.rows.len()),
                             "checkout":checkout.name(),
                             "project":checkout.project,

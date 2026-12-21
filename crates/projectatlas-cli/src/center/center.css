@@ -103,3 +103,7 @@ footer button+button{margin-left:0}
 .networkPlot.highlight .networkFile:not(.near){opacity:.42}
 .networkEdge{color:var(--mint)}
 @media(max-width:580px){.networkPlot{height:53vh}#networkTools select{max-width:47%;flex:1 1 105px}}
+
+.focusPlot .networkFile{background:none;border:none;box-shadow:none;padding:0;min-height:28px}
+.focusPlot .networkFile.focus::before{outline:2px solid var(--mint);outline-offset:4px}
+.focusPlot svg>path:focus-visible{outline:none;stroke-width:4;stroke:var(--gold);opacity:1}

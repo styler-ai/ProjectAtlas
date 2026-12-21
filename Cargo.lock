@@ -2483,6 +2483,8 @@ version = "0.6.0-rc1"
 dependencies = [
  "assert_cmd",
  "blake3",
+ "cap-fs-ext",
+ "cap-std",
  "clap",
  "cssparser",
  "ed25519-dalek",

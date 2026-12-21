@@ -1792,7 +1792,7 @@ fn require_directory(path: &Path, metadata: &Metadata) -> io::Result<()> {
 }
 
 /// Admit a regular non-indirect output entry.
-fn require_regular(path: &Path, metadata: &Metadata) -> io::Result<()> {
+pub(crate) fn require_regular(path: &Path, metadata: &Metadata) -> io::Result<()> {
     if indirect(metadata) || !metadata.is_file() {
         return Err(refusal(
             path,

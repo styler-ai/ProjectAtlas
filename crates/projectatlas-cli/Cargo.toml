@@ -42,6 +42,8 @@ cli = [
 ]
 cli-core = [
     "dep:blake3",
+    "dep:cap-fs-ext",
+    "dep:cap-std",
     "dep:clap",
     "dep:cssparser",
     "dep:getrandom",
@@ -102,6 +104,8 @@ optional-parser-worker = [
 ]
 
 [dependencies]
+cap-fs-ext = { workspace = true, optional = true }
+cap-std = { workspace = true, optional = true }
 getrandom = { workspace = true, optional = true }
 httparse = { workspace = true, optional = true }
 mio = { workspace = true, optional = true }

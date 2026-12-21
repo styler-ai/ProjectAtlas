@@ -461,7 +461,12 @@ async function check() {
     await page.locator(".node[title='next.ts']").waitFor();
     assert.equal(await page.getByLabel("Relation").inputValue(),"imports");
     assert.ok(await page.locator("#inspector").isHidden());
-    await page.locator(".node[title='next.ts']").first().click();
+    const neighbor=page.locator(".node[title='next.ts']").first();
+    const beforeClick=await neighbor.boundingBox();
+    await neighbor.click();
+    // A second click must still hit the same file to open Focus.
+    assert.deepEqual(await neighbor.boundingBox(),beforeClick);
+    await button("Show details").click();
     await page.locator("#inspector").getByText("next.ts",{exact:true}).first().waitFor();
     assert.equal(await page.locator("#toggleDetails").getAttribute("aria-expanded"),"true");
     await page.locator(".node.focus").first().click();

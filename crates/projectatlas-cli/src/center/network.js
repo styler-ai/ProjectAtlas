@@ -33,6 +33,107 @@ function networkPositions(files,links,orbit){
   return points;
 }
 
+const vector=tag=>document.createElementNS("http://www.w3.org/2000/svg",tag);
+const home={x:0,y:0,yaw:0,pitch:0,zoom:1};
+function chooser(name,values,value,change){
+  const select=element("select","");
+  select.setAttribute("aria-label",name);
+  for(const [key,text] of values)select.add(new Option(text,key));
+  select.value=value;
+  select.onchange=()=>change(select.value);
+  return select;
+}
+
+function arrowChooser(change){
+  return chooser("Arrows",[["auto","Auto arrows"],["always","Always show arrows"],["off","Hide arrows"]],arrowMode,value=>{
+    arrowMode=value;
+    change();
+  });
+}
+
+function placeLabels(nodes,positions,ranked,w,h,zoom){
+  // Prefer readable hub names. Pointer and keyboard focus reveal the rest.
+  const labels=[];
+  for(const i of ranked){
+    const {cx,cy,r}=positions[i];
+    const width=Math.min(145,nodes[i].firstChild.textContent.length*7+8);
+    const x=Math.max(width/2,Math.min(cx,w-width/2));
+    const y=[cy+r+13,cy-r-13,cy+r+28,cy-r-28].find(y=>y>10 && y<h-10 &&
+      !labels.some(box=>Math.abs(box.x-x)<(width+box.width)/2+8 && Math.abs(box.y-y)<24) &&
+      !ranked.some(j=>j!==i && Math.abs(positions[j].cx-x)<width/2+positions[j].r && Math.abs(positions[j].cy-y)<positions[j].r+9));
+    const show=labels.length<Math.max(7,Math.round(w*h/44000)*zoom) && y!==undefined && cx>0 && cx<w;
+    if(show)labels.push({x,y,width});
+    nodes[i].classList.toggle("named",show);
+    nodes[i].style.setProperty("--shift",x-cx+"px");
+    nodes[i].style.setProperty("--rise",((y??cy+r+13)-cy-9)+"px");
+  }
+}
+
+function addArrow(svg){
+  const defs=vector("defs"),marker=vector("marker"),tip=vector("path");
+  for(const [k,v] of Object.entries({id:"networkArrow",markerWidth:8,markerHeight:8,refX:7,refY:4,orient:"auto",markerUnits:"userSpaceOnUse"}))marker.setAttribute(k,v);
+  tip.setAttribute("d","M0 0 L8 4 L0 8 Z");marker.append(tip);defs.append(marker);svg.prepend(defs);
+}
+
+function plotControls(stage,camera,paint){
+  const fit=button("Fit",()=>{Object.assign(camera,home);paint();},"");
+  function zoom(factor){camera.zoom=Math.max(.35,Math.min(8,camera.zoom*factor));paint();}
+  const minus=button("−",()=>zoom(1/1.3),""),plus=button("+",()=>zoom(1.3),"");
+  minus.setAttribute("aria-label","Zoom out");plus.setAttribute("aria-label","Zoom in");
+  stage.onwheel=event=>{
+    if(event.ctrlKey || event.metaKey)return;
+    event.preventDefault();zoom(Math.exp(-Math.max(-100,Math.min(100,event.deltaY))*.0025));
+  };
+  let drag;
+  stage.onpointerdown=e=>{
+    if(e.button!==0 || e.target.closest("button,path"))return;
+    drag={x:e.clientX,y:e.clientY};stage.setPointerCapture(e.pointerId);
+  };
+  stage.onpointermove=e=>{
+    if(!drag)return;
+    const x=e.clientX-drag.x,y=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};
+    if(camera.orbit){camera.yaw+=x*.008;camera.pitch+=y*.008;}
+    else {camera.x+=x;camera.y+=y;}
+    paint();
+  };
+  stage.onlostpointercapture=()=>{drag=null;};
+  stage.onkeydown=e=>{
+    if(e.ctrlKey||e.metaKey||e.altKey)return;
+    const step={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+    if(!step)return;
+    e.preventDefault();
+    if(camera.orbit){camera.yaw+=step[0]*.15;camera.pitch+=step[1]*.15;}
+    else{camera.x+=step[0]*30;camera.y+=step[1]*30;}
+    paint();
+  };
+  return [minus,plus,fit];
+}
+
+function linkBends(links){
+  // Spread parallel families and reverse links around the same file pair.
+  const pairs=new Map(),bends=[];
+  links.forEach(({source,target},index)=>{
+    const key=Math.min(source,target)+"/"+Math.max(source,target);
+    if(!pairs.has(key))pairs.set(key,[]);
+    pairs.get(key).push(index);
+  });
+  for(const rows of pairs.values())rows.forEach((index,i)=>{
+    const {source,target}=links[index];
+    bends[index]=(i-(rows.length-1)/2)*(source<target?1:-1);
+  });
+  return bends;
+}
+
+function linkPath(a,b,offset){
+  if(a===b)return "M"+a.cx+" "+a.cy+" c-54 -54 54 -54 "+(a.r+3)+" -5";
+  const dx=b.cx-a.cx,dy=b.cy-a.cy,len=Math.max(1,Math.hypot(dx,dy));
+  const bend=offset*Math.min(32,len/3);
+  const qx=(a.cx+b.cx)/2-dy*bend/len,qy=(a.cy+b.cy)/2+dx*bend/len;
+  const trim=(b.r+3)/Math.max(1,Math.hypot(b.cx-qx,b.cy-qy));
+  const x=b.cx-(b.cx-qx)*trim,y=b.cy-(b.cy-qy)*trim;
+  return "M"+a.cx+" "+a.cy+" Q"+qx+" "+qy+" "+x+" "+y;
+}
+
 function drawNetwork({files,links,truncated},camera,actions) {
   const toolbar=byId("networkTools"),summary=byId("summary"),preview=byId("preview");
   const groups=[...new Set(files.flatMap(f=>f.group==null?[]:[f.group]))];
@@ -48,42 +149,27 @@ function drawNetwork({files,links,truncated},camera,actions) {
   const title=edge=>files[edge.source].path+" "+edge.kind.value+" "+files[edge.target].path;
   const byPath=path=>files.findIndex(file=>file.path===path);
   if(byPath(camera.path)<0) camera.path=null;
-  const defaults={x:0,y:0,yaw:0,pitch:0,zoom:1};
-  if(!camera.zoom) Object.assign(camera,defaults);
+  if(!camera.zoom) Object.assign(camera,home);
   const flat=networkPositions(files,links,false);
   let space;
   const stage=element("div","","networkPlot");
-  const vector=tag=>document.createElementNS("http://www.w3.org/2000/svg",tag);
   const svg=vector("svg");
   svg.setAttribute("aria-hidden","true");
   stage.append(svg);
   toolbar.hidden=false;
   state("Network · "+(truncated?"Partial index sample":"Indexed file links")+" · Metrics for this view");
-  function chooser(name,values,value,change){
-    const select=element("select","");
-    select.setAttribute("aria-label",name);
-    for(const [key,text] of values)select.add(new Option(text,key));
-    select.value=value;
-    select.onchange=()=>change(select.value);
-    return select;
-  }
   const groupOptions=[["","All groups"],...groups.map((id,i)=>[files[id].path,"Group "+(i+1)+" · "+fileLabel(id)])];
   if(files.some(file=>file.group==null)) groupOptions.push(["-","Unconnected in view"]);
   if(!groupOptions.some(([key])=>key===camera.group)) camera.group="";
   const group=chooser("Group",groupOptions,camera.group,value=>{
-    camera.group=value;camera.path=null;Object.assign(camera,defaults);render();describe();
+    camera.group=value;camera.path=null;Object.assign(camera,home);render();describe();
   });
   const metric=chooser("Size by",[["degree","Neighbors"],["rank","PageRank"]],camera.metric||"degree",value=>{
     camera.metric=value;paint();
   });
-  const arrows=chooser("Arrows",[["auto","Auto arrows"],["always","Always show arrows"],["off","Hide arrows"]],camera.arrows||"auto",value=>{
-    camera.arrows=value;highlight();
-  });
+  const arrows=arrowChooser(highlight);
   const mode=button("3D",()=>{camera.orbit=!camera.orbit;render();},"");
-  const fit=button("Fit",()=>{Object.assign(camera,defaults);paint();},"");
-  function zoom(factor){camera.zoom=Math.max(.35,Math.min(8,camera.zoom*factor));paint();}
-  const minus=button("−",()=>zoom(1/1.3),""),plus=button("+",()=>zoom(1.3),"");
-  minus.setAttribute("aria-label","Zoom out");plus.setAttribute("aria-label","Zoom in");
+  const [minus,plus,fit]=plotControls(stage,camera,paint);
   toolbar.append(group,metric,arrows,mode,minus,plus,fit);
   const swap=byId("list");
   swap.hidden=false;
@@ -145,17 +231,7 @@ function drawNetwork({files,links,truncated},camera,actions) {
     stage.append(node);
     return node;
   });
-  // Spread parallel families and reverse links around the same file pair.
-  const pairs=new Map(),bends=[];
-  links.forEach(({source,target},index)=>{
-    const key=Math.min(source,target)+"/"+Math.max(source,target);
-    if(!pairs.has(key))pairs.set(key,[]);
-    pairs.get(key).push(index);
-  });
-  for(const rows of pairs.values())rows.forEach((index,i)=>{
-    const {source,target}=links[index];
-    bends[index]=(i-(rows.length-1)/2)*(source<target?1:-1);
-  });
+  const bends=linkBends(links);
   const strokes=links.map(link=>{
     const path=vector("path");
     path.classList.toggle("document",link.kind.value==="documents");
@@ -181,7 +257,7 @@ function drawNetwork({files,links,truncated},camera,actions) {
       node.setAttribute("aria-pressed",String(files[n].path===camera.path));
     });
     preview.textContent=edge ? title(edge) : i>=0 ? files[i].path :
-      "Dashed lines link documentation · "+(camera.orbit?"Drag to orbit":"Drag to pan")+" · Scroll to zoom";
+      "Hollow points have no links in this sample · Dashed lines link documentation · "+(camera.orbit?"Drag to orbit":"Drag to pan")+" · Scroll to zoom";
     if(!edge && i>=0 && files[i].path===camera.path && inspector.hidden)
       preview.append(" · Double-click to explore or choose Show details");
   }
@@ -196,9 +272,17 @@ function drawNetwork({files,links,truncated},camera,actions) {
       const k=2400/Math.max(1200,2400-depth*Math.cos(b)-y*Math.sin(b));
       return {x:(x*Math.cos(a)+z*Math.sin(a))*k,y:(y*Math.cos(b)-depth*Math.sin(b))*k,z:k};
     });
-    const xs=visible.map(i=>projected[i].x),ys=visible.map(i=>projected[i].y);
+    // Keep disconnected files accessible without letting them shrink the
+    // connected diagram to the middle of the window.
+    const connected=visible.filter(i=>files[i].group!=null);
+    const separate=!camera.orbit && connected.length>=8 && connected.length<visible.length;
+    const frame=separate?connected:visible;
+    const isolated=separate?visible.filter(i=>files[i].group==null):[];
+    const columns=Math.max(1,Math.floor(w/36));
+    const reserve=Math.min(h/3,Math.ceil(isolated.length/columns)*34);
+    const xs=frame.map(i=>projected[i].x),ys=frame.map(i=>projected[i].y);
     const left=Math.min(...xs),top=Math.min(...ys),width=Math.max(...xs)-left,height=Math.max(...ys)-top;
-    const sx=(w-84)/Math.max(width,1),sy=(h-86)/Math.max(height,1);
+    const sx=(w-84)/Math.max(width,1),sy=(h-86-reserve)/Math.max(height,1);
     const scale=Math.min(sx,sy);
     const stretch=camera.orbit || visible.length<8 ? 1 : 2;
     const density=Math.min(1,Math.sqrt(w*h/(visible.length*4800)));
@@ -206,7 +290,13 @@ function drawNetwork({files,links,truncated},camera,actions) {
     const positions=projected.map(({x,y,z},i)=>{
       const r=(4+9*Math.sqrt(files[i][metric.value]/max))*(camera.orbit?z:1)*density;
       const cx=(x-left-width/2)*Math.min(sx,scale*stretch),cy=(y-top-height/2)*Math.min(sy,scale*stretch);
-      return {cx,cy,r};
+      return {cx,cy:cy-reserve/2,r};
+    });
+    isolated.forEach((id,index)=>{
+      const col=index%columns;
+      const count=Math.min(columns,isolated.length-index+col);
+      positions[id].cx=(col-(count-1)/2)*Math.min(48,(w-32)/count);
+      positions[id].cy=h/2-reserve+(Math.floor(index/columns)+.5)*reserve/Math.ceil(isolated.length/columns);
     });
     // Resolve collisions before applying the 2D camera. Keep the 3D projection
     // intact so that users can orbit around objects at different depths.
@@ -230,61 +320,15 @@ function drawNetwork({files,links,truncated},camera,actions) {
       node.style.setProperty("--diameter",2*r+"px");
       node.style.zIndex=camera.orbit?String(Math.round(projected[i].z*10)):"";
     });
-    // Prefer readable hub names. Pointer and keyboard focus reveal the rest.
-    const labels=[];
-    for(const i of [...visible].sort((a,b)=>files[b][metric.value]-files[a][metric.value])){
-      const {cx,cy,r}=positions[i];
-      const width=Math.min(145,fileLabel(i).length*7+8);
-      const x=Math.max(width/2,Math.min(cx,w-width/2));
-      const y=[cy+r+13,cy-r-13].find(y=>y>10 && y<h-10 &&
-        !labels.some(box=>Math.abs(box.x-x)<(width+box.width)/2+8 && Math.abs(box.y-y)<24) &&
-        !visible.some(j=>j!==i && Math.abs(positions[j].cx-x)<width/2+positions[j].r && Math.abs(positions[j].cy-y)<positions[j].r+9));
-      const show=labels.length<Math.max(5,Math.round(w*h/48000)*camera.zoom) && y!==undefined && cx>0 && cx<w;
-      if(show)labels.push({x,y,width});
-      nodes[i].classList.toggle("named",show);
-      nodes[i].style.setProperty("--shift",x-cx+"px");
-      nodes[i].style.setProperty("--rise",((y??cy+r+13)-cy-9)+"px");
-    }
+    const ranked=[...visible].sort((a,b)=>files[b][metric.value]-files[a][metric.value]);
+    placeLabels(nodes,positions,ranked,w,h,camera.zoom);
     for(const n of shown){
       const link=links[n],a=positions[link.source],b=positions[link.target];
-      const dx=b.cx-a.cx,dy=b.cy-a.cy,len=Math.max(1,Math.hypot(dx,dy));
-      const bend=bends[n]*Math.min(32,len/3);
-      const qx=(a.cx+b.cx)/2-dy*bend/len,qy=(a.cy+b.cy)/2+dx*bend/len;
-      const trim=(b.r+3)/Math.max(1,Math.hypot(b.cx-qx,b.cy-qy));
-      const x=b.cx-(b.cx-qx)*trim,y=b.cy-(b.cy-qy)*trim;
-      strokes[n].setAttribute("d","M"+a.cx+" "+a.cy+" Q"+qx+" "+qy+" "+x+" "+y);
+      strokes[n].setAttribute("d",linkPath(a,b,bends[n]));
     }
     highlight();
   }
-  const defs=vector("defs"),marker=vector("marker"),tip=vector("path");
-  for(const [k,v] of Object.entries({id:"networkArrow",markerWidth:8,markerHeight:8,refX:7,refY:4,orient:"auto",markerUnits:"userSpaceOnUse"}))marker.setAttribute(k,v);
-  tip.setAttribute("d","M0 0 L8 4 L0 8 Z");marker.append(tip);defs.append(marker);svg.prepend(defs);
-  stage.onwheel=event=>{
-    if(event.ctrlKey || event.metaKey)return;
-    event.preventDefault();zoom(Math.exp(-Math.max(-100,Math.min(100,event.deltaY))*.0025));
-  };
-  let drag;
-  stage.onpointerdown=e=>{
-    if(e.button!==0 || e.target.closest("button,path"))return;
-    drag={x:e.clientX,y:e.clientY};stage.setPointerCapture(e.pointerId);
-  };
-  stage.onpointermove=e=>{
-    if(!drag)return;
-    const x=e.clientX-drag.x,y=e.clientY-drag.y;drag={x:e.clientX,y:e.clientY};
-    if(camera.orbit){camera.yaw+=x*.008;camera.pitch+=y*.008;}
-    else {camera.x+=x;camera.y+=y;}
-    paint();
-  };
-  stage.onlostpointercapture=()=>{drag=null;};
-  stage.onkeydown=e=>{
-    if(e.ctrlKey||e.metaKey||e.altKey)return;
-    const step={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
-    if(!step)return;
-    e.preventDefault();
-    if(camera.orbit){camera.yaw+=step[0]*.15;camera.pitch+=step[1]*.15;}
-    else{camera.x+=step[0]*30;camera.y+=step[1]*30;}
-    paint();
-  };
+  addArrow(svg);
   function render(){
     visible=files.map((_,i)=>i).filter(active);
     shown=links.map((_,n)=>n).filter(n=>active(links[n].source)&&active(links[n].target));
@@ -310,6 +354,110 @@ function drawNetwork({files,links,truncated},camera,actions) {
     paint();
   }
   render();describe();
+  const observer=new ResizeObserver(paint);
+  observer.observe(stage);
+  return observer;
+}
+
+// Preserve the inspected objects and edge controls when switching layouts.
+// Only their positions differ from Dependencies.
+function drawFocus(members,links,camera,toolbar){
+  const stage=element("div","","networkPlot focusPlot"),svg=vector("svg");
+  const cards=members.map(n=>n.card);
+  const index=new Map(members.map((node,i)=>[node,i]));
+  const bends=linkBends(links.map(l=>({source:index.get(l.from),target:index.get(l.to)})));
+  const levels=new Map();
+  for(const node of members){
+    if(!levels.has(node.level))levels.set(node.level,[]);
+    levels.get(node.level).push(node);
+  }
+  const depth=Math.max(1,...levels.keys());
+  stage.append(svg);
+  addArrow(svg);
+  if(!camera.zoom)Object.assign(camera,home);
+  let picked=links.find(l=>l.id===camera.edge)||members.find(n=>n.id===camera.selected)||members[0];
+
+  for(const node of members){
+    const card=node.card;
+    const label=card.lastChild.textContent;
+    const name=card.title && card.title!==label?label+" · "+card.title:label;
+    card.setAttribute("aria-label",node.status?name+" · "+node.status:name);
+    card.classList.toggle("isolated",!!node.status);
+    card.replaceChildren(element("span",label));
+    card.classList.add("networkFile");
+    card.style.setProperty("--group",node.status?"var(--gold)":
+      card.classList.contains("doc")?"var(--theme-follow,var(--gold))":"var(--mint)");
+    card.onfocus=card.onmouseenter=()=>highlight(node);
+    card.onclick=wrap(card.onclick,node);
+    stage.append(card);
+  }
+  for(const link of links){
+    const path=link.path=vector("path"),hint=vector("title");
+    const text=link.from.card.firstChild.textContent+" "+link.edge.firstChild.textContent+" "+link.to.card.firstChild.textContent+" · "+link.resolution;
+    hint.textContent=text;
+    path.append(hint);
+    path.setAttribute("tabindex","0");
+    path.setAttribute("role","button");
+    path.setAttribute("aria-label",text);
+    if(link.edge.classList.contains("bridge"))path.classList.add("document");
+    path.onfocus=path.onmouseenter=()=>highlight(link);
+    path.onclick=wrap(link.edge.onclick,link);
+    path.onkeydown=e=>{
+      if(e.key==="Enter" || e.key===" "){e.preventDefault();path.onclick();}
+    };
+    svg.append(path);
+  }
+  function wrap(inspect,item){
+    return ()=>{
+      picked=item;
+      inspect();
+      if(item.path && inspector.hidden)byId("toggleDetails").click();
+      highlight(item);
+    };
+  }
+  function highlight(item){
+    const near=new Set([item]);
+    for(const link of links){
+      const on=link===item || link.from===item || link.to===item;
+      if(on){near.add(link.from);near.add(link.to);}
+      link.path.classList.toggle("lit",on);
+      link.path.classList.toggle("directed",arrowMode==="always" || arrowMode==="auto" && on);
+    }
+    stage.classList.toggle("highlight",item!==members[0]);
+    for(const node of members){
+      node.card.classList.toggle("near",near.has(node));
+      node.card.setAttribute("aria-pressed",String(picked===node));
+    }
+    const preview=item.card?.getAttribute("aria-label")||item.path.getAttribute("aria-label");
+    byId("preview").textContent=item===members[0] && members.some(n=>n.status)
+      ? preview+" · Hollow points are unresolved, ambiguous or external. Select one for evidence." : preview;
+  }
+  stage.onmouseleave=stage.onfocusout=()=>highlight(picked);
+  function paint(){
+    const w=stage.clientWidth,h=stage.clientHeight;
+    if(!w)return;
+    for(const [level,ring] of levels){
+      ring.forEach((node,i)=>{
+        const angle=i*2*Math.PI/ring.length+(ring.length===1 ? (w<h?Math.PI/2:0) : level*.28);
+        const radius=level/depth*camera.zoom;
+        const cx=w/2+camera.x+Math.cos(angle)*(w/2-48)*radius;
+        const cy=h/2+camera.y+Math.sin(angle)*(h/2-46)*radius;
+        const r=level?7:11;
+        node.point={cx,cy,r};
+        node.card.style.left=cx+"px";node.card.style.top=cy+"px";
+        node.card.style.setProperty("--diameter",2*r+"px");
+      });
+    }
+    // Reveal names around the whole circle before filling in a dense sector.
+    const order=[0];
+    const count=members.length-1;
+    for(let i=0;i<count;i++)order.push(1+((i%2)*Math.ceil(count/2)+Math.floor(i/2)));
+    placeLabels(cards,members.map(n=>n.point),order,w,h,camera.zoom);
+    links.forEach(({from,to,path},i)=>path.setAttribute("d",linkPath(from.point,to.point,bends[i])));
+  }
+  toolbar.append(arrowChooser(()=>highlight(picked)),...plotControls(stage,camera,paint));
+  canvas.append(stage);
+  paint();highlight(picked);
   const observer=new ResizeObserver(paint);
   observer.observe(stage);
   return observer;

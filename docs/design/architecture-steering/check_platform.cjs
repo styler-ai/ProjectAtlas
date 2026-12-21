@@ -50,6 +50,7 @@ spec:
     await page.goto(url);
     await page.getByRole("button",{name:"Architecture",exact:true}).click();
     await page.locator(".entity").click();
+    await page.getByRole("button",{name:"Show details",exact:true}).click();
     await page.getByText("Open Deployment platform ↗").click();
     const detail=text=>page.locator("#details").getByText(text,{exact:true}).waitFor();
     await page.locator(".entity").filter({hasText:"Cluster module"}).click();

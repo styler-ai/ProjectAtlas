@@ -2,11 +2,15 @@
 //! The caller owns the read snapshot, cancellation and response limit.
 
 use crate::{ServiceResult, file_content_classifications_by_path, relations::classification_path};
-use projectatlas_core::graph::{GraphRelationKind, LogicalRelation, SourceSpan};
+use projectatlas_core::graph::{
+    GraphContractError, GraphRelationKind, LogicalRelation, RelationOccurrence, SourceSpan,
+};
 use projectatlas_core::language::{ContentClassification, ContentSelection};
 use projectatlas_core::symbols::RelationKind;
 use projectatlas_core::{IndexWorkControl, IndexWorkStage};
-use projectatlas_db::{AtlasStore, DbError};
+use projectatlas_db::{
+    AtlasStore, DbError, DbResult, RepositoryGraphPage, RepositoryGraphReadBudget,
+};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,12 +19,99 @@ const FILES: u32 = 96;
 /// Each family has a separate allowance so calls cannot crowd out documentation.
 const FAMILY: u32 = 96;
 /// Keep evidence inside one bounded occurrence batch.
-const RELATIONS: usize = 192;
+const RELATIONS: u32 = 192;
+
+/// Limit raw database work independently of the final response. A missing
+/// batch means only the optional source spans exceeded the read budget.
+fn occurrences(
+    store: &AtlasStore,
+    edges: &[LogicalRelation],
+    limit: u32,
+    bytes: u64,
+    control: &IndexWorkControl,
+) -> DbResult<Option<Vec<RepositoryGraphPage<RelationOccurrence>>>> {
+    let rows = RELATIONS * limit;
+    let budget = RepositoryGraphReadBudget::new(RELATIONS, rows, bytes, 1, rows)?;
+    match store.repository_graph_occurrence_pages_bounded(edges, limit, budget, Some(control)) {
+        Ok(batch) => Ok(Some(batch.pages)),
+        Err(DbError::GraphContract(GraphContractError::InvalidLimits {
+            reason: "graph read decoded bytes exceed the batch budget",
+        })) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
 
 /// Hierarchy alone does not establish a dependency in either the TUI or Center.
 #[must_use]
 pub const fn network_relation(kind: GraphRelationKind) -> bool {
     !matches!(kind, GraphRelationKind::Legacy(RelationKind::Contains))
+}
+
+/// Links between already reached entities, separate from the node-simple
+/// traversal used by CLI and MCP. They never add a traversal step.
+#[derive(Serialize)]
+pub struct LocalLinks {
+    /// Edges encountered at this step, including cycles and alternate paths.
+    rows: Vec<Revisited>,
+    /// More siblings remain on the current frontier.
+    more_siblings: bool,
+    /// The evidence budget excluded at least one relation.
+    truncated: bool,
+}
+
+/// Reuse the indexed direction, resolution and exact supporting locations.
+#[derive(Serialize)]
+struct Revisited {
+    /// A real stored link to an earlier node.
+    relation: LogicalRelation,
+    /// Locations in the caller, even during inbound navigation.
+    occurrences: Vec<RelationOccurrence>,
+    /// Additional locations were not loaded.
+    occurrences_truncated: bool,
+}
+
+/// Recover edges pruned by breadth-first node deduplication. Use the same
+/// verified read transaction and load occurrences once before output fitting.
+///
+/// # Errors
+///
+/// Returns cancellation, storage or serialization errors to the caller.
+pub fn local_links(
+    store: &AtlasStore,
+    page: &crate::DetailedRelationReport,
+    control: &IndexWorkControl,
+) -> ServiceResult<LocalLinks> {
+    let count = page.pruned_relations.len().min(24);
+    let mut links = LocalLinks {
+        rows: Vec::new(),
+        more_siblings: page.adjacency_continuation.is_some(),
+        truncated: page.pruned_evidence_truncated || count < page.pruned_relations.len(),
+    };
+    if count == 0 {
+        return Ok(links);
+    }
+    let edges = &page.pruned_relations[..count];
+    // Reserve most of the response for the detailed page and its cursor.
+    let mut remaining = 64 * 1024;
+    let Some(pages) = occurrences(store, edges, 4, remaining, control)? else {
+        links.truncated = true;
+        return Ok(links);
+    };
+    for (relation, evidence) in edges.iter().zip(pages) {
+        let row = Revisited {
+            relation: relation.clone(),
+            occurrences: evidence.rows,
+            occurrences_truncated: evidence.truncated,
+        };
+        let size = serde_json::to_vec(&row)?.len() as u64;
+        if size > remaining {
+            links.truncated = true;
+            break;
+        }
+        remaining -= size;
+        links.rows.push(row);
+    }
+    Ok(links)
 }
 
 /// A projection of the indexed network, never a claim about runtime behavior.
@@ -122,7 +213,7 @@ pub fn overview(
     candidates.retain(|edge| {
         let extra = usize::from(!selected.contains(&edge.source))
             + usize::from(!selected.contains(&edge.target));
-        let fits = kept < RELATIONS && selected.len() + extra <= FILES as usize;
+        let fits = kept < RELATIONS as usize && selected.len() + extra <= FILES as usize;
         if fits {
             kept += 1;
             selected.insert(edge.source.clone());
@@ -178,9 +269,9 @@ pub fn overview(
             )
         })
         .unzip();
-    let pages = store.repository_graph_occurrence_pages(&relations, 2, Some(control))?;
+    let pages = occurrences(store, &relations, 2, 128 * 1024, control)?;
     let mut grouped = BTreeMap::new();
-    for (((source, target), relation), page) in ends.into_iter().zip(relations).zip(pages) {
+    for (i, ((source, target), relation)) in ends.into_iter().zip(relations).enumerate() {
         let kind = relation.kind();
         let link = grouped
             .entry((source, target, kind.as_str()))
@@ -193,8 +284,13 @@ pub fn overview(
                 truncated: false,
             });
         link.count += 1;
+        let Some(page) = pages.as_ref().and_then(|pages| pages.get(i)) else {
+            link.truncated = true;
+            truncated = true;
+            continue;
+        };
         link.truncated |= page.truncated;
-        for occurrence in page.rows {
+        for occurrence in &page.rows {
             if occurrence.file().as_str() == files[source].path && link.occurrences.len() < 4 {
                 link.occurrences.push(occurrence.span());
             } else {

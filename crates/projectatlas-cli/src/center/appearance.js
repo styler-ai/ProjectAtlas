@@ -156,6 +156,91 @@ function setupAppearance(store) {
   window.addEventListener("focus",refresh);
   const ready=refresh();
 
+  async function publish(fields){
+    gallery=await store({...gallery,...fields});
+    changes.postMessage(gallery.revision);
+  }
+  async function presets(settings,apply) {
+    await ready;
+    if(dialog?.open)return;
+    await refresh();
+    if(dialog?.open)return;
+    dialog=element("dialog","","appearance presets");
+    dialog.setAttribute("aria-label","Graph presets");
+    const box=dialog;
+    document.body.append(box);
+    const close=()=>{
+      if(box.inert)return;
+      box.close();box.remove();
+      if(reload){reload=false;refresh();}
+    };
+    box.oncancel=e=>{e.preventDefault();close();};
+    const heading=element("div","","heading");
+    heading.append(element("h2","Graph presets"),button("Close",close,""));
+    box.append(heading);
+    const note=element("p","");
+    note.setAttribute("role","status");
+    if(!gallery){
+      note.textContent="Preferences unavailable. Reopen to retry.";
+      box.append(note);box.showModal();
+      return;
+    }
+    const items=gallery.presets||[];
+    const rows=element("div","");
+    const form=element("form","");
+    const name=element("input","");
+    name.setAttribute("aria-label","Preset name");
+    name.placeholder="Name this view";
+    name.maxLength=96;
+    const save=element("button","Save preset","primary");
+    form.append(name,save);
+    async function commit(presets){
+      if(box.inert)return;
+      box.inert=true;
+      try{
+        await publish({presets});
+        box.inert=false;
+        close();
+      }catch(error){
+        box.inert=false;
+        reload=true;
+        form.inert=rows.inert=true;
+        note.textContent=error.status===409?"Preferences changed in another window. Reopen to reload.":"Save failed. Reopen to retry.";
+      }
+    }
+    for(const entry of items){
+      const row=element("div","","heading");
+      const use=button(entry.name,()=>{
+        const reason=apply(entry);
+        if(reason)note.textContent=reason;
+        else close();
+      },"");
+      const remove=button("Remove",()=>{
+        remove.textContent="Confirm removal";
+        remove.onclick=()=>commit(items.filter(item=>item!==entry));
+      },"");
+      remove.setAttribute("aria-description",entry.name);
+      const view=entry.view;
+      const layout=view.kind==="network"?(view.orbit?"3D network":"Network"):(view.focus?"Focus":"Dependencies");
+      row.append(use,element("small",layout+(entry.list?" · List":"")+" · "+entry.selection),remove);
+      rows.append(row);
+    }
+    name.oninput=()=>{
+      const value=name.value;
+      const duplicate=items.some(item=>item.name.toLowerCase()===value.toLowerCase());
+      note.textContent=items.length>=32?"Remove a preset to make room.":duplicate?"Choose another name.":
+        value && !validName(value)?"Use a short name with letters, numbers, spaces or - _ + .":"";
+      save.disabled=!value || !!note.textContent;
+    };
+    name.oninput();
+    form.onsubmit=e=>{
+      e.preventDefault();
+      if(!save.disabled)commit([...items,{name:name.value,...settings}]);
+    };
+    box.append(rows,form,note,element("small","Only the layout, filters and display settings are saved. Open a file to use a local preset."));
+    box.showModal();
+  }
+
   async function open() {
     await ready;
     if(dialog?.open) return;
@@ -375,10 +460,9 @@ function setupAppearance(store) {
       request++;
       pending=dialog.inert=true;
       try {
-        gallery=await store({revision:gallery.revision,active:selected,saved});
+        await publish({active:selected,saved});
         pending=false;
         close();
-        changes.postMessage(gallery.revision);
       } catch(error) {
         note.textContent=error.status===409?"Appearance changed in another window. Reopen Appearance to reload it.":"Could not save. Your previous appearance is unchanged.";
         if(error.status===409) {
@@ -389,4 +473,5 @@ function setupAppearance(store) {
     }
     select(active());
   }
+  return presets;
 }

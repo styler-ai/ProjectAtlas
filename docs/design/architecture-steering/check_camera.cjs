@@ -3,7 +3,7 @@ const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process
 // Exercise the packaged diagrams against ProjectAtlas's catalog in an isolated checkout.
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
-const {copyFileSync,rmSync}=require("node:fs");
+const {copyFileSync,rmSync,writeFileSync}=require("node:fs");
 const {join}=require("node:path");
 const assert=require("node:assert/strict");
 
@@ -38,6 +38,7 @@ async function check(gutters){
   let server,browser;
   try {
     copyFileSync(join(__dirname,"../../../atlas.architecture.json"),join(cwd,"atlas.architecture.json"));
+    if(!gutters)writeFileSync(join(cwd,"entry.ts"),"export const sample = 1;\n");
     execFileSync(exe,["init"],opts);
     server=startLocal(exe,["center"],opts);
     const url=await server.link(6000);

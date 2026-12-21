@@ -14,7 +14,7 @@ Ship RC2 as one working release. Complete all 14 issues, integrate the changes a
 
 ## Product decisions
 
-- [Network](../docs/architecture-steering-center.md#explore-a-local-graph) projects verified cross-file links. SQLite filters before paging. Rust groups evidence by file pair, direction and relation, then calculates metrics on the returned sample. Check internal and unresolved references in local details. A sample cannot establish that code is unused.
+- [Network](../docs/architecture-steering-center.md#explore-a-local-graph) projects verified cross-file links. SQLite filters before paging. Rust groups evidence by file pair, direction and relation, then calculates metrics on the returned sample. Check internal and unresolved references in local details. A sample cannot establish that code is unused. Focus follows at most four hops in the same snapshot. A return link can show evidence without visiting the same node twice. User presets store filters and layout without paths or cursors.
 
 - An agent builds a proposal from code, documented contracts, decisions and tests even when the checkout has no prepared catalog. Rust verifies the references. Preserve uncertainty and the last confirmed map during reconciliation. Keep outstanding reviews recoverable with the Center closed.
 - Keep model scope visible. A workflow alone cannot establish the whole system architecture. Use stable IDs to follow renames and moves. [History](../docs/architecture-steering-center.md#read-earlier-architecture-changes) replays recorded boundaries, including retired subjects. Source comparisons use cited files and approved purposes. A branch switch can interrupt a trend. Removing optional source metadata preserves decisions and retry receipts.

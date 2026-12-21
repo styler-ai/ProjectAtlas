@@ -24869,6 +24869,16 @@ fn check_review_commands(
     let accepted = run("update", &["--input", &path])?;
     require_json_string(&accepted, &["revision"], "1")?;
     let after = mcp_database_snapshot(database)?;
+    let monitor = run("monitor", &[])?;
+    require_json_string(&monitor, &["head"], "1")?;
+    require_json_array_len(&monitor, &["opportunities"], 0)?;
+    let preview = run("compact", &["--keep-days", "30"])?;
+    require_json_string(&preview, &["head"], "1")?;
+    require_json_string(&preview, &["through"], "0")?;
+    require(
+        after == mcp_database_snapshot(database)?,
+        "reading findings and previewing retention must preserve the proposed review",
+    )?;
     let remaining = run("pending", &[])?;
     let changes = changed_snapshot_keys(&before.authoritative, &after.authoritative);
     let uncovered = pending["unassigned"]

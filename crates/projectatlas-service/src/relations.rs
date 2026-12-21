@@ -2990,6 +2990,134 @@ mod tests {
         assert!(traversal_has_work(&state, 2));
     }
 
+    /// Repeated long paths can exhaust a single occurrence batch before serialization.
+    #[test]
+    fn revisited_links_refuse_an_oversized_occurrence_batch() -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let mut store = AtlasStore::open_for_project(&root.join("atlas.db"), root)?;
+        let project = store
+            .project_instance_id()?
+            .ok_or("missing fixture project")?;
+        let generation = IndexGeneration::new(1);
+        let path = format!("src/{}.rs", "x".repeat(2_600));
+        let file = RepositoryFilePath::new(Path::new(&path))?;
+        let source = GraphEntity::new(
+            project,
+            EntitySelector::File { path: file.clone() },
+            generation,
+        )?;
+        let mut nodes = vec![source.clone()];
+        let paths = [
+            path.as_str(),
+            "src/b.rs",
+            "src/c.rs",
+            "src/d.rs",
+            "src/e.rs",
+        ];
+        for path in &paths[1..] {
+            nodes.push(GraphEntity::new(
+                project,
+                EntitySelector::File {
+                    path: RepositoryFilePath::new(Path::new(path))?,
+                },
+                generation,
+            )?);
+        }
+        let mut edges = Vec::new();
+        let mut occurrences = Vec::new();
+        for target in &nodes {
+            for kind in GraphRelationKind::ALL {
+                let edge = LogicalRelation::new(
+                    &source,
+                    kind,
+                    RelationResolution::resolved(target)?,
+                    ConfidenceClass::Exact,
+                    Completeness::Complete,
+                    generation,
+                )?;
+                for line in 1..=5 {
+                    occurrences.push(RelationOccurrence::new(
+                        &edge,
+                        file.clone(),
+                        SourceSpan::new(line, 0, line, 1)?,
+                        generation,
+                    )?);
+                }
+                edges.push(edge);
+            }
+        }
+        let mut publication = store.begin_index_publication("revisited-links")?;
+        publication.begin_scan_replacement()?;
+        publication.upsert_scan_node_batch(&[test_folder_node("src")])?;
+        publication.upsert_scan_node_batch(&paths.map(|path| test_node(path, "hash")))?;
+        publication.upsert_file_content_classification_batch(&paths.map(|path| {
+            projectatlas_db::FileContentClassification {
+                path: path.to_owned(),
+                classification: ContentClassification::Source,
+            }
+        }))?;
+        publication.finish_scan_replacement()?;
+        publication.replace_repository_graph(project, &nodes, &edges, &occurrences, &[])?;
+        publication.complete()?;
+        let page = load_detailed_relations(
+            &store,
+            &DetailedRelationQuery {
+                anchor: RelationAnchor::File { file },
+                direction: RelationDirection::Inbound,
+                relation: None,
+                minimum_confidence: ConfidenceClass::Low,
+                resolution: RelationResolutionFilter::Resolved,
+                include_occurrences: true,
+                budget: DetailedRelationBudget::from_graph_limits(GraphLimits::new(
+                    24,
+                    4,
+                    1,
+                    256 * 1024,
+                )?),
+                cursor: None,
+                content_selection: ContentSelection::UnspecifiedLegacy,
+            },
+            None,
+        )?;
+        // Each read includes a fifth occurrence to detect additional source locations.
+        require(
+            page.pruned_relations.len() * 5 * path.len() > 64 * 1024,
+            "fixture did not exceed the local budget",
+        )?;
+        let control = IndexWorkControl::new(projectatlas_core::IndexCancellation::new(), None);
+        let links = crate::network::local_links(&store, &page, &control)?;
+        let response = serde_json::json!({"graph":page, "links":links});
+        require(
+            response["links"]["truncated"] == true
+                && response["links"]["rows"]
+                    .as_array()
+                    .is_some_and(Vec::is_empty)
+                && serde_json::to_vec(&response)?.len() <= 256 * 1024,
+            "oversized local evidence must be omitted and marked partial",
+        )?;
+        let network = crate::network::overview(&store, ContentSelection::Source, &control)?;
+        let response = serde_json::json!({"network":network});
+        let links = response["network"]["links"]
+            .as_array()
+            .ok_or("missing links")?;
+        require(
+            links.len() * 3 * path.len() > 256 * 1024,
+            "fixture did not exceed the network budget",
+        )?;
+        require(
+            response["network"]["truncated"] == true
+                && links.iter().all(|edge| {
+                    edge["source"] != edge["target"]
+                        && edge["truncated"] == true
+                        && edge["occurrences"].as_array().is_some_and(Vec::is_empty)
+                })
+                && serde_json::to_vec(&response)?.len() <= 256 * 1024,
+            "network must retain verified links and mark omitted evidence",
+        )?;
+        Ok(())
+    }
+
     #[test]
     fn detailed_relations_are_node_simple_ranked_and_purpose_aware() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;

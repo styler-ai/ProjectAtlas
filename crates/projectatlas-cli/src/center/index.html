@@ -34,13 +34,13 @@ AtlasArchitect</strong></nav>
 <input id="symbol" aria-label="Exact symbol" placeholder="Exact symbol" maxlength="256">
 <select aria-label="Direction" id="direction"><option value="outbound">Outbound</option><option value="inbound">Backlinks</option></select>
 <select aria-label="Relation" id="relation"><option value="">All relations</option><option value="documents">Documentation links</option><option value="imports">Imports</option><option value="calls">Calls</option></select>
-<select aria-label="Depth" id="depth"><option value="1">1 hop</option><option value="2">2 hops</option></select>
+<select aria-label="Depth" id="depth"><option value="1">1 hop</option><option value="2">2 hops</option><option value="3">3 hops</option><option value="4">4 hops</option></select>
 <button>Apply</button>
 </form>
 <div id="networkTools" hidden></div>
 <div id="canvas" tabindex="-1" aria-label="Graph results"></div>
 <div id="preview" aria-live="polite"></div>
-<footer><span id="summary"></span><button hidden id="list">List view</button><button id="more" hidden>Next page →</button></footer>
+<footer><span id="summary"></span><button id="presets" hidden>Presets</button><button hidden id="list">List view</button><button id="more" hidden>Next page →</button></footer>
 </section>
 <aside aria-label="Evidence" id="inspector"></aside>
 </div>

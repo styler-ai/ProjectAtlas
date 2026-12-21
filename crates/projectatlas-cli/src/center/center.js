@@ -6,11 +6,36 @@ const token = embedded?"":location.hash.slice(1);
 if(!embedded)history.replaceState(null, "", "/");
 const trail = [];
 let slot = 0, renderedRevision, sourceRevision;
-let openMap, graphContext, graphRetry, pendingRead, networkCamera;
+let openGraphPresets, openMap, graphContext, graphRetry, pendingRead, networkCamera;
+
+// View settings stay local. Apply them to a fresh read of the active checkout.
+function graphPresets(){
+  if(!openGraphPresets || !current || canvas.inert)return;
+  const camera=networkCamera||{};
+  const selected=current;
+  const network=selected.op==="network";
+  const settings={selection:selected.selection,arrows:arrowMode,
+    list:network?!!camera.list:!!selected.view.list,
+    view:network?{kind:"network",orbit:!!camera.orbit,metric:camera.metric||"degree",isolated:camera.group==="-"}:
+      {kind:"local",focus:selected.view.layout==="focus",direction:selected.direction,relation:selected.relation,depth:selected.depth}};
+  openGraphPresets(settings,({selection,arrows,list,view})=>{
+    if(current!==selected || canvas.inert || pendingRead || graphContext && graphContext()!==selected.snapshot)
+      return "The checkout changed. Reopen presets on the current view.";
+    if(view.kind==="local" && network)return "Open a file before applying a local preset.";
+    arrowMode=arrows;
+    if(view.kind==="network"){
+      networkCamera={orbit:view.orbit,metric:view.metric,list,group:view.isolated?"-":""};
+      load({...networkRequest(),selection});
+    }else{
+      load({...selected,selection,direction:view.direction,relation:view.relation,depth:view.depth,
+        cursor:undefined,view:{layout:view.focus?"focus":"dependencies",list}});
+    }
+  });
+}
 function networkRequest(){
   return {op:"network",snapshot:graphContext?.() || historyRevision,selection:byId("selection").value};
 }
-let historyRevision, projectPath, current, active, asList = false, drawing;
+let historyRevision, projectPath, current, active, drawing, arrowMode="auto";
 function element(tag, text, cls) {
   const item = document.createElement(tag);
   item.textContent = text;
@@ -49,6 +74,7 @@ function suspendGraph(reason) {
   for (const item of [canvas,inspector,byId("options"),byId("more"),byId("list")]) item.inert = true;
   byId("back").disabled = true;
   byId("networkTools").inert=true;
+  byId("presets").hidden=true;
   byId("network").hidden=true;
   state(reason,true);
 }
@@ -62,7 +88,7 @@ function reset() {
   const bar=byId("networkTools");
   bar.inert=false;
   bar.replaceChildren();
-  bar.hidden=byId("network").hidden=true;
+  bar.hidden=byId("presets").hidden=byId("network").hidden=true;
   byId("preview").textContent = "";
   byId("list").hidden = true;
   canvas.replaceChildren();
@@ -93,24 +119,53 @@ async function load(request, remember = true, automatic = false) {
     state("Checking saved files and index…");
   }
   try {
-    const response = await fetch("/api", {
-      method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
-      body:JSON.stringify({...request,slot}), signal:controller.signal, cache:"no-store"
-    });
-    if (!response.ok) {
-      const error = new Error(await response.text());
-      if (!automatic && response.status===409 && controller===active && !controller.signal.aborted && valid()) {
-        trail.length = 0;
-        historyRevision = current = null;
+    // The Rust cursor owns the frontier and visited nodes. Compose only a
+    // short path. Broad pages, work limits and empty pages stay explicit.
+    const {view,...query}=request;
+    const rows=[],revisits=[];
+    let data,partial=false;
+    for(let reads=1;;reads++){
+      const response = await fetch("/api", {
+        method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
+        body:JSON.stringify({...query,slot}), signal:controller.signal, cache:"no-store"
+      });
+      if (!response.ok) {
+        const error = new Error(await response.text());
+        if (!automatic && response.status===409 && controller===active && !controller.signal.aborted && valid()) {
+          trail.length = 0;
+          historyRevision = current = null;
+        }
+        throw error;
       }
-      throw error;
-    }
-    const data = await response.json();
-    if (controller !== active || controller.signal.aborted) return;
-    if (!valid() || graphContext && data.snapshot!==revision) {
-      renderedRevision = null;
-      suspendGraph("Historical · publication changed during the read");
-      return;
+      data = await response.json();
+      if (controller !== active || controller.signal.aborted) return;
+      if (!valid() || graphContext && data.snapshot!==revision || query.snapshot && data.snapshot!==query.snapshot) {
+        renderedRevision = null;
+        suspendGraph("Historical · publication changed during the read");
+        return;
+      }
+      const page=data.graph;
+      if(!page)break;
+      for(const row of page.rows) rows.push({...row,pageCursor:query.cursor});
+      for(const row of data.links.rows)revisits.push({...row,pageCursor:query.cursor});
+      partial ||= data.links.truncated;
+      if(reads>=query.depth || !page.continuation || data.links.more_siblings ||
+         page.reached_limits.length || !page.rows.length || rows.length+revisits.length>=24) {
+        // Only connect exact identities already present in this bounded view.
+        const nodes=new Map([[page.anchor.entity.key.stable.digest,page.anchor]]);
+        for(const row of rows)for(const node of [row.source,row.target]){
+          if(node)nodes.set(node.entity.key.stable.digest,node);
+        }
+        for(const item of revisits){
+          const source=nodes.get(item.relation.source.stable.digest);
+          const target=nodes.get(item.relation.resolution.target?.stable.digest);
+          if(source && target)rows.push({...item,source,target,revisited:true,direction:page.direction});
+          else partial=true;
+        }
+        data.graph={...page,rows,returned:rows.length,truncated:partial||page.truncated};
+        break;
+      }
+      query.cursor=page.continuation;
     }
     if (reading) {
       sourceRevision = data.snapshot;
@@ -136,13 +191,14 @@ async function load(request, remember = true, automatic = false) {
     renderedRevision = data.snapshot;
     byId("selection").value = request.selection;
     byId("network").hidden=!!data.network;
+    byId("presets").hidden=!openGraphPresets || !(data.network || data.graph);
     if (data.network) {
       showCheckout(data);
       networkCamera ??= {};
       drawing=drawNetwork(data.network,networkCamera,{
         open:file=>{
           if(inspector.hidden)byId("toggleDetails").click();
-          load(options({kind:"file",file},data.snapshot));
+          openFocus({kind:"file",file},data.snapshot);
         },
         source:(file,line)=>openSlice({kind:"file",file},line),
       });
@@ -203,6 +259,8 @@ function label(anchor) {
   return anchor.name || anchor.file.split("/").pop();
 }
 function inspect(node) {
+  current.view.selected=node.entity.key.stable.digest;
+  current.view.edge=null;
   const anchor = target(node.entity.selector);
   if (!anchor) {
     inspector.replaceChildren(element("h2",node.entity.selector.kind),element("p","No local source selector"),
@@ -224,6 +282,15 @@ function inspect(node) {
   if (!node.coverage?.length) coverage.append(element("p","Coverage unavailable"));
   inspector.append(coverage);
 }
+function openFocus(anchor,snapshot){
+  load({...options(anchor,snapshot),view:{layout:"focus"}});
+}
+function focusAction(card,anchor) {
+  card.ondblclick=()=>openFocus(anchor,current.snapshot);
+  card.onkeydown=e=>{
+    if(e.key==="Enter" && e.shiftKey){e.preventDefault();card.ondblclick();}
+  };
+}
 function nodeCard(node, focus) {
   if (!node) return element("p","Unresolved target","warn");
   const anchor = target(node.entity.selector);
@@ -231,14 +298,18 @@ function nodeCard(node, focus) {
   const card = button(label(anchor), () => inspect(node),
     "node"+(node.classification === "documentation" ? " doc" : "")+(focus ? " focus" : ""));
   card.title = anchor.file;
+  focusAction(card,anchor);
   card.prepend(element("small",node.classification+" · "+(anchor.symbol_kind || anchor.kind)));
   return card;
 }
+const stepLabel=row=>row.revisited?"Revisited target":"Hop "+row.depth;
 function inspectEdge(row) {
   const r = row.relation;
+  current.view.edge=r.key.stable.digest;
+  current.view.selected=null;
   inspector.replaceChildren(element("h2",r.kind.value),
     element("p",r.resolution.status+" · "+r.confidence+" confidence"),
-    element("p","Hop "+row.depth+" · "+row.direction));
+    element("p",stepLabel(row)+" · "+row.direction));
   for (const value of [r.resolution.reference, row.document_unresolved_reason, r.resolution.external]) {
     if (value) inspector.append(element("p",typeof value==="string" ? value : JSON.stringify(value),"warn"));
   }
@@ -252,11 +323,12 @@ function inspectEdge(row) {
   inspector.append(details);
   const evidence = element("details","");
   evidence.append(element("summary","CLI and MCP evidence"));
+  if(row.revisited)evidence.append(element("p","The traversal counts repeated paths without expanding them again. The locations above support this link."));
   const a = current.anchor;
   const args = {file:a.file,symbol:a.name,symbol_kind:a.symbol_kind,symbol_parent:a.parent,
     symbol_signature:a.signature,direction:current.direction,content_selection:current.selection,
     relation:current.relation,depth:current.depth,limit:24,occurrence_limit:4,edge_limit:24,
-    node_limit:50,visited_limit:50,deadline_ms:2000,output_bytes:262144,include_occurrences:true, cursor:current.cursor};
+    node_limit:50,visited_limit:50,deadline_ms:2000,output_bytes:262144,include_occurrences:true, cursor:row.pageCursor};
   const entries = Object.entries(args).filter(([,v])=>v!=null);
   const cli = ["atlas","symbols","relations"];
   for (const [k,v] of entries) {
@@ -306,34 +378,59 @@ function communities(page) {
   }
 }
 function graph(page) {
-  byId("options").hidden = false;
   byId("direction").value = current.direction;
   byId("depth").value = current.depth;
   byId("relation").value = current.relation || "";
   byId("symbol").value = current.anchor.name || "";
   byId("scope").textContent = "Generation "+page.generation+" · Purpose revision "+page.authored_purpose_revision;
   state(current.anchor.file+" · "+(current.anchor.name || "File")+" · Verified snapshot");
-  inspect(page.anchor);
-  byId("list").hidden = !page.rows.length;
-  byId("list").textContent = asList ? "Graph view" : "List view";
-  byId("list").onclick = () => {
-    asList = !asList;
+  const view=current.view??={};
+  const toolbar=byId("networkTools");
+  const asList=!!view.list && page.rows.length>0;
+  function redraw(){
     drawing?.disconnect();
     canvas.replaceChildren();
+    byId("preview").textContent="";
     graph(page);
-    canvas.focus();
-  };
-  const legend = page.rows.length && !asList ? neighborhood(page) : null;
+    canvas.focus({preventScroll:true});
+  }
+  toolbar.replaceChildren();
+  toolbar.hidden=asList;
+  if(!asList)toolbar.append(chooser("Layout",[["dependencies","Dependencies"],["focus","Focus"]],view.layout||"dependencies",value=>{
+    view.layout=value;
+    redraw();
+  }));
+  const selected=page.rows.find(row=>row.relation.key.stable.digest===view.edge);
+  if(selected)inspectEdge(selected);
+  else inspect(page.rows.flatMap(row=>[row.source,row.target]).find(node=>node?.entity.key.stable.digest===view.selected)||page.anchor);
+  byId("list").hidden = !page.rows.length;
+  byId("list").textContent = asList ? "Graph view" : "List view";
+  byId("list").onclick = () => { view.list=!asList;redraw(); };
+  const radial=view.layout==="focus";
+  byId("options").hidden=radial && !asList && !view.filters;
+  if(radial && !asList){
+    const scope=["direction","selection","relation","depth"].map(id=>byId(id).selectedOptions[0].text);
+    const filters=button("Filters · "+scope.join(" · "),()=>{
+      view.filters=byId("options").hidden;
+      byId("options").hidden=!view.filters;
+      filters.setAttribute("aria-expanded",String(view.filters));
+    },"");
+    filters.setAttribute("aria-expanded",String(!!view.filters));
+    filters.setAttribute("aria-controls","options");
+    toolbar.append(filters);
+  }
+  if(!asList && !radial)toolbar.append(arrowChooser(redraw));
+  const legend = !asList && (page.rows.length||radial) ? neighborhood(page) : null;
   if (asList) for (const row of page.rows) {
     const connection = element("div","","row");
     const isDoc = row.relation.kind.value === "documents";
     const link = button(row.relation.kind.value+" →", () => inspectEdge(row), isDoc ? "edge bridge" : "edge");
-    link.append(element("small","Hop "+row.depth+" · "+row.relation.resolution.status));
+    link.append(element("small",stepLabel(row)+" · "+row.relation.resolution.status));
     connection.append(nodeCard(row.source,row.depth===1 && current.direction==="outbound"),
       link,nodeCard(row.target,row.depth===1 && current.direction==="inbound"));
     canvas.append(connection);
   }
-  if (!page.rows.length) {
+  if (!page.rows.length && !radial) {
     canvas.append(nodeCard(page.anchor,true),element("p",page.truncated ? "No matches on this page. The search is incomplete." :
       "No matching edges returned. Check coverage in the inspector."));
   }
@@ -348,12 +445,14 @@ function graph(page) {
 }
 byId("search").onsubmit = e => { e.preventDefault(); load(find()); };
 byId("selection").onchange = () => load(current?.op==="network" ? networkRequest() : find());
+byId("presets").onclick=graphPresets;
 byId("network").onclick = () => load(networkRequest());
 byId("options").onsubmit = e => {
   e.preventDefault();
   const name = byId("symbol").value.trim(), file = current.anchor.file;
   const anchor = name ? (name === current.anchor.name ? current.anchor : {kind:"symbol",file,name}) : {kind:"file",file};
-  load({...options(anchor,current.snapshot,byId("direction").value,byId("relation").value || null),depth:Number(byId("depth").value)});
+  load({...options(anchor,current.snapshot,byId("direction").value,byId("relation").value || null),depth:Number(byId("depth").value),
+    view:{layout:current.view.layout,list:current.view.list}});
 };
 byId("back").onclick = () => { if (trail.length) load(trail.pop(),false); };
 byId("refresh").onclick = () => load(graphContext && current?.op==="graph" && graphContext()!==current.snapshot ? {...current,snapshot:graphContext(),cursor:undefined} : current || find(),false);
@@ -373,21 +472,27 @@ function neighborhood(page) {
     if (!nodes.has(id)) {
       const card = node ? nodeCard(node,level===0) :
         button(row.relation.resolution.reference || row.relation.resolution.status,()=>inspectEdge(row),"node warn");
-      nodes.set(id,{id,card,level});
+      nodes.set(id,{id,card,level,status:node?null:row.relation.resolution.status});
     }
     return nodes.get(id);
   }
   add(page.anchor,0);
   const inbound = page.direction==="inbound";
   for (const row of page.rows) {
-    const from = add(row.source,inbound ? row.depth : 1,row);
-    const to = add(row.target,inbound ? 1 : row.depth,row);
+    const from = add(row.source,inbound ? row.depth : Math.max(1,row.depth-1),row);
+    const to = add(row.target,inbound ? Math.max(1,row.depth-1) : row.depth,row);
     const type = row.relation.kind.value;
-    const edge = button(type+" →",()=>inspectEdge(row),type==="documents" ? "edge bridge" : "edge");
+    if(row.relation.resolution.status==="external")to.status="external";
+    const reverse=inbound?from.level<to.level:from.level>to.level;
+    const edge = button(type+(reverse?" ←":" →"),()=>inspectEdge(row),type==="documents" ? "edge bridge" : "edge");
     edge.append(element("small",row.relation.resolution.status));
-    links.push({from,to,edge,resolution:row.relation.resolution.status});
+    links.push({from,to,edge,reverse,id:row.relation.key.stable.digest,resolution:row.relation.resolution.status});
   }
-  const maxLevel = Math.max(...Array.from(nodes.values(),n=>n.level));
+  if(current.view.layout==="focus"){
+    drawing=drawFocus([...nodes.values()],links,current.view,byId("networkTools"));
+    return null;
+  }
+  const maxLevel = Math.max(1,...Array.from(nodes.values(),n=>n.level));
   const anchor=nodes.get(key(page.anchor));
   const kind=page.rows[0].relation.kind.value;
   // Share the verb only for direct, distinct connections. Each unresolved
@@ -422,6 +527,7 @@ function neighborhood(page) {
   for (const link of links) {
     const level = Math.max(link.from.level,link.to.level,1);
     (columns[level*2-1] || columns[0]).append(link.edge);
+    if(arrowMode==="off")link.edge.firstChild.textContent=link.edge.firstChild.textContent.slice(0,-2);
     if(compact) {
       const title=card=>card.lastChild.textContent;
       link.edge.title=title(link.from.card)+" "+kind+" "+title(link.to.card);
@@ -430,7 +536,7 @@ function neighborhood(page) {
         (inbound?link.from:link.to).card.prepend(element("small",link.resolution,"warn"));
       }
       link.edge.setAttribute("aria-label",link.edge.title);
-      link.edge.textContent="→";
+      link.edge.textContent=arrowMode==="off"?"•":"→";
     }
     preview(link.edge,[link]);
   }
@@ -461,14 +567,15 @@ function neighborhood(page) {
       const mid=link.edge.getBoundingClientRect();
       const path=document.createElementNS(svg.namespaceURI,"path");
       const x=mid.left+mid.width/2-base.left, y=mid.top+mid.height/2-base.top;
-      const start=a.right-base.left, end=b.left-base.left;
+      const sign=link.reverse?-1:1;
+      const start=(link.reverse?a.left:a.right)-base.left, end=(link.reverse?b.right:b.left)-base.left;
       const sy=a.top+a.height/2-base.top, ey=b.top+b.height/2-base.top;
       if (compact) {
         const stem=inbound ? (x+end)/2 : (start+x)/2;
         path.setAttribute("d",`M${start} ${sy} H${stem} V${ey} H${end}`);
       } else {
-        path.setAttribute("d","M"+start+" "+sy+" C"+(start+32)+" "+sy+" "+(x-40)+" "+y+" "+x+" "+y+
-          " S"+(end-32)+" "+ey+" "+end+" "+ey+" m-7 -4 l7 4 -7 4");
+        path.setAttribute("d","M"+start+" "+sy+" C"+(start+sign*32)+" "+sy+" "+(x-sign*40)+" "+y+" "+x+" "+y+
+          " S"+(end-sign*32)+" "+ey+" "+end+" "+ey+(arrowMode==="off"?"":link.reverse?" m7 -4 l-7 4 7 4":" m-7 -4 l7 4 -7 4"));
       }
       if (link.edge.classList.contains("bridge")) path.classList.add("document");
       svg.append(path);

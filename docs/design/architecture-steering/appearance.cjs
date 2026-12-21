@@ -75,6 +75,32 @@ module.exports=async function checkAppearance(exe,opts,browser,page,reader){
   await modal.waitFor({state:"detached"});
   assert.equal(await color("--base"),sample.theme.surface);
   assert.equal(await reader.getAttribute("aria-pressed"),"true");
+  await btn("Code & Docs Graph").click();
+  await page.locator(".networkPlot").waitFor();
+  await field("Content").selectOption("source");
+  await field("Size by").selectOption("rank");
+  await field("Arrows").selectOption("off");
+  await btn("3D").click();
+  const presets=page.getByRole("dialog",{name:"Graph presets"});
+  async function savePreset(name){
+    await btn("Presets").click();
+    await field("Preset name").fill(name);
+    await btn("Save preset").click();
+    await presets.waitFor({state:"detached"});
+  }
+  await savePreset("Code orbit");
+  await page.locator(".networkFile[title='entry.ts']").dblclick();
+  await btn("Filters · Outbound · Code · All relations · 1 hop").click();
+  await field("Direction").selectOption("inbound");
+  await field("Depth").selectOption("3");
+  await btn("Apply").click();
+  await page.locator(".focusPlot").waitFor();
+  await btn("Filters · Backlinks · Code · All relations · 3 hops").waitFor();
+  await savePreset("Inspect callers");
+  await btn("Presets").click();
+  await field("Preset name").fill("code orbit");
+  assert.ok(await btn("Save preset").isDisabled());
+  await presets.getByRole("button",{name:"Close"}).click();
   const next=startLocal(exe,["center"],opts);
   try{
     const url=await next.link();
@@ -110,7 +136,7 @@ module.exports=async function checkAppearance(exe,opts,browser,page,reader){
     await restarted.getByRole("dialog").waitFor({state:"detached"});
     assert.equal(await restarted.evaluate(()=>getComputedStyle(document.documentElement).colorScheme),"light");
     await btn("Reset to Classic").click();
-    await btn("Apply").click();
+    await modal.getByRole("button",{name:"Apply",exact:true}).click();
     await page.getByText(/Appearance changed in another window/).waitFor();
     await btn("Cancel").click();
     await action("Appearance").click();
@@ -131,6 +157,29 @@ module.exports=async function checkAppearance(exe,opts,browser,page,reader){
     await restarted.getByRole("button",{name:/^ProjectAtlas Classic.*Active/}).waitFor();
     assert.equal(await restarted.getByRole("button",{name:/^Page/}).count(),0);
     await action("Cancel").click();
+    await restarted.getByRole("button",{name:"Code & Docs Graph",exact:true}).click();
+    await action("Presets").click();
+    await action("Inspect callers").click();
+    await restarted.getByText(/Open a file before applying/).waitFor();
+    await action("Code orbit").click();
+    await action("2D").waitFor();
+    const setting=key=>restarted.getByLabel(key,{exact:true}).inputValue();
+    assert.equal(await setting("Size by"),"rank");
+    assert.equal(await setting("Content"),"source");
+    assert.equal(await setting("Arrows"),"off");
+    await restarted.locator(".networkFile[title='entry.ts']").press("Shift+Enter");
+    await restarted.locator(".focusPlot").waitFor();
+    await action("Presets").click();
+    await action("Inspect callers").click();
+    await restarted.locator(".focusPlot").waitFor();
+    assert.equal(await setting("Depth"),"3");
+    assert.equal(await setting("Direction"),"inbound");
+    await action("Presets").click();
+    await action("Remove").first().click();
+    await action("Confirm removal").click();
+    await action("Presets").click();
+    await action("Inspect callers").waitFor();
+    assert.equal(await action("Code orbit").count(),0);
     await restarted.close();
   }finally{await next.close();}
   console.log("Verified theme file, paste, drop, export, cancel, restart, contrast and concurrent edits");

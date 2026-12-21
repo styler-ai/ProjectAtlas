@@ -423,6 +423,10 @@ dialog.finder{width:min(700px,94vw);padding:20px}
 }
 .appearanceTrigger{display:inline-flex;align-items:center;gap:8px;font-size:14px;background:none;border-color:transparent;padding:6px}
 .appearanceTrigger:before{content:"";width:14px;height:14px;border:2px solid currentColor;border-radius:50%;background:linear-gradient(90deg,var(--mint) 50%,transparent 50%)}
+dialog.presets.appearance{width:min(94vw,480px)}
+.presets .heading{padding:6px 0}
+.presets .heading small{flex:1}
+.presets form{padding:16px 0 8px}
 dialog.appearance{width:min(94vw,740px);max-height:92dvh;color:var(--ink);padding:20px;overscroll-behavior:contain}
 .appearance :is(button,input,select,textarea){font:inherit;margin:0}
 .appearance :is(button,select){width:auto}

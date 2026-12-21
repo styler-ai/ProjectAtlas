@@ -43,8 +43,9 @@ async function check(){
     assert.equal(await page.locator(".node[title='end.ts']").count(),0);
     await page.getByLabel("Depth").selectOption("2");
     await button("Apply").click();
-    await button("Next page →").click();
     await page.locator(".node[title='end.ts']").waitFor();
+    assert.ok(await page.locator(".node[title='middle.ts']").isVisible());
+    assert.ok(await button("Next page →").isHidden());
     await button("List view").click();
     await page.getByText(/Hop 2/).first().waitFor();
     await button("Graph view").click();

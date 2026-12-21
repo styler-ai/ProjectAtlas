@@ -1554,10 +1554,12 @@
       ],
       "architecture": [
         "overview",
+        "monitor",
         "pending",
         "tasks",
         "inspect",
         "history",
+        "compact",
         "update",
         "confirm"
       ]

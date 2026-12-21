@@ -105,6 +105,17 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader switches Network, Dependencies, Focus and List, then uses 3D and returns to 2D
 - **THEN** preserve selection, history, filters, presets and direction. Support Auto, Always and Off arrows, bounded expansion, exact source, analytics, partial coverage and accessible fallback.
 
+#### Scenario: Explore a four-hop call path
+
+- **WHEN** a reader focuses a declaration or document and chooses four hops
+- **THEN** center the exact selection, follow bounded Rust pages on the same revision and expose any remaining continuation. Keep an unresolved target distinct. Show the active direction, content, relationship and depth with the filter panel collapsed. A cycle cannot create duplicate objects. Show its return link with distinct source evidence when both endpoints are visible. If the evidence exceeds the read limit, mark the result partial and omit the affected links. A later hop must reproduce its own source page.
+- **AND** a superseding selection or checkout change cancels all remaining reads. Changing the diagram or arrow visibility never changes relation direction or source evidence. Back restores the previous network camera.
+
+#### Scenario: Reopen a named graph preset
+
+- **WHEN** a reader saves a 3D network and a local backlinks preset, edits a theme and restarts the Center
+- **THEN** restore the named settings independently of the theme. Apply local settings only to an explicit current selection. Reject duplicate names, stale writes and unsupported data. A saved preset cannot identify a previous checkout or disclose its paths.
+
 #### Scenario: Retire a component or relationship
 
 - **WHEN** an operator explicitly confirms retirement against the current revision
