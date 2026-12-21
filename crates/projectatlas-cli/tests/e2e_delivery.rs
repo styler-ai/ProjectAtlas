@@ -3475,11 +3475,6 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
     let toolchain = fs::read_to_string(workspace_root.join("rust-toolchain.toml"))?;
     let rust_toolchain_preflight =
         fs::read_to_string(github.join("scripts").join("verify-rust-toolchain.py"))?;
-    let issue_map = fs::read_to_string(
-        workspace_root
-            .join(OPENSPEC_DIR_NAME)
-            .join(ISSUE_MAP_FILE_NAME),
-    )?;
     let tasks = fs::read_to_string(
         workspace_root
             .join(OPENSPEC_DIR_NAME)
@@ -3759,12 +3754,6 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         )
         .into());
     }
-    if !issue_map.contains(r#""schema_version": 2"#)
-        || issue_map.contains(r#""legacy_closed_issues": ["#)
-        || !issue_map.contains(r#""enforce-rust-test-quality-gates": 309"#)
-    {
-        return Err(io::Error::other("#309 must be mapped by the schema-2 issue map").into());
-    }
     for required in [
         "label: Why",
         "label: What Changes",
@@ -3900,9 +3889,10 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         "cargo deny --locked --all-features check -D warnings",
         "test-optional-parser-proof-inputs.py",
         "--issue-map openspec/issue-map.json",
-        "needs: [plan, repository, rust, e2e-smoke, windows-security-diagnostics]",
+        "needs: [plan, repository, rust, e2e-smoke, windows-shipping, optimized, windows-security-diagnostics]",
+        "SHIPPING_RESULT: ${{ needs.windows-shipping.result }}",
+        "OPTIMIZED_RESULT: ${{ needs.optimized.result }}",
         "WINDOWS_SECURITY_RESULT: ${{ needs.windows-security-diagnostics.result }}",
-        "if [[ \"$WINDOWS_SECURITY_RESULT\" != \"$windows_security_expected\" ]]; then",
         "python3 \"$trusted_planner\" aggregate",
         "bootstrap proof did not select every job",
         "bootstrap proof omitted a contract",
@@ -3925,6 +3915,16 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
     let diagnostic_event =
         "github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != ''";
     let plan_job = workflow_job_block(&ci, "plan")?;
+    let owner = workflow_job_step(&ci, "plan", "Check mapped owner before scheduling builds")?;
+    if owner["if"].as_str() != Some("github.event_name == 'pull_request'")
+        || owner["env"]["HEAD_SHA"].as_str() != Some("${{ steps.inputs.outputs.head }}")
+        || owner["continue-on-error"] != Yaml::BadValue
+        || !owner["run"].as_str().is_some_and(|run| {
+            run.ends_with("--validate-source-owner \"$PR_NUMBER\" \"$HEAD_SHA\"")
+        })
+    {
+        return Err(io::Error::other("source builds require a mapped PR owner").into());
+    }
     if !plan_job.contains(&format!(
         "    if: ({source_event}) && !({diagnostic_event})\n"
     )) {
@@ -4001,15 +4001,66 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
             .into());
         }
     }
-    for name in ["Checkout exact source", "Aggregate selected proof"] {
+    for name in [
+        "Checkout exact source",
+        "Verify independent jobs",
+        "Aggregate selected proof",
+    ] {
         let step = workflow_job_step(&ci, "verify", name)?;
-        if step["if"].as_str() != Some(source_event) {
+        if step["if"].as_str() != Some(source_event) || step["continue-on-error"] != Yaml::BadValue
+        {
             return Err(io::Error::other(format!(
                 "metadata-only edits must not execute source step {name:?}"
             ))
             .into());
         }
     }
+    let gate = workflow_job_step(&ci, "verify", "Verify independent jobs")?;
+    if gate["shell"].as_str() != Some("python") {
+        return Err(io::Error::other("native job gate needs the Python shell").into());
+    }
+    let script = gate["run"]
+        .as_str()
+        .ok_or_else(|| io::Error::other("missing native job gate"))?;
+    let check = |rows: Value, packages: &[&str], results: [&str; 4]| {
+        let plan = json!({"platform_matrix": {"include": rows}, "rust_packages": packages});
+        Command::new(if cfg!(windows) { "python" } else { "python3" })
+            .args(["-I", "-c", script])
+            .timeout(Duration::from_secs(10))
+            .env("PLAN", plan.to_string())
+            .env("PLAN_RESULT", results[0])
+            .env("SHIPPING_RESULT", results[1])
+            .env("OPTIMIZED_RESULT", results[2])
+            .env("WINDOWS_SECURITY_RESULT", results[3])
+            .assert()
+    };
+    // Both bootstrap and older trusted plans describe rows without separate job flags.
+    let compile = json!([{"label":"windows","contracts":["compile"]}]);
+    let packages = &["projectatlas-cli", "projectatlas-symbols"];
+    check(compile.clone(), packages, ["success"; 4]).success();
+    for (index, status, failure) in [
+        (0, "failure", "planning"),
+        (1, "skipped", "SHIPPING_RESULT"),
+        (2, "cancelled", "OPTIMIZED_RESULT"),
+        (2, "failure", "OPTIMIZED_RESULT"),
+        (3, "", "WINDOWS_SECURITY_RESULT"),
+    ] {
+        let mut results = ["success"; 4];
+        results[index] = status;
+        check(compile.clone(), packages, results)
+            .failure()
+            .stderr(predicate::str::contains(failure));
+    }
+    check(
+        json!([{"label":"windows","contracts":["mcp"]}]),
+        packages,
+        ["success", "skipped", "success", "success"],
+    )
+    .success();
+    check(json!([]), &[], ["success", "skipped", "skipped", "skipped"]).success();
+    check(json!([]), &[], ["success", "skipped", "success", "skipped"])
+        .failure()
+        .stderr(predicate::str::contains("OPTIMIZED_RESULT"));
     for required in [
         "def pull_request_owner_issue(",
         "def validate_pr_state_owner(",
@@ -4043,7 +4094,7 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         "ordinary change requires mapped issue-state consistency",
         "EXECUTABLE_GUIDANCE_TEST_TARGETS",
         "executable guidance owns {path}",
-        "docs/workflow.md\": (\"e2e_lifecycle\", \"e2e_maintenance\")",
+        "docs/workflow.md\": (\"e2e_delivery\", \"e2e_lifecycle\", \"e2e_maintenance\")",
         "affected CI proof self-test passed",
     ] {
         if !planner.contains(required) {
@@ -7025,15 +7076,15 @@ fn macos_all_features_warning_gate_contract_is_exact() -> Result<(), Box<dyn Err
     let validate_current_read = |workflow: &str| -> Result<(), Box<dyn Error>> {
         let build = workflow_job_step(
             workflow,
-            "e2e-smoke",
+            "optimized",
             "Compile optimized native current-read proof",
         )?;
         let execute = workflow_job_step(
             workflow,
-            "e2e-smoke",
+            "optimized",
             "Optimized native current-read stage attribution",
         )?;
-        let condition = "contains(matrix.contracts, 'compile') && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')";
+        let condition = "contains(matrix.contracts, 'compile')";
         let command = "cargo test --release --locked -p projectatlas-cli --bin projectatlas";
         if build["if"].as_str() != Some(condition)
             || execute["if"].as_str() != Some(condition)
@@ -7129,6 +7180,78 @@ fn macos_all_features_warning_gate_contract_is_exact() -> Result<(), Box<dyn Err
     let document = documents
         .first()
         .ok_or_else(|| io::Error::other("CI workflow document is empty"))?;
+    let jobs = &document["jobs"];
+    let source = jobs["plan"]["steps"][0]["with"]["ref"].as_str();
+    if source
+        != Some(
+            "${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}",
+        )
+    {
+        return Err(io::Error::other("CI must use the triggering event commit").into());
+    }
+    for job in [
+        "repository",
+        "rust",
+        "e2e-smoke",
+        "optimized",
+        "windows-shipping",
+        "windows-security-diagnostics",
+        "verify",
+    ] {
+        let steps = jobs[job]["steps"]
+            .as_vec()
+            .ok_or_else(|| io::Error::other("missing source steps"))?;
+        let checkout = steps
+            .iter()
+            .find(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|action| action.starts_with("actions/checkout@"))
+            })
+            .ok_or_else(|| io::Error::other(format!("{job} must select its source")))?;
+        if checkout["with"]["ref"].as_str() != source
+            || (!matches!(job, "repository" | "verify")
+                && checkout["with"]["persist-credentials"].as_bool() != Some(false))
+        {
+            return Err(
+                io::Error::other(format!("{job} lost source or credential isolation")).into(),
+            );
+        }
+    }
+    let native = &jobs["e2e-smoke"];
+    let optimized = &jobs["optimized"];
+    let shipping = &jobs["windows-shipping"];
+    if optimized["strategy"] != native["strategy"]
+        || optimized["runs-on"] != native["runs-on"]
+        || optimized["if"].as_str()
+            != Some(
+                "needs.plan.outputs.platform == 'true' && contains(fromJSON(needs.plan.outputs.plan).rust_packages, 'projectatlas-symbols')",
+            )
+        || shipping["runs-on"].as_str() != Some("windows-latest")
+        || shipping["if"].as_str()
+            != Some(
+                "needs.plan.outputs.platform == 'true' && contains(fromJSON(needs.plan.outputs.plan).selected, 'platform:windows:compile')",
+            )
+    {
+        return Err(
+            io::Error::other("independent native jobs lost their platform selection").into(),
+        );
+    }
+    for job in ["optimized", "windows-shipping"] {
+        if jobs[job]["needs"].as_str() != Some("plan")
+            || jobs[job]["env"] != native["env"]
+            || jobs[job]["continue-on-error"] != Yaml::BadValue
+            || workflow_job_step(&ci, job, "Checkout")?
+                != workflow_job_step(&ci, "e2e-smoke", "Checkout")?
+            || workflow_job_step(&ci, job, "Rust toolchain preflight")?
+                != workflow_job_step(&ci, "e2e-smoke", "Rust toolchain preflight")?
+        {
+            return Err(io::Error::other(format!(
+                "{job} must run independently with the same source and toolchain"
+            ))
+            .into());
+        }
+    }
     if document["jobs"]["e2e-smoke"]["runs-on"].as_str()
         != Some("${{ matrix.label == 'macos-arm64' && 'macos-15' || matrix.os }}")
     {

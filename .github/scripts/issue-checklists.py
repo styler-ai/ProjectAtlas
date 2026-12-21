@@ -636,6 +636,8 @@ def parse_issue_map_payload(
         raise SystemExit(f"{path} must contain a JSON object")
     if payload.get("schema_version") != 2:
         raise SystemExit(f"{path} must use schema_version 2")
+    if "legacy_closed_issues" in payload:
+        raise SystemExit(f"{path} must use native issue state for closed issues")
     changes = payload.get("changes", {})
     if not isinstance(changes, dict):
         raise SystemExit(f"{path} must contain a changes object")
@@ -710,8 +712,8 @@ def parse_issue_map_text(
     """Decode and validate issue-map text from one selected authority."""
 
     try:
-        payload = json.loads(text)
-    except (TypeError, json.JSONDecodeError) as error:
+        payload = json.loads(text, object_pairs_hook=unique_json_object)
+    except (TypeError, ValueError) as error:
         raise SystemExit(f"{source} is not valid JSON") from error
     return parse_issue_map_payload(
         payload, source, candidate_change_names=candidate_change_names
@@ -979,14 +981,26 @@ def pr_state_live_pull_request(
     return payload
 
 
-def validate_pr_state_owner(repo: str, number: int, head: str) -> int:
+def open_pr_owner(
+    repo: str, number: int, head: str, mapped: set[int] | None = None
+) -> tuple[int, dict[str, object], dict[str, object]]:
+    """Resolve the live owner before source scheduling or protected milestone checks."""
     pull_request = pr_state_live_pull_request(repo, number, head)
     if pull_request is None:
         raise SystemExit("pull request is no longer open at the trusted source head")
-    owner_issue = pull_request_owner_issue(
-        repo,
-        {"title": pull_request.get("title"), "body": pull_request.get("body")},
-    )
+    owner_issue = pull_request_owner_issue(repo, pull_request)
+    if mapped is not None and owner_issue not in mapped:
+        raise SystemExit(f"pull request owner #{owner_issue} has no candidate OpenSpec mapping")
+    issue = gh_api_json([f"repos/{repo}/issues/{owner_issue}"])
+    if not isinstance(issue, dict):
+        raise SystemExit("owning issue did not return an object")
+    if "pull_request" in issue or issue.get("state") != "open":
+        raise SystemExit("pull request owner must be an open issue")
+    return owner_issue, pull_request, issue
+
+
+def validate_pr_state_owner(repo: str, number: int, head: str) -> int:
+    owner_issue, pull_request, issue = open_pr_owner(repo, number, head)
     pr_milestone = pull_request.get("milestone")
     pr_milestone_number = (
         pr_milestone.get("number") if isinstance(pr_milestone, dict) else None
@@ -997,11 +1011,6 @@ def validate_pr_state_owner(repo: str, number: int, head: str) -> int:
         or pr_milestone_number < 1
     ):
         raise SystemExit("pull request must be assigned to a milestone")
-    issue = gh_api_json([f"repos/{repo}/issues/{owner_issue}"])
-    if not isinstance(issue, dict):
-        raise SystemExit("owning issue did not return an object")
-    if "pull_request" in issue or issue.get("state") != "open":
-        raise SystemExit("pull request owner must be an open issue")
     issue_milestone = issue.get("milestone")
     issue_milestone_number = (
         issue_milestone.get("number") if isinstance(issue_milestone, dict) else None
@@ -3065,6 +3074,19 @@ Mitigations:
 - [ ] Final readiness review: Confirm every implementation task is complete, all human and automated review feedback is resolved or dispositioned, required local and hosted gates pass, and no behavior or proof boundary remains partial.
 """
     self_test_root = Path(__file__).resolve().parents[2]
+    # The source-quality gate must keep its original owner on planning-only changes too.
+    repository_map = load_issue_map(self_test_root / "openspec" / "issue-map.json")
+    assert repository_map["enforce-rust-test-quality-gates"] == (Owner(309),)
+    for invalid_map in (
+        '{"schema_version":2,"legacy_closed_issues":[]}',
+        '{"schema_version":2,"changes":{},"changes":{}}',
+    ):
+        try:
+            parse_issue_map_text(invalid_map, "issue-map.json")
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError("obsolete or ambiguous issue map accepted")
     saved_mermaid_runner = _run_mermaid_parser
 
     def default_mermaid_runner(_diagram: str) -> MermaidValidationOutcome:
@@ -3254,6 +3276,13 @@ Mitigations:
     try:
         globals()["gh_api_json"] = owner_api_fixture
         assert validate_pr_state_owner("owner/repo", 600, pr_head) == 517
+        assert open_pr_owner("owner/repo", 600, pr_head, {517})[0] == 517
+        try:
+            open_pr_owner("owner/repo", 600, pr_head, {499})
+        except SystemExit as error:
+            assert "no candidate OpenSpec mapping" in str(error)
+        else:
+            raise AssertionError("an unmapped issue admitted source builds")
         live_pull_request["body"] = refs_body
         assert validate_pr_state_owner("owner/repo", 600, pr_head) == 499
         live_pull_request["body"] = "Closes #499\nRefs #499"
@@ -5690,6 +5719,7 @@ def pr_state_identity(number: str, head: str, command: str) -> tuple[int, str]:
 def dispatch_pr_state_command(args: argparse.Namespace) -> bool:
     commands = (
         ("--validate-pr-state-owner", args.validate_pr_state_owner),
+        ("--validate-source-owner", args.validate_source_owner),
         ("--refresh-pr-state-for-issue", args.refresh_pr_state_for_issue),
     )
     selected = [(name, value) for name, value in commands if value is not None]
@@ -5720,7 +5750,12 @@ def dispatch_pr_state_command(args: argparse.Namespace) -> bool:
     ):
         raise SystemExit(f"{command} accepts only --repo and its PR-state arguments")
 
-    if command == "--validate-pr-state-owner":
+    if command == "--validate-source-owner":
+        number, head = pr_state_identity(*value, command)
+        mapped = mapped_issue_numbers(load_issue_map(args.issue_map))
+        owner, _, _ = open_pr_owner(args.repo, number, head, mapped)
+        print(f"owner_issue={owner}")
+    elif command == "--validate-pr-state-owner":
         number_text, head_text = value
         number, head = pr_state_identity(number_text, head_text, command)
         print(f"owner_issue={validate_pr_state_owner(args.repo, number, head)}")
@@ -5742,6 +5777,7 @@ def main() -> None:
     parser.add_argument("--candidate-local-oid")
     parser.add_argument("--refresh-pr-state-for-issue", type=int)
     parser.add_argument("--validate-pr-state-owner", nargs=2, metavar=("NUMBER", "HEAD"))
+    parser.add_argument("--validate-source-owner", nargs=2, metavar=("NUMBER", "HEAD"))
     parser.add_argument("--base", default="")
     parser.add_argument("--skip-openspec", action="store_true")
     parser.add_argument("--owner-from-commits", action="store_true")

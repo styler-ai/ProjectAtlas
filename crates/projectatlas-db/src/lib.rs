@@ -13282,15 +13282,9 @@ mod tests {
                 content: "migration needle\n".to_string(),
             }],
         )?;
+        crate::schema::drop_worktree_control_schema(&store.connection)?;
         store.connection.execute_batch(
-            "DROP TABLE file_content_classifications;
-             DROP INDEX idx_nodes_path_kind;
-             DROP TABLE usage_instance_worktree_origins;
-             DROP TABLE worktree_usage_aggregates;
-             DROP TABLE worktree_registrations;
-             DROP TABLE usage_aggregate_revisions;
-             DROP TABLE project_root_identity;
-             DROP TABLE IF EXISTS graph_identity_rejections;",
+            "DROP TABLE file_content_classifications; DROP INDEX idx_nodes_path_kind;",
         )?;
         crate::schema::recreate_disposable_graph_projection(&store.connection, false)?;
         crate::schema::recreate_pre_selector_symbol_storage_for_test(&store.connection)?;

@@ -5106,6 +5106,7 @@ fn init_reports_host_config_failure_before_nonzero_exit() -> Result<(), Box<dyn 
     Ok(())
 }
 
+#[cfg_attr(windows, ignore = "requires Windows symlink creation")]
 #[test]
 fn automatic_state_admission_preserves_cli_mcp_navigation() -> Result<(), Box<dyn Error>> {
     const COHORT_SOURCE_FILE: &str = "file.rs";
@@ -5746,6 +5747,7 @@ fn automatic_state_admission_preserves_cli_mcp_navigation() -> Result<(), Box<dy
     complete_mcp_test_after_shutdown(result, || session.shutdown())
 }
 
+#[cfg_attr(windows, ignore = "requires Windows symlink creation")]
 #[test]
 fn managed_document_writers_preserve_cli_mcp_capabilities() -> Result<(), Box<dyn Error>> {
     const CONFIG_PATH: &str = ".projectatlas/config.toml";

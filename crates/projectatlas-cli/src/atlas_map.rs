@@ -3334,6 +3334,7 @@ mod tests {
     }
 
     #[cfg(any(unix, windows))]
+    #[cfg_attr(windows, ignore = "requires Windows symlink creation")]
     #[test]
     fn initialization_preserves_custom_config_aliases_independently_of_parent()
     -> Result<(), Box<dyn Error>> {
@@ -3409,6 +3410,7 @@ mod tests {
     }
 
     #[cfg(any(unix, windows))]
+    #[cfg_attr(windows, ignore = "requires Windows symlink creation")]
     #[test]
     fn initialization_admits_explicit_managed_legacy_config_before_outputs()
     -> Result<(), Box<dyn Error>> {
@@ -3445,11 +3447,18 @@ mod tests {
             fs::hard_link(&outside, &sidecar)?;
             let mut config = test_config(missing.join("../projectatlas.toon"));
             config.root = root.canonicalize()?;
+            // Ordinary Win32 paths can resolve missing/.. before filesystem lookup.
+            let resolves = fs::canonicalize(missing.join("..")).is_ok();
             let result = write_json_map("{}", &config);
-            if result.is_ok() != existing_parent
+            if result.is_ok() != resolves
                 || fs::read(&outside)? != b"outside map bytes"
                 || missing.exists() != existing_parent
-                || (existing_parent && fs::read(&sidecar)? != b"{}")
+                || fs::read(&sidecar)?
+                    != if resolves {
+                        b"{}".as_slice()
+                    } else {
+                        b"outside map bytes"
+                    }
             {
                 return Err(io::Error::other(format!(
                     "default map parent admission failed, existing={existing_parent}: {result:?}",

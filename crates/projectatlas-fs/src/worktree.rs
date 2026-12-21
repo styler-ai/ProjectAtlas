@@ -1887,6 +1887,7 @@ mod tests {
     }
 
     #[cfg(any(unix, windows))]
+    #[cfg_attr(windows, ignore = "requires Windows symlink creation")]
     #[test]
     fn control_reader_keeps_direct_leaf_after_inspection() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;

@@ -18046,6 +18046,7 @@ fn check_database_object_document_alias(executable: &Path) -> Result<(), Box<dyn
     )
 }
 
+#[cfg_attr(windows, ignore = "requires Windows symlink creation")]
 #[test]
 fn observed_mcp_reconciles_document_only_target_changes() -> Result<(), Box<dyn Error>> {
     for policy in [".ignore", ".gitignore", "global"] {

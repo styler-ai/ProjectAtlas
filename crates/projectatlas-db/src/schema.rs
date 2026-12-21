@@ -2997,6 +2997,22 @@ pub(crate) fn drop_memory_atlas_schema(connection: &Connection) -> DbResult<()> 
     Ok(())
 }
 
+/// Prepare a fixture from before worktree, root identity and Memory Atlas storage.
+#[cfg(test)]
+#[cfg(windows)]
+pub(crate) fn drop_worktree_control_schema(connection: &Connection) -> DbResult<()> {
+    drop_memory_atlas_schema(connection)?;
+    connection.execute_batch(
+        "DROP TABLE usage_instance_worktree_origins;
+         DROP TABLE worktree_usage_aggregates;
+         DROP TABLE worktree_registrations;
+         DROP TABLE usage_aggregate_revisions;
+         DROP TABLE project_root_identity;
+         DROP TABLE IF EXISTS graph_identity_rejections;",
+    )?;
+    Ok(())
+}
+
 /// Add selector columns by rebuilding the derived symbol table in the caller transaction.
 fn add_symbol_source_selector_storage(connection: &Connection) -> DbResult<()> {
     connection.execute_batch(SYMBOL_SOURCE_SELECTOR_SCHEMA_SQL)?;
@@ -6096,21 +6112,6 @@ mod tests {
         Ok(())
     }
 
-    /// Prepare a fixture from before worktree, root identity and authored review storage.
-    #[cfg(windows)]
-    fn drop_worktree_control_schema(connection: &Connection) -> DbResult<()> {
-        drop_memory_atlas_schema(connection)?;
-        connection.execute_batch(
-            "DROP TABLE usage_instance_worktree_origins;
-             DROP TABLE worktree_usage_aggregates;
-             DROP TABLE worktree_registrations;
-             DROP TABLE usage_aggregate_revisions;
-             DROP TABLE project_root_identity;
-             DROP TABLE IF EXISTS graph_identity_rejections;",
-        )?;
-        Ok(())
-    }
-
     #[cfg(windows)]
     #[test]
     fn lexical_schema_upgrade_preserves_identity_and_authored_purpose_only()
@@ -6125,7 +6126,7 @@ mod tests {
             [],
             |row| row.get::<_, Vec<u8>>(0),
         )?;
-        drop_worktree_control_schema(&store.connection)?;
+        super::drop_worktree_control_schema(&store.connection)?;
         store.connection.execute_batch(
             "DROP TABLE file_content_classifications; DROP INDEX idx_nodes_path_kind;",
         )?;
@@ -6256,7 +6257,7 @@ mod tests {
             [],
             |row| row.get::<_, Vec<u8>>(0),
         )?;
-        drop_worktree_control_schema(&store.connection)?;
+        super::drop_worktree_control_schema(&store.connection)?;
         store.connection.execute_batch(
             "DROP TABLE file_content_classifications; DROP INDEX idx_nodes_path_kind;",
         )?;
@@ -6551,7 +6552,7 @@ mod tests {
             params![project_identity.as_slice(), dimension_id],
         )?;
         recreate_disposable_graph_projection(&store.connection, true)?;
-        drop_worktree_control_schema(&store.connection)?;
+        super::drop_worktree_control_schema(&store.connection)?;
         set_metadata(
             &store.connection,
             SCHEMA_VERSION_KEY,

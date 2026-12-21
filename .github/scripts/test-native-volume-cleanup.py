@@ -87,7 +87,8 @@ def verify_isolated_host_utilities() -> int:
 def verify_contract_dispatch() -> int:
     """Reject failed inventories/builds even when a caller captures shell failure."""
     source = CONTRACTS.read_text(encoding="utf-8")
-    functions = source[source.index("run_contract() {"):source.index('\nif [ "$mode" = ownership ]; then')]
+    functions = CONTRACTS.with_name("require-tests.sh").read_text(encoding="utf-8")
+    functions += source[source.index("run_contract() {"):source.index('\nif [ "$mode" = ownership ]; then')]
     cases = [
         ("unit", "Linux", "valid", 0),
         ("lifecycle", "Linux", "valid", 0),
@@ -98,6 +99,8 @@ def verify_contract_dispatch() -> int:
         ("unit", "Linux", "duplicate", 1),
         ("unit", "Linux", "inventory-failure", 1),
         ("unit", "Linux", "test-failure", 9),
+        ("unit", "Windows", "ignored", 1),
+        ("unit", "Windows", "empty", 1),
         ("unit", "Linux", "compile-failure", 7),
     ]
     for target, platform, behavior, expected in cases:
@@ -120,6 +123,12 @@ if [ "${1:-}" = --list ]; then
 fi
 printf '%s\n' "$@" > "$MODEL_ROOT/arguments"
 if [ "$MODEL_BEHAVIOR" = test-failure ]; then exit 9; fi
+if [ "$MODEL_BEHAVIOR" = empty ]; then exit 0; fi
+if [ "$MODEL_BEHAVIOR" = ignored ]; then
+  printf 'test result: ok. 0 passed; 0 failed; 1 ignored;\n'
+else
+  printf 'test result: ok. 1 passed; 0 failed; 0 ignored;\n'
+fi
 ''', encoding="utf-8")
             executable.chmod(0o755)
             script = 'set -euo pipefail\n' + functions + r'''
@@ -142,7 +151,7 @@ exit "$result"
                                          "PROJECTATLAS_MCP_DIAGNOSTIC_DIR": "unselected-fixture-volume"})
             assert result.returncode == expected, (target, platform, behavior, result.stdout, result.stderr)
             arguments = directory / "arguments"
-            assert arguments.exists() == (behavior in ("valid", "test-failure")), behavior
+            assert arguments.exists() == (behavior in ("valid", "test-failure", "ignored", "empty")), behavior
             if arguments.exists():
                 assert arguments.read_text().splitlines() == ["owning_contract", "--exact", "--nocapture"]
     return len(cases)

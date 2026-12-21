@@ -470,6 +470,7 @@ mod tests {
         IndexWorkControl::new(IndexCancellation::new(), Some(Duration::from_secs(30)))
     }
 
+    #[cfg_attr(windows, ignore = "requires Windows symlink creation")]
     #[test]
     fn observed_policy_preserves_selection_precedence_and_selected_aliases()
     -> Result<(), Box<dyn Error>> {

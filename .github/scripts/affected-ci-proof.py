@@ -120,6 +120,11 @@ UNIX_PLATFORM_LABELS = ("linux", "macos-arm64")
 SOURCE_UNIX_PLATFORM_LABELS = ("linux", "macos-x64", "macos-arm64")
 MAC_PLATFORM_LABELS = ("macos-x64", "macos-arm64")
 CLI_E2E_INVENTORY_PATH = "docs/v050-cli-e2e-inventory.json"
+ISSUE_MAP_PATH = "openspec/issue-map.json"
+MERMAID_MANIFESTS = {
+    ".github/mermaid-parser/package.json",
+    ".github/mermaid-parser/package-lock.json",
+}
 AUTHORITY_PATHS = (
     ".cargo/",
     ".github/workflows/",
@@ -129,7 +134,6 @@ AUTHORITY_PATHS = (
     "Cargo.toml",
     "deny.toml",
     "rust-toolchain.toml",
-    "openspec/issue-map.json",
     "crates/projectatlas-db/src/schema.rs",
 )
 INSTALLER_SCRIPT_PATHS = {
@@ -145,6 +149,26 @@ KNOWN_REPOSITORY_FILES = {
     "README.md",
 }
 EXECUTABLE_GUIDANCE_TEST_TARGETS = {
+    ".github/ISSUE_TEMPLATE/bug_report.yml": ("e2e_delivery",),
+    ".github/ISSUE_TEMPLATE/chore.yml": ("e2e_delivery",),
+    ".github/ISSUE_TEMPLATE/improvement_request.yml": ("e2e_delivery",),
+    ".github/pull_request_template.md": ("e2e_delivery",),
+    "openspec/changes/enforce-rust-test-quality-gates/tasks.md": ("e2e_delivery",),
+    "openspec/task-evidence.json": ("e2e_delivery",),
+    "openspec/task-verification-plan.json": ("e2e_delivery",),
+    "openspec/task-verification.json": ("e2e_delivery",),
+    **dict.fromkeys(MERMAID_MANIFESTS, ("e2e_delivery",)),
+    # The navigation test embeds these specs as fixtures. Lifecycle reads the other two changes.
+    "openspec/changes/connect-classified-documentation-graph/specs/documentation-graph-relations/spec.md": ("e2e_navigation",),
+    "openspec/changes/restore-document-file-traversal/specs/document-file-graph-coverage/spec.md": ("e2e_navigation",),
+    **{
+        f"openspec/changes/{change}/{file}": ("e2e_lifecycle",)
+        for change, spec in (
+            ("advance-rust-repository-intelligence", "graph-retrieval-and-analysis"),
+            ("enhance-projectatlas-init-first-run", "projectatlas-first-run-init"),
+        )
+        for file in ("proposal.md", "design.md", "tasks.md", f"specs/{spec}/spec.md")
+    },
     "README.md": ("e2e_delivery", "e2e_lifecycle", "e2e_maintenance"),
     "templates/AGENTS.md": ("e2e_lifecycle", "e2e_maintenance"),
     "plugins/projectatlas/skills/projectatlas/SKILL.md": (
@@ -160,9 +184,9 @@ EXECUTABLE_GUIDANCE_TEST_TARGETS = {
     ),
     "docs/agent-navigation.md": ("e2e_lifecycle",),
     "docs/index.md": ("e2e_lifecycle",),
-    "docs/projectatlas-3-architecture.md": ("e2e_maintenance",),
+    "docs/projectatlas-3-architecture.md": ("e2e_delivery", "e2e_maintenance"),
     "docs/projectatlas-3-v0.3.2-hardening-spec.md": ("e2e_maintenance",),
-    "docs/workflow.md": ("e2e_lifecycle", "e2e_maintenance"),
+    "docs/workflow.md": ("e2e_delivery", "e2e_lifecycle", "e2e_maintenance"),
 }
 
 
@@ -329,6 +353,10 @@ def source_platform_labels(source: bytes) -> tuple[str, ...]:
     families: set[bytes] = set()
     architectures: set[bytes] = set()
     for body in cfg_bodies:
+        # A Windows-only test prerequisite changes execution, not compilation.
+        if re.fullmatch(rb'\s*windows\s*,\s*ignore\s*=\s*"[^"\\]*"\s*\)\s*', body):
+            operating_systems.add(b"windows")
+            continue
         os_values = set(TARGET_OS_PATTERN.findall(body))
         family_values = set(TARGET_FAMILY_PATTERN.findall(body))
         arch_values = set(TARGET_ARCH_PATTERN.findall(body))
@@ -730,10 +758,7 @@ def plan_changes(
 ) -> dict[str, object]:
     source_platforms = source_platforms or {}
     paths = [path for change in changes for path in change.paths]
-    dependency_audit = force_full and not changes or any(
-        path in {".github/mermaid-parser/package.json", ".github/mermaid-parser/package-lock.json"}
-        for path in paths
-    )
+    dependency_audit = force_full and not changes or not MERMAID_MANIFESTS.isdisjoint(paths)
     cargo_dependency = force_full and not changes or any(
         is_cargo_dependency(path) for path in paths
     )
@@ -761,7 +786,16 @@ def plan_changes(
             dependency_audit=dependency_audit,
             cargo_dependency=cargo_dependency,
         )
-    authority = next((path for path in paths if is_authority(path)), None)
+    # IssueOps validates map edits. Losing or replacing that authority is structural.
+    authority = next(
+        (
+            path
+            for change in changes
+            for path in change.paths
+            if is_authority(path) or (path == ISSUE_MAP_PATH and change.status != "M")
+        ),
+        None,
+    )
     if authority:
         return full_plan(
             base=base,
@@ -774,6 +808,8 @@ def plan_changes(
         )
 
     repository = {"issueops", "mermaid", "source-policy"}
+    if dependency_audit:
+        repository.add("dependency-audit")
     packages: set[str] = set()
     production_packages: set[str] = set()
     test_targets: set[str] = set()
@@ -806,9 +842,6 @@ def plan_changes(
                     repository.add("benchmark-policy")
                 continue
             if path.startswith(".github/mermaid-parser/"):
-                repository.add("mermaid")
-                if dependency_audit:
-                    repository.add("dependency-audit")
                 reasons.append(f"Mermaid parser owns {path}")
                 continue
             owner = graph.owner(path)
@@ -943,14 +976,7 @@ def plan_with_cargo_graph(
                 event=event,
                 changes=changes,
                 reason="Cargo metadata unavailable or invalid",
-                dependency_audit=any(
-                    path
-                    in {
-                        ".github/mermaid-parser/package.json",
-                        ".github/mermaid-parser/package-lock.json",
-                    }
-                    for path in paths
-                ),
+                dependency_audit=not MERMAID_MANIFESTS.isdisjoint(paths),
                 cargo_dependency=any(is_cargo_dependency(path) for path in paths),
             )
         try:
@@ -962,14 +988,7 @@ def plan_with_cargo_graph(
                 event=event,
                 changes=changes,
                 reason="target-specific source ownership unavailable or invalid",
-                dependency_audit=any(
-                    path
-                    in {
-                        ".github/mermaid-parser/package.json",
-                        ".github/mermaid-parser/package-lock.json",
-                    }
-                    for path in paths
-                ),
+                dependency_audit=not MERMAID_MANIFESTS.isdisjoint(paths),
                 cargo_dependency=any(is_cargo_dependency(path) for path in paths),
             )
     else:
@@ -1375,6 +1394,37 @@ def self_test() -> None:
     assert "ordinary change requires mapped issue-state consistency" in report
     assert "outside the owning package and reverse-dependency closure" in report
 
+    def planning(*extra: Change, force_full: bool = False) -> dict[str, object]:
+        return plan_changes(
+            base="a" * 40,
+            head="b" * 40,
+            event="pull_request",
+            changes=[Change("M", ("openspec/issue-map.json",)), *extra],
+            graph=graph,
+            force_full=force_full,
+        )
+
+    for docs in (planning(), planning(Change("A", ("openspec/changes/example/tasks.md",)))):
+        assert docs["selected"] == ["issueops", "mermaid", "source-policy"]
+        assert docs["jobs"] == plan["jobs"]
+    assert planning(force_full=True)["mode"] == "full"
+    for change in (
+        Change("M", ("unknown.file",)),
+        Change("M", (".github/scripts/affected-ci-proof.py",)),
+        Change("M", (".github/workflows/ci.yml",)),
+        Change("M", ("Cargo.lock",)),
+    ):
+        assert planning(change)["mode"] == "full"
+    for change in (
+        Change("D", ("openspec/issue-map.json",)),
+        Change("T", ("openspec/issue-map.json",)),
+        Change("R100", ("openspec/issue-map.json", "openspec/old.json")),
+        Change("R100", ("openspec/other.json", "openspec/issue-map.json")),
+    ):
+        assert plan_changes(
+            base="a" * 40, head="b" * 40, event="pre_push", changes=[change], graph=graph
+        )["mode"] == "full"
+
     leaf = plan_changes(
         base="a" * 40,
         head="b" * 40,
@@ -1394,6 +1444,8 @@ def self_test() -> None:
         graph=graph,
     )
     assert database["test_targets"] == list(PACKAGE_TEST_TARGETS["projectatlas-db"])
+    mixed_database = planning(Change("M", ("crates/projectatlas-db/src/queries.rs",)))
+    assert mixed_database["selected"] == database["selected"]
     assert {
         row["label"]: row["contracts"] for row in database["platform_matrix"]["include"]
     } == {
@@ -1457,8 +1509,10 @@ def self_test() -> None:
     }
     assert source_platform_labels(b'let note = "target_os = \\"windows\\"";') == ()
     assert source_platform_labels(b"#[cfg(unix)]") == SOURCE_UNIX_PLATFORM_LABELS
+    assert source_platform_labels(b'#[cfg_attr(windows, ignore = "native symlink")]') == ("windows",)
     assert source_platform_labels(b'cfg!(\n  target_os = "windows"\n)') == ("windows",)
     for ambiguous_source in (
+        b'#[cfg_attr(windows, ignore = "native", cfg(unix))]',
         b"#[cfg(not(windows))]",
         b"#[cfg(not(unix))]",
         b'#[cfg(not(target_arch = "x86_64"))]',
@@ -1603,6 +1657,13 @@ def self_test() -> None:
         assert guidance["rust_packages"] == ["projectatlas-cli"]
         assert guidance["test_targets"] == sorted(owning_tests)
         assert guidance["platform_matrix"] == {"include": []}
+        assert ("dependency-audit" in guidance["selected"]) == (path in MERMAID_MANIFESTS)
+    for path in (
+        "docs/workflow.md",
+        "docs/projectatlas-3-architecture.md",
+        ".github/ISSUE_TEMPLATE/chore.yml",
+    ):
+        assert "e2e_delivery" in planning(Change("M", (path,)))["test_targets"]
 
     target_specific_test = plan_changes(
         base="a" * 40,
@@ -1662,6 +1723,8 @@ def self_test() -> None:
         "plugin" in item["contracts"] for item in platform["platform_matrix"]["include"]
     )
     assert platform["test_targets"] == ["e2e_delivery", "installer_trust_boundaries"]
+    mixed_platform = planning(Change("M", ("crates/projectatlas-cli/src/plugin_installer.rs",)))
+    assert mixed_platform["selected"] == platform["selected"]
 
     for asset in ("performance.md", "workspace-overview.png"):
         center_doc = plan_changes(
