@@ -15357,7 +15357,7 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
             project,
         )?);
         let mut changes = WatchChangeSet::default();
-        changes.paths.insert(source_path);
+        changes.paths.insert(plan.root.join("lib.rs"));
 
         let report = refresh_index_for_changes(&mut store, &plan, &changes, &symbol_options)?;
         let after = store
@@ -16363,13 +16363,15 @@ nonsource_files_path = ".projectatlas/projectatlas-nonsource-files.toon"
     fn stopped_watcher_batch_preserves_last_valid_and_retries_one_generation()
     -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
-        let atlas_dir = temp.path().join(".projectatlas");
+        // Watchers register the canonical root even when the temporary directory uses an alias.
+        let root = fs::canonicalize(temp.path())?;
+        let atlas_dir = root.join(".projectatlas");
         fs::create_dir_all(&atlas_dir)?;
         let reserved_purpose_path = atlas_dir.join("projectatlas-nonsource-files.toon");
         fs::write(&reserved_purpose_path, "nonsource_files[]:\n")?;
-        let changed_path = temp.path().join("changed.rs");
-        let deleted_path = temp.path().join("deleted.rs");
-        let deleted_dir = temp.path().join("deleted");
+        let changed_path = root.join("changed.rs");
+        let deleted_path = root.join("deleted.rs");
+        let deleted_dir = root.join("deleted");
         let deleted_descendant = deleted_dir.join("descendant.rs");
         fs::create_dir(&deleted_dir)?;
         fs::write(&changed_path, "pub fn before() {}\n")?;

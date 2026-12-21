@@ -3377,78 +3377,56 @@ rejection.
 
 ### Affected CI proof routing and release backstop
 
-Normal pull requests route only the proof contracts that can detect defects in
-the exact change. One closed planner combines the Cargo reverse-dependency graph
-with declared CLI, MCP, integration, and platform ownership; ambiguity selects
-the complete normal-PR proof. Live review-thread state is owned by GitHub's
-native required-conversation-resolution rule. Pull-request metadata reruns a
-lightweight workflow, while an isolated `pr-state` issue-event job reruns the
-existing workflow on the exact current PR head after an owning issue
-close/reopen/milestone event, without running source proof. Selected jobs run
-concurrently, and one fail-closed aggregate is the stable source-proof context.
-`main` branch-protection readiness is the explicit AND of current `pr-state`,
-current `verify`, and resolved review conversations. `dev` remains strictly
-gated by current `verify` plus the four legacy platform contexts until its
-required-context migration. Final merge acceptance rereads the live owning issue
-and milestone, so an issue-refresh API failure stays visibly red and requires
-manual recovery rather than trusting an older green check.
-The accepted pull-request or merge-group tree reaches the protected branch
-without launching duplicate source CI. Automatic cancellation applies only
-when a newer pull-request source run supersedes an older source
-run for the same pull-request number; all other event, governance, and delivery
-owners use isolated namespaces with cancellation disabled. The complete
-installed-product matrix remains an integrated release-candidate boundary on
-all four supported runner targets. Ordinary OS-sensitive proof uses Linux,
-Windows, and one macOS runner; both macOS architectures run only when parser,
-toolchain, or package behavior is architecture-sensitive.
+The accepted planner combines Cargo reverse dependencies with integration tests
+and native platform checks. Ordinary issue map edits stay with IssueOps. A change
+that also touches source keeps all its code checks. See [which checks run](workflow.md#which-checks-run)
+for the event and path rules.
+
+The native, optimized and Windows shipping jobs can start together. Optimized
+measurements run when the symbols crate and a platform are selected. Current-read
+tests also require a compile row. Windows shipping requires a Windows compile
+row and uses two independent targets. The required `verify` job rejects missing,
+failed or cancelled work and unexpected skips.
+
+On `main`, GitHub also requires `pr-state` and resolved review conversations.
+Closing, reopening or moving an issue between milestones refreshes the current
+PR state. A failed refresh requires recovery before the final live issue check.
+The `dev` branch retains its four legacy platform requirements.
+
+Only a newer source run for the same PR can cancel an older one. Review events
+and metadata edits leave source jobs alone. Merge queues, scheduled and manual
+runs, IssueOps, release, publication and deployment have independent concurrency
+groups. Merging does not start a duplicate source run.
 
 ```mermaid
 flowchart TB
-    subgraph PR[Pull request and protected merge]
-        direction LR
-        Change[Source change] --> Plan[Closed proof-contract planner]
-        PRMetadata[PR issue reference or milestone change] --> State[Required PR-state gate]
-        IssueMetadata[Owning issue close, reopen,<br/>or milestone change] --> Refresh[PR-state issue event reruns<br/>exact current-head workflow]
-        Refresh --> State
-        Review[Review conversation state] --> Conversation[Native required<br/>conversation resolution]
-        Plan --> Known{Narrow plan proven?}
-        Known -->|No| Full[Complete normal-PR proof]
-        Known -->|Yes| Selected[Selected quality, test-domain,<br/>and platform jobs]
-        Full --> Verify[Required verify aggregate]
-        Selected --> Verify
-        State --> Gate{{main AND: current PR-state,<br/>current verify, and<br/>resolved conversations}}
-        Verify --> Gate
-        Conversation --> Gate
-        Gate -->|All satisfied| ProtectedReady[main protection ready]
-        Gate -->|Otherwise| Blocked[PR blocked]
-        DevGate[Current dev compatibility gate:<br/>verify + four legacy platform contexts] --> FinalRead
-        ProtectedReady --> FinalRead[Final live issue and<br/>milestone read]
-        FinalRead -->|Valid| Ready[PR ready]
-        FinalRead -->|Invalid or refresh failed| Blocked
-        Ready --> Main[Merge to protected branch;<br/>no duplicate source CI]
-    end
-
-    Main --> Candidate[Integrated release candidate]
-
-    subgraph Cancellation[Cancellation isolation]
-        direction LR
-        Newer[Newer pull-request source run] -->|Same PR number; cancels only| Older[Older pull-request source run]
-        Others[Merge group, dispatch, schedule,<br/>PR-state, IssueOps, release, publish, deploy] --> Isolated[Separate namespaces;<br/>automatic cancellation disabled]
-    end
-
-    subgraph Release[Release acceptance]
-        direction LR
-        Candidate --> Matrix[Complete installed-product proof:<br/>Linux, Windows, macOS Intel, macOS ARM]
-        Matrix -->|Defect| Fix[Owning issue fix]
-        Fix --> Candidate
-        Matrix -->|Green| Accept[Candidate accepted]
-    end
+    Push[PR source or base change] --> Owner{One open issue<br/>mapped at this head?}
+    Owner -->|No| Stop[Stop before builds]
+    Owner -->|Yes| Plan{Can the planner<br/>identify every test?}
+    Plan -->|Yes| Scope[Combine affected tests]
+    Plan -->|No| Full[Full suite]
+    Drift[Merge queue or drift check] --> Full
+    Scope & Full --> Run[Start selected jobs together]
+    Run --> Repo[IssueOps, Mermaid<br/>and policy checks]
+    Run --> Rust[Rust checks<br/>and tests]
+    Run --> Native[Native tests and<br/>Windows diagnostics]
+    Run --> Opt[Optimized tests<br/>by platform]
+    Run --> Shipping[Windows shipping<br/>reproducibility]
+    Repo & Rust & Native & Opt & Shipping --> Verify{All required jobs passed?}
+    Verify -->|No| Fail[Verification failed]
+    Verify -->|Yes| Proof[Verified source]
+    Edit[PR title or body edit] --> Reuse{Same successful run<br/>for PR, base and head?}
+    Reuse -->|No| Stale[Block merge]
+    Reuse -->|Yes| Proof
+    Proof -->|For a PR| Gate{Issue, milestone and<br/>conversations clear?}
+    Gate -->|No| Block[Block merge]
+    Gate -->|Yes| Merge[Merge to main]
+    Merge --> RC[Integrated candidate]
+    RC --> Installed[Full installed tests<br/>on all four platforms]
+    Installed -->|Pass| Accept[Accept candidate]
+    Installed -->|Defect| Fix[Fix in owning issue]
+    Fix --> RC
 ```
-
-The planner reports why each proof contract was selected or omitted, but the
-report is diagnostic rather than an evidence ledger. Internal event identity
-prevents stale-result reuse; behavior tests, measured latency and runner cost,
-review, and green required contexts are the public acceptance boundary.
 
 ## Quality Gates
 

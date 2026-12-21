@@ -152,6 +152,7 @@ fn cursor_releases_handles_on_leaf_parent_control_errors_and_unwinding()
     Ok(())
 }
 
+#[cfg_attr(windows, ignore = "requires Windows symlink creation")]
 #[test]
 fn cursor_depth_and_shared_capacity_fall_back_to_the_same_secure_walk() -> Result<(), Box<dyn Error>>
 {
@@ -688,6 +689,7 @@ fn cached_source_refuses_fifo_after_an_established_sibling_hit() -> Result<(), B
 }
 
 #[cfg(windows)]
+#[ignore = "requires Windows symlink creation"]
 #[test]
 fn cached_windows_leaf_refuses_inside_outside_and_same_object_symlinks()
 -> Result<(), Box<dyn Error>> {

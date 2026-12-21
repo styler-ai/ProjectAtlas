@@ -2985,6 +2985,22 @@ pub(crate) fn drop_memory_atlas_schema(connection: &Connection) -> DbResult<()> 
     Ok(())
 }
 
+/// Prepare a fixture from before worktree, root identity and Memory Atlas storage.
+#[cfg(test)]
+#[cfg(windows)]
+pub(crate) fn drop_worktree_control_schema(connection: &Connection) -> DbResult<()> {
+    drop_memory_atlas_schema(connection)?;
+    connection.execute_batch(
+        "DROP TABLE usage_instance_worktree_origins;
+         DROP TABLE worktree_usage_aggregates;
+         DROP TABLE worktree_registrations;
+         DROP TABLE usage_aggregate_revisions;
+         DROP TABLE project_root_identity;
+         DROP TABLE IF EXISTS graph_identity_rejections;",
+    )?;
+    Ok(())
+}
+
 /// Add selector columns by rebuilding the derived symbol table in the caller transaction.
 fn add_symbol_source_selector_storage(connection: &Connection) -> DbResult<()> {
     connection.execute_batch(SYMBOL_SOURCE_SELECTOR_SCHEMA_SQL)?;
@@ -4733,7 +4749,6 @@ mod tests {
 
     #[test]
     fn foreign_internal_prefix_lookalikes_are_not_initialized() -> Result<(), Box<dyn Error>> {
-        let temp = tempfile::tempdir()?;
         for (name, view_only) in [
             ("sqlitex_foreign_view", true),
             ("ordinary_foreign", false),
@@ -4742,6 +4757,8 @@ mod tests {
             ("sqlite☃foreign", false),
             ("sqlite!foreign", false),
         ] {
+            // Case variants must not share a file on case-insensitive volumes.
+            let temp = tempfile::tempdir()?;
             let database = temp.path().join(format!("{name}.db"));
             {
                 let connection = Connection::open(&database)?;
@@ -6019,15 +6036,9 @@ mod tests {
             [],
             |row| row.get::<_, Vec<u8>>(0),
         )?;
+        super::drop_worktree_control_schema(&store.connection)?;
         store.connection.execute_batch(
-            "DROP TABLE file_content_classifications;
-             DROP INDEX idx_nodes_path_kind;
-             DROP TABLE usage_instance_worktree_origins;
-             DROP TABLE worktree_usage_aggregates;
-             DROP TABLE worktree_registrations;
-             DROP TABLE usage_aggregate_revisions;
-             DROP TABLE project_root_identity;
-             DROP TABLE IF EXISTS graph_identity_rejections;",
+            "DROP TABLE file_content_classifications; DROP INDEX idx_nodes_path_kind;",
         )?;
         recreate_disposable_graph_projection(&store.connection, false)?;
         recreate_pre_selector_symbol_storage_for_test(&store.connection)?;
@@ -6156,13 +6167,9 @@ mod tests {
             [],
             |row| row.get::<_, Vec<u8>>(0),
         )?;
+        super::drop_worktree_control_schema(&store.connection)?;
         store.connection.execute_batch(
-            "DROP TABLE file_content_classifications;
-             DROP INDEX idx_nodes_path_kind;
-             DROP TABLE usage_instance_worktree_origins;
-             DROP TABLE worktree_usage_aggregates;
-             DROP TABLE worktree_registrations;
-             DROP TABLE usage_aggregate_revisions;",
+            "DROP TABLE file_content_classifications; DROP INDEX idx_nodes_path_kind;",
         )?;
         recreate_disposable_graph_projection(&store.connection, false)?;
         recreate_pre_selector_symbol_storage_for_test(&store.connection)?;
@@ -6185,9 +6192,6 @@ mod tests {
                  'Run the library.', 4, 4, NULL, 'tree-sitter', NULL
              );
              UPDATE project_identity SET active_generation = 3 WHERE singleton = 1;",
-        )?;
-        store.connection.execute_batch(
-            "DROP TABLE project_root_identity; DROP TABLE IF EXISTS graph_identity_rejections;",
         )?;
         set_metadata(&store.connection, INDEX_PUBLICATION_STATE_KEY, "complete")?;
         set_metadata(
@@ -6458,14 +6462,7 @@ mod tests {
             params![project_identity.as_slice(), dimension_id],
         )?;
         recreate_disposable_graph_projection(&store.connection, true)?;
-        store.connection.execute_batch(
-            "DROP TABLE usage_instance_worktree_origins;
-             DROP TABLE worktree_usage_aggregates;
-             DROP TABLE worktree_registrations;
-             DROP TABLE usage_aggregate_revisions;
-             DROP TABLE project_root_identity;
-             DROP TABLE IF EXISTS graph_identity_rejections;",
-        )?;
+        super::drop_worktree_control_schema(&store.connection)?;
         set_metadata(
             &store.connection,
             SCHEMA_VERSION_KEY,

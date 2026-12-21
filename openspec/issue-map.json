@@ -441,7 +441,8 @@
             857,
             858,
             859,
-            860
+            860,
+            862
           ]
         },
         "563": {
@@ -493,6 +494,9 @@
           "blocked_by": []
         },
         "860": {
+          "blocked_by": []
+        },
+        "862": {
           "blocked_by": []
         },
         "797": {
@@ -1267,6 +1271,17 @@
           "issue": 820,
           "first_task": "1.1",
           "last_task": "1.2"
+        }
+      ]
+    },
+    "shorten-affected-ci-feedback": {
+      "contract": "checklist-v1",
+      "primary_issue": 862,
+      "owners": [
+        {
+          "issue": 862,
+          "first_task": "1.1",
+          "last_task": "2.5"
         }
       ]
     },

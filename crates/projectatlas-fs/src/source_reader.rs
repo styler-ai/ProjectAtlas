@@ -891,6 +891,7 @@ mod tests {
     }
 
     #[cfg(any(unix, windows))]
+    #[cfg_attr(windows, ignore = "requires Windows symlink creation")]
     #[test]
     fn source_reader_allows_selected_root_alias_without_retaining_an_idle_handle()
     -> Result<(), Box<dyn Error>> {

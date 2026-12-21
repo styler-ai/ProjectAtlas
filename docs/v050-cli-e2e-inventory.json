@@ -3,10 +3,10 @@
   "source_contract": {
     "normalization": "UTF-8 source with CRLF and CR normalized to LF; relative binary keys only; no absolute paths or line metadata",
     "files": {
-      "crates/projectatlas-cli/tests/e2e_delivery.rs": "bdaeb731c37f8b599347b5ee994b0c9c633ca7ed33a0fc2c7aadc2e1d28854bf",
-      "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "70d92fdd939a4d275441636583801d044e45fb76518ead78c0b81d466e1db104",
+      "crates/projectatlas-cli/tests/e2e_delivery.rs": "30ffe30cc4b138a1177a7ec763193c374719a57d044a4620d5374c40a862ee04",
+      "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "050cfcb6678dc44b302bd18563e2811d3de0dba4dd94e63f69065246a4590ad2",
       "crates/projectatlas-cli/tests/e2e_maintenance.rs": "eef39e20e6e40bcafaef4cbf61c5fd394aa2f530a266f3a734f3b612ccb99339",
-      "crates/projectatlas-cli/tests/e2e_navigation.rs": "dac20082286106fa41666867c70c98338aaad6252aed9fbc0de5256d384f8ba3",
+      "crates/projectatlas-cli/tests/e2e_navigation.rs": "24fedc7a1897b82d7dfac549eeacad1d4f99037e21f3fea32d8750dc36104eb0",
       "crates/projectatlas-cli/tests/e2e_worktrees.rs": "a3af2ffd7a9ef150ba461558f80ef238e22d7e580ee8d0ee96e72a431edb7a67"
     }
   },
@@ -2059,6 +2059,7 @@
       "name": "automatic_state_admission_preserves_cli_mcp_navigation",
       "owner": "e2e_lifecycle",
       "attributes": [
+        "#[cfg_attr(windows, ignore = \"requires Windows symlink creation\")]",
         "#[test]"
       ]
     },
@@ -2066,6 +2067,7 @@
       "name": "managed_document_writers_preserve_cli_mcp_capabilities",
       "owner": "e2e_lifecycle",
       "attributes": [
+        "#[cfg_attr(windows, ignore = \"requires Windows symlink creation\")]",
         "#[test]"
       ]
     },
@@ -2087,6 +2089,7 @@
       "name": "observed_mcp_reconciles_document_only_target_changes",
       "owner": "e2e_navigation",
       "attributes": [
+        "#[cfg_attr(windows, ignore = \"requires Windows symlink creation\")]",
         "#[test]"
       ]
     },
@@ -19951,27 +19954,12 @@
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 605,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation bounded_pdf_and_docx_reach_cli_and_mcp_navigation -- --exact --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation bounded_pdf_and_docx_reach_cli_and_mcp_navigation -- --exact --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 606,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation docx_symbols_and_partial_coverage_survive_scan_reopen_and_watch -- --exact"
-    },
-    {
-      "workflow": ".github/workflows/ci.yml",
-      "line": 614,
-      "text": "        run: cargo test --release --locked -p projectatlas-cli --test e2e_navigation --no-run"
-    },
-    {
-      "workflow": ".github/workflows/ci.yml",
-      "line": 619,
-      "text": "          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_parser_limits_preserve_cli_and_mcp_publication -- --exact --nocapture"
-    },
-    {
-      "workflow": ".github/workflows/ci.yml",
-      "line": 620,
-      "text": "          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_rendering_resource_stop_preserves_source_and_repairs -- --exact --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation docx_symbols_and_partial_coverage_survive_scan_reopen_and_watch -- --exact"
     },
     {
       "workflow": ".github/workflows/ci.yml",
@@ -19991,7 +19979,7 @@
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 694,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_worktrees scan_and_watch_preserve_atomic_publication_across_roots -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_worktrees scan_and_watch_preserve_atomic_publication_across_roots -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
@@ -20026,42 +20014,42 @@
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 728,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation csharp_symbol_identity_boundary_preserves_full_and_incremental_publication -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation csharp_symbol_identity_boundary_preserves_full_and_incremental_publication -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 729,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation deep_qualified_symbol_parents_preserve_full_and_incremental_publication -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation deep_qualified_symbol_parents_preserve_full_and_incremental_publication -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 730,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation typed_identity_rejections_are_serialized_by_cli_and_mcp_coverage -- --exact --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation typed_identity_rejections_are_serialized_by_cli_and_mcp_coverage -- --exact --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 731,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation partial_markdown_limit_persists_without_losing_complete_publication -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_navigation partial_markdown_limit_persists_without_losing_complete_publication -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 732,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance lint_formats_share_typed_cli_and_mcp_report -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance lint_formats_share_typed_cli_and_mcp_report -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 734,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance conditional_purpose_review_cli_reconciles_source_before_apply -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance conditional_purpose_review_cli_reconciles_source_before_apply -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 735,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance persistent_mcp_purpose_review_reconciles_source_before_apply -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance persistent_mcp_purpose_review_reconciles_source_before_apply -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 736,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_maintenance token_tui_cli_respects_selected_terminal_viewport -- --exact --include-ignored --nocapture"
+      "text": "          require_execution cargo test --locked -p projectatlas-cli --test e2e_maintenance token_tui_cli_respects_selected_terminal_viewport -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
@@ -20241,7 +20229,7 @@
     {
       "workflow": ".github/workflows/ci.yml",
       "line": 1017,
-      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation observed_mcp_reconciles_document_only_target_changes -- --exact --nocapture"
+      "text": "          cargo test --locked -p projectatlas-cli --test e2e_navigation observed_mcp_reconciles_document_only_target_changes -- --exact --include-ignored --nocapture"
     },
     {
       "workflow": ".github/workflows/ci.yml",
@@ -20269,14 +20257,29 @@
       "text": "        run: cargo test --locked -p projectatlas-cli generated_mcp_config_preserves_explicit_conventional_database_authority --test e2e_lifecycle -- --exact --nocapture"
     },
     {
+      "workflow": ".github/workflows/ci.yml",
+      "line": 1089,
+      "text": "        run: cargo test --release --locked -p projectatlas-cli --test e2e_navigation --no-run"
+    },
+    {
+      "workflow": ".github/workflows/ci.yml",
+      "line": 1102,
+      "text": "          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_parser_limits_preserve_cli_and_mcp_publication -- --exact --nocapture"
+    },
+    {
+      "workflow": ".github/workflows/ci.yml",
+      "line": 1103,
+      "text": "          cargo test --release --locked -p projectatlas-cli --test e2e_navigation pdf_rendering_resource_stop_preserves_source_and_repairs -- --exact --nocapture"
+    },
+    {
       "workflow": ".github/scripts/native-project-state-contracts.sh",
       "line": 76,
-      "text": "  run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact"
+      "text": "  run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact --include-ignored"
     },
     {
       "workflow": ".github/scripts/native-project-state-contracts.sh",
       "line": 77,
-      "text": "  run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact"
+      "text": "  run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact --include-ignored"
     },
     {
       "workflow": ".github/scripts/native-project-state-contracts.sh",
@@ -20286,7 +20289,7 @@
     {
       "workflow": ".github/scripts/native-project-state-contracts.sh",
       "line": 98,
-      "text": "  PROJECTATLAS_TEST_CASE_SENSITIVE=true run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact"
+      "text": "  PROJECTATLAS_TEST_CASE_SENSITIVE=true run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact --include-ignored"
     },
     {
       "workflow": ".github/scripts/native-project-state-contracts.sh",
@@ -20296,12 +20299,12 @@
     {
       "workflow": ".github/scripts/native-project-state-contracts.sh",
       "line": 368,
-      "text": "  run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact"
+      "text": "  run_lifecycle automatic_state_admission_preserves_cli_mcp_navigation -- --exact --include-ignored"
     },
     {
       "workflow": ".github/scripts/native-project-state-contracts.sh",
       "line": 369,
-      "text": "  run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact"
+      "text": "  run_lifecycle managed_document_writers_preserve_cli_mcp_capabilities -- --exact --include-ignored"
     },
     {
       "workflow": ".github/workflows/release.yml",

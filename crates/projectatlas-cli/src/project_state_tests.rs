@@ -1054,6 +1054,7 @@ fn generated_capture_propagates_unresolved_managed_inputs() -> io::Result<()> {
 }
 
 #[cfg(any(unix, windows))]
+#[cfg_attr(windows, ignore = "requires Windows symlink creation")]
 #[test]
 fn managed_classification_preserves_root_aliases_and_physical_external_parents() -> io::Result<()> {
     for root_name in ["checkout", "checkout-É"] {
@@ -1148,6 +1149,7 @@ fn directory_alias(target: &Path, path: &Path) -> io::Result<()> {
 }
 
 #[cfg(any(unix, windows))]
+#[cfg_attr(windows, ignore = "requires Windows symlink creation")]
 #[test]
 fn logical_managed_reductions_cannot_inherit_an_aliased_state_owner() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
@@ -1276,6 +1278,7 @@ fn database_access_does_not_require_generated_host_outputs() -> io::Result<()> {
     )
 }
 
+#[cfg_attr(windows, ignore = "requires Windows symlink creation")]
 #[test]
 #[cfg(any(unix, windows))]
 fn external_database_is_not_inherited_through_a_state_directory_alias() -> io::Result<()> {
@@ -1310,6 +1313,7 @@ fn external_database_is_not_inherited_through_a_state_directory_alias() -> io::R
     )
 }
 
+#[cfg_attr(windows, ignore = "requires Windows symlink creation")]
 #[test]
 #[cfg(any(unix, windows))]
 fn managed_database_root_prefix_aliases_keep_their_ownership_checks() -> io::Result<()> {
@@ -2697,6 +2701,8 @@ fn windows_powershell_fixture(
     let path = file.into_temp_path();
     let mut command = std::process::Command::new("powershell.exe");
     command
+        // Let Windows PowerShell load its own Security module even under PowerShell 7.
+        .env_remove("PSModulePath")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -3839,7 +3845,7 @@ if ($mode -eq 'case-set') {
   exit $LASTEXITCODE
 } else {
   [SystemPolicyFixture]::Enable($mode -eq 'complete')
-  & $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact project_state::tests::windows_system_policy_replacement_preserves_or_refuses_without_global_privilege_changes --nocapture
+  & $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact project_state::tests::windows_system_policy_replacement_preserves_or_refuses_without_global_privilege_changes --include-ignored --nocapture
   exit $LASTEXITCODE
 }
 "#;
@@ -3890,6 +3896,7 @@ fn windows_actor_fixture(
 
 /// The actual protected constructor prevents capabilities that tightening cannot revoke.
 #[cfg(windows)]
+#[ignore = "requires Windows security privileges"]
 #[test]
 fn windows_replacement_creation_denies_inherited_actor_capabilities() -> io::Result<()> {
     const SETUP: &str = "[SystemPolicyFixture]::ActorSetup($env:PROJECTATLAS_TEST_ACTOR_PARENT,$env:PROJECTATLAS_TEST_ACTOR_TARGET)";
@@ -4005,25 +4012,53 @@ fn windows_file_snapshots_observe_defaulted_creation_metadata() -> io::Result<()
     Ok(())
 }
 
+/// A filtered libtest child can exit successfully without running its privileged case.
+#[cfg(windows)]
+fn windows_policy_child(script: &str, mode: &str) -> io::Result<()> {
+    use std::io::Write;
+    let executable = std::env::current_exe()?;
+    let child = windows_powershell_fixture(script, |command| {
+        command
+            .env("PROJECTATLAS_TEST_SYSTEM_POLICY_MODE", mode)
+            .env("PROJECTATLAS_TEST_SYSTEM_POLICY_EXE", &executable);
+    })?;
+    io::stderr().lock().write_all(&child.stdout)?;
+    io::stderr().lock().write_all(&child.stderr)?;
+    require(
+        child.status.success()
+            && String::from_utf8_lossy(&child.stdout)
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed; 0 failed;")),
+        &format!(
+            "native policy child did not pass exactly one test ({mode}): {:?}",
+            child.status
+        ),
+    )
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_policy_child_rejects_empty_selection() -> io::Result<()> {
+    let empty = "& $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact nonexistent_policy_case; exit $LASTEXITCODE";
+    let valid = "& $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact project_state::tests::native_policy_script_uses_file_transport_beyond_command_line_limits; exit $LASTEXITCODE";
+    windows_policy_child(valid, "selector")?;
+    require(
+        windows_policy_child(empty, "selector").is_err(),
+        "empty policy selection succeeded",
+    )
+}
+
 /// An already authorized caller preserves a different owner's policy and cleanup.
 #[cfg(windows)]
+#[ignore = "requires Windows security privileges"]
 #[test]
 fn windows_authorized_foreign_owner_replacement_preserves_policy() -> io::Result<()> {
     const MODE: &str = "PROJECTATLAS_TEST_SYSTEM_POLICY_MODE";
     if std::env::var(MODE).as_deref() != Ok("authorized-owner") {
-        let executable = std::env::current_exe()?;
         let script = windows_fixture_script(
-            "[SystemPolicyFixture]::Enable($false); [SystemPolicyFixture]::EnableRestore(); & $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact project_state::tests::windows_authorized_foreign_owner_replacement_preserves_policy --nocapture; exit $LASTEXITCODE",
+            "[SystemPolicyFixture]::Enable($false); [SystemPolicyFixture]::EnableRestore(); & $env:PROJECTATLAS_TEST_SYSTEM_POLICY_EXE --exact project_state::tests::windows_authorized_foreign_owner_replacement_preserves_policy --include-ignored --nocapture; exit $LASTEXITCODE",
         )?;
-        let child = windows_powershell_fixture(&script, |command| {
-            command
-                .env(MODE, "authorized-owner")
-                .env("PROJECTATLAS_TEST_SYSTEM_POLICY_EXE", &executable);
-        })?;
-        return require(
-            child.status.success(),
-            &format!("authorized-owner child failed: {child:?}"),
-        );
+        return windows_policy_child(&script, "authorized-owner");
     }
     let setup = windows_fixture_script(
         "[SystemPolicyFixture]::EnableRestore(); [SystemPolicyFixture]::ForeignOwner($env:PROJECTATLAS_TEST_ACL_PATH)",
@@ -4110,6 +4145,7 @@ fn windows_authorized_foreign_owner_replacement_preserves_policy() -> io::Result
 
 /// Directory-specific case and actual DOS aliases share the fixed-name owner.
 #[cfg(windows)]
+#[ignore = "requires Windows symlink creation"]
 #[test]
 fn windows_native_namespace_aliases_preserve_distinct_custom_entries() -> io::Result<()> {
     let mut volumes = vec![std::env::temp_dir()];
@@ -4380,6 +4416,7 @@ fn windows_native_namespace_aliases_preserve_distinct_custom_entries() -> io::Re
 
 /// The restrictive Owner Rights experiment cannot supply later policy rights.
 #[cfg(windows)]
+#[ignore = "requires Windows security privileges"]
 #[test]
 fn windows_restrictive_creation_does_not_grant_unavailable_policy_rights() -> io::Result<()> {
     let temp = tempfile::tempdir()?;
@@ -4429,32 +4466,18 @@ fn windows_encrypted_outputs_are_preserved_or_refused_before_publication() -> io
     ) {
         // A hidden-SACL refusal must not mask the encrypted-file path for
         // callers whose full policy rights are already available.
-        let executable = std::env::current_exe()?;
         for mode in ["efs-complete", "efs-unprivileged"] {
-            let child = windows_powershell_fixture(WINDOWS_SYSTEM_POLICY_FIXTURE, |command| {
-                command
-                    .env(MODE, mode)
-                    .env("PROJECTATLAS_TEST_SYSTEM_POLICY_EXE", &executable);
-            })?;
-            require(
-                child.status.success(),
-                &format!("native EFS {mode} control failed: {child:?}"),
-            )?;
-            io::stderr().lock().write_all(&child.stdout)?;
-            io::stderr().lock().write_all(&child.stderr)?;
+            windows_policy_child(WINDOWS_SYSTEM_POLICY_FIXTURE, mode)?;
         }
         return Ok(());
     }
     let encrypt = |path: &Path| -> io::Result<()> {
-        let result = std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "[System.IO.File]::Encrypt($env:PROJECTATLAS_TEST_ACL_PATH)",
-            ])
-            .env("PROJECTATLAS_TEST_ACL_PATH", path)
-            .output()?;
+        let result = windows_powershell_fixture(
+            "[System.IO.File]::Encrypt($env:PROJECTATLAS_TEST_ACL_PATH)",
+            |command| {
+                command.env("PROJECTATLAS_TEST_ACL_PATH", path);
+            },
+        )?;
         require(
             result.status.success() && fs::metadata(path)?.file_attributes() & ENCRYPTED != 0,
             &format!("native EFS setup failed: {result:?}"),
@@ -4762,6 +4785,7 @@ fn windows_policy_fixture(
 
 /// Ordinary replacement needs no SACL privilege; nonempty policy is never dropped.
 #[cfg(windows)]
+#[ignore = "requires Windows security privileges"]
 #[test]
 fn windows_system_policy_replacement_preserves_or_refuses_without_global_privilege_changes()
 -> io::Result<()> {
@@ -4769,17 +4793,8 @@ fn windows_system_policy_replacement_preserves_or_refuses_without_global_privile
     const MODE: &str = "PROJECTATLAS_TEST_SYSTEM_POLICY_MODE";
     let mode = std::env::var(MODE).ok();
     if !matches!(mode.as_deref(), Some("complete" | "unprivileged")) {
-        let executable = std::env::current_exe()?;
         for mode in ["complete", "unprivileged"] {
-            let child = windows_powershell_fixture(WINDOWS_SYSTEM_POLICY_FIXTURE, |command| {
-                command
-                    .env(MODE, mode)
-                    .env("PROJECTATLAS_TEST_SYSTEM_POLICY_EXE", &executable);
-            })?;
-            require(
-                child.status.success(),
-                &format!("native SACL {mode} child failed: {child:?}"),
-            )?;
+            windows_policy_child(WINDOWS_SYSTEM_POLICY_FIXTURE, mode)?;
         }
         return Ok(());
     }
@@ -5842,13 +5857,12 @@ fn replacement_handles_null_and_empty_dacl_without_losing_valid_output() -> io::
     let classify = |path: &Path| -> io::Result<String> {
         // .NET omits D: for NULL descriptors. Its binary form retains the
         // NULL-versus-allocated-empty distinction independently of SDDL text.
-        let class = std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile", "-NonInteractive", "-Command",
-                "$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:PROJECTATLAS_TEST_ACL_PATH; $r=[System.Security.AccessControl.RawSecurityDescriptor]::new($a.GetSecurityDescriptorBinaryForm(),0); if ($null -eq $r.DiscretionaryAcl) { 'NULL' } elseif ($r.DiscretionaryAcl.Count -eq 0) { if (($r.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -ne 0) { 'EMPTY_PROTECTED' } else { 'EMPTY_INHERITED' } } else { 'NONEMPTY' }",
-            ])
-            .env("PROJECTATLAS_TEST_ACL_PATH", path)
-            .output()?;
+        let class = windows_powershell_fixture(
+            "$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:PROJECTATLAS_TEST_ACL_PATH; $r=[System.Security.AccessControl.RawSecurityDescriptor]::new($a.GetSecurityDescriptorBinaryForm(),0); if ($null -eq $r.DiscretionaryAcl) { 'NULL' } elseif ($r.DiscretionaryAcl.Count -eq 0) { if (($r.ControlFlags -band [System.Security.AccessControl.ControlFlags]::DiscretionaryAclProtected) -ne 0) { 'EMPTY_PROTECTED' } else { 'EMPTY_INHERITED' } } else { 'NONEMPTY' }",
+            |command| {
+                command.env("PROJECTATLAS_TEST_ACL_PATH", path);
+            },
+        )?;
         require(
             class.status.success(),
             &format!("native DACL class query failed: {class:?}"),
