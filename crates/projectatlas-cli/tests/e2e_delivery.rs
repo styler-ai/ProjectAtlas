@@ -19921,7 +19921,7 @@ fn packaged_cli_upgrades_published_predecessor_without_losing_state() -> Result<
     let codex_home = home.join(CODEX_CONFIG_DIR);
     fs::create_dir_all(&codex_home)?;
     fs::write(
-        repo.join("src/lib.rs"),
+        repo.join(SRC_DIR_NAME).join(LIB_RS_FILE_NAME),
         "pub fn released_upgrade_marker() {}\n",
     )?;
     fs::write(repo.join(".gitignore"), ".projectatlas/\n")?;
@@ -24631,7 +24631,7 @@ fn check_review_commands(
         ),
     )?;
     // Neither a Center observer nor a hook is running when the file changes.
-    let source = repo.join("src/lib.rs");
+    let source = repo.join(SRC_DIR_NAME).join(LIB_RS_FILE_NAME);
     let original = fs::read(&source)?;
     fs::write(&source, b"pub fn changed_while_closed() {}\n")?;
     let recovery = run("pending", &[])?;
