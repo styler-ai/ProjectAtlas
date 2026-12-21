@@ -21231,6 +21231,10 @@ fn released_upgrade_authority(database: &Path) -> Result<BTreeMap<String, String
 
 #[test]
 fn packaged_cli_surface_preserves_frozen_routes_and_defaults() -> Result<(), Box<dyn Error>> {
+    let sibling = std::env::current_dir()?
+        .join("other")
+        .join(PROJECTATLAS_PLUGIN_RELATIVE_PATH);
+    assert!(contract_workspace(Some(sibling.into_os_string())).is_err());
     let executable = mcp_contract_executable();
     assert_mcp_contract_runtime_and_skill(&executable)?;
     let fixture: Value = serde_json::from_str(include_str!("fixtures/cli-surfaces.json"))?;
@@ -23867,11 +23871,31 @@ fn ordered_subsequence(expected: &[String], actual: &[String]) -> bool {
         .all(|expected| actual.by_ref().any(|actual| actual == expected))
 }
 
+/// Cargo runs from the crate. Packaged contracts run from the checked-out
+/// repository, which can differ from the build machine's manifest path.
+fn contract_workspace(plugin: Option<OsString>) -> Result<PathBuf, Box<dyn Error>> {
+    let Some(plugin) = plugin else {
+        return workspace_root();
+    };
+    let cwd = std::env::current_dir()?;
+    let root = if cwd == Path::new(env!("CARGO_MANIFEST_DIR")) {
+        workspace_root()?
+    } else {
+        cwd
+    };
+    require(
+        Path::new(&plugin) == root.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH),
+        "The contract plugin must belong to the selected checkout",
+    )?;
+    Ok(root)
+}
+
 /// Require the selected runtime and plugin skill to be the exact workspace release candidate.
 fn assert_mcp_contract_runtime_and_skill(executable: &Path) -> Result<(), Box<dyn Error>> {
+    let root = contract_workspace(std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV))?;
     let runtime = run_mcp_contract_json(
         executable,
-        Path::new(env!("CARGO_MANIFEST_DIR")),
+        &root,
         &[
             "--require-version".to_string(),
             env!("CARGO_PKG_VERSION").to_string(),
@@ -23879,16 +23903,7 @@ fn assert_mcp_contract_runtime_and_skill(executable: &Path) -> Result<(), Box<dy
         ],
     )?;
     require_json_string(&runtime, &["version"], env!("CARGO_PKG_VERSION"))?;
-    let plugin_root = if let Some(plugin_root) = std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV) {
-        PathBuf::from(plugin_root)
-    } else {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .ancestors()
-            .nth(2)
-            .ok_or_else(|| io::Error::other("MCP contract workspace root was not found"))?
-            .join("plugins")
-            .join("projectatlas")
-    };
+    let plugin_root = root.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH);
     let manifest: Value = serde_json::from_slice(&fs::read(
         plugin_root.join(".codex-plugin").join("plugin.json"),
     )?)?;
@@ -24160,18 +24175,8 @@ fn run_center_contract(
 
 /// Keep the installer and the packaged CLI on the same bounded browser suite.
 fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> {
-    // Release contracts run on another machine. Resolve the matching checkout
-    // from the supplied plugin path instead of the compiler's manifest path.
-    let workspace_root = match std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV) {
-        Some(plugin) => PathBuf::from(plugin)
-            .ancestors()
-            .nth(2)
-            .ok_or_else(|| io::Error::other("missing Center contract workspace"))?
-            .to_path_buf(),
-        None => workspace_root()?,
-    };
-    // Node's entry point loader rejects extended Windows drive paths.
-    let suite = std::path::absolute(workspace_root.join("docs/design/architecture-steering"))?;
+    let root = contract_workspace(std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV))?;
+    let suite = root.join("docs/design/architecture-steering");
     let installed = executable.canonicalize()?;
     let runtime_dir = installed.parent().ok_or("runtime has no parent")?;
     for script in [
