@@ -7,7 +7,8 @@ if (token || embedded) {
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
   let following=false, previousCamera, expiry, pollController, detailController, stack = [], viewId, viewKey;
   let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
-  let sharedSelection;
+  let sharedSelection,openQuestion;
+  const questions=new Map();
   const rail=element("details","","lanes"), roster=element("summary","Agents");
   rail.append(roster);
   const outline=element("details","","outline");
@@ -63,7 +64,7 @@ if (token || embedded) {
     if(container===rail && page===2 || event.detail && event.target.closest("button")?.ondblclick) return;
     if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric,.networkFile,.networkEdge)"))
       expandDetails(true);
-  },true);
+  },container!==surface);
   let cameraObserver, finder, drag, timeline, openActions;
   // The surface outlives the viewport when a live report redraws the same view.
   function stopDrag() {
@@ -109,6 +110,8 @@ if (token || embedded) {
     findingReturn=monitorPosition=usage=null;
     slot = next;
     picker.selectedIndex = slot;
+    questions.clear();
+    openQuestion=null;
     viewId = agent = pendingAgent = focus = viewKey = null;
     following=false;
     stack = [];
@@ -148,6 +151,11 @@ if (token || embedded) {
     document.title = pages[page]+" · ProjectAtlas";
     byId("pageTitle").textContent = page ? pages[page] : "Agents & Tasks";
     nav.querySelectorAll(".tab").forEach((b,i)=>b.setAttribute("aria-current",String(i===page)));
+    const editing=refresh && page===1 && details.contains(document.activeElement) &&
+      document.activeElement.closest(".question")?document.activeElement:null;
+    const editingKey=openQuestion;
+    const preview=refresh && page===1 && live() && !document.hidden &&
+      "showPopover" in surface && surface.querySelector(".architecturePreview:popover-open")?.preview;
     surface.replaceChildren();
     details.replaceChildren();
     const menu=tools.querySelector(".viewOptions");
@@ -159,7 +167,15 @@ if (token || embedded) {
     outline.hidden=true;
     filterTree.oninput=null;
     if (page===0) overview();
-    if (page===1) architecture();
+    if (page===1) architecture(preview);
+    if(editing && editingKey===openQuestion && document.activeElement===document.body){
+      const control=[...details.querySelectorAll(".question [aria-label]")].find(el=>
+        el.getAttribute("aria-label")===editing.getAttribute("aria-label"));
+      if(control && !control.disabled) {
+        control.focus({preventScroll:true});
+        if(control.setSelectionRange)control.setSelectionRange(editing.selectionStart,editing.selectionEnd);
+      }
+    }
     if(outline.hidden) tree.replaceChildren();
     if(restoreCard && byId("viewport")) {
       if(document.activeElement===document.body)
@@ -1589,8 +1605,8 @@ if (token || embedded) {
       place(z,cx+(frame.left+x-box.left)*ratio-x,cy+(frame.top+y-box.top)*ratio-y);
     }
     const overview=()=>fit(true);
-    footer.addEventListener("click",stopFollowing,true);
-    pane.addEventListener("click",stopFollowing,true);
+    footer.addEventListener("click",event=>{if(!event.target.closest(".ask"))stopFollowing();},true);
+    pane.addEventListener("click",stopFollowing);
     footer.append(percent,button("−",()=>zoom(scale()/1.2)),button("+",()=>zoom(scale()*1.2)),button("Fit",overview));
     pane.setAttribute("aria-label",(step?"Components. Scroll up over a component to open it and down to return.":"Diagram. Wheel over an item to zoom.")+
       " Drag the background to pan. Plus and minus zoom, arrows scroll and zero fits.");
@@ -2443,7 +2459,7 @@ if (token || embedded) {
     if(s.startingPoints?.snapshot===revision) draw(s.startingPoints);
     else detail({op:"starting_points",snapshot:revision},evidence,draw);
   }
-  function architecture() {
+  function architecture(preview) {
     if(findingReturn) tools.append(button("Back to finding",()=>show(4)));
     const people=embedded?[]:agentList();
     if(dependency) {sourceMap(people);return;}
@@ -2600,6 +2616,72 @@ if (token || embedded) {
       if(menu.length<=6 && [...menu.options].every(option=>option.text.length<=20)) tools.append(tabs);
       tools.append(menu);
     }
+    function savedContext(row) {
+      if(!row)return {title:view.title,context:view.explanation?.responsibility ||
+        view.explanation?.purpose || view.elements.length+" visible components · "+view.edges.length+" connections"};
+      const name=id=>cards.get(id)?.row.label || id;
+      if(row.from)return {title:row.label || row.kind || "Connection",context:name(row.from)+" → "+name(row.to)};
+      const link=view.edges.find(edge=>edge.from===row.id || edge.to===row.id);
+      const parent=row.review?.parent;
+      const context=link?[name(link.from)+" → "+name(link.to),link.label].filter(Boolean).join(" · "):
+        parent?"Part of "+(hierarchy?.items.get(parent)?.label || name(parent)):
+        row.source?.path || view.explanation?.responsibility || view.title;
+      return {title:row.label,context};
+    }
+    function offerQuestion(row,key) {
+      if(embedded)return;
+      const {title,context}=savedContext(row);
+      const source=row ? (row.binding.line?row.source?.path:null) :
+        (view.explanation?.binding?.line?view.explanation.specification:null);
+      const target=!row?{kind:"view"}:row.from?
+        {kind:"relationship",from:row.from,to:row.to}:{kind:"component"};
+      const elementId=row?.from?key.slice(1):row?.id ?? view.id;
+      const identity=JSON.stringify([slot,view.id,target,elementId]);
+      const index=slot;
+      const destination=[s.alias,view.id==="review:model"?"Components":view.title,short(s.model)].join(" · ");
+      const active=()=>index===slot && live() && here().model===s.model;
+      const people=active()?assignments().filter(p=>p.i===index && p.a && ["active","idle"].includes(p.status)):[];
+      function ask(text) {
+        openQuestion=identity;
+        let entry=questions.get(identity);
+        const changed=entry && entry.model!==s.model;
+        if(!entry || changed || text!==undefined) {
+          entry={model:s.model,text:text ?? entry?.text ?? "Explain "+title+". What evidence supports this design and what alternatives matter?"};
+          questions.set(identity,entry);
+          if(questions.size>16)questions.delete(questions.keys().next().value);
+        }
+        const panel=element("div","","question");
+        panel.setAttribute("role","region");
+        panel.setAttribute("aria-label","Explain "+title);
+        details.replaceChildren(element("h2",title),panel);
+        if(changed)details.insertBefore(element("p","Evidence changed. Review the current source before asking again.","warn"),panel);
+        const back=()=>{
+          openQuestion=null;
+          if(row)select(row,key);else explain();
+          details.querySelector(".ask")?.focus({preventScroll:true});
+        };
+        async function request(action) {
+          if(!active() || questions.get(identity)!==entry) throw Error("Scope unavailable");
+          const draft=["send","preview"].includes(action)?{
+            session:entry.session,revision:s.model,view:view.id,element:elementId,text:entry.text,question:{target,source}
+          }:undefined;
+          const response=await api({op:"direction",key:entry.key,id:entry.id,action,draft},
+            {signal:AbortSignal.timeout(2000)},index);
+          if(!active())throw Error("Evidence changed");
+          return response;
+        }
+        renderQuestion(panel,entry,{people,preferred:selected?.a?.session,context,destination,source,
+          request,copy:copyHandoff,back,refresh:ask});
+      }
+      const action=button("Explain",()=>{
+        expandDetails(true);
+        ask();
+        details.scrollIntoView({block:"nearest"});
+      },"action ask");
+      details.insertBefore(action,details.children[2] || null);
+      if(openQuestion===identity)ask();
+      else openQuestion=null;
+    }
     function explain(clearSelection=true) {
       locationLabel.textContent=locationLabel.title="";
       for(const entry of tree.querySelectorAll(".leaf")) entry.setAttribute("aria-current","false");
@@ -2628,6 +2710,7 @@ if (token || embedded) {
       } else details.append(element("p","Select a component or relationship to inspect evidence."));
       put(details,"Catalog revision",short(catalog.digest));
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
+      offerQuestion(null,null);
     }
     if(!embedded) viewActions.append(button("About this view",()=>{expandDetails(true);explain();sharedSelection?.reconcile();}));
     const {groups,locations}=activityMap(people,view,hierarchy);
@@ -2738,6 +2821,7 @@ if (token || embedded) {
         details.append(button("Preview direction",()=>direction(selected,s,view,row)));
       }
       put(details,view.id==="review:model"?"Proposal / graph":"Catalog / graph",short(catalog.digest)+" / "+short(s.revision));
+      offerQuestion(row,key);
     }
     const sequence=view.kind==="sequence";
     // Keep sibling order stable within each Rust-computed layer. Pixel geometry
@@ -2870,7 +2954,8 @@ if (token || embedded) {
       }
       for(const [id,{b}] of cards) b.classList.toggle("traced",neighbors.has(id) || id===key);
     }
-    for(const {b} of [...cards.values(),...links]){
+    const targets=[...cards.values(),...links];
+    for(const {b} of targets){
       // Reframing under a stationary pointer must not override a keyboard selection.
       b.onpointermove=b.onfocus=()=>trace(b.dataset.key);
       b.onpointerleave=b.onblur=()=>trace(focus);
@@ -2927,11 +3012,23 @@ if (token || embedded) {
 
     const footer=element("footer","");
     if(hierarchy) footer.append(locationLabel);
+    // Keep parent cards stationary between clicks. When details are hidden,
+    // offer the same question action here without shrinking the diagram.
+    if(!embedded)footer.append(button("Explain",()=>{
+      const action=details.querySelector(".ask");
+      if(action)action.click();
+      else expandDetails(true);
+    },"action ask"));
     if(!live()) footer.append(element("span","Historical · "+s.status));
     surface.append(footer);
     const chosen=cards.get(focus) || links.find(l=>l.b.dataset.key===focus);
     cameraObserver=camera(viewport,map,footer,width,height,positions.get(viewKey),
       directed && rows[0].length===1 ? width/2 : 0,cards.get(tracked)?.b,hierarchy?step:null);
+    if(!embedded)architecturePreview(surface,targets,savedContext,({row,b})=>{
+      openQuestion=null;
+      select(row,b.dataset.key);
+      details.querySelector(".ask")?.click();
+    },JSON.stringify([viewKey,s.model]),preview);
     if(chosen) select(chosen.row,focus);
     else {
       const missing=focus;

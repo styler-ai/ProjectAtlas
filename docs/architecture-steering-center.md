@@ -106,6 +106,38 @@ Open `center.url` in a trusted local browser. Give only the architect the value 
 
 A cooperating child calls `claim()` to retrieve a queued note, `receipt(note.id)` to confirm delivery and `acknowledge(note.id)` when the recipient explicitly acknowledges it. A failed request supplies no proof of delivery. Use **Check receipt** for an uncertain send. A repeated claim returns the same unacknowledged note. Each inbox holds at most 128 entries for five minutes in process memory. Closing the service discards pending directions. Call `await center.close()` when the parent finishes. A host without an inbox integration can use **Copy handoff**.
 
+### Answer a question from the map
+
+Hover, focus or tap a component or connection for a preview from saved evidence. On touch, choose **Select** for details or **Explain** to ask a question. Nothing goes to an agent until you choose a recipient, check the question and send it. You can also copy the question to the host yourself. The agent can inspect the selected component, connection or diagram in the same checkout.
+
+An admitted host passes only its recipient binding in `PROJECTATLAS_CENTER_BINDING`. At an appropriate checkpoint, run `atlas --format json center inbox`. Check the returned ID, assignment, target, question and revision against your checkout. A claim can return the same request until you acknowledge it. Confirm delivery and acknowledgment separately through `atlas center inbox --input -` with one JSON object per call. Replace the example ID with the returned ID.
+
+```json
+{"action":"receipt","id":"<id>"}
+```
+
+```json
+{"action":"ack","id":"<id>"}
+```
+
+For a draft with a `question`, read the approved evidence. Use the same ID and exact source to answer. Use null for a question without a bound source. Explain important uncertainties. For example, an author’s reason for a decision needs independent documentation.
+
+```json
+{
+  "action": "answer",
+  "id": "<id>",
+  "answer": {
+    "source": "reader.ts",
+    "observations": "The reader passes the current document to the parser.",
+    "intent": "The parser contract requires a complete document.",
+    "interpretation": "Using a single reader keeps encoding decisions in one place.",
+    "unknowns": "No decision records why streaming was ruled out."
+  }
+}
+```
+
+Return `{"action":"fail","id":"<id>"}` if you cannot answer. An identical reply is safe to retry. An explanation grants no permission to edit, publish rationale or resolve a finding. Recheck the request after a disconnect. A changed assignment or source revision requires a new question. Questions and replies expire with the private session or after five minutes, whichever comes first.
+
 ![Local Linux review with the parent and child on different verified declarations after the child acknowledged the instruction](design/architecture-steering/local-host-review.png)
 
 In this Linux development run, the parent and a Terra High reviewer used separate processes and a one-use private pipe. The child claimed a note, confirmed receipt, acknowledged it explicitly and reported a second task. The browser displayed both transitions and the changed task. The fixture used the actual adapter source in an isolated checkout. Installed-platform acceptance is tracked separately.

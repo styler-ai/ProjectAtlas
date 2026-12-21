@@ -33,6 +33,12 @@ pub(crate) enum CenterCommand {
         #[arg(long)]
         session: String,
     },
+    /// Claim a question or respond through this agent's private Center admission.
+    Inbox {
+        /// One inbox message as JSON, or - for stdin. Omit to claim the next request.
+        #[arg(long)]
+        input: Option<PathBuf>,
+    },
     /// Read the approved selection in a named Center window.
     Context {
         /// Public ID of the explicitly shared window.
@@ -83,14 +89,11 @@ struct Pair {
     embedded: bool,
 }
 
-impl Pair {
+impl Binding {
     /// Never follow redirects, apply proxy environment settings or contact a remote address.
-    fn request(&self, nav: Option<&Navigation>, deadline: Instant) -> io::Result<Value> {
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.binding.port));
-        let body = serde_json::to_vec(
-            &json!({"op":"reviews","action":"context","slot":self.binding.slot,
-            "session":self.binding.session,"window":self.window,"project_instance":self.project,"navigation":nav,"embedded":self.embedded}),
-        )?;
+    fn request(&self, body: &Value, deadline: Instant) -> io::Result<Value> {
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let body = serde_json::to_vec(body)?;
         let remaining = || {
             deadline
                 .saturating_duration_since(Instant::now())
@@ -101,7 +104,7 @@ impl Pair {
         write!(
             stream,
             "POST /host HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            self.binding.key,
+            self.key,
             body.len()
         )?;
         stream.write_all(&body)?;
@@ -129,11 +132,44 @@ impl Pair {
         Ok(serde_json::from_slice(&response[offset..])?)
     }
 
+    /// Only message fields come from stdin. Bind the caller to this checkout
+    /// and recipient before the inbox validates the action and payload.
+    fn inbox(
+        &self,
+        project: ProjectInstanceId,
+        input: Option<&std::path::Path>,
+    ) -> Result<Value, CliError> {
+        let mut body = match input {
+            Some(path) => crate::memory::read_input::<Value>(path)?,
+            None => json!({"action":"claim"}),
+        };
+        let fields = body.as_object_mut().ok_or_else(unavailable)?;
+        if fields
+            .keys()
+            .any(|key| !matches!(key.as_str(), "action" | "id" | "answer"))
+        {
+            return Err(unavailable());
+        }
+        body["op"] = json!("inbox");
+        body["slot"] = json!(self.slot);
+        body["session"] = json!(self.session);
+        body["project_instance"] = json!(project);
+        self.request(&body, Instant::now() + Duration::from_secs(2))
+            .map_err(|_e| unavailable())
+    }
+}
+
+impl Pair {
     /// A target is acknowledged only after the originating window confirms paint.
     fn perform(&self, nav: Option<&Navigation>) -> Result<Value, CliError> {
         let deadline = Instant::now() + Duration::from_secs(5);
+        let body = json!({"op":"reviews","action":"context","slot":self.binding.slot,
+            "session":self.binding.session,"window":self.window,"project_instance":self.project,"navigation":nav,"embedded":self.embedded});
         loop {
-            let reply = self.request(nav, deadline).map_err(|_e| unavailable())?;
+            let reply = self
+                .binding
+                .request(&body, deadline)
+                .map_err(|_e| unavailable())?;
             if nav.is_none() || reply["rendered"] == true {
                 return Ok(reply);
             }
@@ -153,6 +189,7 @@ pub(crate) fn run(cli: &Cli, command: &CenterCommand) -> Result<(), CliError> {
         .and_then(|s| serde_json::from_str(&s).ok())
         .ok_or_else(unavailable)?;
     let (window, nav) = match command {
+        CenterCommand::Inbox { .. } => (&binding.session, None),
         CenterCommand::Context { session } | CenterCommand::Embed { session } => (session, None),
         CenterCommand::Navigate { session, input } => (
             session,
@@ -170,9 +207,13 @@ pub(crate) fn run(cli: &Cli, command: &CenterCommand) -> Result<(), CliError> {
     let project = open_atlas_store_read_only_for_project(&cli.db, &cli.project_root()?)?
         .project_instance_id()?
         .ok_or_else(unavailable)?;
+    if let CenterCommand::Inbox { input } = command {
+        let reply = binding.inbox(project, input.as_deref())?;
+        return print_output(cli.format, || encode_agent_payload(&reply), &reply);
+    }
     let pair = Pair {
-        binding,
         window: window.clone(),
+        binding,
         project,
         embedded: matches!(command, CenterCommand::Embed { .. }),
     };

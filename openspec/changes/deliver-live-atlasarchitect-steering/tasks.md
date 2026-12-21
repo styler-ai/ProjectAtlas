@@ -20,6 +20,10 @@ Use the [acceptance cases and commands](design.md#acceptance-criteria) with [#79
 
 Use the [diagram picker, camera and collapsed focus cases](design.md#acceptance-criteria) with tasks 2.4 and 2.5. Run the workspace, reviews, camera and density checks against the same executable. For 2.7 compare the savings chart, table and inspector with the Rust report in both a single checkout and a registered worktree.
 
+## Explain and steering verification
+
+For **2.6**, run the [two-window review](../../../docs/design/architecture-steering/check_reviews.cjs) and [inbox checks](../../../docs/design/architecture-steering/check_workspace.cjs) against the same executable. Leave a question unanswered across a save. Confirm a newer request can be claimed, then reject a substituted source, a duplicate with different content and a reply after cancellation. Check keyboard, touch and pointer access while the inspector is hidden. Ask a separate CLI agent to answer on a real checkout and compare its citations with the saved source. For **2.7**, repeat with each installed host. A chat answer is separate from permission to apply a change.
+
 ## Architecture Monitor verification
 
 Use the [Monitor design](design.md#4-architecture-monitor) and [acceptance scenarios](specs/atlasarchitect-workspace/spec.md#scenario-opportunities-in-architecture-monitor) with the existing tasks.

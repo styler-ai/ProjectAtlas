@@ -154,3 +154,214 @@ function renderAgentRows(surface,model,selected,select) {
     surface.append(b);
   }
 }
+
+// Keep the thumbnail local. The popover has no access to the request channel.
+function architecturePreview(surface,items,describe,open,key,restore) {
+  const box=element("section","","architecturePreview");
+  if(!("showPopover" in box))return;
+  box.popover="auto";
+  box.setAttribute("aria-label","Saved context");
+  surface.append(box);
+  let target,hover,dismiss;
+  const close=()=>{clearTimeout(hover);clearTimeout(dismiss);box.hidePopover();};
+  function show(item,menu,touch=false){
+    clearTimeout(hover);clearTimeout(dismiss);
+    if(!item.b.isConnected)return;
+    target=item;
+    box.preview={key,id:item.b.dataset.key,menu,touch};
+    const {title,context}=describe(item.row);
+    const action=button("Explain",()=>{close();open(item);});
+    action.setAttribute("aria-label","Explain "+title);
+    box.replaceChildren(element("strong",title),element("p",context),action);
+    if(touch)box.append(button("Select",()=>item.b.click()));
+    box.showPopover({source:item.b});
+    const r=item.b.getBoundingClientRect();
+    const left=r.left>innerWidth/2?r.left:r.right-box.offsetWidth;
+    box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-8,left))+"px";
+    box.style.top=Math.max(8,r.bottom+box.offsetHeight<=innerHeight-8?r.bottom:r.top-box.offsetHeight)+"px";
+    if(menu)action.focus({preventScroll:true});
+  }
+  function leave(){
+    clearTimeout(hover);clearTimeout(dismiss);
+    dismiss=setTimeout(()=>{
+      if(!box.matches(":hover,:focus-within") && !target?.b.matches(":focus-visible,:hover"))close();
+    },140);
+  }
+  box.onpointerenter=()=>clearTimeout(dismiss);
+  box.onpointerleave=box.onfocusout=leave;
+  for(const item of items) {
+    const {b}=item;
+    function preview(event) {
+      if(event.pointerType==="touch")return;
+      clearTimeout(hover);
+      clearTimeout(dismiss);
+      hover=setTimeout(()=>show(item,false),420);
+    }
+    b.addEventListener("pointerenter",preview);
+    b.addEventListener("focus",()=>{if(b.matches(":focus-visible"))preview({});});
+    b.addEventListener("pointerleave",leave);
+    b.addEventListener("blur",leave);
+    // Older WebKit sends a MouseEvent for a tap. Keyboard and Select use detail 0.
+    let touched=false;
+    b.addEventListener("pointerdown",event=>{touched=event.pointerType==="touch";});
+    b.addEventListener("click",event=>{
+      if(!touched || !event.detail)return close();
+      event.stopImmediatePropagation();
+      show(item,false,true);
+    },true);
+    b.addEventListener("dblclick",event=>{if(touched)event.stopImmediatePropagation();},true);
+    b.addEventListener("contextmenu",event=>{event.preventDefault();show(item,true);});
+    b.addEventListener("keydown",event=>{
+      if(event.key==="Escape")close();
+      if(event.key==="ContextMenu" || event.key==="F10" && event.shiftKey) {
+        event.preventDefault();
+        show(item,true);
+      }
+    });
+  }
+  if(restore?.key===key) {
+    const item=items.find(({b})=>b.dataset.key===restore.id);
+    if(item)show(item,restore.menu,restore.touch);
+  }
+}
+
+// Render a single reader's conversation. The controller supplies an immutable
+// target and the Rust inbox owns all transitions. Nothing runs on hover.
+function renderQuestion(panel,entry,{people,preferred,context,destination,source,request,copy,back,refresh}) {
+  const close=button("Back to details",back);
+  panel.append(close,element("p",context),element("small",destination));
+  if(source)panel.append(element("p",source,"questionSource"));
+  const state=element("p","","questionState");
+  state.setAttribute("role","status");
+  const content=element("div","");
+  panel.append(content,state);
+  const choices=element("select","");
+  choices.setAttribute("aria-label","Recipient");
+  for(const item of people){
+    const who=item.row.target;
+    choices.add(new Option(who.agent_instance+" · "+who.assignment+" · r"+item.row.revision,item.a.session));
+  }
+  choices.onchange=()=>{entry.session=choices.value;};
+  const picked=entry.session || preferred;
+  if(picked && people.some(p=>p.a.session===picked))choices.value=picked;
+  if(entry.session && choices.value!==entry.session)
+    choices.add(new Option("Previous recipient unavailable",entry.session,true,true));
+  const note=element("textarea","");
+  note.setAttribute("aria-label","Question");
+  note.value=entry.text;
+  note.maxLength=900;
+  note.oninput=()=>{entry.text=note.value;};
+  const permission=entry.permission ??= element("input","");
+  permission.type="password";
+  permission.autocomplete="off";
+  permission.maxLength=64;
+  permission.setAttribute("aria-label","Steering key");
+  permission.placeholder="Steering key from your host";
+  const send=button("Send question",()=>submit("send"));
+  const review=button("Review question",()=>submit("preview"));
+  const cancel=button("Cancel question",()=>submit("cancel"));
+  const retry=button("Check reply",()=>submit("status"));
+  const handoff=button("Copy question",()=>copy(handoff,[destination,context,source,note.value].filter(Boolean).join("\n"),panel));
+  function compose() {
+    content.replaceChildren();
+    if(people.length)content.append(element("h3","Local host"),choices);
+    content.append(note);
+    if(people.length)content.append(permission,review);
+    content.append(handoff);
+    if(!people.length)state.textContent="No connected agent. Ask in your host chat.";
+  }
+  function show(reply) {
+    const {state:stage,answer}=reply;
+    if(entry.stage===stage && cancel.isConnected && stage!=="Drafted"){
+      poll();
+      return;
+    }
+    entry.stage=stage;
+    const pending=["Queued","Claimed","Delivered","Acknowledged"].includes(stage);
+    if(["Expired","Failed","Canceled"].includes(stage)) {
+      entry.key=null;
+      entry.terminal=stage;
+      clearTimeout(entry.timer);
+    } else if(entry.id) {
+      clearTimeout(entry.timer);
+      entry.timer=setTimeout(()=>{
+        entry.key=null;
+        if(panel.isConnected)show({state:"Expired"});
+      },Math.max(0,entry.expires-performance.now()));
+    }
+    const recipient=choices.selectedOptions[0]?.textContent || "Unavailable";
+    content.replaceChildren(element("h3",recipient),element("p",entry.text));
+    state.textContent=stage==="Drafted"?"Review the recipient, source and question before sending.":stage;
+    if(stage==="Drafted")content.append(send);
+    if(pending || stage==="Drafted")content.append(cancel);
+    if(stage==="Unavailable") {
+      state.textContent="Check the assignment and current source. No answer is available.";
+      content.append(retry);
+    }
+    if(answer){
+      for(const [name,key] of [["Observed","observations"],["Documented intent","intent"],["Interpretation","interpretation"],["Unknowns","unknowns"]])
+        content.append(element("h3",name),element("p",answer[key]));
+      state.textContent="Agent explanation · no project decision recorded";
+    }
+    if(pending) {
+      state.textContent=stage==="Acknowledged"?"Acknowledged · waiting for an answer":stage+" · awaiting agent";
+      poll();
+    } else if(stage!=="Drafted") {
+      content.append(button(answer?"Ask a follow-up":"New question",()=>refresh(answer?"":entry.text)));
+    }
+    content.append(handoff);
+  }
+  function poll(){
+    setTimeout(()=>{
+      if(!panel.isConnected || entry.terminal)return;
+      if(panel.closest("[hidden]") || document.hidden)poll();
+      else submit("status");
+    },1000);
+  }
+  async function submit(action) {
+    if(!panel.isConnected)return;
+    if(entry.pending){
+      if(action==="cancel")entry.resume=()=>submit("cancel");
+      return;
+    }
+    if(action==="preview"){
+      if(!permission.value || !note.value.trim() || !people.some(p=>p.a.session===choices.value)){
+        state.textContent="Choose a connected agent and enter your question and steering key.";
+        return;
+      }
+      entry.session=choices.value;
+      entry.key=permission.value;
+      permission.value="";
+    }
+    try{
+      entry.pending=true;
+      if(action!=="status")for(const el of [note,permission,choices,review,send,cancel,retry])el.disabled=true;
+      const response=await request(action);
+      if(!response.id && response.state!=="Expired")throw Error("Unavailable");
+      if(response.id)entry.id=response.id;
+      if(action==="preview")entry.expires=performance.now()+300000;
+      if(panel.isConnected)show(response);
+    } catch {
+      if(!panel.isConnected)return;
+      if(!entry.id){
+        state.textContent="Draft retained. Check the steering key, assignment and source.";
+      } else {
+        content.replaceChildren(retry,handoff);
+        state.textContent="Could not confirm delivery. Check the reply before retrying.";
+      }
+    } finally {
+      entry.pending=false;
+      const resume=entry.resume;
+      entry.resume=null;
+      resume?.();
+      for(const el of [note,permission,choices,review,send,cancel,retry])el.disabled=false;
+    }
+  }
+  const start=()=>{
+    if(!entry.id)return compose();
+    if(!entry.key || entry.expires<=performance.now())return show({state:entry.terminal || "Expired"});
+    submit("status");
+  };
+  if(entry.pending)entry.resume=start;
+  else start();
+}

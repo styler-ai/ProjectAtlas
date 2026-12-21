@@ -12,7 +12,7 @@ use projectatlas_core::architecture::{
 use projectatlas_core::graph::ProjectInstanceId;
 use projectatlas_core::memory::{
     MemoryAssignmentProjection, MemoryAssignmentSelector, MemoryContractError, MemoryKey,
-    MemoryReference, MemoryRevision,
+    MemoryReference, MemoryRevision, MemorySourcePath,
 };
 use projectatlas_core::{IndexGeneration, IndexWorkControl, NodeKind, Purpose, PurposeStatus};
 use projectatlas_db::architecture::{ChangedPath, ReviewImpact, ReviewPublication};
@@ -586,28 +586,42 @@ fn admit<'a>(
 /// A path-bounded assignment cannot publish findings for other files. Issue and skill
 /// references identify context, and never broaden a path grant.
 fn require_scope(store: &AtlasStore, agent: &Reviewer, scope: &ReviewScope) -> ServiceResult<()> {
+    require_evidence_scope(store, agent, scope.evidence.iter().map(|item| &item.path))
+}
+
+/// Check all paths before sharing source references with an assigned reviewer.
+/// An unbound diagram can only be shared with a checkout-wide assignment.
+///
+/// # Errors
+/// Refuses inactive or revised assignments and evidence outside the admitted files or folders.
+pub fn require_evidence_scope<'a>(
+    store: &AtlasStore,
+    agent: &Reviewer,
+    paths: impl IntoIterator<Item = &'a MemorySourcePath>,
+) -> ServiceResult<()> {
     let allowed = store
         .active_assignment_projection(&agent.target, agent.assignment_revision)?
         .scope;
     if allowed.is_empty() {
         return Ok(());
     }
-    let covered = scope.evidence.iter().all(|item| {
-        allowed.iter().any(|reference| match reference {
-            MemoryReference::File { path, span: None } => item.path == *path,
-            MemoryReference::Folder { path } => {
-                let folder = path.path().as_str();
-                folder == "."
-                    || item
-                        .path
-                        .path()
-                        .as_str()
-                        .strip_prefix(folder)
-                        .is_some_and(|rest| rest.starts_with('/'))
-            }
-            _ => false,
-        })
-    });
+    let mut paths = paths.into_iter().peekable();
+    let covered = paths.peek().is_some()
+        && paths.all(|item| {
+            allowed.iter().any(|reference| match reference {
+                MemoryReference::File { path, span: None } => item == path,
+                MemoryReference::Folder { path } => {
+                    let folder = path.path().as_str();
+                    folder == "."
+                        || item
+                            .path()
+                            .as_str()
+                            .strip_prefix(folder)
+                            .is_some_and(|rest| rest.starts_with('/'))
+                }
+                _ => false,
+            })
+        });
     if !covered {
         return Err(ReviewError::OutsideScope.into());
     }

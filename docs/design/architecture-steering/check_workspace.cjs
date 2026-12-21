@@ -58,7 +58,7 @@ async function check() {
     assert.equal(parent.status,"changed");
     const planner={...target,agent_instance:"planner",assignment:"4-spec"};
     const plan=update({scope:"assignment",target:planner,expected_revision:"0",change:{action:"admit",
-      terms:{outcome:"Plan",completion:"Reviewed",initiative:{kind:"open_spec_task",change:"read-files",task:"2.3"}}}});
+      terms:{outcome:"Plan",completion:"Reviewed",scope:[{kind:"file",path:"spec.md"}],initiative:{kind:"open_spec_task",change:"read-files",task:"2.3"}}}});
     assert.equal(plan.status,"changed");
     const database=join(cwd,".projectatlas","projectatlas.db");
     const backup=join(cwd,".projectatlas","before.db");
@@ -359,9 +359,30 @@ async function check() {
     await button("Open specification ↗").click();
     await page.getByRole("dialog").getByText(/Local specification/).waitFor();
     await page.keyboard.press("Escape");
+    const permission=await send(admin,{op:"steering"});
+    await send(admin,{op:"activity",session:idle.session,event:{sequence:2,status:"idle",open:[]}});
+    await button("Explain").click();
+    await page.getByLabel("Recipient",{exact:true}).selectOption(idle.session);
+    await page.getByLabel("Steering key").fill(permission.key);
+    await button("Review question").click();
+    await button("Send question").click();
+    await page.getByText("Queued · awaiting agent",{exact:true}).waitFor();
+    const viewInbox=action=>send(idle.recipient,{op:"inbox",session:idle.session,...action});
+    const {id,draft:viewDraft}=await viewInbox({action:"claim"});
+    assert.equal(viewDraft.view,"system");
+    assert.equal(viewDraft.element,"system");
+    assert.deepEqual(viewDraft.question,{target:{kind:"view"},source:"spec.md"});
+    await viewInbox({action:"ack",id});
+    await page.locator(".entity[data-key=reader]").click();
+    const answerView={source:"spec.md",observations:"The diagram cites a local spec.",intent:"Orient the operator.",
+      interpretation:"A shared observer simplifies updates.",unknowns:"Polling cost is unknown."};
+    await viewInbox({action:"answer",id,answer:answerView});
+    assert.equal(await page.getByText(answerView.observations).count(),0);
+    await button("About this view").click();
+    await button("Explain").click();
+    await page.getByText(answerView.observations).waitFor();
     await page.locator(".entity[data-key=reader]").click();
     await button("Follow agent").click();
-    const permission=await send(admin,{op:"steering"});
     await button("Preview direction").click();
     await page.getByLabel("Instruction").fill("Check this exact declaration");
     await page.getByLabel("Steering key").fill(permission.key);
@@ -401,12 +422,25 @@ async function check() {
     await button("Send direction").click();
     await page.getByText("Queued",{exact:true}).waitFor();
     assert.ok(repeated);
+    const browserUrl=new URL(url);
+    const api=async(data,expected=200)=>{
+      const response=await fetch(new URL("/api",browserUrl),{method:"POST",
+        headers:{"Content-Type":"application/json",Origin:browserUrl.origin,
+          Authorization:"Bearer "+browserUrl.hash.slice(1)},body:JSON.stringify(data)});
+      assert.equal(response.status,expected);
+      if(response.ok)return response.json();
+    };
     const claim={op:"inbox",action:"claim",session:worker.session};
     await send(manager.recipient,claim,403);
     const first=await send(worker.recipient,claim);
     assert.equal(first.draft.text,"Check this exact declaration");
     assert.equal((await send(worker.recipient,claim)).id,first.id);
     await page.getByText("Claimed · delivery unconfirmed",{exact:true}).waitFor();
+    // A question left unclaimed at this publication cannot block newer mail.
+    const orphan={op:"direction",key:permission.key,draft:{...first.draft,
+      question:{target:{kind:"component"},source:"reader.ts"}}};
+    const oldQuestion=await api({...orphan,action:"preview"});
+    await api({...orphan,id:oldQuestion.id,action:"send"});
     // A real recipient may edit the selected declaration before confirming receipt.
     write("reader.ts",initial.replace("read()","intermediate()"));
     await Promise.all(tabs.map(tab=>tab.locator("#details").getByText("Unresolved symbol",{exact:true}).waitFor()));
@@ -553,17 +587,48 @@ async function check() {
     // Check both sides of reassignment. An already queued note cannot be
     // claimed, and a preview can no longer be sent under the prior terms.
     await send(worker.recipient,activity(worker,4,"Finish this assignment"));
-    const browserUrl=new URL(url);
-    const api=async(data,expected=200)=>{
-      const response=await fetch(new URL("/api",browserUrl),{method:"POST",
-        headers:{"Content-Type":"application/json",Origin:browserUrl.origin,
-          Authorization:"Bearer "+browserUrl.hash.slice(1)},body:JSON.stringify(data)});
-      assert.equal(response.status,expected);
-      if(response.ok)return response.json();
-    };
-    const revision=(await api({op:"workspace"})).checkouts[0].revision;
+    const {model:revision}=(await api({op:"workspace"})).checkouts[0];
     const draft={session:worker.session,revision,view:"system",element:"reader",text:"Retire this review"};
     const request={op:"direction",key:permission.key,draft};
+    // A typed explanation stays on the reader's channel. It cannot broaden
+    // the assignment, masquerade as an assessment or replace a prior answer.
+    const question={target:{kind:"component"},source:"reader.ts"};
+    const ask={...request,draft:{...draft,question,text:"What does Reader do?"}};
+    const preview={...ask,action:"preview"};
+    await api({...preview,draft:{...ask.draft,question:{...question,source:"next.ts"}}},409);
+    await api({...preview,draft:{...ask.draft,element:"next",question:{...question,source:"next.ts"}}},409);
+    await api({...preview,draft:{...ask.draft,element:"system",question:{target:{kind:"view"},source:"spec.md"}}},409);
+    const {id:questionId}=await api(preview);
+    const confirm={...ask,action:"send",id:questionId};
+    assert.equal((await api(confirm)).state,"Queued");
+    assert.equal((await api(confirm)).id,questionId);
+    const inbox=(who,message)=>{
+      const binding={port:Number(endpoint.port),slot:0,session:who.session,key:who.recipient};
+      return JSON.parse(execFileSync(executable,["--format","json","center","inbox",...(message?["--input","-"]:[])],
+        {...options,env:{...options.env,PROJECTATLAS_CENTER_BINDING:JSON.stringify(binding)},input:JSON.stringify(message),stdio:"pipe"}));
+    };
+    await send(worker.recipient,{...claim,id:oldQuestion.id},403);
+    const mail=inbox(worker);
+    assert.deepEqual(mail.draft,ask.draft);
+    assert.equal(mail.id,questionId);
+    const answer={observations:"Reader returns ready.",intent:"No rationale is recorded.",
+      interpretation:"A helper would add no reuse here.",unknowns:"Callers need further review.",source:"reader.ts"};
+    const reply={action:"answer",id:questionId,answer};
+    assert.throws(()=>inbox(worker,reply),"a claim alone must not count as acknowledgment");
+    assert.equal(inbox(worker,{id:questionId,action:"ack"}).state,"Acknowledged");
+    await send(manager.recipient,{...claim,...reply},403);
+    await send(worker.recipient,{...claim,...reply,answer:{...answer,source:"next.ts"}},403);
+    await send(worker.recipient,{...claim,...reply,answer:{...answer,run:"unexpected"}},403);
+    assert.equal(inbox(worker,reply).state,"Answered");
+    assert.equal((await send(worker.recipient,{...claim,...reply})).state,"Answered");
+    await send(worker.recipient,{...claim,...reply,answer:{...answer,observations:"Overwrite"}},403);
+    const status={op:"direction",key:permission.key,id:questionId,action:"status"};
+    assert.deepEqual((await api(status)).answer,answer);
+    assert.ok(!JSON.stringify(await api({op:"workspace"})).includes(answer.observations));
+    const canceled=await api(preview);
+    await api({...confirm,id:canceled.id});
+    assert.equal((await api({...status,id:canceled.id,action:"cancel"})).state,"Canceled");
+    await send(worker.recipient,{...claim,id:canceled.id},403);
     // A disconnected or silent worker must lose both the marker and delivery access.
     const tracking=tabs[1];
     const observed=tracking.locator(".lane").filter({hasText:"storage-worker"});
@@ -571,6 +636,7 @@ async function check() {
     await tracking.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
     await send(worker.recipient,{op:"activity",session:worker.session,event:{sequence:5,status:"disconnected",open:[]}});
     await observed.filter({hasText:"disconnected"}).waitFor();
+    assert.deepEqual(await api(status),{id:questionId,state:"Unavailable"});
     await tracking.locator(".entity.activity").filter({hasText:"1 active"}).waitFor();
     assert.equal(await tracking.locator(".entity.followed,.lane.followed").count(),0);
     assert.equal(await tracking.getByRole("button",{name:"Preview direction"}).count(),0);
@@ -589,6 +655,7 @@ async function check() {
       change:{action:"revise",terms:{outcome:"Second review",completion:"Done"}}});
     await tabs[1].locator(".lane").filter({hasText:"storage-worker"}).filter({hasText:"No task reported"}).waitFor();
     await api({...request,action:"send",id:unsent.id},409);
+    assert.deepEqual(await api(status),{id:questionId,state:"Unavailable"});
     await send(worker.recipient,activity(worker,8,"Old assignment"),403);
     await send(worker.recipient,claim,403);
     const fresh=await send(admin,{op:"admit",target,revision:revised.revision});

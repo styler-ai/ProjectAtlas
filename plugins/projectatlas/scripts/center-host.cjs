@@ -45,6 +45,8 @@ function recipient({port,slot,session,key}) {
     claim:id=>inbox("claim",id),
     receipt:id=>inbox("receipt",id),
     acknowledge:id=>inbox("ack",id),
+    answer:(id,answer)=>post({op:"inbox",slot,session,action:"answer",id,answer}),
+    fail:id=>inbox("fail",id),
     review:(window,request)=>post({op:"reviews",slot,action:"submit",window,request})
   };
 }

@@ -84,6 +84,12 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader requests Explain on a node, edge or leaf
 - **THEN** route the scoped request to the paired agent and render its evidence, reasons, patterns, trade-offs and uncertainty. Separate recorded rationale from inference and keep late replies off unrelated selections.
 
+#### Scenario: A question stays with its selected evidence
+
+- **WHEN** a reader asks a paired agent about a saved diagram, component or directed edge and changes selection before the reply
+- **THEN** the assigned recipient can claim the question in its private inbox, acknowledge it and answer once. Allow an identical retry. Keep the answer off the new selection. Show observations, stated intent, interpretation and unknowns separately when the reader returns.
+- **AND** deny a substitution of the checkout, evidence path, recipient or reply. Withhold answers after an evidence change, disconnection, reassignment, cancellation or expiry. Do not copy the question or reply to a workspace publication, history or another agent.
+
 #### Scenario: Learn from a working design
 
 - **WHEN** a reader explores a deployment boundary or a component that creates several implementations

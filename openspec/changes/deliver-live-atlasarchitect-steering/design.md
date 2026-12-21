@@ -253,7 +253,8 @@ Short `atlas` commands cover every local workflow without MCP. Expose a Center o
 | Receive a request and report progress | Reuse the steering inbox and assignment tools through Atlas | A scoped request, delivery state, acknowledgment and verification result |
 | Read shared UI context | `atlas center context --session <id>` | Current view, scope, selection and context revision from the named, authorized window |
 | Navigate the Center | `atlas center navigate --session <id> --input -` | Validated action, resolved target, resulting view and selection, or explicit conflict |
-| Answer an explanation | `atlas architecture explain --request <id> --input -` | Correlated answer, evidence references, limitations and revision, or a stale result |
+| Check the private inbox | `atlas center inbox` | Claim the next request in this checkout for the admitted recipient at a safe checkpoint |
+| Answer an explanation | `atlas center inbox --input -` | Confirm delivery, acknowledge or return evidence, limitations and the exact request ID |
 
 Keep output compact, with stable IDs for deeper calls. Accept structured input and support TOON and JSON. Preserve the selected project, worktree, graph generation and model revision across calls. Reject an outdated write with the changed scope and a way to re-read it. Never overwrite another agent’s correction. A host can deliver live requests or let the agent check an inbox at its next safe step. A tool call cannot wake an idle agent by itself.
 
@@ -453,6 +454,8 @@ flowchart TD
 #### Explanation request and reply
 
 Correlate the reply by request ID and original scope. A selection change affects presentation. A source change affects the validity of the answer.
+
+Use the existing session inbox for questions. Confirm the selected diagram, component or directed edge and its approved source in the verified publication. Check the recipient’s active assignment on delivery and before showing a reply. A file-limited assignment cannot receive an unbound question or a reference outside its scope. The native CLI supplies checkout identity from its local database and the private recipient binding from its environment. A receipt is separate from acknowledgment and neither is an answer. Keep explanations ephemeral for up to five minutes. Repeated answers must be identical. Canceling a question closes its reply path without changing project history. Only reviewed actions need durable delivery records.
 
 ```mermaid
 sequenceDiagram

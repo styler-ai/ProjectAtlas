@@ -98,10 +98,14 @@ enum Request {
     Inbox {
         /// Exact host session.
         session: String,
-        /// Claim, deliver or acknowledge.
-        action: String,
+        /// Required for short commands that first verify their local root.
+        project_instance: Option<projectatlas_core::graph::ProjectInstanceId>,
+        /// Claim, confirm delivery, acknowledge or respond to the question.
+        action: Delivery,
         /// Required except for a first claim.
         id: Option<String>,
+        /// A reply is data for the originating reader, never a review decision.
+        answer: Option<Box<Explanation>>,
     },
     /// Publish only the latest supported observation.
     Activity {
@@ -131,13 +135,25 @@ impl Agents {
         let request: Request = serde_json::from_value(input.clone())?;
         if let Request::Inbox {
             session,
+            project_instance,
             action,
             id,
+            answer,
         } = request
         {
-            return checkout
-                .inbox
-                .recipient(checkout, bearer, &session, &action, id.as_deref());
+            if project_instance.is_some_and(|p| p != checkout.project)
+                || (action == Delivery::Answer) != answer.is_some()
+            {
+                return Err(wrong_checkout());
+            }
+            return checkout.inbox.recipient(
+                checkout,
+                bearer,
+                &session,
+                action,
+                id.as_deref(),
+                answer,
+            );
         }
         let store = checkout.store()?;
         let mut lanes = self.lanes.lock().map_err(|_error| wrong_checkout())?;
@@ -256,6 +272,87 @@ pub(super) fn respond(
 #[derive(Default)]
 pub(super) struct Inbox(Mutex<Vec<Direction>>);
 
+/// Only the admitted recipient can act on its own request.
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Delivery {
+    /// Retrieve a pending request, with idempotent redelivery.
+    Claim,
+    /// Confirm receipt at the host.
+    Receipt,
+    /// The agent acknowledged the request.
+    Ack,
+    /// Return a complete explanation.
+    Answer,
+    /// The recipient could not complete its review.
+    Fail,
+}
+
+/// Acknowledgement does not establish that an answer has arrived.
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+enum Stage {
+    /// Private immutable preview.
+    Drafted,
+    /// Operator confirmed the preview.
+    Queued,
+    /// Available for idempotent pickup.
+    Claimed,
+    /// The host received it.
+    Delivered,
+    /// The recipient explicitly acknowledged it.
+    Acknowledged,
+    /// A correlated reply is available.
+    Answered,
+    /// The reader withdrew this question.
+    Canceled,
+    /// The agent declined or failed to answer.
+    Failed,
+}
+
+/// A response belongs to the reviewed question and its single approved source.
+/// No field is interpreted as a command, link or accepted project rationale.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Explanation {
+    /// What inspection established.
+    observations: MemoryText,
+    /// Recorded decision or its absence.
+    intent: MemoryText,
+    /// Reasoning, patterns, alternatives and trade-offs.
+    interpretation: MemoryText,
+    /// Conflicts and missing evidence.
+    unknowns: MemoryText,
+    /// Only the exact source approved for this question, when available.
+    source: Option<projectatlas_core::memory::MemorySourcePath>,
+}
+
+/// A question can refer to a diagram or edge without an executable selector.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct Question {
+    /// Which part of the current view the user chose.
+    target: QuestionTarget,
+    /// The verified path shown before the request was sent.
+    source: Option<projectatlas_core::memory::MemorySourcePath>,
+}
+
+/// Distinguish an edge from a component even if their names match.
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum QuestionTarget {
+    /// The whole diagram.
+    View,
+    /// An exact diagram element.
+    Component,
+    /// An exact directed connection, including parallel and reverse edges.
+    Relationship {
+        /// Origin component.
+        from: String,
+        /// Destination component.
+        to: String,
+    },
+}
+
 /// A preview is an issued ID for one immutable draft, not permission to retarget it.
 struct Direction {
     /// Unpredictable session-local request ID.
@@ -265,7 +362,9 @@ struct Direction {
     /// Immutable destination and content.
     draft: Draft,
     /// Receipt state visible to the authorized operator.
-    state: &'static str,
+    state: Stage,
+    /// Never part of the shared model or returned by a claim.
+    answer: Option<Box<Explanation>>,
 }
 
 /// All strings refer to a server-resolved target. No executable actions.
@@ -282,6 +381,54 @@ struct Draft {
     element: String,
     /// Literal operator instruction.
     text: String,
+    /// Omitted for the original declaration-only direction protocol.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    question: Option<Question>,
+}
+
+impl Draft {
+    /// Resolve within a verified publication. Never turn an arbitrary browser
+    /// path into evidence, even for an authenticated operator.
+    fn matches(&self, view: &Value) -> bool {
+        let node = || {
+            view["elements"]
+                .as_array()?
+                .iter()
+                .find(|row| row["id"] == self.element)
+        };
+        let Some(question) = &self.question else {
+            return node().is_some_and(|row| row["binding"]["line"].is_u64());
+        };
+        let row = match &question.target {
+            QuestionTarget::View if self.element == self.view => Some(&view["explanation"]),
+            QuestionTarget::View => None,
+            QuestionTarget::Component => node(),
+            QuestionTarget::Relationship { from, to } => {
+                view["edges"].as_array().and_then(|edges| {
+                    edges.iter().enumerate().find_map(|(i, edge)| {
+                        let selected = edge["review"]["subject"].as_str().map_or_else(
+                            || i.to_string() == self.element,
+                            |subject| subject == self.element,
+                        );
+                        (selected && edge["from"] == *from && edge["to"] == *to).then_some(edge)
+                    })
+                })
+            }
+        };
+        let Some(row) = row else {
+            return false;
+        };
+        let source = if row["binding"]["line"].is_u64() {
+            if question.target == QuestionTarget::View {
+                row["specification"].as_str()
+            } else {
+                row["source"]["path"].as_str()
+            }
+        } else {
+            None
+        };
+        question.source.as_ref().map(|p| p.path().as_str()) == source
+    }
 }
 
 /// Separate request and status actions prevent a reconnect from resubmitting text.
@@ -299,6 +446,11 @@ enum Steering {
         id: String,
         /// Must match the preview exactly.
         draft: Draft,
+    },
+    /// Stop delivery or decline any subsequent reply to this question.
+    Cancel {
+        /// Identifier previously issued to the reader.
+        id: String,
     },
     /// Query only a previously issued direction.
     Status {
@@ -338,13 +490,24 @@ impl Checkout {
                 lane.revision,
                 || -> Result<(), CliError> {
                     self.verify_store(&writer)?;
+                    if let Some(question) = &draft.question {
+                        let reviewer = projectatlas_core::architecture::Reviewer {
+                            target: lane.target.clone(),
+                            assignment_revision: lane.revision,
+                        };
+                        projectatlas_service::architecture::require_evidence_scope(
+                            &writer,
+                            &reviewer,
+                            &question.source,
+                        )?;
+                    }
                     if require_mapping
                         && !super::live::verified_target(
                             self,
                             &writer,
                             &draft.revision,
                             &draft.view,
-                            &draft.element,
+                            |view| draft.matches(view),
                         )
                         || received.elapsed() >= ACTIVITY_LIFETIME
                     {
@@ -361,11 +524,7 @@ impl Checkout {
 impl Direction {
     /// The caller holds inbox exclusion throughout admission and publication.
     /// Both local and control transactions must have succeeded first.
-    fn advance(
-        &mut self,
-        next: &'static str,
-        committed: Result<(), CliError>,
-    ) -> Result<(), CliError> {
+    fn advance(&mut self, next: Stage, committed: Result<(), CliError>) -> Result<(), CliError> {
         committed?;
         if self.expires <= Instant::now() {
             return Err(wrong_checkout());
@@ -393,7 +552,8 @@ impl Inbox {
                     id: random()?,
                     expires: Instant::now() + Duration::from_secs(300),
                     draft,
-                    state: "Drafted",
+                    state: Stage::Drafted,
+                    answer: None,
                 });
                 notes.last().ok_or_else(wrong_checkout)?
             }
@@ -402,8 +562,21 @@ impl Inbox {
                     .iter_mut()
                     .find(|n| n.id == id && n.draft == draft)
                     .ok_or_else(wrong_checkout)?;
-                if note.state == "Drafted" {
-                    note.advance("Queued", checkout.authorize_direction(&draft, None, true))?;
+                if note.state == Stage::Drafted {
+                    note.advance(
+                        Stage::Queued,
+                        checkout.authorize_direction(&draft, None, true),
+                    )?;
+                }
+                note
+            }
+            Steering::Cancel { id } => {
+                let note = notes
+                    .iter_mut()
+                    .find(|n| n.id == id && n.draft.question.is_some())
+                    .ok_or_else(wrong_checkout)?;
+                if !matches!(note.state, Stage::Answered | Stage::Failed) {
+                    note.state = Stage::Canceled;
                 }
                 note
             }
@@ -411,6 +584,16 @@ impl Inbox {
                 let Some(note) = notes.iter().find(|n| n.id == id) else {
                     return Ok(json!({"state":"Expired"}));
                 };
+                if let Some(answer) = &note.answer {
+                    if checkout
+                        .authorize_direction(&note.draft, None, true)
+                        .is_err()
+                        || note.expires <= Instant::now()
+                    {
+                        return Ok(json!({"state":"Unavailable","id":id}));
+                    }
+                    return Ok(json!({"state":note.state,"id":id,"answer":answer}));
+                }
                 note
             }
         };
@@ -423,36 +606,64 @@ impl Inbox {
         checkout: &Checkout,
         bearer: &str,
         session: &str,
-        action: &str,
+        action: Delivery,
         id: Option<&str>,
+        answer: Option<Box<Explanation>>,
     ) -> Result<Value, CliError> {
+        use Stage::{
+            Acknowledged, Answered, Canceled, Claimed, Delivered, Drafted, Failed, Queued,
+        };
         let mut notes = self.0.lock().map_err(|_error| wrong_checkout())?;
         notes.retain(|d| d.expires > Instant::now());
+        // An obsolete unclaimed question must not starve newer requests.
+        // Explicit receipts for existing directions survive the recipient's edits.
+        let model = checkout.live.model_id();
         let note = notes
             .iter_mut()
             .find(|n| {
                 n.draft.session == session
-                    && n.state != "Drafted"
-                    && id.map_or(action == "claim" && n.state != "Acknowledged", |id| {
-                        id == n.id
-                    })
+                    && !matches!(n.state, Drafted | Canceled)
+                    && id.map_or(
+                        action == Delivery::Claim
+                            && matches!(n.state, Queued | Claimed | Delivered)
+                            && (n.draft.question.is_none() && n.state != Queued
+                                || model.as_ref() == Some(&n.draft.revision)),
+                        |id| id == n.id,
+                    )
             })
             .ok_or_else(wrong_checkout)?;
-        let next = match action {
-            "claim" if note.state == "Queued" => "Claimed",
-            "claim" => note.state,
-            "receipt" if id.is_some() && note.state == "Claimed" => "Delivered",
-            "receipt" if id.is_some() && matches!(note.state, "Delivered" | "Acknowledged") => {
-                note.state
+        let question = note.draft.question.as_ref();
+        let next = match (action, note.state) {
+            (Delivery::Claim, Queued) => Claimed,
+            (Delivery::Claim, Claimed)
+            | (Delivery::Claim | Delivery::Receipt, Delivered | Acknowledged) => note.state,
+            (Delivery::Receipt, Claimed) => Delivered,
+            (Delivery::Ack, Claimed | Delivered | Acknowledged) => Acknowledged,
+            (Delivery::Fail, Claimed | Delivered | Acknowledged | Failed) if question.is_some() => {
+                Failed
             }
-            "ack" if id.is_some() && note.state != "Queued" => "Acknowledged",
+            (Delivery::Answer, Acknowledged | Answered)
+                if question.is_some_and(|q| {
+                    answer
+                        .as_ref()
+                        .is_some_and(|reply| reply.source == q.source)
+                }) && (note.state != Answered || note.answer == answer) =>
+            {
+                Answered
+            }
             _ => return Err(wrong_checkout()),
         };
-        let approved =
-            checkout.authorize_direction(&note.draft, Some(bearer), note.state == "Queued");
+        let approved = checkout.authorize_direction(
+            &note.draft,
+            Some(bearer),
+            question.is_some() || note.state == Queued,
+        );
         note.advance(next, approved)?;
-        if action == "claim" {
+        if action == Delivery::Claim {
             return Ok(json!({"id":note.id,"draft":note.draft,"state":note.state}));
+        }
+        if action == Delivery::Answer {
+            note.answer = answer;
         }
         Ok(json!({"id":note.id,"state":note.state}))
     }
@@ -487,8 +698,10 @@ mod tests {
         let mut note = Direction {
             id: random()?,
             expires: Instant::now() + Duration::from_secs(30),
-            state: "Drafted",
+            state: Stage::Drafted,
+            answer: None,
             draft: Draft {
+                question: None,
                 session: random()?,
                 revision: "graph".into(),
                 view: "system".into(),
@@ -496,7 +709,12 @@ mod tests {
                 text: "inspect".into(),
             },
         };
-        for next in ["Queued", "Claimed", "Delivered", "Acknowledged"] {
+        for next in [
+            Stage::Queued,
+            Stage::Claimed,
+            Stage::Delivered,
+            Stage::Acknowledged,
+        ] {
             let previous = note.state;
             for error in [
                 wrong_checkout(),
@@ -512,7 +730,7 @@ mod tests {
             note.advance(next, Ok(()))?;
         }
         note.expires = Instant::now();
-        if note.advance("Queued", Ok(())).is_ok() || note.state != "Acknowledged" {
+        if note.advance(Stage::Queued, Ok(())).is_ok() || note.state != Stage::Acknowledged {
             return Err(CliError::InvalidInput("expired note changed state".into()));
         }
         Ok(())

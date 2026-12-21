@@ -67,6 +67,15 @@ struct Diagram {
 }
 
 impl Publication {
+    /// Queue selection only. This hint never authorizes delivery.
+    pub(super) fn model_id(&self) -> Option<String> {
+        self.latest
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|frame| frame.model.clone())
+    }
+
     /// No evidence lookup or SQLite work on activity-only updates.
     fn diagram(&self, frame: &Frame, digest: &Value) -> Option<Arc<architecture::Mapping>> {
         let digest = digest.as_str()?;
@@ -1054,7 +1063,7 @@ pub(super) fn verified_target(
     store: &crate::AtlasStore,
     revision: &str,
     view: &str,
-    element: &str,
+    accepts: impl Fn(&Value) -> bool,
 ) -> bool {
     let Ok(frame) = verified_frame(checkout, store, revision) else {
         return false;
@@ -1062,16 +1071,7 @@ pub(super) fn verified_target(
     let matches = |catalog: &architecture::Mapping| {
         catalog.value["model"]["views"]
             .as_array()
-            .is_some_and(|views| {
-                views.iter().any(|v| {
-                    v["id"] == view
-                        && v["elements"].as_array().is_some_and(|items| {
-                            items
-                                .iter()
-                                .any(|e| e["id"] == element && e["binding"]["line"].is_u64())
-                        })
-                })
-            })
+            .is_some_and(|views| views.iter().any(|v| v["id"] == view && accepts(v)))
     };
     if matches(&frame.catalog) {
         return true;

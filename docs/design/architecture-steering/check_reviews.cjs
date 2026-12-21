@@ -27,7 +27,7 @@ async function check(){
     server=await startCenter({executable:exe,cwd});
     browser=await chromium.launch();
     for(const width of [1440,1080]){
-      const page=await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce"});
+      const page=await browser.newPage({viewport:{width,height:900},hasTouch:width===1080,reducedMotion:"reduce"});
       tabs.push(page);
       page.on("pageerror",error=>errors.push(error.message));
       page.on("response",async response=>{
@@ -98,6 +98,95 @@ async function check(){
       return null;
     };
     return {requestGrant,pair,command,observe};
+  }
+  async function checkQuestion(lane) {
+    const [page,other]=tabs;
+    const agent=recipient(lane.binding);
+    const orders=page.locator('.entity[data-key="orders"]');
+    const payments=page.locator('.entity[data-key="payments"]');
+    const preview=page.getByRole("region",{name:"Saved context"});
+    const touch=other.getByRole("region",{name:"Saved context"});
+    const card=other.locator('.entity[data-key="orders"]');
+    await button(other,"Hide details").click();
+    await button(other,"Fit").click();
+    const before=await card.boundingBox();
+    await card.tap();
+    await touch.getByText("Orders",{exact:true}).waitFor();
+    assert.ok(await inspector(other).isHidden());
+    assert.deepEqual(await card.boundingBox(),before);
+    await agent.report({sequence:1,status:"active",file:"orders.cjs",current:"Inspect the contract",open:[]});
+    await other.locator(".lane").filter({hasText:"Inspect the contract"}).waitFor({state:"attached"});
+    assert.equal(await other.locator('[data-key="@reference"]').getAttribute("aria-pressed"),"true");
+    await button(other,"Explain Orders").tap();
+    await other.getByRole("region",{name:"Explain Orders"}).waitFor();
+    await button(other,"Back to details").tap();
+    await other.locator('[data-key="@reference"]').tap();
+    await touch.getByText("Orders → Payments",{exact:true}).waitFor();
+    await button(other,"Select").tap();
+    await touch.waitFor({state:"hidden"});
+    assert.equal(await other.locator('[data-key="@reference"]').getAttribute("aria-pressed"),"true");
+    await orders.hover();
+    await preview.waitFor();
+    await page.keyboard.press("Escape");
+    await preview.waitFor({state:"hidden"});
+    await assert.rejects(agent.claim());
+    await orders.press("Shift+F10");
+    await preview.getByRole("button").press("Enter");
+    const note=page.getByLabel("Question",{exact:true});
+    await note.fill("What does Orders check?");
+    await note.press("ArrowLeft");
+    await agent.report({sequence:2,status:"active",file:"orders.cjs",current:"Reading the contract",open:[]});
+    await page.locator(".lane").filter({hasText:"Reading the contract"}).waitFor({state:"attached"});
+    assert.ok(await note.evaluate(el=>document.activeElement===el && el.selectionStart===el.value.length-1));
+    await page.getByLabel("Steering key").fill(await server.steering());
+    await button(page,"Review question").click();
+    await button(page,"Send question").waitFor();
+    await assert.rejects(agent.claim());
+    await button(page,"Send question").click();
+    await page.getByText("Queued · awaiting agent",{exact:true}).waitFor();
+    const mail=await agent.claim();
+    assert.equal(mail.draft.element,"orders");
+    assert.equal(mail.draft.question.source,"orders.cjs");
+    await agent.receipt(mail.id);
+    await agent.acknowledge(mail.id);
+    await payments.click();
+    const reply={observations:"Orders checks the reference before sending it.",source:"orders.cjs",
+      intent:"The contract rejects blank references.",interpretation:"<em>Validation</em> avoids a round trip.",
+      unknowns:"Which clients send blank strings?"};
+    await agent.answer(mail.id,reply);
+    await inspector(page).locator("h2").filter({hasText:"Payments"}).waitFor();
+    assert.equal(await page.getByText(reply.observations).count(),0);
+    await orders.click();
+    await button(page,"Explain").click();
+    await page.getByText(reply.interpretation,{exact:true}).waitFor();
+    assert.equal(await page.locator(".question em").count(),0);
+    assert.equal(await other.getByText(reply.interpretation).count(),0);
+    await button(page,"Back to details").click();
+    const edge=page.locator('[data-key="@reference"]');
+    await edge.click({button:"right"});
+    await preview.getByRole("button").click();
+    await note.fill("What is the direction?");
+    await page.getByLabel("Steering key").fill(await server.steering());
+    await button(page,"Review question").click();
+    await button(page,"Send question").click();
+    await page.getByText("Queued · awaiting agent",{exact:true}).waitFor();
+    const relation=await agent.claim();
+    assert.deepEqual(relation.draft.question.target,{kind:"relationship",from:"orders",to:"payments"});
+    assert.equal(relation.draft.element,"reference");
+    await button(page,"Cancel question").click();
+    await page.getByText("Canceled",{exact:true}).waitFor();
+    await assert.rejects(agent.acknowledge(relation.id));
+    await button(page,"New question").click();
+    await page.getByLabel("Steering key").fill(await server.steering());
+    await button(page,"Review question").click();
+    await button(page,"Send question").click();
+    await page.getByText("Queued · awaiting agent",{exact:true}).waitFor();
+    const retry=await agent.claim();
+    assert.notEqual(retry.id,relation.id);
+    await agent.fail(retry.id);
+    await page.getByText("Failed",{exact:true}).waitFor();
+    await button(page,"Back to details").click();
+    console.log("Verified private component and edge questions, late replies and cancellation");
   }
   async function checkConnection(lane) {
     const {pair,command}=guidance(lane);
@@ -354,6 +443,7 @@ async function check(){
     assert.equal(headless.project_instance,project_instance);
     assert.equal(headless.subjects.find(row=>row.subject==="orders").revision,inspect("orders").revision);
     await launch();
+    await checkQuestion(await server.admit(target,assigned.revision));
     await checkConnection(await server.admit(target,assigned.revision));
     await visible("In review · r5");
     const graph=await tabs[0].locator("#health").getAttribute("title");
@@ -430,10 +520,11 @@ async function check(){
     const [page]=tabs;
     const guide=await server.admit(target,assigned.revision);
     await checkGuidance(guide,inspect());
+    let sequence=0;
     const lane=await server.admit(target,assigned.revision);
     const agent=recipient(lane.binding);
     const grant={role:"agent",session:lane.binding.session};
-    await lane.observe({sequence:1,status:"active",file:"orders.cjs",current:"Compare contract",open:[]});
+    await lane.observe({sequence:++sequence,status:"active",file:"orders.cjs",current:"Compare contract",open:[]});
     const close=()=>button(page,"Stop sharing").click();
     const claim=request(inspect(),"claim-again",{action:"claim"});
     const revoked=await share(page,grant);
@@ -447,7 +538,7 @@ async function check(){
     await visible("In review · r"+receipt.revision);
     await close();
     const holding=inspect();
-    await lane.observe({sequence:2,status:"active",file:"payments.cjs",current:"Review results",open:[]});
+    await lane.observe({sequence:++sequence,status:"active",file:"payments.cjs",current:"Review results",open:[]});
     const assessing=await share(page,grant);
     await assert.rejects(agent.review(assessing.window,request(holding,"decide-self",
       {action:"decide",disposition:"accept",reason:"private-judgment"})));
@@ -535,6 +626,10 @@ async function check(){
     await button(page,"← Back").click();
     await branch.click();
     assert.ok(await inspector(page).isHidden());
+    await button(page,"Explain").click();
+    await page.getByRole("region",{name:"Explain Inventory"}).waitFor();
+    await button(page,"Back to details").click();
+    await button(page,"Hide details").click();
     await branch.dblclick();
     await nested.waitFor();
     await button(page,"← Back").click();
@@ -544,6 +639,28 @@ async function check(){
     assert.equal(await scale.innerText(),scaleBefore);
     await button(page,"Open Inventory layer").click();
     await nested.waitFor();
+    await lane.observe({sequence:++sequence,status:"active",file:"inventory.cjs",current:"Review availability",open:[]});
+    await page.locator(".lane").filter({hasText:"Review availability"}).waitFor({state:"attached"});
+    await nested.click();
+    await button(page,"Explain").click();
+    await page.getByLabel("Steering key").fill(await server.steering());
+    await button(page,"Review question").click();
+    await button(page,"Send question").click();
+    await page.getByText("Queued · awaiting agent",{exact:true}).waitFor();
+    const leafMail=await agent.claim();
+    assert.equal(leafMail.draft.element,"available");
+    assert.deepEqual(leafMail.draft.question,{target:{kind:"component"},source:"inventory.cjs"});
+    await agent.acknowledge(leafMail.id);
+    await button(page,"← Back").click();
+    const leafAnswer={observations:"Availability belongs to Inventory.",source:"inventory.cjs",
+      intent:"Determine stock.",interpretation:"Isolate the read.",unknowns:"Freshness is unspecified."};
+    await agent.answer(leafMail.id,leafAnswer);
+    assert.equal(await page.getByText(leafAnswer.observations).count(),0);
+    await button(page,"Open Inventory layer").click();
+    await nested.click();
+    await button(page,"Explain").click();
+    await page.getByText(leafAnswer.observations).waitFor();
+    await button(page,"Back to details").click();
     await nested.dispatchEvent("wheel",{deltaY:-120});
     assert.equal(await nested.count(),1,"a leaf stays in Components");
     await nested.dispatchEvent("wheel",{deltaY:120});
@@ -584,13 +701,13 @@ async function check(){
     await button(page,"← Back").click();
     await page.locator('.entity[data-key="z-section"][aria-pressed=true]').waitFor();
     // Resolve the hidden child across pages. A file shared by many proposals is ambiguous.
-    await lane.observe({sequence:3,status:"active",file:extra[0],current:"Review shelf",open:[]});
+    await lane.observe({sequence:++sequence,status:"active",file:extra[0],current:"Review shelf",open:[]});
     await page.locator('.entity.activity[data-key="z-section"]').waitFor();
     await page.locator('.leaf[data-subject="z-section"] .workerCount').waitFor();
-    await lane.observe({sequence:4,status:"active",file:"inventory.cjs",current:"Review inventory",open:[]});
+    await lane.observe({sequence:++sequence,status:"active",file:"inventory.cjs",current:"Review inventory",open:[]});
     await page.locator(".lane").filter({hasText:"Ambiguous"}).waitFor({state:"attached"});
     assert.equal(await page.locator(".entity.activity").count(),0);
-    await lane.observe({sequence:5,status:"idle",open:[]});
+    await lane.observe({sequence:++sequence,status:"idle",open:[]});
     await button(page,"Previous subjects").click();
     await page.locator('[data-key="@reference"]').waitFor();
     await search.fill("Bin");
