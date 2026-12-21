@@ -7364,10 +7364,10 @@ fn explicit_database_binding_is_used_by_cli_and_mcp_admin_surfaces() -> Result<(
         .into());
     }
     let default_config_json: Value = serde_json::from_slice(&default_config_output.stdout)?;
-    require_json_string(
-        &default_config_json,
-        &["db_path"],
-        canonical_database.to_string_lossy().as_ref(),
+    require_same_canonical_path(
+        json_string_at(&default_config_json, &["db_path"])?,
+        &canonical_database,
+        "config-root database",
     )?;
 
     let config_output = Command::cargo_bin("projectatlas")?
@@ -7857,12 +7857,12 @@ fn root_and_metadata_validation_flow() -> Result<(), Box<dyn Error>> {
     ] {
         require_same_canonical_path(actual, expected, label)?;
     }
-    require_same_directory(
+    require_same_canonical_path(
         json_string_at(&codex_config, &["mcpServers", "projectatlas", "cwd"])?,
         &moved_repo,
         "moved codex cwd",
     )?;
-    require_same_directory(
+    require_same_canonical_path(
         json_string_at(&opencode_config, &["mcp", "projectatlas", "cwd"])?,
         &moved_repo,
         "moved OpenCode cwd",
@@ -10170,29 +10170,7 @@ fn json_string_at<'a>(value: &'a Value, path: &[&str]) -> Result<&'a str, Box<dy
         .ok_or_else(|| io::Error::other(format!("expected string at {path:?}")).into())
 }
 
-/// Require an emitted working directory to point at the expected project root.
-fn require_same_directory(
-    actual: &str,
-    expected: &Path,
-    label: &str,
-) -> Result<(), Box<dyn Error>> {
-    let actual_path = Path::new(actual);
-    if !actual_path.is_absolute() {
-        return Err(io::Error::other(format!("{label} path was not absolute")).into());
-    }
-    if actual_path.canonicalize()? == expected.canonicalize()? {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "{label} path mismatch: expected {}, found {}",
-            expected.display(),
-            actual_path.display()
-        ))
-        .into())
-    }
-}
-
-/// Require one emitted database or config path to resolve to the expected file.
+/// Require an absolute path that resolves to the expected file or directory.
 fn require_same_canonical_path(
     actual: &str,
     expected: &Path,
