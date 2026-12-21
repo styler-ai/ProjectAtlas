@@ -4,7 +4,7 @@
 
 ## 2. Implementation and verification (#859)
 
-- [ ] 2.1 Extend the owning OpenSpec changes before coding. Link proposal, design, spec deltas and `tasks.md` to #797, #823 and #857. Map each acceptance row to an owner, test command and evidence. Run strict validation.
+- [x] 2.1 Extend the owning OpenSpec changes before coding. Link proposal, design, spec deltas and `tasks.md` to #797, #823 and #857. Map each acceptance row to an owner, test command and evidence. Run strict validation.
 - [ ] 2.2 Before wider UI work, pass #860’s Rust reuse, review and token tests. Prove Orders selection → CLI control → confirmed highlight with MCP off, then embedded via #823. Test headless reads.
 - [ ] 2.3 Build the versioned hierarchy, persistence, history and recovery. Test rename, deletion, restart and conflicting revisions.
 - [ ] 2.4 Connect live agents, Memory Atlas, GitHub and OpenSpec across worktrees. Test deduplication, private memory and stale activity.
@@ -13,6 +13,8 @@
 - [ ] 2.7 Complete desktop and embedded hosts, themes, token reports and installed acceptance through #857. Record the revision, limitations and independent review under #493.
 - [ ] 2.8 Run `openspec validate deliver-live-atlasarchitect-steering --strict` and `cargo test --workspace --all-features --locked`. Record focused reproduction, installed results and limitations under #859.
 - [ ] 2.9 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
+
+Use the [acceptance cases and commands](design.md#acceptance-criteria) with [#797 CLI tasks](../migrate-local-atlas-workflows-to-cli/tasks.md), [#823 host tasks](../connect-atlasarchitect-to-desktop-and-embedded-hosts/tasks.md) and [#857 installed checks](../verify-installed-rc2-architecture-workflows/tasks.md).
 
 ## Architecture Monitor verification
 

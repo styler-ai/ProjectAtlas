@@ -16,7 +16,7 @@ An agent proposes views and explains findings from the actual project. Atlas ver
 
 ## Impact
 
-**All of #859 is required for v0.6.0-rc2.** #797 owns CLI migration, #823 local desktop and embedded ChatGPT, #857 installed proof and #493 release acceptance. See #466 for browsing, #464 for communities and #751 for traceability. #357 remains separate.
+**All of #859 is required for v0.6.0-rc2.** [#797](../migrate-local-atlas-workflows-to-cli/proposal.md) owns CLI migration, [#823](../connect-atlasarchitect-to-desktop-and-embedded-hosts/proposal.md) local desktop and embedded ChatGPT, [#857](../verify-installed-rc2-architecture-workflows/proposal.md) installed proof and #493 release acceptance. See #466 for browsing, #464 for communities and #751 for traceability. #357 remains separate.
 
 Owner [#859](https://github.com/styler-ai/ProjectAtlas/issues/859) under #493. RC2 planning proposal. Ready for implementation after planning review and acceptance of the mapping. Implementation and installed verification remain open.
 

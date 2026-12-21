@@ -2,7 +2,7 @@
 
 ### Requirement: Make the Architecture Steering Center a live project map that coding agents can inspect and improve
 
-AtlasArchitect SHALL support evidence-backed architectural navigation, agent collaboration and reviewed steering using the V3 interaction model.
+AtlasArchitect SHALL support evidence-backed architectural navigation, agent collaboration and reviewed steering using the V3 interaction model. Verify the [local commands](../../../migrate-local-atlas-workflows-to-cli/specs/atlas-cli-migration/spec.md), [host behavior](../../../connect-atlasarchitect-to-desktop-and-embedded-hosts/specs/atlasarchitect-hosts/spec.md) and [installed workflows](../../../verify-installed-rc2-architecture-workflows/specs/rc2-installed-evidence/spec.md) with the [acceptance cases](../../design.md#acceptance-criteria).
 
 #### Scenario: Enter one level
 
@@ -12,7 +12,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Large outline
 
 - **WHEN** a reader searches a collapsed 408-item hierarchy and a branch moves
-- **THEN** reveal only the selected ancestry and immediate children, preserve stable selections and pins, and explain deleted or ambiguous nodes without flattening the tree.
+- **THEN** reveal only the selected ancestry and immediate children, preserve stable selections and pins, and explain deleted or ambiguous nodes without flattening the tree. Use the same name across outline, breadcrumb, map, Monitor and agent context. Show the parent path for repeated names. Opening details preserves the surrounding layout.
 
 #### Scenario: Independent applications
 
@@ -23,6 +23,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 
 - **WHEN** an API contract changes but the imports stay the same
 - **THEN** the assigned agent revisits the affected views and findings using source, decisions, contracts and tests. Distinguish intentional checks at both service boundaries from inconsistent behavior. Rust verifies references. With no agent show pending work and any last confirmed model without inventing a view or diagnosis.
+
+#### Scenario: Correct the map in conversation
+
+- **WHEN** an agent publishes an evidence-backed model and the reader corrects a mapping in the host conversation
+- **THEN** show the model immediately and update the authorized mapping in both windows without moving the reader. Keep provenance and review state in the inspector. Do not put review labels on every card, require routine approvals or count proposals as findings in Architecture Monitor. Preserve a conflicting reviewed decision until an authorized change is confirmed.
 
 #### Scenario: Agent activity
 
@@ -39,6 +44,12 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader requests Explain on a node, edge or leaf
 - **THEN** route the scoped request to the paired agent and render its evidence, reasons, patterns, trade-offs and uncertainty. Separate recorded rationale from inference and keep late replies off unrelated selections.
 
+#### Scenario: Learn from a working design
+
+- **WHEN** a reader explores a deployment boundary or a component that creates several implementations
+- **THEN** hover, keyboard focus and tap offer the same dismissible preview from authorized saved context without contacting an agent. Offer Explain by visible action, context menu and keyboard. Show what is known when offline.
+- **AND** Learn in Architecture Monitor distinguishes observed use, a potential improvement and a teaching example. Explain purpose, evidence, trade-offs and verification at the selected level. Compare a Factory with a shared function and leaving responsibilities separate. Do not create a finding solely because a pattern is absent or add lessons to cards.
+
 #### Scenario: Compare graph modes
 
 - **WHEN** a reader switches Network, Dependencies, Focus and List, then uses 3D and returns to 2D
@@ -52,7 +63,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Opportunities in Architecture Monitor
 
 - **WHEN** a finding spans two validators and carries DRY and Factory tags
-- **THEN** count it once, filter by scope, quality, security, performance or pattern, jump to affected architecture and return to the same list. Require justification and alternatives before proposing a pattern.
+- **THEN** count it once, filter by scope, quality, security, performance or pattern, jump to affected architecture and return to the same list. Show evidence, impact and a suggested improvement in Monitor and the selected component’s details. Keep suggestions off the cards. Highlight the affected path only on request. Require justification and alternatives before proposing a pattern.
 
 #### Scenario: Health checks and evidence
 
