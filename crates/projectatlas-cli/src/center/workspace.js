@@ -2564,6 +2564,8 @@ if (token || embedded) {
       const head=path(tip+arrow(1)+" "+tip+arrow(-1),"arrowhead");
       const label=sequence?(i+1)+". "+row.label:row.label||(dy===0?(dx>0?"→":"←"):dy>0?"↓":"↑");
       const link=button(label,()=>select(row,key),row.review?"connector proposal":"connector");
+      // Vertical links have the whole card column. Horizontal links share a narrow gap.
+      if(row.review && !dx && dy) link.style.maxWidth=a.b.offsetWidth+"px";
       link.dataset.key=key;
       link.title=a.row.label+" → "+b.row.label+" · "+label;
       link.setAttribute("aria-label",link.title);
