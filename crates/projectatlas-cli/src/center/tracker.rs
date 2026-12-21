@@ -214,7 +214,16 @@ impl Subscriptions {
                 if !store.has_active_read_snapshot() {
                     store.begin_index_read_snapshot()?;
                 }
-                live::verified_model(checkout, &store, &model)?;
+                // Only this pre-queue conflict is safe to retry. A later error
+                // could mean the host has already received the refresh.
+                if let Err(error) = live::verified_model(checkout, &store, &model) {
+                    if refresh
+                        && matches!(&error, CliError::InvalidInput(reason) if reason == "wrong_checkout")
+                    {
+                        return Err(CliError::InvalidInput("stale_snapshot".into()));
+                    }
+                    return Err(error);
+                }
                 store.require_active_assignment(
                     &assignment.target,
                     assignment.assignment_revision,
@@ -361,6 +370,14 @@ pub(super) fn respond(
     let response = serde_json::from_value(body)
         .map_err(CliError::from)
         .and_then(|action| Subscriptions::apply(pool, checkout, action, parent, paired));
+    if matches!(&response, Err(CliError::InvalidInput(reason)) if reason == "stale_snapshot") {
+        return http::reply(
+            stream,
+            "409 Conflict",
+            "text/plain",
+            "Checkout verification pending",
+        );
+    }
     if let Ok(value) = response
         && Instant::now() < deadline
     {

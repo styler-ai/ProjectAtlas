@@ -230,7 +230,8 @@ async function checkTasks(browser,server,local,roots,lanes,issue,fixture){
     const source=join(roots[1],fixture.path);
     await sibling.getByRole("button",{name:"Open checklist"}).click();
     await sibling.locator("#source pre").getByText(/2.1 Verify/).waitFor();
-    await sibling.locator("#source button").click();
+    await sibling.keyboard.press("Escape");
+    await sibling.locator("#source").waitFor({state:"hidden"});
     writeFileSync(source,fixture.initial.replace("[ ]","[x]"));
     await sibling.getByText("Assigned 1/1 · Overall 2/2",{exact:true}).waitFor();
     await sibling.getByText("GitHub checklist differs from OpenSpec.",{exact:true}).waitFor();
@@ -241,8 +242,31 @@ async function checkTasks(browser,server,local,roots,lanes,issue,fixture){
     await panel.locator(".agentReport").getByText(/Host observation/).waitFor();
     assert.doesNotMatch(await main.locator("#details").innerText(),/Return value|Missing return value/);
     assert.match(await main.locator(".taskProgress").innerText(),/Assigned 0\/1 · Overall 1\/2/);
-    await main.getByRole("button",{name:"Refresh issue"}).click();
+    // Only the explicit pre-admission conflict may be retried. A refused
+    // grant must remain refused and should never look like a fresh read.
+    const manual=main.getByRole("button",{name:"Refresh issue"});
+    let attempts=0;
+    await main.route("**/api",async route=>{
+      const data=route.request().postDataJSON();
+      if(data.op!=="tasks" || !data.refresh) return route.continue();
+      attempts++;
+      if(attempts===1) return route.fulfill({status:403,body:"Unavailable"});
+      if(attempts===2) {
+        const response=await route.fetch({data:{...data,model:"unconfirmed"}});
+        assert.equal(response.status(),409);
+        return route.fulfill({response});
+      }
+      return route.continue();
+    });
+    await manual.click();
+    await main.getByText("Issue refresh unconfirmed. Try again.",{exact:true}).waitFor();
+    assert.equal(attempts,1);
+    assert.equal(fixture.calls,1);
+    await manual.click();
     await main.getByText(/GitHub offline/).waitFor();
+    assert.equal(attempts,3);
+    await main.unroute("**/api");
+    assert.equal(await main.getByText("Issue refresh unconfirmed. Try again.",{exact:true}).count(),0);
     await sibling.getByText(/GitHub offline/).waitFor();
     assert.equal(fixture.calls,2);
     assert.deepEqual(fixture.etags,[null,'"revision"']);

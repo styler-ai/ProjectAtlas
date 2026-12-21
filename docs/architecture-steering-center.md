@@ -153,7 +153,7 @@ Expand **Task progress** and choose **Open checklist** to inspect the saved file
 GitHub access is optional. A parent can supply `readIssue: adapter.githubIssues(token)` to `startCenter` using its own read credential, or omit the token for a public issue. Keep that credential private. The assignment must explicitly name the repository and issue. For mirror comparison, the top-level `repository` object in `openspec/issue-map.json` must identify the same `owner` and `name`. Existing unqualified maps still supply local progress.
 
 1. Choose **Connect** for the issue. The parent inspects `center.tracker.windows(slot)` and approves only the intended window and issue with `center.tracker.grant(window, slot)`.
-2. Authorized views share a conditional read within the same host session. Visible views check about once a minute. **Refresh issue** honors server delays. A failed request retains the last confirmed state and backs off up to five minutes, or longer if requested. A permission refusal removes cached issue details.
+2. Authorized views share a conditional read within the same host session. Visible views check about once a minute. **Refresh issue** honors server delays. If a local check interrupts the request before it reaches the queue, the same open panel tries once more. An unconfirmed request leaves the previous check time visible. A failed request retains the last confirmed state and backs off up to five minutes, or longer if requested. A permission refusal removes cached issue details.
 3. Use **Disconnect** or `center.tracker.revoke(window, slot)` to withdraw access. A hidden or closed reader stops renewing requests. Approval expires after five minutes. Neither source writes to the other.
 
 ## Repeat the browser checks

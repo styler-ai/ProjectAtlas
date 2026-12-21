@@ -563,7 +563,10 @@ if (token || embedded) {
     if(progress){details.append(progress.panel);progress.resume();return;}
     const assignment={target:row.target,assignment_revision:row.revision};
     const panel=element("details",""), body=element("div","","taskProgress");
-    panel.append(element("summary","Task progress"),body);
+    const feedback=element("p","","warn");
+    feedback.setAttribute("role","status");
+    feedback.hidden=true;
+    panel.append(element("summary","Task progress"),body,feedback);
     details.append(panel);
     const checkout=slot;
     const watch=progress={agent,panel,stop};
@@ -578,12 +581,13 @@ if (token || embedded) {
       control=known=undefined;
       if(subscription) revoke(subscription);
       subscription=undefined;
+      feedback.hidden=true;
       body.replaceChildren();
     }
     function render(data){
       const expanded=new Set([...body.querySelectorAll("details[open]")].map(node=>node.dataset.change));
       body.replaceChildren();
-      if(data.revoked)subscription=undefined;
+      if(data.revoked){subscription=undefined;feedback.hidden=true;}
       const count=group=>group.done+"/"+group.total;
       for(const list of data.board.changes){
         const group=element("div","","checklist");
@@ -659,9 +663,21 @@ if (token || embedded) {
       const request=control=new AbortController();
       const model=here().model;
       const timeout=setTimeout(()=>request.abort(),1500);
+      const current=()=>control===request && selected() && here().model===model;
+      const loadTasks=()=>send("read",{assignment,model,known,key:subscription?.key,refresh},request);
+      if(refresh){
+        feedback.hidden=false;
+        feedback.textContent="Requesting issue refresh…";
+      }
       try{
-        const data=await send("read",{assignment,model,known,key:subscription?.key,refresh},request);
-        if(control!==request || !selected() || here().model!==model)return;
+        const data=await loadTasks().catch(async error=>{
+          if(!refresh || error.status!==409 || !current()) throw error;
+          await new Promise(resolve=>setTimeout(resolve,300));
+          if(!current()) throw error;
+          return loadTasks();
+        });
+        if(!current())return;
+        if(refresh) feedback.hidden=true;
         if(data.stamp!==known){render(data);known=data.stamp;}
         clearTimeout(expiry);
         expiry=setTimeout(()=>{known=undefined;body.textContent="Task sources unconfirmed.";},2000);
@@ -669,6 +685,8 @@ if (token || embedded) {
         if(control===request && !known)body.textContent="Rechecking task sources…";
       }finally{
         clearTimeout(timeout);
+        if(refresh && control===request && !feedback.hidden)
+          feedback.textContent="Issue refresh unconfirmed. Try again.";
         if(control===request && progress===watch && panel.open){control=undefined;timer=setTimeout(read,known?800:300);}
       }
     }

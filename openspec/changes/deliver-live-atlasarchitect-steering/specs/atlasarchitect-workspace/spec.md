@@ -64,6 +64,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** an authorized host reads a selection or an agent resumes
 - **THEN** identify the exact field, symbol, range or relationship and revision. Reconcile published handoffs, OpenSpec tasks and GitHub status with provenance and conflicts, excluding private drafts.
 
+#### Scenario: A manual issue refresh races a checkout check
+
+- **WHEN** a reader requests fresh GitHub status and the controller cannot confirm the displayed model before queuing the read
+- **THEN** allow one retry for the same visible assignment, approved connection and model. Never repeat a denial or an uncertain delivery. Explicitly show an unconfirmed refresh without advancing the last checked time.
+
 #### Scenario: An agent finishes a task with a failed check
 
 - **WHEN** a host reports a failing check and the assigned OpenSpec task is checked in only one worktree
