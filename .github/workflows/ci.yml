@@ -45,6 +45,7 @@ jobs:
       repository: ${{ steps.proof.outputs.repository }}
       rust: ${{ steps.proof.outputs.rust }}
       platform: ${{ steps.proof.outputs.platform }}
+      windows_e2e: ${{ steps.windows.outputs.matrix }}
       platform_matrix: ${{ steps.proof.outputs.platform_matrix }}
     steps:
       - name: Checkout
@@ -206,6 +207,25 @@ jobs:
           python3 .github/scripts/issue-checklists.py
           --repo "$GITHUB_REPOSITORY"
           --validate-source-owner "$PR_NUMBER" "$HEAD_SHA"
+
+      - name: Group selected Windows end-to-end tests
+        id: windows
+        env:
+          PLAN: ${{ steps.proof.outputs.plan }}
+        shell: python
+        run: |
+          import json, os
+
+          targets = [t for t in json.loads(os.environ["PLAN"])["test_targets"] if t.startswith("e2e_")]
+          # Navigation took as long as the remaining suites combined.
+          groups = []
+          for name in ("navigation", "other"):
+              batch = [t for t in targets if (t == "e2e_navigation") == (name == "navigation")]
+              if batch:
+                  groups.append({"suite": name, "targets": batch})
+          if groups:
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                  print("matrix=" + json.dumps({"include": groups}), file=output)
 
       - name: Self-test submitted planner
         run: python3 .github/scripts/affected-ci-proof.py --self-test
@@ -382,8 +402,10 @@ jobs:
                 cargo test --locked -p projectatlas-lints --bins --all-features
               fi
               for target in "${targets[@]}"; do
-                cargo check --locked -p projectatlas-cli --all-features --test "$target"
-                cargo clippy --locked -p projectatlas-cli --all-features --test "$target" -- -D warnings
+                if [[ " ${packages[*]} " != *" projectatlas-cli "* ]]; then
+                  cargo check --locked -p projectatlas-cli --all-features --test "$target"
+                  cargo clippy --locked -p projectatlas-cli --all-features --test "$target" -- -D warnings
+                fi
                 cargo test --locked -p projectatlas-cli --all-features --test "$target"
               done
             fi
@@ -444,6 +466,16 @@ jobs:
         with:
           node-version: '22.21.0'
           package-manager-cache: false
+
+      - name: Prepare locked Chromium checks for the installed Center
+        if: contains(matrix.contracts, 'plugin')
+        timeout-minutes: 5
+        working-directory: docs/design/architecture-steering
+        shell: bash
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run install-browser
+          node check_process.cjs
 
       - name: Verify native Windows npm cache admission
         if: runner.os == 'Windows' && hashFiles('packaging/npm/cache-windows.test.mjs') != '' && (fromJSON(needs.plan.outputs.plan).mode == 'full' || contains(needs.plan.outputs.plan, '"packaging/npm/'))
@@ -589,7 +621,7 @@ jobs:
             cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::settings_report_preserves_verbatim_native_root_projection -- --exact --nocapture
           fi
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::policy_watch::tests::
-          cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::source_observation::tests::
+          cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::source_observation::tests:: -- --skip native_current_read_preserves_publication_with_stage_attribution
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::polling_handoff_preserves_active_control_and_authored_state -- --exact
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::tests::native_policy_overlap_hands_off_initial_and_later_work_through_real_polling -- --exact
           cargo test --locked -p projectatlas-cli --bin projectatlas --all-features runtime::graph_projection::tests::document_verification_charges_rows_before_all_shortcuts_across_pages -- --exact
@@ -867,16 +899,6 @@ jobs:
             require_execution cargo test --locked -p projectatlas-cli --bin projectatlas real_non_utf8_worktree_lifecycle_routes_alias_and_preserves_native_identities -- --nocapture
           fi
 
-      - name: Prepare locked Chromium checks for the installed Center
-        if: contains(matrix.contracts, 'plugin')
-        timeout-minutes: 5
-        working-directory: docs/design/architecture-steering
-        shell: bash
-        run: |
-          npm ci --ignore-scripts --no-audit --no-fund
-          npm run install-browser
-          node check_process.cjs
-
       - name: Plugin installer E2E
         if: contains(matrix.contracts, 'plugin')
         timeout-minutes: 10
@@ -1071,6 +1093,33 @@ jobs:
         if: contains(matrix.contracts, 'mcp')
         timeout-minutes: 5
         run: cargo test --locked -p projectatlas-cli generated_mcp_config_preserves_explicit_conventional_database_authority --test e2e_lifecycle -- --exact --nocapture
+
+  windows-e2e:
+    name: Windows end-to-end ${{ matrix.suite }}
+    needs: plan
+    if: needs.plan.outputs.windows_e2e != ''
+    runs-on: windows-latest
+    env: *native-env
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.windows_e2e) }}
+    steps:
+      - *native-checkout
+      - *native-toolchain
+      - name: Run selected Windows end-to-end tests
+        shell: bash
+        timeout-minutes: 45
+        env:
+          TARGETS: ${{ join(matrix.targets, ' ') }}
+          RUST_TEST_THREADS: 3
+        run: |
+          set -euo pipefail
+          source .github/scripts/require-tests.sh
+          read -ra targets <<< "$TARGETS"
+          (( ${#targets[@]} > 0 ))
+          for target in "${targets[@]}"; do
+            require_execution cargo test --locked -p projectatlas-cli --all-features --test "$target"
+          done
 
   windows-shipping:
     needs: plan
@@ -1416,7 +1465,7 @@ jobs:
     # Every native CI suite supplies verify; metadata must validate real source proof.
     # An explicit diagnostic is not source proof and must not emit a green verify.
     if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.navigation_memory_run_id != '') }}
-    needs: [plan, repository, rust, e2e-smoke, windows-shipping, optimized, windows-security-diagnostics]
+    needs: [plan, repository, rust, e2e-smoke, windows-e2e, windows-shipping, optimized, windows-security-diagnostics]
     runs-on: ubuntu-latest
     timeout-minutes: 125
     permissions:
@@ -1456,6 +1505,8 @@ jobs:
         env:
           PLAN_RESULT: ${{ needs.plan.result }}
           PLAN: ${{ needs.plan.outputs.plan }}
+          WINDOWS_E2E: ${{ needs.plan.outputs.windows_e2e }}
+          WINDOWS_E2E_RESULT: ${{ needs.windows-e2e.result }}
           SHIPPING_RESULT: ${{ needs.windows-shipping.result }}
           OPTIMIZED_RESULT: ${{ needs.optimized.result }}
           WINDOWS_SECURITY_RESULT: ${{ needs.windows-security-diagnostics.result }}
@@ -1470,7 +1521,14 @@ jobs:
           plan = json.loads(os.environ["PLAN"])
           rows = plan["platform_matrix"]["include"]
           packages = plan["rust_packages"]
+          targets = sorted(t for t in plan["test_targets"] if t.startswith("e2e_"))
+          batches = json.loads(os.environ["WINDOWS_E2E"])["include"] if os.environ["WINDOWS_E2E"] else []
+          if any(not batch["targets"] for batch in batches) or sorted(
+              t for batch in batches for t in batch["targets"]
+          ) != targets:
+              raise SystemExit("Windows end-to-end selection differs from plan")
           required = {
+              "WINDOWS_E2E_RESULT": bool(targets),
               "SHIPPING_RESULT": any(row["label"] == "windows" and "compile" in row["contracts"] for row in rows),
               "OPTIMIZED_RESULT": bool(rows) and "projectatlas-symbols" in packages,
               "WINDOWS_SECURITY_RESULT": "projectatlas-cli" in packages,

@@ -40,9 +40,22 @@ The pre-push hook validates the exact clean candidate first, then uses
 `.github/scripts/affected-ci-proof.py` to run only the repository, Rust package
 or test target, dependency, and local ProjectAtlas checks that can detect a
 defect in that change. Unknown paths and changes to shared proof authorities
-select the complete local fallback. Installed Mermaid dependencies are reused;
-`npm audit` runs only when its package manifests change or during explicit
-drift proof.
+select a full plan. The hook reuses installed Mermaid dependencies
+and runs `npm audit` only for dependency inputs or explicit drift checks.
+
+Candidate pushes keep formatting, compilation, Clippy, unit and binary tests,
+documentation, short integration checks and the filtered parser harness.
+The hook prints any selected `e2e_*` suites that still need hosted verification.
+Opening or updating a PR starts those tests. A branch without a PR has only
+local results. Direct pushes to main require the full workspace locally.
+A direct dev push also keeps its selected end-to-end tests local.
+
+To reproduce a selected test locally, use its name from the hook or job log.
+For example, the following runs the entire navigation target.
+
+```bash
+cargo test --locked -p projectatlas-cli --all-features --test e2e_navigation
+```
 
 Run the complete local suite only for an explicit drift or release boundary:
 
@@ -301,7 +314,17 @@ explicit `Refs #NNN` line naming the owner. After correcting an invalid
 reference, rerun the failed source workflow. Editing the description alone
 only checks metadata. The protected `pr-state` job checks the milestone.
 
-The platform matrix starts alongside the Rust and repository jobs.
+The platform matrix starts alongside the Rust and repository jobs. Plugin
+rows prepare the locked Chromium tests after Node setup, before Rust builds.
+The Windows npm checks keep their separate selection rule.
+
+The Rust job runs the selected integration tests on Linux. Windows also runs
+each selected end-to-end suite with all features. Navigation runs independently
+of delivery, lifecycle, maintenance and worktrees. Grouping by target keeps
+these tests mandatory even if no native Windows smoke job was selected.
+A suite with zero passing tests fails the Windows job. The additional runners
+repeat some compilation to overlap the two longest suites. Native jobs still
+own privileged, installed and default-feature cases.
 When the symbols crate is selected, each selected platform also starts an
 `optimized` job. It builds the document tests, measures the shipping CLI and
 reuses release dependencies for current-read tests on compile rows. A Windows

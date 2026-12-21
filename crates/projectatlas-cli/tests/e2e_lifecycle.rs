@@ -7364,10 +7364,10 @@ fn explicit_database_binding_is_used_by_cli_and_mcp_admin_surfaces() -> Result<(
         .into());
     }
     let default_config_json: Value = serde_json::from_slice(&default_config_output.stdout)?;
-    require_json_string(
-        &default_config_json,
-        &["db_path"],
-        canonical_database.to_string_lossy().as_ref(),
+    require_same_canonical_path(
+        json_string_at(&default_config_json, &["db_path"])?,
+        &canonical_database,
+        "config-root database",
     )?;
 
     let config_output = Command::cargo_bin("projectatlas")?
@@ -10176,23 +10176,14 @@ fn require_same_directory(
     expected: &Path,
     label: &str,
 ) -> Result<(), Box<dyn Error>> {
-    let actual_path = Path::new(actual);
-    if !actual_path.is_absolute() {
-        return Err(io::Error::other(format!("{label} path was not absolute")).into());
+    require_same_canonical_path(actual, expected, label)?;
+    if !fs::metadata(expected)?.is_dir() {
+        return Err(io::Error::other(format!("{label} must be a directory")).into());
     }
-    if actual_path.canonicalize()? == expected.canonicalize()? {
-        Ok(())
-    } else {
-        Err(io::Error::other(format!(
-            "{label} path mismatch: expected {}, found {}",
-            expected.display(),
-            actual_path.display()
-        ))
-        .into())
-    }
+    Ok(())
 }
 
-/// Require one emitted database or config path to resolve to the expected file.
+/// Require an absolute path that resolves to the expected file or directory.
 fn require_same_canonical_path(
     actual: &str,
     expected: &Path,

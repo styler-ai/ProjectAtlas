@@ -3888,7 +3888,8 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
         "cargo deny --locked --all-features check -D warnings",
         "test-optional-parser-proof-inputs.py",
         "--issue-map openspec/issue-map.json",
-        "needs: [plan, repository, rust, e2e-smoke, windows-shipping, optimized, windows-security-diagnostics]",
+        "needs: [plan, repository, rust, e2e-smoke, windows-e2e, windows-shipping, optimized, windows-security-diagnostics]",
+        "WINDOWS_E2E_RESULT: ${{ needs.windows-e2e.result }}",
         "SHIPPING_RESULT: ${{ needs.windows-shipping.result }}",
         "OPTIMIZED_RESULT: ${{ needs.optimized.result }}",
         "WINDOWS_SECURITY_RESULT: ${{ needs.windows-security-diagnostics.result }}",
@@ -4021,8 +4022,52 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
     let script = gate["run"]
         .as_str()
         .ok_or_else(|| io::Error::other("missing native job gate"))?;
-    let check = |rows: Value, packages: &[&str], results: [&str; 4]| {
-        let plan = json!({"platform_matrix": {"include": rows}, "rust_packages": packages});
+    let windows_group = workflow_job_step(&ci, "plan", "Group selected Windows end-to-end tests")?;
+    let group = |targets: &[&str]| -> Result<String, Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let output = temp.path().join("output");
+        fs::write(&output, "")?;
+        Command::new(if cfg!(windows) { "python" } else { "python3" })
+            .args([
+                "-I",
+                "-c",
+                windows_group["run"]
+                    .as_str()
+                    .ok_or_else(|| io::Error::other("missing Windows grouping step"))?,
+            ])
+            .env("PLAN", json!({"test_targets": targets}).to_string())
+            .env("GITHUB_OUTPUT", &output)
+            .timeout(Duration::from_secs(10))
+            .assert()
+            .success();
+        Ok(fs::read_to_string(output)?
+            .trim()
+            .trim_start_matches("matrix=")
+            .to_owned())
+    };
+    let nav = ["e2e_navigation"];
+    let mixed = ["e2e_navigation", "e2e_delivery", "lint_diagnostics"];
+    let nav_group = group(&nav)?;
+    let mixed_groups = group(&mixed)?;
+    require(
+        group(&["lint_diagnostics"])?.is_empty(),
+        "short integration test unexpectedly scheduled Windows E2E",
+    )?;
+    require(
+        serde_json::from_str::<Value>(&mixed_groups)?
+            == json!({"include":[
+                {"suite":"navigation","targets":["e2e_navigation"]},
+                {"suite":"other","targets":["e2e_delivery"]}
+            ]}),
+        "navigation and delivery should run independently",
+    )?;
+    let verify = |rows: Value,
+                  packages: &[&str],
+                  results: [&str; 4],
+                  targets: &[&str],
+                  matrix: &str,
+                  windows: &str| {
+        let plan = json!({"platform_matrix": {"include": rows}, "rust_packages": packages, "test_targets": targets});
         Command::new(if cfg!(windows) { "python" } else { "python3" })
             .args(["-I", "-c", script])
             .timeout(Duration::from_secs(10))
@@ -4031,7 +4076,31 @@ fn issueops_and_workflows_use_behavior_focused_quality_gates() -> Result<(), Box
             .env("SHIPPING_RESULT", results[1])
             .env("OPTIMIZED_RESULT", results[2])
             .env("WINDOWS_SECURITY_RESULT", results[3])
+            .env("WINDOWS_E2E", matrix)
+            .env("WINDOWS_E2E_RESULT", windows)
             .assert()
+    };
+    let idle = ["success", "skipped", "skipped", "skipped"];
+    verify(json!([]), &[], idle, &nav, &nav_group, "success").success();
+    verify(json!([]), &[], idle, &mixed, &mixed_groups, "success").success();
+    for state in ["skipped", "failure", "cancelled", ""] {
+        verify(json!([]), &[], idle, &nav, &nav_group, state)
+            .failure()
+            .stderr(predicate::str::contains("WINDOWS_E2E_RESULT"));
+    }
+    verify(json!([]), &[], idle, &[], "", "success").failure();
+    for matrix in [
+        "",
+        &nav_group,
+        r#"{"include":[{"targets":[]}]}"#,
+        r#"{"include":[{"targets":["e2e_navigation","e2e_navigation"]}]}"#,
+    ] {
+        verify(json!([]), &[], idle, &mixed, matrix, "success")
+            .failure()
+            .stderr(predicate::str::contains("selection differs"));
+    }
+    let check = |rows: Value, packages: &[&str], results: [&str; 4]| {
+        verify(rows, packages, results, &[], "", "skipped")
     };
     // Both bootstrap and older trusted plans describe rows without separate job flags.
     let compile = json!([{"label":"windows","contracts":["compile"]}]);
@@ -5698,8 +5767,12 @@ fn pre_push_dispatch_follows_pushed_remote_targets() -> Result<(), Box<dyn Error
     let python_stub = r#"#!/bin/sh
 printf 'python3 %s\n' "$*" >> "$PROJECTATLAS_HOOK_DISPATCH_LOG"
 case " $* " in
+  *"affected-ci-proof.py plan "*"--force-full "*)
+    printf '%s\n' '{"mode":"full","repository_contracts":["issueops","mermaid"],"rust_packages":["projectatlas-cli"],"test_targets":["e2e_navigation"],"test_only":false,"jobs":{"rust":true}}'
+    exit 0
+    ;;
   *"affected-ci-proof.py plan "*)
-    printf '%s\n' '{"mode":"narrow","repository_contracts":["issueops","mermaid"],"rust_packages":["projectatlas-lints"],"test_targets":["lint_diagnostics"],"test_only":false,"jobs":{"rust":true}}'
+    printf '%s\n' '{"mode":"narrow","repository_contracts":["issueops","mermaid"],"rust_packages":["projectatlas-lints"],"test_targets":["e2e_navigation","lint_diagnostics"],"test_only":false,"jobs":{"rust":true}}'
     exit 0
     ;;
   *" -c "*) exec python "$@" ;;
@@ -5732,6 +5805,7 @@ exit 0
 "#;
     let cargo_stub = r#"#!/bin/sh
 printf 'cargo %s\n' "$*" >> "$PROJECTATLAS_HOOK_DISPATCH_LOG"
+if [ "$1" = check ] && [ -f "$(dirname "$PROJECTATLAS_HOOK_DISPATCH_LOG")/fail-compile" ]; then exit 1; fi
 exit 0
 "#;
     let npm_stub = r#"#!/bin/sh
@@ -5855,7 +5929,11 @@ exit 0
         false,
     )?;
     let main_calls = final_issueops(&main_target);
-    if !main_status || main_calls.len() != 1 || main_calls[0].contains("--candidate-issue") {
+    if !main_status
+        || main_calls.len() != 1
+        || main_calls[0].contains("--candidate-issue")
+        || !main_target.contains("cargo test --workspace --all-features --locked")
+    {
         return Err(io::Error::other(format!(
             "feature-checkout push to refs/heads/main did not use global IssueOps dispatch:\n{main_target}"
         ))
@@ -5956,6 +6034,9 @@ exit 0
         || !candidate_target.contains(
             "cargo doc --locked -p projectatlas-lints --no-deps --bins --all-features",
         )
+        || !candidate_target.contains("cargo clippy --locked -p projectatlas-cli --all-features --test e2e_navigation")
+        || candidate_target.contains("cargo test --locked -p projectatlas-cli --all-features --test e2e_navigation")
+        || !candidate_target.contains("cargo test --locked -p projectatlas-cli --all-features --test lint_diagnostics")
         || candidate_target.contains("cargo test --doc -p projectatlas-lints")
         || candidate_target.contains("cargo check -p projectatlas-lints --lib")
         || candidate_target.contains("cargo clippy -p projectatlas-lints --lib")
@@ -5966,6 +6047,20 @@ exit 0
         ))
         .into());
     }
+    let failure = temp.path().join("fail-compile");
+    fs::write(&failure, "")?;
+    let (compiled, output) = run_hook(
+        &format!(
+            "HEAD {current_head} refs/heads/fix/549 {}\n",
+            "0".repeat(40)
+        ),
+        false,
+    )?;
+    fs::remove_file(failure)?;
+    require(
+        !compiled && output.contains("cargo check ") && !output.contains("cargo test "),
+        "compilation failure must stop the push before tests",
+    )?;
     git_success(&fixture_repo, &["checkout", "-b", "unowned-candidate"])?;
     git_success(
         &fixture_repo,
@@ -6331,7 +6426,7 @@ exit 0
     }
     let current_path = std::env::var_os("PATH").unwrap_or_default();
     let test_path = std::env::join_paths(
-        std::iter::once(fake_path.clone()).chain(std::env::split_paths(&current_path)),
+        std::iter::once(fake_path).chain(std::env::split_paths(&current_path)),
     )?;
     fs::write(&dispatch_log, "")?;
     let shell = if cfg!(windows) {
@@ -6371,6 +6466,8 @@ exit 0
         .into());
     }
 
+    // Keep the link blobs as regular files on disk while Git records mode 120000.
+    git_success(&fixture_repo, &["config", "core.symlinks", "false"])?;
     let linked_document = fixture_repo
         .join(LINKED_DOCUMENT_DIR_NAME)
         .join(LINKED_DOCUMENT_FILE_NAME);
@@ -6421,30 +6518,6 @@ exit 0
         ))
         .into());
     }
-    let inherited_path = std::env::var_os("PATH")
-        .ok_or_else(|| io::Error::other("symlink-tree fixture requires PATH"))?;
-    let real_git = std::env::split_paths(&inherited_path)
-        .map(|directory| {
-            if cfg!(windows) {
-                directory.join("git.exe")
-            } else {
-                directory.join("git")
-            }
-        })
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| io::Error::other("symlink-tree fixture requires git"))?;
-    let real_git = real_git.to_string_lossy();
-    let git_stub_name = if cfg!(windows) { "git.cmd" } else { "git" };
-    let git_stub = if cfg!(windows) {
-        format!(
-            "@echo off\r\nif /I \"%~1\"==\"status\" exit /b 0\r\n\"{real_git}\" %*\r\nexit /b %ERRORLEVEL%\r\n"
-        )
-    } else {
-        format!(
-            "#!/bin/sh\nif [ \"${{1:-}}\" = status ]; then exit 0; fi\nexec '{real_git}' \"$@\"\n"
-        )
-    };
-    write_executable_script(&fake_path.join(git_stub_name), &git_stub)?;
     let run_candidate_hook = |head: &str| -> Result<(bool, String, String), Box<dyn Error>> {
         fs::write(&dispatch_log, "")?;
         let mut command = StdCommand::new(&shell);
@@ -7194,6 +7267,7 @@ fn macos_all_features_warning_gate_contract_is_exact() -> Result<(), Box<dyn Err
         "repository",
         "rust",
         "e2e-smoke",
+        "windows-e2e",
         "optimized",
         "windows-shipping",
         "windows-security-diagnostics",
@@ -7238,7 +7312,56 @@ fn macos_all_features_warning_gate_contract_is_exact() -> Result<(), Box<dyn Err
             io::Error::other("independent native jobs lost their platform selection").into(),
         );
     }
-    for job in ["optimized", "windows-shipping"] {
+    let windows = &jobs["windows-e2e"];
+    let selected = workflow_job_step(&ci, "windows-e2e", "Run selected Windows end-to-end tests")?;
+    if windows["runs-on"].as_str() != Some("windows-latest")
+        || windows["if"].as_str() != Some("needs.plan.outputs.windows_e2e != ''")
+        || windows["strategy"]["matrix"].as_str() != Some("${{ fromJSON(needs.plan.outputs.windows_e2e) }}")
+        || selected["env"]["TARGETS"].as_str() != Some("${{ join(matrix.targets, ' ') }}")
+        || !selected["run"].as_str().is_some_and(|script| script.contains(r#"require_execution cargo test --locked -p projectatlas-cli --all-features --test "$target""#))
+        || selected["if"] != Yaml::BadValue || selected["continue-on-error"] != Yaml::BadValue {
+        return Err(io::Error::other("Windows must run every selected end-to-end target").into());
+    }
+    let node = "Select Node for installed browser and Windows npm cache checks";
+    let setup = "Prepare locked Chromium checks for the installed Center";
+    let steps = native["steps"]
+        .as_vec()
+        .ok_or_else(|| io::Error::other("missing native steps"))?;
+    let index = |name| {
+        steps
+            .iter()
+            .position(|s| s["name"].as_str() == Some(name))
+            .ok_or_else(|| io::Error::other(format!("missing native step {name}")))
+    };
+    let browser = workflow_job_step(&ci, "e2e-smoke", setup)?;
+    if index(node)? + 1 != index(setup)?
+        || index(setup)? >= index("Rust toolchain preflight")?
+        || steps
+            .iter()
+            .filter(|s| s["name"].as_str() == Some(setup))
+            .count()
+            != 1
+        || browser["if"].as_str() != Some("contains(matrix.contracts, 'plugin')")
+        || browser["if"] != steps[index("Plugin installer E2E")?]["if"]
+        || browser["continue-on-error"] != Yaml::BadValue
+        || browser["run"].as_str().map(str::trim)
+            != Some(
+                "npm ci --ignore-scripts --no-audit --no-fund\nnpm run install-browser\nnode check_process.cjs",
+            )
+        || !steps[index(node)?]["if"].as_str().is_some_and(|s| {
+            s.contains("contains(matrix.contracts, 'plugin')")
+                && s.contains("cache-windows.test.mjs")
+        })
+        || !steps[index("Verify native Windows npm cache admission")?]["if"]
+            .as_str()
+            .is_some_and(|s| s.contains("cache-windows.test.mjs") && !s.contains("plugin"))
+    {
+        return Err(io::Error::other(
+            "prepare the locked browser once on plugin rows before native builds",
+        )
+        .into());
+    }
+    for job in ["optimized", "windows-shipping", "windows-e2e"] {
         if jobs[job]["needs"].as_str() != Some("plan")
             || jobs[job]["env"] != native["env"]
             || jobs[job]["continue-on-error"] != Yaml::BadValue
@@ -19123,6 +19246,9 @@ fn windows_plugin_snapshot_cleanup_refuses_path_swap_without_outside_deletion()
 #[cfg(windows)]
 fn windows_plugin_snapshot_cleanup_failure_retains_usable_direct_snapshot()
 -> Result<(), Box<dyn Error>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
     let temp = tempfile::tempdir()?;
     let repo = temp.path().join(TEST_REPO_DIR);
     fs::create_dir(&repo)?;
@@ -19159,18 +19285,28 @@ fn windows_plugin_snapshot_cleanup_failure_retains_usable_direct_snapshot()
     write_executable_script(
         &fake_codex,
         &format!(
-            "@echo off\r\necho %*>>\"%PROJECTATLAS_FAKE_CODEX_LOG%\"\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"marketplace\" if \"%~3\"==\"list\" (\r\n  echo {{\"marketplaces\":[{{\"name\":\"projectatlas\",\"marketplaceSource\":{{\"source\":\"https://github.com/styler-ai/ProjectAtlas.git\"}}}}]}}\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"list\" goto plugin_list\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"remove\" goto plugin_remove\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"add\" goto plugin_add\r\nif \"%~1\"==\"mcp\" if \"%~2\"==\"get\" exit /b 1\r\nexit /b 0\r\n:plugin_list\r\nif not exist \"%PROJECTATLAS_FAKE_MARKETPLACE_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_MARKETPLACE_INSTALL_RECORD%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_SKILL%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_RUNTIME_INTEGRATION%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_SKILL%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_RUNTIME_INTEGRATION%\" goto plugin_absent\r\necho {installed_json}\r\nexit /b 0\r\n:plugin_absent\r\necho {{\"installed\":[],\"available\":[]}}\r\nexit /b 0\r\n:plugin_remove\r\nif exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\" rmdir /s /q \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\"\r\nexit /b 0\r\n:plugin_add\r\ncopy /y \"%PROJECTATLAS_PACKAGED_SKILL%\" \"%PROJECTATLAS_FAKE_PLUGIN_SKILL%\" >nul\r\nxcopy /e /i /q /y \"%PROJECTATLAS_FAKE_PLUGIN_ROOT%\" \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\" >nul\r\nfor /d %%D in (\"%CODEX_HOME%\\.projectatlas-plugin-state-*\") do (\r\n  icacls \"%%~fD\" /deny \"*S-1-1-0:(OI)(CI)(DE,DC)\" /T /C >nul\r\n  if errorlevel 1 exit /b 19\r\n)\r\nexit /b 0\r\n"
+            "@echo off\r\necho %*>>\"%PROJECTATLAS_FAKE_CODEX_LOG%\"\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"marketplace\" if \"%~3\"==\"list\" (\r\n  echo {{\"marketplaces\":[{{\"name\":\"projectatlas\",\"marketplaceSource\":{{\"source\":\"https://github.com/styler-ai/ProjectAtlas.git\"}}}}]}}\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"list\" goto plugin_list\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"remove\" goto plugin_remove\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"add\" goto plugin_add\r\nif \"%~1\"==\"mcp\" if \"%~2\"==\"get\" exit /b 1\r\nexit /b 0\r\n:plugin_list\r\nif not exist \"%PROJECTATLAS_FAKE_MARKETPLACE_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_MARKETPLACE_INSTALL_RECORD%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_SKILL%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_RUNTIME_INTEGRATION%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_SKILL%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_RUNTIME_INTEGRATION%\" goto plugin_absent\r\necho {installed_json}\r\nexit /b 0\r\n:plugin_absent\r\necho {{\"installed\":[],\"available\":[]}}\r\nexit /b 0\r\n:plugin_remove\r\nif exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\" rmdir /s /q \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\"\r\nexit /b 0\r\n:plugin_add\r\ncopy /y \"%PROJECTATLAS_PACKAGED_SKILL%\" \"%PROJECTATLAS_FAKE_PLUGIN_SKILL%\" >nul\r\nxcopy /e /i /q /y \"%PROJECTATLAS_FAKE_PLUGIN_ROOT%\" \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\" >nul\r\necho ready>\"%CODEX_HOME%\\snapshot-ready\"\r\npowershell -NoProfile -NonInteractive -Command \"$until = [DateTime]::UtcNow.AddSeconds(25); while (-not [IO.File]::Exists((Join-Path $env:CODEX_HOME 'snapshot-held'))) {{ if ([DateTime]::UtcNow -gt $until) {{ exit 19 }}; Start-Sleep -Milliseconds 25 }}\"\r\nif errorlevel 1 exit /b 19\r\nexit /b 0\r\n"
         ),
     )?;
 
     let runtime = isolated_installer_runtime(temp.path())?;
-    let output_result = run_plugin_installer_with_codex_fixture(
+    let mut command = projectatlas_plugin_installer_command_with_optional_path_and_home(
         &workspace_root()?,
         &repo,
         &runtime,
-        &fake_path,
-        &isolated_home,
-    );
+        Some(&fake_path),
+        Some(&isolated_home),
+    )?;
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = spawn_plugin_installer_process(&mut command)?;
+    let ready = codex_dir.join("snapshot-ready");
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while !ready.is_file() {
+        if child.try_wait()?.is_some() || Instant::now() >= deadline {
+            return Err(plugin_installer_failure(&child.wait_with_output()?).into());
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
     let snapshots = fs::read_dir(&codex_dir)?
         .filter_map(Result::ok)
         .filter(|entry| {
@@ -19181,58 +19317,53 @@ fn windows_plugin_snapshot_cleanup_failure_retains_usable_direct_snapshot()
         })
         .map(|entry| entry.path())
         .collect::<Vec<_>>();
-    let mut acl_restore_failures = Vec::new();
-    for snapshot in &snapshots {
-        let restore = StdCommand::new("icacls")
-            .arg(snapshot)
-            .args(["/remove:d", "*S-1-1-0", "/T", "/C"])
-            .output()?;
-        if !restore.status.success() {
-            acl_restore_failures.push(format!(
-                "{}:\n{}\n{}",
-                snapshot.display(),
-                String::from_utf8_lossy(&restore.stdout),
-                String::from_utf8_lossy(&restore.stderr)
-            ));
-        }
-    }
-    if !acl_restore_failures.is_empty() {
-        return Err(io::Error::other(format!(
-            "failed to restore cleanup-fault ACLs:\n{}",
-            acl_restore_failures.join("\n")
-        ))
-        .into());
-    }
-    let output = output_result?;
+    let [snapshot] = snapshots.as_slice() else {
+        return Err(io::Error::other("expected exactly one recovery snapshot").into());
+    };
+    // Deny deletion through open handles regardless of the runner's inherited ACLs.
+    let before = snapshot_real_host_tree(snapshot)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).share_mode(FILE_SHARE_READ);
+    let held = before
+        .keys()
+        .map(|path| options.open(snapshot.join(path)))
+        .collect::<io::Result<Vec<_>>>()?;
+    fs::write(codex_dir.join("snapshot-held"), b"ready")?;
+    let output = require_successful_plugin_installer_output(wait_for_plugin_installer_output(
+        child,
+        "snapshot cleanup",
+        Duration::from_secs(45),
+    )?)?;
+    drop(held);
     let output_text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    if snapshots.len() != 1
-        || !snapshots[0].join("config.toml").is_file()
-        || !snapshots[0]
+    if snapshot_real_host_tree(snapshot)? != before
+        || !snapshot.join("config.toml").is_file()
+        || !snapshot
             .join(CODEX_MARKETPLACE_SNAPSHOT_DIR_NAME)
             .join("plugins")
             .join("projectatlas")
             .join(CODEX_PLUGIN_RUNTIME_INTEGRATION_FILE_NAME)
             .is_file()
-        || !snapshots[0]
+        || !snapshot
             .join(FAKE_CODEX_PLUGIN_CACHE_DIR)
             .join(CODEX_PLUGIN_RUNTIME_INTEGRATION_FILE_NAME)
             .is_file()
-        || !snapshots[0]
+        || !snapshot
             .join(CODEX_MARKETPLACE_SNAPSHOT_DIR_NAME)
             .join(CODEX_MARKETPLACE_METADATA_DIR)
             .join("plugins")
             .join(CODEX_MARKETPLACE_MANIFEST_FILE_NAME)
             .is_file()
-        || !snapshots[0]
+        || !snapshot
             .join(CODEX_MARKETPLACE_SNAPSHOT_DIR_NAME)
             .join(CODEX_MARKETPLACE_INSTALL_RECORD_FILE_NAME)
             .is_file()
         || !output_text.contains("state snapshot cleanup failed; retained at")
-        || !output_contains_path_name(&output_text, &snapshots[0])
+        || !output_contains_path_name(&output_text, snapshot)
         || output_text.contains("state snapshot cleanup refused/path changed at")
         || !output_text.contains(&format!(
             "Codex ProjectAtlas plugin marketplace updated to {release_tag}."
@@ -33726,7 +33857,7 @@ fn projectatlas_plugin_installer_command_with_optional_path_and_home(
     if let Some(path_shadow) = path_shadow {
         let fake_codex = path_shadow.join(if cfg!(windows) { "codex.cmd" } else { "codex" });
         let has_fixture = fake_codex.is_file();
-        // cmd.exe discards an oversized Cargo PATH, hiding xcopy and icacls from codex.cmd.
+        // cmd.exe discards an oversized Cargo PATH, hiding Windows tools from codex.cmd.
         #[cfg(windows)]
         let inherited_path = if has_fixture {
             std::env::join_paths(windows_installer_fixture_paths()?)?
