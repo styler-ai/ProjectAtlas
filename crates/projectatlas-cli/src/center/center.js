@@ -72,6 +72,7 @@ async function load(request, remember = true, automatic = false) {
   }
   if (!automatic) graphRetry = null;
   pendingRead = {revision,request,remember,automatic};
+  const keepPosition=!remember && request===current && request.op==="graph";
   const x = canvas.scrollLeft, y = canvas.scrollTop;
   const draft = byId("query").value;
   active?.abort();
@@ -133,7 +134,8 @@ async function load(request, remember = true, automatic = false) {
       byId("query").value = draft;
       return;
     }
-    canvas.scrollTop = 0;
+    if(keepPosition && request.snapshot===data.snapshot) canvas.scrollTo(x,y);
+    else if(!canvas.querySelector(".map")) canvas.scrollTo(0,0);
     if (remember || trail.length || request.op === "graph") canvas.focus({preventScroll:true});
   } catch (error) {
     if (controller !== active || controller.signal.aborted) return;
@@ -300,8 +302,8 @@ function graph(page) {
     graph(page);
     canvas.focus();
   };
-  if (page.rows.length && !asList) neighborhood(page);
-  else for (const row of page.rows) {
+  const legend = page.rows.length && !asList ? neighborhood(page) : null;
+  if (asList) for (const row of page.rows) {
     const connection = element("div","","row");
     const isDoc = row.relation.kind.value === "documents";
     const link = button(row.relation.kind.value+" →", () => inspectEdge(row), isDoc ? "edge bridge" : "edge");
@@ -314,8 +316,10 @@ function graph(page) {
     canvas.append(nodeCard(page.anchor,true),element("p",page.truncated ? "No matches on this page. The search is incomplete." :
       "No matching edges returned. Check coverage in the inspector."));
   }
-  byId("summary").textContent = [page.returned+(page.returned===1 ? " edge" : " edges"), page.truncated ? "Partial results" : "End of traversal",
-    ...(page.reached_limits || [])].join(" · ");
+  const count=legend || page.returned+(page.returned===1 ? " edge" : " edges");
+  const limits=page.reached_limits || [];
+  byId("summary").textContent = [count,page.truncated ? "Partial results" : "End of traversal",
+    ...(limits.length ? ["Limit reached on "+limits.join(", ").replaceAll("_"," ")] : [])].join(" · ");
   if (page.continuation) {
     byId("more").hidden = false;
     byId("more").onclick = () => load({...current,cursor:page.continuation});
@@ -359,9 +363,18 @@ function neighborhood(page) {
     const type = row.relation.kind.value;
     const edge = button(type+" →",()=>inspectEdge(row),type==="documents" ? "edge bridge" : "edge");
     edge.append(element("small",row.relation.resolution.status));
-    links.push({from,to,edge});
+    links.push({from,to,edge,resolution:row.relation.resolution.status});
   }
   const maxLevel = Math.max(...Array.from(nodes.values(),n=>n.level));
+  const anchor=nodes.get(key(page.anchor));
+  const kind=page.rows[0].relation.kind.value;
+  // Share the verb only for direct, distinct connections. Each unresolved
+  // reference keeps its identity, status and individual evidence.
+  const compact=links.length>=4 && maxLevel===1 && nodes.size===links.length+1 &&
+    page.rows.every(row=>row.relation.kind.value===kind) &&
+    links.every(link=>(inbound?link.to:link.from)===anchor);
+  const caption=compact ? "" : "Select a node or connection for evidence. Dashed links reference documentation.";
+  panel.classList.toggle("fan",compact);
   const columns = [];
   for (let i=0;i<=maxLevel*2;i++) {
     const col = element("div","",i%2 ? "links" : "nodes");
@@ -371,7 +384,8 @@ function neighborhood(page) {
   }
   function preview(item, related) {
     const show = () => {
-      byId("preview").textContent = (item.title || item.innerText)+" · "+related.length+" visible "+(related.length===1 ? "connection" : "connections");
+      byId("preview").textContent = item.classList.contains("edge") ? item.title || item.innerText :
+        (item.title || item.innerText)+" · "+related.length+" visible "+(related.length===1 ? "connection" : "connections");
       panel.classList.add("previewing");
       const highlighted = new Set(related.flatMap(l=>[l.from.card,l.to.card,l.edge]));
       for (const card of panel.querySelectorAll("button")) card.classList.toggle("related",highlighted.has(card));
@@ -386,13 +400,23 @@ function neighborhood(page) {
   for (const link of links) {
     const level = Math.max(link.from.level,link.to.level,1);
     (columns[level*2-1] || columns[0]).append(link.edge);
+    if(compact) {
+      const title=card=>card.lastChild.textContent;
+      link.edge.title=title(link.from.card)+" "+kind+" "+title(link.to.card);
+      if(link.resolution!=="resolved") {
+        link.edge.title+=" · "+link.resolution;
+        (inbound?link.from:link.to).card.prepend(element("small",link.resolution,"warn"));
+      }
+      link.edge.setAttribute("aria-label",link.edge.title);
+      link.edge.textContent="→";
+    }
     preview(link.edge,[link]);
   }
   function clearPreview() {
     panel.classList.remove("previewing");
     for (const card of panel.querySelectorAll(".related")) card.classList.remove("related");
     for (const link of links) link.path?.classList.remove("selected");
-    byId("preview").textContent = "Select a node or connection for evidence. Dashed links reference documentation.";
+    byId("preview").textContent = caption;
   }
   panel.onmouseleave = () => {
     if (panel.contains(document.activeElement)) document.activeElement.onfocus?.();
@@ -403,6 +427,13 @@ function neighborhood(page) {
   function draw() {
     const base=panel.getBoundingClientRect();
     svg.replaceChildren();
+    if(compact) {
+      const centers=links.map(link=>{
+        const card=inbound?link.from.card:link.to.card;
+        return card.offsetTop+card.offsetHeight/2;
+      });
+      links.forEach((link,i)=>{link.edge.style.top=centers[i]+"px";});
+    }
     for (const link of links) {
       const a=link.from.card.getBoundingClientRect(), b=link.to.card.getBoundingClientRect();
       const mid=link.edge.getBoundingClientRect();
@@ -410,8 +441,13 @@ function neighborhood(page) {
       const x=mid.left+mid.width/2-base.left, y=mid.top+mid.height/2-base.top;
       const start=a.right-base.left, end=b.left-base.left;
       const sy=a.top+a.height/2-base.top, ey=b.top+b.height/2-base.top;
-      path.setAttribute("d","M"+start+" "+sy+" C"+(start+32)+" "+sy+" "+(x-40)+" "+y+" "+x+" "+y+
-        " S"+(end-32)+" "+ey+" "+end+" "+ey+" m-7 -4 l7 4 -7 4");
+      if (compact) {
+        const stem=inbound ? (x+end)/2 : (start+x)/2;
+        path.setAttribute("d",`M${start} ${sy} H${stem} V${ey} H${end}`);
+      } else {
+        path.setAttribute("d","M"+start+" "+sy+" C"+(start+32)+" "+sy+" "+(x-40)+" "+y+" "+x+" "+y+
+          " S"+(end-32)+" "+ey+" "+end+" "+ey+" m-7 -4 l7 4 -7 4");
+      }
       if (link.edge.classList.contains("bridge")) path.classList.add("document");
       svg.append(path);
       link.path=path;
@@ -420,7 +456,15 @@ function neighborhood(page) {
   drawing = new ResizeObserver(draw);
   drawing.observe(panel);
   draw();
-  byId("preview").textContent = "Select a node or connection for evidence. Dashed links reference documentation.";
+  // Scroll the result viewport only. Automatic refresh restores the reader's
+  // position, and subsequent redraws just reconnect the edges.
+  const frame=canvas.getBoundingClientRect(), selected=anchor.card.getBoundingClientRect();
+  canvas.scrollBy(selected.left-frame.left+(selected.width-canvas.clientWidth)/2,
+    selected.top-frame.top+(selected.height-canvas.clientHeight)/2);
+  byId("preview").textContent=caption;
+  if (!compact) return null;
+  const resolved=links.filter(link=>link.resolution==="resolved").length;
+  return kind[0].toUpperCase()+kind.slice(1)+" · "+resolved+" of "+links.length+" resolved";
 }
 
 function showCheckout(data) {

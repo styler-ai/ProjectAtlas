@@ -124,6 +124,8 @@ Architecture explains intent. Graph shows actual relationships. Expose disagreem
 | **Focus** | Double-click a file, declaration or document. Keep it centered, adjust depth from 1–4 hops and explore backlinks and communities. Back restores the global camera. |
 | **List** | Search, sort and page through the same links and inspect exact source. |
 
+Frame the selected node and a connected result together before the first paint. For distinct one-hop neighbors with a shared relation, show the type and resolved count once. Preserve each reference, unresolved status and individual evidence control. Read only the selected page.
+
 Switch views without losing selection, filters, Follow or navigation history. Offer **Arrows** (Auto, Always, Off). Auto reveals direction on hover, keyboard focus or selection in Network and Focus and shows all directed edges in Dependencies. Keep direction in evidence.
 
 **Required in RC2** · Offer interactive 3D with orbit, picking, zoom, reset and equivalent 2D fallback. Save named presets for filters, layout, arrows and styling across restarts. Let users size or color nodes by cluster, degree centrality or PageRank as appropriate. Show metric scope and coverage. Flag unresolved links, orphans and dead ends only with supporting evidence.

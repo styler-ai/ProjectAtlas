@@ -57,6 +57,12 @@ pre{margin:0;padding:16px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px/
 .links{flex:1 0 122px;min-width:122px;max-width:210px}
 .map .edge{align-self:center;background:var(--theme-graph,#152a2a);border:1px solid var(--theme-line,#47726b);border-radius:20px;padding:4px 12px}
 .map .bridge{border-style:dashed;border-color:var(--gold)}
+.fan .links{flex:0 0 clamp(68px,10vw,128px);min-width:0}
+.fan .links .edge{left:65%}
+.fan .links:has(+.nodes>.focus) .edge{left:35%}
+.fan .edge{position:absolute;transform:translate(-50%,-50%);width:38px;padding:0;font-size:18px}
+.fan .nodes{gap:12px}
+.fan .node:not(.focus){padding-block:7px}
 .map .focus{box-shadow:0 0 0 4px #75e8be1f;font-weight:700}
 .related{border-color:var(--mint)}
 #preview:not(:empty){padding:8px 14px;font-size:13px;color:var(--sub)}

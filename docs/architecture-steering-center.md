@@ -55,6 +55,8 @@ The repository file supplies the design intent for the current branch. ProjectAt
 
 ## Explore a local graph
 
+The graph opens with your selection in view. When several direct connections share a type, one label describes the group. Each unresolved reference keeps its own status. Hover or tab to an arrow to highlight its endpoints. Select the arrow to inspect the individual connection. **Next page** loads another bounded set of results on request.
+
 Search for a path or purpose, select a result and choose a direction and depth. Select an edge to inspect its evidence and occurrence. Select a symbol to open its declaration. Use **Documentation backlinks** to find authored links to a file. Choose **List view** for a linear reading order. An empty page with a continuation can still have later matches. A node limit can end a partial traversal. Narrow the request or use **Back** to return to a previous page.
 
 Choose **Map dependencies** for a source-derived architecture view. It uses a bounded outbound graph page, shows resolution and coverage, and rechecks the selected target after a publication. **Open code and docs** follows the exact selected file or symbol.

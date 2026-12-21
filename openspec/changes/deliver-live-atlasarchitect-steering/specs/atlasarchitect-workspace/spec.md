@@ -90,6 +90,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader chooses a graph anchor and a source notification interrupts the request
 - **THEN** suspend the graph and discard the response. Read that selection again only after confirming the same visible checkout and graph snapshot. A different checkout, changed snapshot or hidden tab cancels the interrupted choice. Never reopen a source dialog automatically.
 
+#### Scenario: A file has more links than fit on screen
+
+- **WHEN** a reader opens a file or declaration with one, 24 or 201 links
+- **THEN** show the anchor and a connected result together on first paint. Keep direct links aligned with their targets. For a uniform group, show the relationship once and keep each edge accessible by keyboard and pointer. Mark partial results and fetch a continuation only on request. Preserve manual position across an unchanged live refresh.
+
 #### Scenario: Compare graph modes
 
 - **WHEN** a reader switches Network, Dependencies, Focus and List, then uses 3D and returns to 2D

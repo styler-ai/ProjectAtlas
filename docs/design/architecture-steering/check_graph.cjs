@@ -222,6 +222,95 @@ async function check() {
     await button(/read.ts/).first().click();
     await button("Open file").click();
     await page.getByRole("dialog").getByText(/ready/).waitFor();
+    await page.keyboard.press("Escape");
+    // Open a bounded page in a real index. Counts above the page size must
+    // not push the selected file or every linked result out of the viewport.
+    const counts=[1,24,201];
+    const parts=Array.from({length:201},(_,i)=>"part"+i);
+    const declarations=parts.map(name=>"function "+name+"() { return 1; }");
+    for(const n of counts) declarations.push("export function caller"+n+"() { "+
+      parts.slice(0,n).map(name=>name+"();").join(" ")+" }");
+    writeFileSync(join(cwd,"fanout.ts"),declarations.join("\n"));
+    writeFileSync(join(cwd,"guide.md"),"[a](absent.rs)\n[b](../out.rs)\n[c](ignored.rs)\n[d](fanout.ts)\n");
+    for(let i=0;i<4;i++) writeFileSync(join(cwd,"link-"+i+".md"),"[guide](guide.md)\n");
+    cli("scan");
+    for(const width of [1440,420]){
+      await page.setViewportSize({width,height:820});
+      await search.fill("guide.md");
+      await search.press("Enter");
+      await page.locator("#canvas .result").filter({hasText:"guide.md"}).click();
+      await page.locator("#summary").filter({hasText:"1 of 4 resolved"}).waitFor();
+      assert.equal(await page.locator(".fan .node.warn small").count(),3);
+      assert.equal(await page.locator(".fan .edge[aria-label*='documents']").count(),4);
+      const missing=page.getByRole("button",{name:"guide.md documents absent.rs · unresolved",exact:true});
+      await missing.click();
+      await page.getByRole("complementary").getByText("missing",{exact:true}).waitFor();
+      await page.locator(".fan .focus").click();
+      await button("Documentation backlinks").click();
+      await page.locator("#summary").filter({hasText:"4 of 4 resolved"}).waitFor();
+      const inbound=page.locator(".fan .edge").first();
+      assert.match(await inbound.getAttribute("aria-label"),/^link-[0-3]\.md documents guide\.md$/);
+      await inbound.focus();
+      const left=await page.locator(".fan .related.node:not(.focus)").boundingBox();
+      const right=await page.locator(".fan .node.focus").boundingBox();
+      assert.ok(left.x+left.width<right.x);
+      for(const count of counts){
+        const file="fanout.ts";
+        await search.fill(file);
+        await search.press("Enter");
+        await page.locator("#canvas .result").filter({hasText:file}).click();
+        await page.getByLabel("Exact symbol").fill("caller"+count);
+        await page.getByLabel("Relation").selectOption("calls");
+        await button("Apply").click();
+        await page.locator(".map .node.focus").filter({hasText:"caller"+count}).waitFor();
+        const layout=await page.locator("#canvas").evaluate(canvas=>{
+          const frame=canvas.getBoundingClientRect();
+          const visible=node=>{
+            const b=node.getBoundingClientRect();
+            return b.top>=frame.top && b.bottom<=frame.bottom && b.left>=frame.left && b.right<=frame.right;
+          };
+          return {anchor:visible(canvas.querySelector(".node.focus")),
+            neighbor:[...canvas.querySelectorAll(".node:not(.focus)")].some(visible),
+            edges:canvas.querySelectorAll(".edge").length,overflow:document.documentElement.scrollWidth>innerWidth};
+        });
+        assert.deepEqual(layout,{anchor:true,neighbor:true,edges:Math.min(count,24),overflow:false},count+" links at "+width+" "+JSON.stringify(layout));
+        if(count===24){
+          const edge=page.locator(".map .edge").nth(11);
+          const title=await edge.getAttribute("aria-label");
+          assert.match(title,/^caller24 calls part[0-9]+$/);
+          await edge.hover();
+          assert.equal(await page.locator("#preview").innerText(),title);
+          await edge.focus();
+          await page.keyboard.press("Tab");
+          await page.keyboard.press("Shift+Tab");
+          assert.equal(await page.locator(".map .related.node").count(),2);
+          const target=page.locator(".map .related.node:not(.focus)");
+          const center=async item=>item.evaluate(node=>node.getBoundingClientRect().top+node.offsetHeight/2);
+          assert.ok(Math.abs(await center(edge)-await center(target))<2);
+          await page.keyboard.press("Enter");
+          await page.getByRole("heading",{name:"calls",exact:true}).waitFor();
+          await button("List view").click();
+          assert.equal(await page.locator(".row .edge").count(),24);
+          await button("Graph view").click();
+        }
+        if(count===201) {
+          await page.locator("#summary").filter({hasText:/Partial results.*Limit reached on .*edges/}).waitFor();
+          const canvas=page.locator("#canvas");
+          await canvas.evaluate(node=>node.scrollTo(0,132));
+          const refreshed=page.waitForResponse(r=>r.url().endsWith("/api") && r.request().postDataJSON().op==="graph");
+          await button("Refresh").click();
+          assert.ok((await refreshed).ok());
+          await page.locator(".map .node.focus").waitFor();
+          assert.equal(await canvas.evaluate(node=>node.scrollTop),132);
+          const titles=()=>page.locator(".map .edge").evaluateAll(edges=>edges.map(edge=>edge.title));
+          const first=new Set(await titles());
+          await button("Next page").click();
+          await page.locator(".map .node.focus[title='"+file+"']").waitFor();
+          const next=await titles();
+          assert.ok(next.length>0 && next.length<=24 && next.every(title=>!first.has(title)));
+        }
+      }
+    }
     assert.deepEqual(errors,[]);
     console.log("Verified local and external edges, symbols, backlinks, ambiguous imports, partial coverage, CLI and MCP evidence, stale revisions, keyboard and unresolved references");
   } catch (error) {
