@@ -98,7 +98,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Center identity
 
 - **WHEN** the local or embedded header appears in a light or dark theme
-- **THEN** show Ani beside AtlasArchitect when space permits. Expose one accessible product name. Preserve navigation and project controls in narrow windows and when artwork is unavailable.
+- **THEN** show Ani in the original README colors beside AtlasArchitect when space permits. Expose one accessible product name. Preserve navigation and project controls in narrow windows and when artwork is unavailable.
 
 #### Scenario: Portable themes
 
