@@ -291,6 +291,146 @@ fn retirement_requires_a_current_operator_decision_without_dangling_links()
 }
 
 #[test]
+fn timeline_replays_only_recorded_boundaries_across_reindex_and_restart()
+-> Result<(), Box<dyn Error>> {
+    use super::timeline::{RecordedChange, review_model_at, review_timeline};
+    use projectatlas_core::memory::MemoryRevision;
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let db = root.join("review.db");
+    let mut store = AtlasStore::open_for_project(&db, root)?;
+    publish(&mut store, "empty-allowed")?;
+    let reviewer = assignment(&store, None)?;
+    let link = model(&store, &reviewer)?;
+    let at = store.review_revision()?;
+    let initial = review_model_at(&store, at, None)?;
+    require(
+        initial.entries.len() == 4
+            && initial.entries.iter().any(|e| e.subject == link)
+            && initial
+                .names
+                .values()
+                .any(|name| name.as_str() == "payments"),
+        "snapshot missing its cross-service link",
+    )?;
+    let old = inspect_review(&store, &link, None, 10)?;
+    let remove = request(
+        &old,
+        "retire-api",
+        json!({"action":"retire","reason":"Interface withdrawn"}),
+    )?;
+    let removed = apply_review(&store, &remove, ReviewAuthority::Architect, 12)?;
+    let original = review_timeline(&store, None)?;
+    require(
+        original.entries.len() == 5 && !original.gap && original.next_before.is_none(),
+        "incomplete initial timeline",
+    )?;
+    for index in 0..27 {
+        propose(
+            &store,
+            &reviewer,
+            &format!("extra-{index:02}"),
+            json!({
+                "title":"Storage", "boundary":{"kind":"component"},
+                "evidence":[{"path":"inventory.rs","role":"implementation"}]
+            }),
+        )?;
+    }
+    let latest = review_timeline(&store, None)?;
+    let next = latest
+        .next_before
+        .ok_or_else(|| io::Error::other("no continuation"))?;
+    propose(
+        &store,
+        &reviewer,
+        "inventory",
+        json!({
+            "title":"New inventory", "boundary":{"kind":"component","parent":"orders"},
+            "evidence":[{"path":"inventory.rs","role":"implementation"}]
+        }),
+    )?;
+    publish(&mut store, "different-publication")?;
+    drop(store);
+    let store = AtlasStore::open_current_for_memory(&db, root)?;
+    let head = store.review_revision()?;
+    let older = review_timeline(&store, Some(next))?;
+    require(
+        older.entries.len() == 16
+            && !older.gap
+            && older.next_before.is_none()
+            && older
+                .entries
+                .first()
+                .is_some_and(|e| e.revision.as_i64() + 1 == next.as_i64())
+            && older
+                .entries
+                .last()
+                .is_some_and(|e| e.revision.as_i64() == 1),
+        "later changes shifted timeline continuation",
+    )?;
+    let replay = |point| -> Result<Vec<_>, Box<dyn Error>> {
+        let mut rows = Vec::new();
+        let mut after = None;
+        loop {
+            let page = review_model_at(&store, point, after)?;
+            require(
+                page.event.revision == point
+                    && page
+                        .event
+                        .origin
+                        .is_some_and(|stamp| stamp.generation == old.generation),
+                "history used current graph",
+            )?;
+            rows.extend(page.entries);
+            after = page.next_after;
+            if after.is_none() {
+                break;
+            }
+        }
+        Ok(rows)
+    };
+    let original_rows = replay(at)?;
+    let without_link = replay(removed)?;
+    let current = replay(head)?;
+    require(
+        original_rows.len() == 4
+            && without_link.len() == 3
+            && current.len() == 30
+            && original_rows.iter().any(|row| row.subject == link)
+            && without_link.iter().all(|row| row.subject != link)
+            && original_rows
+                .iter()
+                .any(|row| row.title.as_str() == "inventory")
+            && current
+                .iter()
+                .any(|row| row.title.as_str() == "New inventory")
+            && matches!(
+                review_model_at(&store, removed, None)?.event.change,
+                RecordedChange::Retired { .. }
+            ),
+        "replay lost a boundary, retirement or rename",
+    )?;
+    for point in [MemoryRevision::INITIAL, head.next()?] {
+        require(
+            matches!(
+                review_model_at(&store, point, None),
+                Err(ServiceError::Review(ReviewError::HistoryGap))
+            ),
+            "absent revision was presented as recorded",
+        )?;
+    }
+    let rendered = serde_json::to_string(&older)?;
+    require(
+        !rendered.contains("orders.rs")
+            && !rendered.contains("agent_instance")
+            && !rendered.contains("request_id")
+            && store.review_revision()? == head,
+        "reading the timeline changed history or exposed private fields",
+    )?;
+    Ok(())
+}
+
+#[test]
 fn diagram_keeps_cross_page_endpoints_without_skipping_subjects() -> Result<(), Box<dyn Error>> {
     use super::{ReviewSelection, review_page};
     use std::collections::BTreeSet;
@@ -407,6 +547,13 @@ fn outline_keeps_stable_parents_across_pages_and_hydrates_only_selected_subjects
         after = Some(next);
     }
     require(all.len() == 409, "missing outline subjects")?;
+    let early = super::timeline::review_model_at(&store, 4_i64.try_into()?, None)?;
+    require(
+        early.entries.len() == 4
+            && early.next_after.is_none()
+            && early.entries.iter().any(|entry| entry.subject == link),
+        "future components displaced the original model",
+    )?;
     let Some(row) = all.get(&moved) else {
         return Err(io::Error::other("lost moved node").into());
     };

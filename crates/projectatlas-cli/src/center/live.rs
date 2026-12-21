@@ -480,6 +480,7 @@ fn summary(checkout: &Checkout, known: &Value, selected: bool) -> Value {
         output["id"] = json!(frame.id);
         output["revision"] = json!(frame.revision);
         output["model"] = json!(frame.model);
+        output["hasHistory"] = json!(frame.catalog.reviews != MemoryRevision::INITIAL);
         let diagram = live.diagram(&frame, &known["diagram"]);
         if let Some(page) = &diagram {
             output["diagram"] = page.value["digest"].clone();
@@ -855,6 +856,20 @@ pub(super) fn detail(
                 diagram_detail(checkout, &store, input, control)?
             } else {
                 store.with_navigation_read_control(control, || -> Result<Value, CliError> {
+                    if input["op"]=="reviewHistory" {
+                        use projectatlas_service::architecture::timeline::{review_model_at, review_timeline};
+                        let model=input["model"].as_str().ok_or_else(wrong_checkout)?;
+                        verified_model(checkout,&store,model)?;
+                        if !input["at"].is_null() {
+                            if !input["before"].is_null() { return Err(wrong_checkout()); }
+                            let at=serde_json::from_value(input["at"].clone())?;
+                            let after: Option<_>=serde_json::from_value(input["after"].clone())?;
+                            return Ok(serde_json::to_value(review_model_at(&store,at,after)?)?);
+                        }
+                        if !input["after"].is_null() { return Err(wrong_checkout()); }
+                        let before=serde_json::from_value(input["before"].clone())?;
+                        return Ok(serde_json::to_value(review_timeline(&store,before)?)?);
+                    }
                     if input["op"]=="review" {
                         let model=input["model"].as_str().ok_or_else(wrong_checkout)?;
                         verified_model(checkout,&store,model)?;

@@ -5,7 +5,9 @@ pub use impact::{ChangedPath, ImpactReason, ReviewImpact};
 
 use crate::{AtlasStore, DbError, DbResult};
 use projectatlas_core::IndexGeneration;
-use projectatlas_core::architecture::{ReviewAction, ReviewEvent, ReviewRequest, Reviewer};
+use projectatlas_core::architecture::{
+    ReviewAction, ReviewEvent, ReviewOrigin, ReviewRequest, Reviewer,
+};
 use projectatlas_core::memory::{MemoryKey, MemoryRevision};
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
@@ -39,6 +41,16 @@ pub(crate) fn create_schema(connection: &Connection) -> DbResult<()> {
             model_revision INTEGER NOT NULL DEFAULT 0 CHECK(model_revision>=0),
             PRIMARY KEY(kind,key)
          ) STRICT, WITHOUT ROWID;",
+    )?;
+    Ok(())
+}
+
+/// Keep prior records intact. Unknown provenance is never backfilled from today's graph.
+pub(crate) fn add_timeline(connection: &Connection) -> DbResult<()> {
+    connection.execute_batch(
+        "ALTER TABLE architecture_reviews ADD COLUMN publication BLOB
+             CHECK(publication IS NULL OR length(publication) BETWEEN 1 AND 4096);
+         CREATE INDEX idx_architecture_versions ON architecture_reviews(subject,slot,revision);",
     )?;
     Ok(())
 }
@@ -88,7 +100,19 @@ fn decode(store: &AtlasStore, row: &Row<'_>) -> DbResult<ReviewEvent> {
     {
         return Err(DbError::ReviewInvalid);
     }
+    let origin = row
+        .get_ref(6)?
+        .as_blob_or_null()
+        .map_err(|_kind| DbError::ReviewInvalid)?
+        .map(|bytes| {
+            serde_json::from_slice::<ReviewOrigin>(bytes).map_err(|_invalid| DbError::ReviewInvalid)
+        })
+        .transpose()?;
+    if origin.is_some_and(|stamp| stamp.generation == IndexGeneration::ZERO) {
+        return Err(DbError::ReviewInvalid);
+    }
     Ok(ReviewEvent {
+        origin,
         revision: MemoryRevision::try_from(row.get::<_, i64>(0)?)?,
         request,
         reviewer,
@@ -97,7 +121,8 @@ fn decode(store: &AtlasStore, row: &Row<'_>) -> DbResult<ReviewEvent> {
 }
 
 /// Single subject lookup. Five rows at most, independent of history length.
-const CURRENT: &str = "SELECT revision, subject, request_id, slot, recorded_at, payload
+const CURRENT: &str =
+    "SELECT revision, subject, request_id, slot, recorded_at, payload, publication
     FROM architecture_reviews WHERE current = 1 AND subject = ?1 ORDER BY slot";
 
 /// Stable continuation by subject for recovery and model projection.
@@ -105,7 +130,8 @@ const SUBJECTS: &str = "SELECT subject FROM architecture_reviews
     WHERE current = 1 AND slot = 1 AND subject > ?1 ORDER BY subject LIMIT ?2";
 
 /// Same keyset as SUBJECTS, but read only the current proposal for each subject.
-const PROPOSALS: &str = "SELECT revision, subject, request_id, slot, recorded_at, payload
+const PROPOSALS: &str =
+    "SELECT revision, subject, request_id, slot, recorded_at, payload, publication
     FROM architecture_reviews WHERE current = 1 AND slot = 1 AND subject > ?1
     ORDER BY subject LIMIT ?2";
 
@@ -113,11 +139,51 @@ const PROPOSALS: &str = "SELECT revision, subject, request_id, slot, recorded_at
 const DEPENDENTS: &str = "SELECT EXISTS(SELECT 1 FROM architecture_inputs
     WHERE kind IN ('parent','endpoint') AND input = ?1)";
 
+/// Five independent seeks reconstruct a subject at a requested model revision.
+/// Each slot is complete, so intervening changes never require a linear replay.
+const AT_REVISION: &str = "WITH slots(n) AS (VALUES(1),(2),(3),(4),(5))
+    SELECT revision, subject, request_id, slot, recorded_at, payload, publication
+    FROM architecture_reviews WHERE revision IN (
+        SELECT (SELECT revision FROM architecture_reviews
+                WHERE subject = ?1 AND slot = slots.n AND revision <= ?2
+                ORDER BY revision DESC LIMIT 1)
+        FROM slots
+    ) ORDER BY revision";
+
+/// A proposal is live from its revision until the next proposal or retirement.
+/// Retirements have no successor and are never current. Seek backwards from the
+/// requested point, excluding later additions and superseded IDs before LIMIT.
+const MODEL_AT: &str =
+    "SELECT revision, subject, request_id, slot, recorded_at, payload, publication
+     FROM architecture_reviews AS a
+     WHERE a.revision <= ?1 AND a.slot = 1 AND (a.current = 1 OR (
+         SELECT b.revision FROM architecture_reviews AS b
+         WHERE b.subject=a.subject AND b.slot=1 AND b.revision>a.revision
+         ORDER BY b.revision LIMIT 1
+     ) > ?2)
+     ORDER BY a.revision DESC LIMIT ?3";
+
 /// Bounded newest-first history without replaying unrelated subjects.
-const HISTORY: &str = "SELECT revision, subject, request_id, slot, recorded_at, payload
-    FROM architecture_reviews WHERE subject = ?1 AND revision < ?2 ORDER BY revision DESC LIMIT ?3";
+const HISTORY: &str =
+    "SELECT revision, subject, request_id, slot, recorded_at, payload, publication
+    FROM architecture_reviews WHERE subject = ?1 AND revision <= ?2 ORDER BY revision DESC LIMIT ?3";
 
 impl AtlasStore {
+    /// Decode only the rows selected by the bounded query, under this checkout's binding.
+    fn read_review_events(
+        &self,
+        query: &str,
+        values: impl rusqlite::Params,
+    ) -> DbResult<Vec<ReviewEvent>> {
+        let mut statement = self.connection.prepare_cached(query)?;
+        let mut rows = statement.query(values)?;
+        let mut events = Vec::new();
+        while let Some(row) = rows.next()? {
+            events.push(decode(self, row)?);
+        }
+        Ok(events)
+    }
+
     /// Last committed review sequence, independent of graph, usage and memory activity.
     ///
     /// # Errors
@@ -136,13 +202,7 @@ impl AtlasStore {
     /// # Errors
     /// Returns an error if any row cannot be read or decoded.
     pub fn current_review(&self, subject: &MemoryKey) -> DbResult<Vec<ReviewEvent>> {
-        let mut statement = self.connection.prepare_cached(CURRENT)?;
-        let mut rows = statement.query([subject.as_str()])?;
-        let mut events = Vec::new();
-        while let Some(row) = rows.next()? {
-            events.push(decode(self, row)?);
-        }
-        Ok(events)
+        self.read_review_events(CURRENT, [subject.as_str()])
     }
 
     /// Return a bounded page of subject keys after the previous page's last key.
@@ -172,13 +232,10 @@ impl AtlasStore {
         after: Option<&MemoryKey>,
         limit: u8,
     ) -> DbResult<Vec<ReviewEvent>> {
-        let mut statement = self.connection.prepare_cached(PROPOSALS)?;
-        let mut rows = statement.query(params![after.map_or("", MemoryKey::as_str), limit])?;
-        let mut events = Vec::new();
-        while let Some(row) = rows.next()? {
-            events.push(decode(self, row)?);
-        }
-        Ok(events)
+        self.read_review_events(
+            PROPOSALS,
+            params![after.map_or("", MemoryKey::as_str), limit],
+        )
     }
 
     /// Whether this live component has a child or endpoint reference.
@@ -192,6 +249,19 @@ impl AtlasStore {
             .query_row([subject.as_str()], |row| row.get(0))?)
     }
 
+    /// Read the last authored version in each slot up to this checkout-wide revision.
+    /// No current source, grant, assignment or live state is substituted for historical data.
+    ///
+    /// # Errors
+    /// Returns storage errors or a corrupt event.
+    pub fn review_at(
+        &self,
+        subject: &MemoryKey,
+        revision: MemoryRevision,
+    ) -> DbResult<Vec<ReviewEvent>> {
+        self.read_review_events(AT_REVISION, params![subject.as_str(), revision.as_i64()])
+    }
+
     /// Read up to sixteen earlier events for the requested subject.
     ///
     /// # Errors
@@ -201,17 +271,40 @@ impl AtlasStore {
         subject: &MemoryKey,
         before: Option<MemoryRevision>,
     ) -> DbResult<Vec<ReviewEvent>> {
-        let mut statement = self.connection.prepare_cached(HISTORY)?;
-        let mut rows = statement.query(params![
-            subject.as_str(),
-            before.map_or(i64::MAX, MemoryRevision::as_i64),
-            16
-        ])?;
-        let mut events = Vec::new();
-        while let Some(row) = rows.next()? {
-            events.push(decode(self, row)?);
-        }
-        Ok(events)
+        self.read_review_events(
+            HISTORY,
+            params![
+                subject.as_str(),
+                before.map_or(i64::MAX, |key| key.as_i64() - 1),
+                16
+            ],
+        )
+    }
+
+    /// Read accepted changes across subjects in descending order, starting at an inclusive revision.
+    ///
+    /// # Errors
+    /// Returns storage errors or a corrupt event.
+    pub fn review_changes(&self, through: MemoryRevision, limit: u8) -> DbResult<Vec<ReviewEvent>> {
+        self.read_review_events(
+            "SELECT revision, subject, request_id, slot, recorded_at, payload, publication
+             FROM architecture_reviews WHERE revision <= ?1 ORDER BY revision DESC LIMIT ?2",
+            params![through.as_i64(), limit],
+        )
+    }
+
+    /// Return only proposals active at the selected historical revision, newest first.
+    ///
+    /// # Errors
+    /// Returns storage errors or a corrupt event.
+    pub fn historical_proposals(
+        &self,
+        at: MemoryRevision,
+        after: Option<MemoryRevision>,
+        limit: u8,
+    ) -> DbResult<Vec<ReviewEvent>> {
+        let start = after.map_or(at.as_i64(), |key| (key.as_i64() - 1).min(at.as_i64()));
+        self.read_review_events(MODEL_AT, params![start, at.as_i64(), limit])
     }
 
     /// Recover the original receipt on retry, even after later decisions.
@@ -227,7 +320,7 @@ impl AtlasStore {
             return Err(DbError::ReviewConflict);
         }
         let mut statement = self.connection.prepare_cached(
-            "SELECT revision, subject, request_id, slot, recorded_at, payload
+            "SELECT revision, subject, request_id, slot, recorded_at, payload, publication
              FROM architecture_reviews WHERE request_id = ?1",
         )?;
         let mut rows = statement.query([request.request_id.as_str()])?;
@@ -255,6 +348,11 @@ impl AtlasStore {
     ) -> DbResult<MemoryRevision> {
         let payload =
             serde_json::to_vec(&(request, reviewer)).map_err(|_invalid| DbError::ReviewInvalid)?;
+        let origin = serde_json::to_vec(&ReviewOrigin {
+            generation: publication.generation,
+            purposes: publication.purposes,
+        })
+        .map_err(|_invalid| DbError::ReviewInvalid)?;
         if payload.len() > 32768 {
             return Err(DbError::ReviewInvalid);
         }
@@ -301,9 +399,9 @@ impl AtlasStore {
                 )?;
             }
             connection.execute(
-                "INSERT INTO architecture_reviews(revision, subject, request_id, slot, current, recorded_at, payload)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![next.as_i64(), subject, request.request_id.as_str(), dimension, !retire, now, payload],
+                "INSERT INTO architecture_reviews(revision, subject, request_id, slot, current, recorded_at, payload, publication)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![next.as_i64(), subject, request.request_id.as_str(), dimension, !retire, now, payload, origin],
             )?;
             if let ReviewAction::Propose { scope } = &request.change {
                 if last.is_some() {

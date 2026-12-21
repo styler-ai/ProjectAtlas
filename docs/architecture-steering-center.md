@@ -82,6 +82,12 @@ In this Linux development run, the parent and a Terra High reviewer used separat
 
 In Overview, select an assignment and choose **Show published handoff**. Only this open detail subscribes to the agent’s public summary. Replacements and withdrawals update the panel independently of task or source changes. The panel hides unconfirmed text after a failed check, when the tab is hidden or when confirmation expires. Returning to the tab verifies the publication again. A new assignment requires a new selection. Choose **Hide published handoff** to stop checking.
 
+## Read earlier architecture changes
+
+Open **History** in Architecture to see recorded proposals, revisions, reviews, checks and retirements for this checkout. Select a revision to read the names, parent components and directed connections recorded then. Use **Older changes** for earlier events and **More components** for larger models. **Return to Live** restores the map. A history read cannot change a review, run tests or contact an agent.
+
+The recorded boundaries show the agent's model at that time. The index number identifies the source publication used for that change. Older records may say **Original index unknown**. A historical view does not reconstruct the old files or running services. Missing history is a gap. Host selection grants exclude the checkout's history.
+
 ## Review a component or relationship
 
 The map can start from an agent proposal even when the checkout has no prepared catalog. For example, an agent can cite an Orders caller, a Payments handler, the request contract and both test files. The agent explains why those references describe a payment boundary. Rust checks the paths, assignment and evidence revision. A matching name alone cannot establish that the services communicate.

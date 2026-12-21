@@ -413,7 +413,9 @@ fn handle(
     if !graph_only
         && matches!(
             fields.get("op").and_then(serde_json::Value::as_str),
-            Some("tokens" | "handoff" | "review" | "reviewPage" | "reviewOutline")
+            Some(
+                "tokens" | "handoff" | "review" | "reviewPage" | "reviewOutline" | "reviewHistory"
+            )
         )
     {
         return live::detail(

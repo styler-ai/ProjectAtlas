@@ -160,12 +160,25 @@ pub struct ReviewRequest {
     pub change: ReviewAction,
 }
 
+/// The checkout evidence observed for one accepted action. Source content is not retained.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewOrigin {
+    /// Complete indexed source and relation publication.
+    pub generation: crate::IndexGeneration,
+    /// Authored responsibility revision within this checkout.
+    pub purposes: u64,
+}
+
 /// One immutable version. Retrying a request returns the same committed revision.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReviewEvent {
     /// Store-wide sequence of this change.
     pub revision: MemoryRevision,
+    /// Absent on versions recorded before publication tracking was available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<ReviewOrigin>,
     /// Unix seconds at commit.
     pub recorded_at: i64,
     /// Active agent assignment, absent for operator decisions and checks.

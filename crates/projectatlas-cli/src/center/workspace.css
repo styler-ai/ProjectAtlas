@@ -136,6 +136,32 @@ footer .location{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:el
 .magnification{font-variant-numeric:tabular-nums;min-width:4ch;text-align:right}
 #surface footer .magnification{margin-left:auto}
 #surface footer .magnification~button{margin-left:0}
+dialog.timeline{padding:20px;width:min(94vw,850px);color:var(--ink)}
+.historyTools{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.historyTools h2,.recorded h3{margin:0;color:var(--ink);font-size:18px}
+.historyTools .action,.recorded .action{width:auto;text-align:center}
+.historyTools .action{flex:none}
+.recorded .action{display:inline-block;margin:4px 8px 0 0}
+.historyBody{display:grid;grid-template-columns: minmax(0,2fr) minmax(0,3fr);gap:20px}
+.timeline button{margin:0}
+.revisions,.recorded{overflow:auto;max-height:60vh;padding:4px}
+.revisions button{width:100%;margin-bottom:4px;text-align:left;overflow-wrap:anywhere}
+.revisions [aria-pressed=false]:not(:hover){background:transparent;border-color:transparent;color:var(--ink)}
+.timeline small{color:var(--sub)}
+.revisions small{display:inline-block;font-variant-numeric:tabular-nums;margin-right:8px}
+.recorded p{margin-block:8px}
+.recorded li{display:flex;flex-direction:column;gap:3px;padding:10px 0;border-bottom:1px solid var(--line)}
+.recorded li[data-changed]{color:var(--mint)}
+.recorded ul{padding:0;list-style:none}
+.recorded li span{display:block;color:var(--sub)}
+@media(max-width:680px){
+  dialog.timeline{padding:12px}
+  .historyTools h2{font-size:16px}
+  .historyTools .action{padding:6px 8px}
+  .historyBody{grid-template-columns:minmax(0,1fr);gap:12px}
+  .revisions{max-height:21vh}
+  .recorded{max-height:43vh}
+}
 dialog.finder{width:min(700px,94vw);padding:20px}
 .finderTools{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
 .matches{overflow:auto;max-height:52vh}

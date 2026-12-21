@@ -101,6 +101,27 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
         || reopened.review_revision()? != two
         || reopened.review_history(&first.subject, None)?.len() != 2
         || reopened.review_history(&first.subject, Some(two))?.len() != 1
+        || reopened.review_changes(two, 1)? != current
+        || reopened.review_changes(one, 2)? != reopened.review_history(&first.subject, Some(two))?
+        || reopened.historical_proposals(two, None, 2)? != current
+        || !reopened.historical_proposals(two, Some(two), 2)?.is_empty()
+        || reopened.historical_proposals(one, None, 2)?
+            != reopened.review_at(&first.subject, one)?
+        || !reopened
+            .review_at(&first.subject, MemoryRevision::INITIAL)?
+            .is_empty()
+        || reopened
+            .review_at(&first.subject, one)?
+            .first()
+            .map(|event| &event.request)
+            != Some(&first)
+        || reopened.review_at(&first.subject, two)? != current
+        || !current
+            .first()
+            .and_then(|event| event.origin)
+            .is_some_and(|stamp| {
+                stamp.generation == input.generation && stamp.purposes == input.purposes
+            })
         || reopened.review_subjects(None, 1)? != [first.subject.clone()]
         || current.first().map(|event| &event.request) != Some(&later)
         || current.len() != 1
@@ -124,6 +145,9 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
     for (sql, index) in [
         (CURRENT, "idx_architecture_current"),
         (HISTORY, "idx_architecture_history"),
+        (super::AT_REVISION, "idx_architecture_versions"),
+        (super::MODEL_AT, "idx_architecture_versions"),
+        (super::MODEL_AT, "INTEGER PRIMARY KEY"),
         (super::DEPENDENTS, "idx_architecture_input"),
         (SUBJECTS, "idx_architecture_current"),
         (super::PROPOSALS, "idx_architecture_current"),
@@ -196,12 +220,51 @@ fn retirement_is_atomic_and_keeps_history_and_receipts() -> Result<(), Box<dyn E
         )
         || reopened.review_history(&first.subject, None)?.len() != 2
         || !reopened.current_review(&first.subject)?.is_empty()
+        || reopened
+            .review_at(&first.subject, one)?
+            .first()
+            .map(|event| &event.request)
+            != Some(&first)
+        || reopened
+            .review_at(&first.subject, two)?
+            .first()
+            .map(|event| &event.request)
+            != Some(&retire)
         || !reopened.review_subjects(None, 1)?.is_empty()
+        || !reopened.historical_proposals(two, None, 2)?.is_empty()
+        || reopened.historical_proposals(one, None, 2)?
+            != reopened.review_at(&first.subject, one)?
         || !reopened.review_proposals(None, 1)?.is_empty()
         || reopened.has_review_connections("orders.rs")?
         || reopened.review_revision()? != two
     {
         return Err(io::Error::other("retired subject returned to the live model").into());
+    }
+    let live = ReviewRequest {
+        subject: "kept".to_owned().try_into()?,
+        request_id: "keep".to_owned().try_into()?,
+        ..first.clone()
+    };
+    input.reviews = reopened.commit_review(input, &live, None, 106)?;
+    for i in 0..24 {
+        let subject: projectatlas_core::memory::MemoryKey = format!("removed-{i}").try_into()?;
+        let add = ReviewRequest {
+            subject: subject.clone(),
+            request_id: format!("add-{i}").try_into()?,
+            ..first.clone()
+        };
+        input.reviews = reopened.commit_review(input, &add, None, 107)?;
+        let remove = ReviewRequest {
+            subject,
+            expected_revision: input.reviews,
+            request_id: format!("retire-{i}").try_into()?,
+            ..retire.clone()
+        };
+        input.reviews = reopened.commit_review(input, &remove, None, 108)?;
+    }
+    let retained = reopened.historical_proposals(input.reviews, None, 2)?;
+    if retained.len() != 1 || retained.first().map(|event| &event.request) != Some(&live) {
+        return Err(io::Error::other("retired subjects consumed the historical page").into());
     }
     Ok(())
 }

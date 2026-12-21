@@ -18,6 +18,9 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
+/// Historical authored changes in the local operator workspace.
+pub mod timeline;
+
 #[cfg(test)]
 mod tests;
 
@@ -49,6 +52,9 @@ pub enum ReviewError {
     /// A subject has no proposed scope.
     #[error("architecture subject is unknown; inspect the current model")]
     UnknownSubject,
+    /// The requested revision or its supporting history is absent.
+    #[error("the requested historical revision is unavailable")]
+    HistoryGap,
     /// Retired identities remain reserved in history.
     #[error("subject retired; inspect its history and use a new ID for a different responsibility")]
     Retired,

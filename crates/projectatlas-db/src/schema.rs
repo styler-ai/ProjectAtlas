@@ -34,7 +34,7 @@ pub(crate) fn schema_inspection_count() -> usize {
 }
 
 /// Current `SQLite` schema version supported by this crate.
-pub(crate) const SCHEMA_VERSION: i64 = ARCHITECTURE_REVIEW_SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = ARCHITECTURE_TIMELINE_SCHEMA_VERSION;
 /// Released 0.3.26 schema accepted by the migration inventory.
 pub(crate) const PREVIOUS_SCHEMA_VERSION: i64 = 8;
 /// First internal schema with explicit publication invalidation.
@@ -71,6 +71,8 @@ const WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION: i64 = 23;
 const MEMORY_SCHEMA_VERSION: i64 = 24;
 /// Checkout-scoped architecture reviews and conditional request receipts.
 const ARCHITECTURE_REVIEW_SCHEMA_VERSION: i64 = 25;
+/// Bound authored changes to their observed publication and support retirement.
+const ARCHITECTURE_TIMELINE_SCHEMA_VERSION: i64 = 26;
 /// Metadata key for the durable schema version.
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
 /// Metadata key for the owning project root.
@@ -222,6 +224,11 @@ const MIGRATIONS: &[Migration] = &[
         from: MEMORY_SCHEMA_VERSION,
         to: ARCHITECTURE_REVIEW_SCHEMA_VERSION,
         apply: crate::architecture::create_schema,
+    },
+    Migration {
+        from: ARCHITECTURE_REVIEW_SCHEMA_VERSION,
+        to: ARCHITECTURE_TIMELINE_SCHEMA_VERSION,
+        apply: crate::architecture::add_timeline,
     },
 ];
 
@@ -2551,8 +2558,8 @@ fn create_fresh(
     expected_root: Option<&str>,
     expected_identity: Option<&CanonicalProjectRoot>,
 ) -> DbResult<()> {
-    create_review_predecessor_schema(connection)?;
-    crate::architecture::create_schema(connection)?;
+    create_timeline_predecessor_schema(connection)?;
+    crate::architecture::add_timeline(connection)?;
     set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
     set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
     crate::telemetry::initialize_empty_storage(connection)?;
@@ -3119,6 +3126,7 @@ fn validate_schema_shape(connection: &Connection, state: SchemaState) -> DbResul
                 }
                 WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION => memory_predecessor_schema_contract()?,
                 MEMORY_SCHEMA_VERSION => review_predecessor_schema_contract()?,
+                ARCHITECTURE_REVIEW_SCHEMA_VERSION => timeline_predecessor_schema_contract()?,
                 found => {
                     return Err(DbError::SchemaVersion {
                         found,
@@ -3499,10 +3507,28 @@ fn schema_contract() -> DbResult<&'static SchemaContract> {
         return Ok(contract);
     }
     let connection = Connection::open_in_memory()?;
-    create_review_predecessor_schema(&connection)?;
-    crate::architecture::create_schema(&connection)?;
+    create_timeline_predecessor_schema(&connection)?;
+    crate::architecture::add_timeline(&connection)?;
     let contract = read_schema_contract(&connection)?;
     Ok(SCHEMA_CONTRACT.get_or_init(|| contract))
+}
+
+/// Install the original architecture review store before any timeline metadata.
+fn create_timeline_predecessor_schema(connection: &Connection) -> DbResult<()> {
+    create_review_predecessor_schema(connection)?;
+    crate::architecture::create_schema(connection)
+}
+
+/// Keep schema 25 readable for migration without treating old events as current evidence.
+fn timeline_predecessor_schema_contract() -> DbResult<&'static SchemaContract> {
+    static CONTRACT: OnceLock<SchemaContract> = OnceLock::new();
+    if let Some(contract) = CONTRACT.get() {
+        return Ok(contract);
+    }
+    let connection = Connection::open_in_memory()?;
+    create_timeline_predecessor_schema(&connection)?;
+    let contract = read_schema_contract(&connection)?;
+    Ok(CONTRACT.get_or_init(|| contract))
 }
 
 /// Create the schema shared by RC1 and the base of a fresh installation.
@@ -4182,6 +4208,14 @@ mod tests {
     #[cfg(windows)]
     use std::thread;
 
+    /// Project a current fixture onto the first architecture review format.
+    fn drop_review_timeline(connection: &Connection) -> rusqlite::Result<()> {
+        connection.execute_batch(
+            "DROP INDEX idx_architecture_versions;
+             ALTER TABLE architecture_reviews DROP COLUMN publication;",
+        )
+    }
+
     /// Complete logical snapshot of the durable schema-8 state used by rollback tests.
     #[cfg(windows)]
     #[derive(Debug, PartialEq)]
@@ -4287,7 +4321,9 @@ mod tests {
         for version in CANONICAL_ROOT_SCHEMA_VERSION..SCHEMA_VERSION {
             let database = temp.path().join(format!("native-predecessor-{version}.db"));
             let store = AtlasStore::open_for_project(&database, &root)?;
-            if version == MEMORY_SCHEMA_VERSION {
+            if version == ARCHITECTURE_REVIEW_SCHEMA_VERSION {
+                drop_review_timeline(&store.connection)?;
+            } else if version == MEMORY_SCHEMA_VERSION {
                 fixtures::drop_review_schema(&store.connection)?;
             } else if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
                 drop_memory_atlas_schema(&store.connection)?;
@@ -4372,6 +4408,61 @@ mod tests {
                 )
                 .into());
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn timeline_migration_keeps_older_reviews_without_inventing_publications()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let database = root.join("reviews.db");
+        let mut store = AtlasStore::open_for_project(&database, root)?;
+        let project = store.captured_project_binding()?.project_instance_id;
+        let mut index = store.begin_index_publication("reader")?;
+        index.replace_repository_graph(project, &[], &[], &[], &[])?;
+        index.complete()?;
+        let (input, first) = crate::architecture::tests::proposal(&store)?;
+        let revision = store.commit_review(input, &first, None, 100)?;
+        drop_review_timeline(&store.connection)?;
+        set_metadata(
+            &store.connection,
+            SCHEMA_VERSION_KEY,
+            &ARCHITECTURE_REVIEW_SCHEMA_VERSION.to_string(),
+        )?;
+        drop(store);
+        let connection = Connection::open(&database)?;
+        configure_writable(&connection)?;
+        let expected = normalize_native_path_display(root);
+        let before = current_schema_snapshot(&connection)?;
+        connection.execute_batch(
+            "CREATE TEMP TRIGGER refuse_timeline BEFORE UPDATE OF value ON metadata
+             WHEN OLD.key = 'schema_version' BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )?;
+        if !matches!(
+            initialize(&connection, Some(&expected)),
+            Err(DbError::Sqlite(_))
+        ) || current_schema_snapshot(&connection)? != before
+        {
+            return Err(io::Error::other("partial timeline migration changed the store").into());
+        }
+        connection.execute_batch("DROP TRIGGER refuse_timeline")?;
+        initialize(&connection, Some(&expected))?;
+        drop(connection);
+        let ready = AtlasStore::open_current_for_memory(&database, root)?;
+        let history = ready.review_at(&first.subject, revision)?;
+        if history.len() != 1
+            || !history
+                .first()
+                .is_some_and(|event| event.origin.is_none() && event.request == first)
+            || ready.commit_review(input, &first, None, 101)? != revision
+            || ready.current_review(&first.subject)? != history
+        {
+            return Err(io::Error::other(
+                "upgrade lost the accepted review or invented a source generation",
+            )
+            .into());
         }
         Ok(())
     }

@@ -55,7 +55,7 @@ if (token || embedded) {
     if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric)"))
       expandDetails(true);
   },true);
-  let cameraObserver, finder, drag;
+  let cameraObserver, finder, drag, timeline;
   // The surface outlives the viewport when a live report redraws the same view.
   function stopDrag() {
     if(!drag) return;
@@ -80,6 +80,7 @@ if (token || embedded) {
   }
   function changeScope(next) {
     if (next===slot) return;
+    timeline?.close();
     sharedSelection?.stop();
     remember();
     change++;
@@ -213,6 +214,7 @@ if (token || embedded) {
   }
   function health() {
     const s = here();
+    if(!live() && s.status!=="Reconciling") timeline?.close();
     const health=byId("health");
     updateLabel(health,s.status+(!live() && s.revision?" · Historical":""));
     if(health.title!==(s.revision || "")) health.title=s.revision || "";
@@ -1636,10 +1638,120 @@ if (token || embedded) {
     filterTree.oninput=render;
     render();
   }
+  // Historical boundaries are read-only. Keep the live map, focus and camera underneath.
+  function openHistory() {
+    if(!live() || embedded || timeline) return;
+    sharedSelection?.stop();
+    following=false;
+    const index=slot, modal=timeline=element("dialog","","timeline");
+    modal.setAttribute("aria-label","Architecture history");
+    const header=element("div","","historyTools");
+    const title=element("h2","Architecture history");
+    const list=element("div","","revisions");
+    const report=element("div","","recorded");
+    const change=element("h3","");
+    change.setAttribute("role","status");
+    const detail=element("div","");
+    const body=element("div","","historyBody");
+    body.append(list,report);
+    const exit=button("Return to Live",()=>modal.close());
+    header.append(title,exit);
+    report.append(change,detail);
+    modal.append(header,body);
+    document.body.append(modal);
+    let read;
+    const resize=new ResizeObserver(()=>{
+      list.querySelector('[aria-pressed="true"]')?.scrollIntoView({block:"nearest"});
+    });
+    resize.observe(list);
+    modal.onclose=()=>{
+      resize.disconnect();
+      read?.abort();
+      modal.remove();
+      timeline=null;
+      tools.querySelector(".historyButton")?.focus({preventScroll:true});
+    };
+    modal.showModal();
+    const names={added:"Added",revised:"Revised",retired:"Retired",claimed:"Review started",assessed:"Assessed",decided:"Decision",checked:"Checks"};
+    async function fetchHistory(input,render,retry=true) {
+      read?.abort();
+      const request=read=new AbortController();
+      const valid=()=>modal.open && !request.signal.aborted && index===slot;
+      try {
+        const response=await api({op:"reviewHistory",model:here().model,...input},
+          {signal:AbortSignal.any([request.signal,AbortSignal.timeout(6000)])},index);
+        if(valid() && live()) render(response);
+        else if(valid()) modal.close();
+      } catch(error) {
+        if(!valid()) return;
+        if(retry && error.status===409) {
+          // A live publication may have changed between the workspace and this read.
+          await new Promise(resolve=>setTimeout(resolve,150));
+          if(valid() && live()) return fetchHistory(input,render,false);
+        }
+        if(!valid()) return;
+        change.textContent="History unavailable";
+        detail.replaceChildren(element("p","Check this checkout and revision."),
+          button("Try again",()=>fetchHistory(input,render)));
+      }
+    }
+    const label=row=>names[row.change.action]+" · "+row.title;
+    function showModel(at,after=null) {
+      for(const row of list.querySelectorAll("[data-revision]")) row.setAttribute("aria-pressed",String(row.dataset.revision===at));
+      change.textContent="Reading revision "+at+"…";
+      detail.replaceChildren();
+      fetchHistory({at,after},({event,entries,next_after,names:namesById})=>{
+        change.textContent="r"+at+" · "+label(event);
+        const date=new Date(event.recorded_at*1000).toLocaleString();
+        detail.append(element("p",date+" · "+(event.origin?"Index "+event.origin.generation:"Original index unknown")));
+        if(event.change.reason) detail.append(element("p",(event.change.disposition?event.change.disposition+" · ":"")+event.change.reason));
+        if(event.change.action==="checked") detail.append(element("p",event.change.passed?"Checks passed":"Checks failed"));
+        detail.append(element("small","Recorded boundaries only"));
+        const rows=element("ul","");
+        for(const item of entries) {
+          const line=element("li","");
+          const where=item.boundary;
+          line.title=item.subject;
+          if(item.subject===event.subject) line.dataset.changed="";
+          line.append(element("strong",item.title));
+          if(where.kind==="relationship") line.append(element("span",namesById[where.from]+" → "+namesById[where.to]));
+          else if(where.parent) line.append(element("span","In "+namesById[where.parent]));
+          rows.append(line);
+        }
+        if(!entries.length) detail.append(element("p","No components remained."));
+        detail.append(rows);
+        if(after) detail.append(button("First components",()=>showModel(at)));
+        if(next_after) detail.append(button("More components",()=>showModel(at,next_after)));
+        report.scrollTop=0;
+      });
+    }
+    const cursors=[null];
+    function changes() {
+      list.replaceChildren(element("p","Reading changes…"));
+      detail.replaceChildren();
+      change.textContent="";
+      fetchHistory({before:cursors.at(-1)},({entries,next_before,gap})=>{
+        list.replaceChildren();
+        if(gap) list.append(element("p","Some revisions are unavailable.","warn"));
+        if(cursors.length>1) list.append(button("Newer changes",()=>{cursors.pop();changes();}));
+        for(const row of entries) {
+          const pick=button(label(row),()=>showModel(row.revision));
+          pick.dataset.revision=row.revision;
+          pick.prepend(element("small","r"+row.revision));
+          list.append(pick);
+        }
+        if(next_before) list.append(button("Older changes",()=>{cursors.push(next_before);changes();}));
+        list.scrollTop=0;
+        if(entries.length) showModel(entries[0].revision);
+      });
+    }
+    changes();
+  }
   function architecture() {
     if(!embedded) agentList();
     if(dependency) {sourceMap();return;}
     const s=here(), catalog=s.extra?s.extra.catalog:s.catalog, model=catalog?.model;
+    const history=()=>{if(!embedded && s.hasHistory && live()) tools.append(button("History",openHistory,"action historyButton"));};
     if(s.extra && !catalog) {
       outline.hidden=true;
       pageControls(s);
@@ -1663,6 +1775,7 @@ if (token || embedded) {
     if (!model || (live() && s.catalogId!==s.model)) {
       outline.hidden=true;
       if(s.catalog?.hasProposals) pageControls(s);
+      history();
       if(live() && catalog?.status==="No indexed catalog") {
         surface.append(element("p","No architecture has been proposed yet. Ask your coding agent to map the main responsibilities and connections from this checkout’s code, contracts and tests.","notice"));
       } else {
@@ -1759,6 +1872,7 @@ if (token || embedded) {
     }
     tools.append(route);
     pageControls(s,catalog,hierarchy);
+    history();
     const tabs=element("div","","switcher");
     for(const v of model.views){
       const b=button(model.views.filter(x=>x.kind===v.kind).length>1?v.title:names[v.kind],()=>open(v.id),"choice");
@@ -2036,6 +2150,7 @@ if (token || embedded) {
   // Timers can be suspended while a tab is hidden. Invalidate before
   // displaying cached overlays and require a new confirmation on return.
   function visibility(){
+    timeline?.close();
     stopDrag();
     sharedSelection?.stop();
     progress?.stop();progress=undefined;

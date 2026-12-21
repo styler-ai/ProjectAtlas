@@ -72,13 +72,19 @@ pub(crate) enum ArchitectureCommand {
         #[arg(long)]
         scope: Option<PathBuf>,
     },
-    /// Read earlier versions of a subject, newest first.
+    /// Read local changes, a subject's full records, or an earlier authored model.
     History {
-        /// Stable subject ID.
-        subject: String,
+        /// Optional stable subject ID. Omit for checkout-wide changes.
+        subject: Option<String>,
         /// Return versions older than this revision.
         #[arg(long)]
         before: Option<String>,
+        /// Reconstruct boundaries at this exact revision, without live source or activity.
+        #[arg(long, conflicts_with_all = ["subject", "before"])]
+        at: Option<String>,
+        /// Continue a historical model with the returned `next_after` cursor.
+        #[arg(long, requires = "at")]
+        after: Option<String>,
     },
     /// Propose a scope, claim a review or submit the assigned agent's assessment.
     Update {
@@ -326,14 +332,33 @@ pub(crate) fn run(cli: &Cli, command: &ArchitectureCommand) -> Result<(), CliErr
             let request = read_input(input)?;
             update(&request, confirm(&root, &request)?)
         }
-        ArchitectureCommand::History { subject, before } => {
+        ArchitectureCommand::History {
+            subject,
+            before,
+            at,
+            after,
+        } => {
+            use projectatlas_service::architecture::timeline::{review_model_at, review_timeline};
+            let store = runtime::open_atlas_store_read_only_for_project(&cli.db, &root)?;
+            if let Some(at) = at {
+                let revision = MemoryRevision::try_from(at.clone()).map_err(DbError::from)?;
+                let after = after
+                    .clone()
+                    .map(MemoryRevision::try_from)
+                    .transpose()
+                    .map_err(DbError::from)?;
+                return output(cli, &review_model_at(&store, revision, after)?);
+            }
             let before = before
                 .clone()
                 .map(MemoryRevision::try_from)
                 .transpose()
                 .map_err(DbError::from)?;
-            let store = runtime::open_atlas_store_read_only_for_project(&cli.db, &root)?;
-            output(cli, &store.review_history(&key(subject)?, before)?)
+            if let Some(subject) = subject {
+                output(cli, &store.review_history(&key(subject)?, before)?)
+            } else {
+                output(cli, &review_timeline(&store, before)?)
+            }
         }
         ArchitectureCommand::Overview { after } => {
             let after = after.as_deref().map(key).transpose()?;
