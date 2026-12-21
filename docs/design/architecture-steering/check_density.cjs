@@ -1,7 +1,8 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise the full element, connection and shared binding limits.
 const {chromium}=require("playwright"),{execFileSync}=require("node:child_process"),{join}=require("node:path"),fs=require("node:fs"),assert=require("node:assert/strict");
-const exe=require("node:path").resolve(process.argv[2]), cwd=fs.mkdtempSync(join(require("node:os").tmpdir(),"center-scale-"));
+const exe=require("node:path").resolve(process.argv[2]), cwd=checkout("center-scale-");
 let server,browser;
 async function run(){
  const source={path:"entry.ts",symbol:"run"};

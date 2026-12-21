@@ -2,11 +2,13 @@
 
 mod agent_efficiency;
 mod analysis;
+pub mod architecture;
 mod declaration_identity;
 mod federation;
 pub mod memory;
 mod relations;
 mod summary_callers;
+pub mod tasks;
 
 pub use analysis::{
     AnalysisFinding, AnalysisFindingKind, AnalysisNode, AnalysisStatus, EntrypointProfile,
@@ -19,7 +21,7 @@ pub use federation::{
     FederatedDetailedRelationReport, FederatedInputWork, FederatedParticipant,
     FederatedRelationEvidence, FederatedRelationWork, FederatedRendezvous, FederatedStore,
     MAX_FEDERATED_DATABASE_BYTES, MAX_FEDERATED_INPUT_BYTES, load_federated_detailed_relations,
-    load_federated_relation_analysis, validate_federated_root_count,
+    load_federated_relation_analysis, pending_worktree_reviews, validate_federated_root_count,
 };
 pub use relations::{
     DetailedRelationBudget, DetailedRelationNode, DetailedRelationPageDraft, DetailedRelationQuery,
@@ -150,6 +152,9 @@ pub enum ServiceError {
     /// Database operation failed.
     #[error("{0}")]
     Db(#[from] DbError),
+    /// An architecture operation cannot proceed with this authority or evidence.
+    #[error(transparent)]
+    Review(#[from] architecture::ReviewError),
     /// A bounded service request reached a typed resource limit before a report could be composed.
     #[error("service request reached the {limit:?} resource limit")]
     ResourceLimit {
@@ -184,7 +189,7 @@ pub enum ServiceError {
     #[error("selected project binding is unavailable")]
     SelectedProjectUnavailable,
     /// The selected project binding changed while the report was being read.
-    #[error("selected project binding changed while loading the token report")]
+    #[error("selected project binding changed during the read")]
     SelectedProjectChanged,
     /// An explicitly requested optional search capability has no ready generation.
     #[error("search retrieval mode {requested_mode:?} is unavailable ({state}); {guidance}")]
@@ -1330,7 +1335,7 @@ fn with_index_read_snapshot<T>(
     store: &AtlasStore,
     read: impl FnOnce() -> ServiceResult<T>,
 ) -> ServiceResult<T> {
-    let owns_snapshot = !store.has_active_read_snapshot();
+    let owns_snapshot = !store.has_active_transaction();
     if owns_snapshot {
         store.begin_index_read_snapshot()?;
     }
@@ -7549,7 +7554,7 @@ mod tests {
     }
 
     /// Build a representative file node.
-    fn test_node(path: &str, hash: &str) -> Node {
+    pub(super) fn test_node(path: &str, hash: &str) -> Node {
         test_node_with_language(path, hash, ".rs", "rust")
     }
 

@@ -1,16 +1,16 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Confirm a dense frontier stays paged and the second hop changes actual topology.
 const {mcpEvidence}=require("./check_graph.cjs");
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
 const {join,resolve}=require("node:path");
-const {tmpdir}=require("node:os");
-const {mkdtempSync,writeFileSync,rmSync}=require("node:fs");
+const {writeFileSync,rmSync}=require("node:fs");
 const assert=require("node:assert/strict");
 
 async function check(){
   const exe=resolve(process.argv[2]);
-  const cwd=mkdtempSync(join(tmpdir(),"atlas-frontier-"));
+  const cwd=checkout("atlas-frontier-");
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const write=(file,content)=>writeFileSync(join(cwd,file),content);
   let browser,server;

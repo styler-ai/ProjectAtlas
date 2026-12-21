@@ -3765,7 +3765,9 @@ mod tests {
                     )
                     .into());
                 }
-                eprintln!("native short-name observer proof unavailable on this filesystem");
+                crate::write_stderr(
+                    "native short-name observer proof unavailable on this filesystem\n",
+                )?;
                 return Ok(());
             }
             selected

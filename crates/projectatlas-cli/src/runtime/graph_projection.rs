@@ -1560,6 +1560,11 @@ impl Drop for StagedGraphDatabase {
 }
 
 impl StagedRepositoryGraph {
+    /// An isolated change cannot authorize reuse after a wider dependency repair.
+    pub(super) fn is_single_update(&self, path: &str) -> bool {
+        matches!(&self.mutation, RepositoryGraphMutation::AffectedPaths(paths) if paths.iter().map(String::as_str).eq([path]))
+    }
+
     /// Return complete affected work evidence, or unknown for full/spilled staging.
     pub(super) const fn incremental_work_bytes(&self) -> Option<u64> {
         self.incremental_work_bytes

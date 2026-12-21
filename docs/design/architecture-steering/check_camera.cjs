@@ -1,9 +1,9 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise the packaged diagrams against ProjectAtlas's catalog in an isolated checkout.
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
-const {copyFileSync,mkdtempSync,rmSync}=require("node:fs");
-const {tmpdir}=require("node:os");
+const {copyFileSync,rmSync}=require("node:fs");
 const {join,resolve}=require("node:path");
 const assert=require("node:assert/strict");
 
@@ -27,7 +27,7 @@ async function settledBox(node) {
 
 async function check(gutters){
   const exe=resolve(process.argv[2]);
-  const cwd=mkdtempSync(join(tmpdir(),"atlas-camera-"));
+  const cwd=checkout("atlas-camera-");
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   let server,browser;
   try {

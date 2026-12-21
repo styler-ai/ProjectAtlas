@@ -969,11 +969,18 @@ pub(crate) fn run_mcp_server(
 ) -> Result<(), CliError> {
     let server = ProjectAtlasMcpServer::new(db_path, config_path, session, allow_nearest_project);
     let shutdown_server = server.clone();
+    let result = run_stdio(server);
+    shutdown_server.seal_usage_instances_for_projects();
+    result
+}
+
+/// Run one explicitly selected RMCP handler over the existing local transport.
+pub(crate) fn run_stdio(server: impl ServerHandler) -> Result<(), CliError> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|source| CliError::Mcp(source.to_string()))?;
-    let result = runtime.block_on(async move {
+    runtime.block_on(async move {
         server
             .serve(rmcp::transport::stdio())
             .await
@@ -982,9 +989,7 @@ pub(crate) fn run_mcp_server(
             .await
             .map_err(|source| CliError::Mcp(source.to_string()))
             .map(|_| ())
-    });
-    shutdown_server.seal_usage_instances_for_projects();
-    result
+    })
 }
 
 /// Return whether the generated RMCP router contains required tool families.
@@ -4222,8 +4227,7 @@ impl ProjectAtlasMcpServer {
         )?;
         let store = Self::open_existing_mut_store(state, &self.control_state)?;
         Self::require_captured_worktree_identity(state.worktree.as_ref(), &store)?;
-        let transaction = store.begin_purpose_mutation()?;
-        let operation = (|| {
+        crate::with_source_commit(&store, || {
             let value = mutation(&store)?;
             if let Some(bridge) = bridge {
                 bridge.synchronize(control);
@@ -4234,17 +4238,7 @@ impl ProjectAtlasMcpServer {
             }
             control.check(IndexWorkStage::Publication)?;
             Ok(value)
-        })();
-        match operation {
-            Ok(value) => {
-                transaction.commit()?;
-                Ok(value)
-            }
-            Err(operation) => Err(crate::rollback_rejected_purpose_mutation(
-                transaction,
-                operation,
-            )),
-        }
+        })
     }
 
     /// Return whether this MCP process can record optional telemetry.
@@ -10078,6 +10072,7 @@ impl ProjectAtlasMcpServer {
                             .as_ref()
                             .and_then(|selection| selection.control_project_instance_id),
                         request,
+                        None,
                     )
                 } else {
                     let store = Self::open_read_store(&state)?;

@@ -23,11 +23,21 @@
 | `atlas lint` | Run the project purpose/structure/untracked gate, normally `--report-untracked --purpose-level low`; broaden strictness only intentionally. |
 | `atlas purpose queue` | Get bounded missing/suggested purpose work; use `purpose set` for an inspected correction and `purpose review` for an approved batch. |
 | `atlas memory read` | Recover scoped project guidance, the exact assignment and current checkpoint, or shared handoff as explicitly requested. |
+| `atlas memory read --input - --source` | Recover your admitted assignment with `{"scope":{"view":"agent","target":{"project_instance":"<project>","agent_instance":"<agent>","assignment":"<assignment>"}}}` on stdin. Use the exact target supplied by the parent. The CLI takes the request directly. |
+| `atlas architecture pending` | Recover outstanding reviews and files without a proposed owner. Follow subject and path continuations separately. If `refresh_required` appears, treat `last_confirmed` as historical and follow `next` before reviewing. |
+| `atlas architecture pending --worktree <alias>` | Recover pending control reviews and compare evidence and dependencies in one registered sibling. Both indexes must be current. Continue with `--after`. The control subject identifies the original decision. |
+| `atlas architecture overview`, `inspect`, `history` | Check the proposed model, scoped evidence, exceptions and earlier decisions before responding. |
+| `atlas architecture tasks --input -` | Inspect OpenSpec progress for a current assignment using its target and assignment revision. |
+| `atlas architecture update --input -` | Submit one revision-checked proposal, claim or assessment for an active assignment. Retry only an identical request with the same ID. |
+| `atlas architecture confirm --input <file>` | Operator-only terminal confirmation of a reviewed decision or observed test result. |
 | `atlas memory status` | Inspect authored memory capacity and revisions without loading record text. |
 | `atlas memory update` | Write one explicit revision-conditional reflection when meaningful context changes. |
 | `atlas memory validate` | Verify authored Memory Atlas integrity and retained accounting. |
 | `atlas memory compact` | Preview eligible cleanup. Apply explicitly with the preview's token while its state and policy are current. |
 | `atlas center` | Open the local Architecture Steering Center for the current checkout. Include registered siblings with repeated `--worktree <alias>` or select the read-only browser with `--graph-only`. Live activity requires a cooperating host using `--host-stdin`. Keep the printed link and host credentials private. |
+| `atlas center context --session <window>` | Read one explicitly shared selection using the host's private recipient grant. Check the project and revision. Never request a secret or browser link in chat. |
+| `atlas center navigate --session <window> --input -` | With highlight permission, send JSON containing a fresh `request_id`, the context's `model` and its selection's `subject` and `revision`. Wait for `rendered: true`. Retry only the same request. |
+| `atlas center embed --session <window>` | Host only. Serve the shared selection over MCP Apps stdio in the already admitted checkout. Requires the same grant. |
 | `atlas token` | Report local or control-plus-worktree token estimates when asked; `--view tui` is the human terminal dashboard. |
 | `atlas config --print` | Inspect effective scan and ignore policy before changing selection. |
 | `atlas ignore list` | Inspect Atlas-only stricter exclusions; `ignore add/remove` changes them, `ignore init-gitignore` creates a missing Git ignore file only when needed. |

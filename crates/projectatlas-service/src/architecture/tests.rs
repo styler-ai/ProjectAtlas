@@ -1,0 +1,753 @@
+//! Two-service, no-import lifecycle through actual publications and assignments.
+
+use super::{
+    ReviewAdmission, ReviewAuthority, ReviewDetail, ReviewError, ReviewState, inspect_review,
+    prepare_review,
+};
+use crate::{ServiceError, tests::test_node};
+use projectatlas_core::architecture::{ReviewAction, ReviewRequest, Reviewer};
+use projectatlas_core::memory::{
+    MemoryBudgetLimits, MemoryKey, MemoryUpdateOutcome, decode_memory_request,
+};
+use projectatlas_db::{AtlasStore, MemoryWriteAuthority};
+use serde_json::{Value, json};
+use std::{error::Error, io};
+
+/// Use the same read-then-commit path as the adapters.
+fn apply_review(
+    store: &AtlasStore,
+    request: &ReviewRequest,
+    actor: ReviewAuthority<'_>,
+    now: i64,
+) -> crate::ServiceResult<projectatlas_core::memory::MemoryRevision> {
+    match prepare_review(store, request, actor, now)? {
+        ReviewAdmission::Recorded(receipt) => Ok(receipt),
+        ReviewAdmission::Ready(change) => change.commit(store, now),
+    }
+}
+
+/// Keep failure messages free of private assignment content.
+fn require(ok: bool, message: &'static str) -> Result<(), Box<dyn Error>> {
+    if !ok {
+        return Err(io::Error::other(message).into());
+    }
+    Ok(())
+}
+
+/// Publish both sides of the API and an unrelated service, with no syntactic import.
+fn publish(store: &mut AtlasStore, orders: &str) -> Result<(), Box<dyn Error>> {
+    publish_scope(store, orders, None, None)
+}
+
+/// A failed extraction must stay distinguishable from a verified empty dependency list.
+fn publish_scope(
+    store: &mut AtlasStore,
+    orders: &str,
+    failed: Option<&str>,
+    missing: Option<&str>,
+) -> Result<(), Box<dyn Error>> {
+    use projectatlas_core::{
+        IndexGeneration,
+        graph::{
+            CoverageRecord, CoverageScope, CoverageState, GraphIdentityText, RepositoryNodePath,
+        },
+    };
+    let project = store.captured_project_binding()?.project_instance_id;
+    let generation = store
+        .repository_graph_generation()?
+        .unwrap_or(IndexGeneration::ZERO)
+        .checked_next()
+        .ok_or_else(|| io::Error::other("generation overflow"))?;
+    let nodes = [
+        test_node("orders.rs", orders),
+        test_node("payments.rs", "payments"),
+        test_node("inventory.rs", "inventory"),
+        test_node("contract.rs", "reference"),
+        test_node("orders_test.rs", "orders-test"),
+        test_node("payments_test.rs", "payments-test"),
+    ];
+    let mut coverage = Vec::new();
+    for node in &nodes {
+        if Some(node.path.as_str()) == missing {
+            continue;
+        }
+        let path = RepositoryNodePath::new(std::path::Path::new(&node.path))?;
+        let scope = CoverageScope::Path { path };
+        let row = if Some(node.path.as_str()) == failed {
+            CoverageRecord::new(
+                scope,
+                None,
+                CoverageState::Failed,
+                0,
+                1,
+                generation,
+                Some(GraphIdentityText::new("unsupported parser")?),
+                None,
+            )?
+        } else {
+            CoverageRecord::new(
+                scope,
+                None,
+                CoverageState::Complete,
+                1,
+                0,
+                generation,
+                None,
+                None,
+            )?
+        };
+        coverage.push(row);
+    }
+    let mut index = store.begin_index_publication("shop")?;
+    index.stage_review_impact(["orders.rs"], None)?;
+    index.upsert_scan_node_batch(&nodes)?;
+    index.replace_repository_graph(project, &[], &[], &[], &coverage)?;
+    index.complete()?;
+    Ok(())
+}
+
+/// Admit or revise one lifecycle with real conditional writes.
+fn assignment(store: &AtlasStore, previous: Option<&Reviewer>) -> Result<Reviewer, Box<dyn Error>> {
+    let project = store.captured_project_binding()?.project_instance_id;
+    let target =
+        json!({"project_instance":project,"agent_instance":"reviewer","assignment":"1-shop"});
+    let request = json!({
+        "scope":"assignment","target":target,
+        "expected_revision":previous.map(|r| r.assignment_revision).unwrap_or_default(),
+        "change":{"action":if previous.is_none() {"admit"} else {"revise"},
+        "terms":{"outcome": if previous.is_none() {"Assess validation"} else {"Review the correction"}, "completion":"Report trade-offs"}}
+    });
+    let outcome = store.apply_memory_update(
+        decode_memory_request(&serde_json::to_vec(&request)?)?,
+        &MemoryWriteAuthority::LocalOperator,
+        MemoryBudgetLimits::default(),
+        1,
+    )?;
+    let MemoryUpdateOutcome::Changed { revision, .. } = outcome else {
+        return Err(io::Error::other("assignment was not updated").into());
+    };
+    Ok(Reviewer {
+        target: serde_json::from_value(target)?,
+        assignment_revision: revision,
+    })
+}
+
+/// Build a conditional request from the exact selected view.
+fn request(
+    detail: &ReviewDetail,
+    id: &str,
+    change: Value,
+) -> Result<ReviewRequest, Box<dyn Error>> {
+    Ok(ReviewRequest {
+        project_instance: detail.project_instance,
+        subject: detail.subject.clone(),
+        request_id: id.to_owned().try_into()?,
+        expected_revision: detail.revision,
+        evidence_revision: detail.evidence_revision.clone(),
+        change: serde_json::from_value(change)?,
+    })
+}
+
+/// Read the scope and publish an actual agent proposal.
+fn propose(
+    store: &AtlasStore,
+    agent: &Reviewer,
+    name: &str,
+    scope: Value,
+) -> Result<MemoryKey, Box<dyn Error>> {
+    let key = MemoryKey::try_from(name.to_owned())?;
+    let scope = serde_json::from_value(scope)?;
+    let preview = inspect_review(store, &key, Some(&scope), 5)?;
+    let proposal = request(
+        &preview,
+        &format!("{name}-{}", preview.revision.as_i64()),
+        json!({"action":"propose","scope":scope}),
+    )?;
+    apply_review(store, &proposal, ReviewAuthority::Agent(agent), 5)?;
+    Ok(key)
+}
+
+/// Agent and operator operations use distinct, independently provided authorization.
+fn change(
+    store: &AtlasStore,
+    key: &MemoryKey,
+    actor: ReviewAuthority<'_>,
+    id: &str,
+    action: Value,
+) -> Result<ReviewDetail, Box<dyn Error>> {
+    let detail = inspect_review(store, key, None, 10)?;
+    let input = request(&detail, id, action)?;
+    apply_review(store, &input, actor, 10)?;
+    Ok(inspect_review(store, key, None, 10)?)
+}
+
+/// Single proposal per component and one relationship covering both services.
+fn model(store: &AtlasStore, agent: &Reviewer) -> Result<MemoryKey, Box<dyn Error>> {
+    for name in ["orders", "payments", "inventory"] {
+        propose(
+            store,
+            agent,
+            name,
+            json!({
+                "title":name, "boundary":{"kind":"component"},
+                "evidence":[{"path":format!("{name}.rs"), "role":"implementation"}]
+            }),
+        )?;
+    }
+    propose(
+        store,
+        agent,
+        "reference",
+        json!({
+            "title":"Orders sends the payment reference",
+            "boundary":{"kind":"relationship","from":"orders","to":"payments"},
+            "evidence":[{"path":"orders.rs","role":"caller"},{"path":"payments.rs","role":"handler"},
+                {"path":"contract.rs","role":"contract"},{"path":"orders_test.rs","role":"test"},
+                {"path":"payments_test.rs","role":"test"}]
+        }),
+    )
+}
+
+#[test]
+fn diagram_keeps_cross_page_endpoints_without_skipping_subjects() -> Result<(), Box<dyn Error>> {
+    use super::{ReviewSelection, review_page};
+    use std::collections::BTreeSet;
+
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let mut store = AtlasStore::open_for_project(&root.join("shop.db"), root)?;
+    publish(&mut store, "empty-allowed")?;
+    let reviewer = assignment(&store, None)?;
+    model(&store, &reviewer)?;
+    for i in 0..30 {
+        propose(
+            &store,
+            &reviewer,
+            &format!("product-{i:02}"),
+            json!({
+                "title":"Product", "boundary":{"kind":"component"},
+                "evidence":[{"path":"inventory.rs", "role":"implementation"}]
+            }),
+        )?;
+    }
+    let mut after = None;
+    let mut seen = BTreeSet::new();
+    let mut links = 0;
+    loop {
+        let page = review_page(&store, after.as_ref(), ReviewSelection::Diagram, 5)?;
+        let names = page
+            .subjects
+            .iter()
+            .map(|s| s.subject.as_str())
+            .collect::<BTreeSet<_>>();
+        if names.len() != page.subjects.len() {
+            return Err(io::Error::other("duplicate diagram subject").into());
+        }
+        if names.contains("reference") {
+            if after.as_ref().is_none_or(|key| key.as_str() <= "payments")
+                || !names.contains("orders")
+                || !names.contains("payments")
+            {
+                return Err(io::Error::other("missing cross-page endpoint").into());
+            }
+            links += 1;
+        }
+        seen.extend(page.subjects.into_iter().map(|s| s.subject));
+        let Some(next) = page.next_after else { break };
+        if after.as_ref().is_some_and(|key| key >= &next) {
+            return Err(io::Error::other("diagram cursor did not advance").into());
+        }
+        after = Some(next);
+    }
+    let overview = review_page(&store, None, ReviewSelection::Overview, 5)?;
+    let tail = review_page(
+        &store,
+        overview.next_after.as_ref(),
+        ReviewSelection::Overview,
+        5,
+    )?;
+    if links != 1
+        || seen.len() != 34
+        || overview.subjects.len() + tail.subjects.len() != seen.len()
+        || tail.next_after.is_some()
+    {
+        return Err(io::Error::other("diagram and overview pagination disagree").into());
+    }
+    Ok(())
+}
+
+/// One interpretation to exercise the lifecycle.
+fn assessment() -> Value {
+    json!({"action":"assess","assessment":{"finding":"Reference validation differs",
+        "recommendation":"Share contract tests", "alternatives":"A shared library couples releases", "tags":["dry","contracts"]}})
+}
+
+#[test]
+fn worktree_comparison_preserves_control_exceptions_and_refuses_mixed_publications()
+-> Result<(), Box<dyn Error>> {
+    use crate::{FederatedInputWork, FederatedStore, pending_worktree_reviews};
+    use projectatlas_core::{IndexCancellation, IndexWorkControl, PurposeSource};
+    use projectatlas_core::{
+        graph::{
+            Completeness, ConfidenceClass, EntitySelector, GraphEntity, GraphRelationKind,
+            LogicalRelation, RelationResolution, RepositoryFilePath,
+        },
+        symbols::RelationKind,
+    };
+    let root = tempfile::tempdir()?;
+    let sibling = tempfile::tempdir()?;
+    let open = |dir: &std::path::Path| AtlasStore::open_for_project(&dir.join("shop.db"), dir);
+    let mut store = open(root.path())?;
+    let mut other = open(sibling.path())?;
+    publish(&mut store, "empty-allowed")?;
+    publish(&mut other, "empty-allowed")?;
+    let reviewer = assignment(&store, None)?;
+    let agent = ReviewAuthority::Agent(&reviewer);
+    let key = model(&store, &reviewer)?;
+    change(&store, &key, agent, "take", json!({"action":"claim"}))?;
+    change(&store, &key, agent, "report", assessment())?;
+    let exception = change(
+        &store,
+        &key,
+        ReviewAuthority::Architect,
+        "legacy",
+        json!({"action":"decide","disposition":"exception","reason":"Existing clients"}),
+    )?;
+    let work = IndexWorkControl::new(IndexCancellation::new(), None);
+    let pair = || {
+        [root.path(), sibling.path()]
+            .into_iter()
+            .map(|dir| {
+                let path = dir.join("shop.db");
+                FederatedStore::new(
+                    AtlasStore::open_read_only_for_project(&path, dir)?,
+                    path,
+                    dir.to_owned(),
+                    FederatedInputWork::default(),
+                )
+            })
+            .collect::<crate::ServiceResult<Vec<_>>>()
+    };
+    let same = pending_worktree_reviews(pair()?, None, 10, &work)?;
+    require(
+        same.control.project != same.sibling.project
+            && !same.inbound_incomplete
+            && same.subjects.len() == 3
+            && same.subjects.iter().all(|row| {
+                row.control_state == ReviewState::Pending
+                    && row.subject != key
+                    && row.changed.is_empty()
+                    && row.connections.is_empty()
+            }),
+        "checkout identity changed the direct evidence",
+    )?;
+    // A caller outside the declared scope gains a dependency on an unchanged API.
+    let project = other.captured_project_binding()?.project_instance_id;
+    let generation = same
+        .sibling
+        .generation
+        .checked_next()
+        .ok_or_else(|| io::Error::other("generation overflow"))?;
+    let file = |path: &str| {
+        GraphEntity::new(
+            project,
+            EntitySelector::File {
+                path: RepositoryFilePath::new(std::path::Path::new(path))?,
+            },
+            generation,
+        )
+    };
+    let files = [file("inventory.rs")?, file("payments.rs")?];
+    let edge = LogicalRelation::new(
+        &files[0],
+        GraphRelationKind::Legacy(RelationKind::Imports),
+        RelationResolution::resolved(&files[1])?,
+        ConfidenceClass::Exact,
+        Completeness::Complete,
+        generation,
+    )?;
+    let mut index = other.begin_index_publication("shop")?;
+    index.replace_repository_graph(project, &files, &[edge], &[], &[])?;
+    index.complete()?;
+    let differs = pending_worktree_reviews(pair()?, None, 10, &work)?;
+    require(
+        differs.subjects.iter().any(|row| {
+            row.subject == key
+                && row.control_state == ReviewState::Exception
+                && row.connections == ["payments.rs"]
+                && row.changed.is_empty()
+        }),
+        "new caller lost the existing subject",
+    )?;
+    publish(&mut other, "empty-allowed")?;
+    require(
+        pending_worktree_reviews(pair()?, None, 10, &work)?
+            .subjects
+            .iter()
+            .all(|row| row.subject != key),
+        "matching evidence retained an obsolete difference",
+    )?;
+    // The target still parses, but the caller publishes no facts.
+    publish_scope(&mut other, "empty-allowed", Some("inventory.rs"), None)?;
+    let caller = pending_worktree_reviews(pair()?, None, 10, &work)?;
+    require(
+        caller.inbound_incomplete && caller.subjects.iter().all(|row| row.subject != key),
+        "failed caller should qualify the comparison without inventing a dependency",
+    )?;
+    publish_scope(&mut other, "empty-allowed", None, Some("inventory.rs"))?;
+    require(
+        pending_worktree_reviews(pair()?, None, 10, &work)?.inbound_incomplete,
+        "unreported caller coverage was treated as complete",
+    )?;
+    publish_scope(&mut other, "empty-allowed", Some("payments.rs"), None)?;
+    let failed = pending_worktree_reviews(pair()?, None, 10, &work)?;
+    require(
+        failed.subjects.iter().any(|row| {
+            row.subject == key
+                && row.incomplete == ["payments.rs"]
+                && row.changed.is_empty()
+                && row.connections.is_empty()
+        }),
+        "failed extraction hid a settled finding",
+    )?;
+    publish(&mut other, "empty-allowed")?;
+    let earlier = pair()?;
+    other.set_purpose(
+        "payments_test.rs",
+        "Check refund handling",
+        PurposeSource::Agent,
+    )?;
+    require(
+        matches!(
+            pending_worktree_reviews(earlier, None, 10, &work),
+            Err(ServiceError::RelationCursorStale { .. })
+        ),
+        "mixed publications accepted",
+    )?;
+    let pending = pending_worktree_reviews(pair()?, None, 10, &work)?;
+    require(
+        !pending.inbound_incomplete,
+        "caller coverage did not recover",
+    )?;
+    let Some(found) = pending.subjects.iter().find(|row| row.subject == key) else {
+        return Err(io::Error::other("missing reference finding").into());
+    };
+    require(
+        found.subject == key
+            && found.revision == exception.revision
+            && found.changed == ["payments_test.rs"]
+            && found.missing.is_empty()
+            && inspect_review(&store, &key, None, 10)?.state == ReviewState::Exception
+            && other.current_review(&key)?.is_empty()
+            && pending_worktree_reviews(pair()?, Some(&key), 10, &work)?
+                .subjects
+                .is_empty(),
+        "sibling evidence lost identity or changed a decision",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn api_change_invalidates_only_scoped_judgment_and_requires_both_checks()
+-> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let db = root.join("shop.db");
+    let mut store = AtlasStore::open_for_project(&db, root)?;
+    publish(&mut store, "empty-allowed")?;
+    let reviewer = assignment(&store, None)?;
+    let agent = ReviewAuthority::Agent(&reviewer);
+    let architect = ReviewAuthority::Architect;
+    let verifier = ReviewAuthority::Verifier;
+    let key = model(&store, &reviewer)?;
+    let inventory = MemoryKey::try_from("inventory".to_owned())?;
+    let claim = json!({"action":"claim"});
+    change(&store, &inventory, agent, "inventory-claim", claim.clone())?;
+    let unaffected = change(&store, &inventory, agent, "inventory-report", assessment())?;
+    change(&store, &key, agent, "claim", claim.clone())?;
+    let assessed = change(&store, &key, agent, "assess", assessment())?;
+    let stale = request(&assessed, "late", assessment())?;
+    let exception = json!({"action":"decide","disposition":"exception","reason":"Legacy callers still send empty references"});
+    require(
+        matches!(
+            apply_review(
+                &store,
+                &request(&assessed, "self", exception.clone())?,
+                agent,
+                10
+            ),
+            Err(ServiceError::Review(ReviewError::OutsideScope))
+        ),
+        "agent cannot decide intent",
+    )?;
+    let accepted = change(&store, &key, architect, "exception", exception)?;
+    require(
+        accepted.state == ReviewState::Exception,
+        "exception not recorded",
+    )?;
+    let payments = MemoryKey::try_from("payments".to_owned())?;
+    let before = inspect_review(&store, &payments, None, 10)?;
+    publish(&mut store, "new-rule")?;
+    let other_endpoint = inspect_review(&store, &payments, None, 10)?;
+    require(
+        other_endpoint.evidence_revision != before.evidence_revision
+            && other_endpoint.impact.is_some_and(|impact| {
+                impact.reason == projectatlas_db::architecture::ImpactReason::Scope
+            }),
+        "cross-service endpoint retained its old evidence",
+    )?;
+    let affected = inspect_review(&store, &key, None, 10)?;
+    let still = inspect_review(&store, &inventory, None, 10)?;
+    require(
+        affected.state == ReviewState::NeedsReassessment
+            && affected.revision == accepted.revision
+            && affected.evidence_revision != accepted.evidence_revision
+            && still.state == ReviewState::AwaitingDecision
+            && still.evidence_revision == unaffected.evidence_revision,
+        "wrong scoped invalidation",
+    )?;
+    require(
+        matches!(
+            apply_review(&store, &stale, agent, 10),
+            Err(ServiceError::Review(ReviewError::Stale))
+        ),
+        "late answer overwrote exception",
+    )?;
+    change(&store, &key, agent, "claim2", claim.clone())?;
+    change(&store, &key, agent, "assess2", assessment())?;
+    let failed = change(
+        &store,
+        &key,
+        verifier,
+        "fail",
+        json!({"action":"verify","tests":["payments_test.rs"],"passed":false,"summary":"Empty input was accepted"}),
+    )?;
+    require(failed.state == ReviewState::Failed, "failed check was lost")?;
+    let redirected = change(
+        &store,
+        &key,
+        architect,
+        "redirect",
+        json!({"action":"decide","disposition":"redirect","reason":"Check whitespace too"}),
+    )?;
+    require(
+        redirected.state == ReviewState::NeedsReassessment,
+        "redirect was not queued",
+    )?;
+    publish(&mut store, "trim-references")?;
+    change(&store, &key, agent, "claim3", claim)?;
+    change(&store, &key, agent, "assess3", assessment())?;
+    let accept = change(
+        &store,
+        &key,
+        architect,
+        "accept",
+        json!({"action":"decide","disposition":"accept","reason":"Both endpoints reject empty input"}),
+    )?;
+    let mut pass = json!({"action":"verify","tests":["orders_test.rs"],"passed":true,"summary":"Contract checks passed"});
+    require(
+        matches!(
+            apply_review(
+                &store,
+                &request(&accept, "short", pass.clone())?,
+                verifier,
+                10
+            ),
+            Err(ServiceError::Review(ReviewError::CheckCoverage))
+        ),
+        "partial checks resolved concern",
+    )?;
+    pass["tests"] = json!(["orders_test.rs", "payments_test.rs"]);
+    change(&store, &key, verifier, "pass", pass)?;
+    drop(store);
+    let reopened = AtlasStore::open_read_only_for_project(&db, root)?;
+    require(
+        inspect_review(&reopened, &key, None, 20)?.state == ReviewState::Verified
+            && reopened
+                .review_history(&key, None)?
+                .iter()
+                .any(|e| e.request.request_id.as_str() == "exception"),
+        "restart lost verification or exception",
+    )?;
+    let writer = AtlasStore::open_current_for_memory(&db, root)?;
+    let component = |name: &str, parent: Option<&str>| {
+        json!({
+            "title":name,"boundary":{"kind":"component","parent":parent},
+            "evidence":[{"path":"payments.rs","role":"implementation"}]
+        })
+    };
+    let checkout = propose(&writer, &reviewer, "checkout", component("Checkout", None))?;
+    let billing = propose(&writer, &reviewer, "billing", component("Billing", None))?;
+    propose(
+        &writer,
+        &reviewer,
+        "payments",
+        component("Authorize", Some("checkout")),
+    )?;
+    require(
+        inspect_review(&reopened, &key, None, 21)?.state == ReviewState::Verified,
+        "pinned reader combined two model revisions",
+    )?;
+    reopened.finish_index_read_snapshot()?;
+    let revised = inspect_review(&reopened, &key, None, 21)?;
+    require(
+        revised.state == ReviewState::NeedsReassessment
+            && revised
+                .impact
+                .is_some_and(|impact| impact.model_revision.is_some()),
+        "revising a component retained verification of its relationship",
+    )?;
+    let old_parent = inspect_review(&reopened, &checkout, None, 21)?;
+    let new_parent = inspect_review(&reopened, &billing, None, 21)?;
+    propose(
+        &writer,
+        &reviewer,
+        "payments",
+        component("Authorize", Some("billing")),
+    )?;
+    require(
+        inspect_review(&reopened, &checkout, None, 21)?.evidence_revision
+            != old_parent.evidence_revision
+            && inspect_review(&reopened, &billing, None, 21)?.evidence_revision
+                != new_parent.evidence_revision
+            && inspect_review(&reopened, &inventory, None, 21)?.evidence_revision
+                == unaffected.evidence_revision,
+        "reparenting failed to invalidate exactly the former and current owners",
+    )
+}
+
+#[test]
+fn abandoned_claims_recover_and_reassignment_revokes_old_answers() -> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let mut store = AtlasStore::open_for_project(&root.join("shop.db"), root)?;
+    publish(&mut store, "reference")?;
+    let reviewer = assignment(&store, None)?;
+    let agent = ReviewAuthority::Agent(&reviewer);
+    let key = model(&store, &reviewer)?;
+    let claim = change(&store, &key, agent, "claim", json!({"action":"claim"}))?;
+    let retry = request(&claim, "duplicate", json!({"action":"claim"}))?;
+    let answer = request(&claim, "answer", assessment())?;
+    require(
+        matches!(
+            apply_review(&store, &retry, agent, 11),
+            Err(ServiceError::Review(ReviewError::Claimed))
+        ) && matches!(
+            apply_review(&store, &answer, agent, 910),
+            Err(ServiceError::Review(ReviewError::ClaimRequired))
+        ),
+        "duplicate or expired claim accepted",
+    )?;
+    let ReviewAdmission::Ready(delayed) = prepare_review(&store, &answer, agent, 11)? else {
+        return Err(io::Error::other("new answer already recorded").into());
+    };
+    require(
+        matches!(
+            delayed.commit(&store, 910),
+            Err(ServiceError::Review(ReviewError::ClaimRequired))
+        ),
+        "claim expired during admission",
+    )?;
+    let next = assignment(&store, Some(&reviewer))?;
+    require(
+        apply_review(&store, &answer, agent, 12).is_err()
+            && inspect_review(&store, &key, None, 12)?.state == ReviewState::Pending,
+        "reassignment did not revoke the outstanding claim",
+    )?;
+    let receipt = apply_review(&store, &retry, ReviewAuthority::Agent(&next), 12)?;
+    require(
+        apply_review(&store, &retry, ReviewAuthority::Agent(&next), 13)? == receipt,
+        "retry duplicated work",
+    )?;
+    let absent = serde_json::from_value(
+        json!({"title":"Absent","boundary":{"kind":"component"},"evidence":[{"path":"absent.rs","role":"implementation"}]}),
+    )?;
+    let preview = inspect_review(&store, &"absent".to_owned().try_into()?, Some(&absent), 13)?;
+    require(
+        preview.state == ReviewState::MissingEvidence
+            && matches!(
+                apply_review(
+                    &store,
+                    &ReviewRequest {
+                        change: ReviewAction::Propose { scope: absent },
+                        ..request(&preview, "bad", json!({"action":"claim"}))?
+                    },
+                    ReviewAuthority::Agent(&next),
+                    13
+                ),
+                Err(ServiceError::Review(ReviewError::Stale))
+            ),
+        "missing evidence admitted",
+    )
+}
+
+#[test]
+fn narrow_assignment_cannot_erase_or_extend_unassigned_evidence() -> Result<(), Box<dyn Error>> {
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let mut store = AtlasStore::open_for_project(&root.join("shop.db"), root)?;
+    publish(&mut store, "reference")?;
+    let reviewer = assignment(&store, None)?;
+    let link = model(&store, &reviewer)?;
+    let revise = json!({
+        "scope":"assignment","target":reviewer.target,"expected_revision":reviewer.assignment_revision,
+        "change":{"action":"revise","terms":{"outcome":"Review Orders","completion":"Report findings",
+            "scope":[{"kind":"file","path":"orders.rs"}]}}
+    });
+    let outcome = store.apply_memory_update(
+        decode_memory_request(&serde_json::to_vec(&revise)?)?,
+        &MemoryWriteAuthority::LocalOperator,
+        MemoryBudgetLimits::default(),
+        10,
+    )?;
+    let MemoryUpdateOutcome::Changed { revision, .. } = outcome else {
+        return Err(io::Error::other("scope revision failed").into());
+    };
+    let restricted = Reviewer {
+        assignment_revision: revision,
+        ..reviewer
+    };
+    let agent = ReviewAuthority::Agent(&restricted);
+    let orders = MemoryKey::try_from("orders".to_owned())?;
+    for (subject, scope) in [
+        (
+            &orders,
+            json!({"title":"Orders","boundary":{"kind":"component"},
+            "evidence":[{"path":"payments.rs","role":"implementation"}]}),
+        ),
+        (
+            &link,
+            json!({"title":"Orders calls Payments","boundary":{"kind":"relationship","from":"orders","to":"payments"},
+            "evidence":[{"path":"orders.rs","role":"caller"}]}),
+        ),
+    ] {
+        let proposed = serde_json::from_value(scope.clone())?;
+        let detail = inspect_review(&store, subject, Some(&proposed), 10)?;
+        let edit = request(&detail, "revise", json!({"action":"propose","scope":scope}))?;
+        require(
+            matches!(
+                apply_review(&store, &edit, agent, 10),
+                Err(ServiceError::Review(ReviewError::OutsideScope))
+            ),
+            "proposal escaped its previous or new assignment scope",
+        )?;
+    }
+    let ask = json!({"action":"claim"});
+    let claim = request(
+        &inspect_review(&store, &link, None, 10)?,
+        "broad",
+        ask.clone(),
+    )?;
+    require(
+        matches!(
+            apply_review(&store, &claim, agent, 10),
+            Err(ServiceError::Review(ReviewError::OutsideScope))
+        ),
+        "partial contract coverage admitted",
+    )?;
+    let current = change(&store, &orders, agent, "narrow", ask)?;
+    require(
+        current.state == ReviewState::InReview,
+        "authorized file rejected",
+    )
+}

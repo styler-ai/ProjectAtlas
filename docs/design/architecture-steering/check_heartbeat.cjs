@@ -1,7 +1,7 @@
+const checkout=require("./checkout.cjs");
 // Exercise the packaged loopback server without a browser's connection pool.
 const {execFileSync}=require("node:child_process");
-const {mkdtempSync,writeFileSync,rmSync}=require("node:fs");
-const {tmpdir}=require("node:os");
+const {writeFileSync,rmSync}=require("node:fs");
 const {resolve,join}=require("node:path");
 const {setTimeout:sleep}=require("node:timers/promises");
 const assert=require("node:assert/strict");
@@ -10,7 +10,7 @@ const {startCenter}=require("../../../plugins/projectatlas/scripts/center-host.c
 
 async function check(){
   const executable=resolve(process.argv[2]);
-  const cwd=mkdtempSync(join(tmpdir(),"atlas-heartbeat-"));
+  const cwd=checkout("atlas-heartbeat-");
   const cli=(args,data)=>JSON.parse(execFileSync(executable,["--format","json",...args],
     {cwd,input:JSON.stringify(data),env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}}));
   const save=value=>writeFileSync(join(cwd,"source.ts"),"export const value = "+value+";\n");

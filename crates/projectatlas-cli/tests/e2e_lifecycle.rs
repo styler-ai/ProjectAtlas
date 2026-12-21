@@ -381,7 +381,7 @@ fn bundled_hook_without_receipt_omits_guidance_and_path_execution() -> Result<()
             "Read the complete installed ProjectAtlas skill now: {}",
             skill.display()
         ))
-        || hook_config["hooks"]["SessionStart"][0]["matcher"] != "startup|resume|clear|compact"
+        || hook_config["hooks"]["SessionStart"][0]["matcher"] != "startup|resume|clear|compact|fork"
         || hook_config["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] != 30
         || !actual.contains("ProjectAtlas integration incomplete")
         || stdout.contains("shadow-projectatlas-should-not-run")

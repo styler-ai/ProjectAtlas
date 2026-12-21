@@ -515,7 +515,10 @@ fn clear_nontransferable_state(
              DELETE FROM worktree_usage_aggregates;
              DELETE FROM worktree_registrations;
              DELETE FROM usage_aggregate_revisions;
-             DELETE FROM health_resolutions;",
+             DELETE FROM health_resolutions;
+             DELETE FROM architecture_inputs;
+             DELETE FROM architecture_impact;
+             DELETE FROM architecture_reviews;",
         )?;
         crate::telemetry::reset_usage_storage_for_hydration(connection)?;
         crate::memory::clear_for_hydration(connection)?;
@@ -750,6 +753,8 @@ mod tests {
             "source memory assignment must exist before hydration",
         )?;
         let source_memory = source.memory_store_state()?;
+        let (publication, proposal) = crate::architecture::tests::proposal(&source)?;
+        let review = source.commit_review(publication, &proposal, None, 2)?;
         let control = IndexWorkControl::new(IndexCancellation::new(), None);
 
         let unreconciled =
@@ -797,6 +802,11 @@ mod tests {
         {
             let mut target = AtlasStore::open_for_project(&candidate_path, &target_root)?;
             let target_memory = target.memory_store_state()?;
+            require(
+                target.review_revision()? == projectatlas_core::memory::MemoryRevision::INITIAL
+                    && source.review_revision()? == review,
+                "review history must remain exclusive to the original checkout",
+            )?;
             require(
                 target_memory.project_instance == target_identity
                     && target_memory.sequence == projectatlas_core::memory::MemoryRevision::INITIAL

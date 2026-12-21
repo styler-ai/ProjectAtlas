@@ -655,6 +655,17 @@ fn exact_agent_lanes_hold_independent_revisions_and_revoke_shared_progress()
         NonZeroU32::new(4).ok_or_else(|| io::Error::other("nonzero page"))?,
     )?;
     let shared = serde_json::to_string(&both)?;
+    let active = store.active_assignment_projection(&target_a, assignment_a)?;
+    require(
+        both.contains(&active)
+            && matches!(
+                copies.active_assignment_projection(&target_a, assignment_a),
+                Err(crate::DbError::MemoryContract(
+                    MemoryContractError::ScopeNotAdmitted
+                ))
+            ),
+        "exact assignment must use the same public projection in the correct checkout",
+    )?;
     require(
         both.len() == 2 && !shared.contains("private constraint") && !shared.contains(private),
         "assignment projection must exclude private terms and progress",

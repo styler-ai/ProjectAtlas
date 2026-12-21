@@ -1,16 +1,16 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise the packaged browser with a private checkout and real graph publication.
 const { chromium } = require("playwright");
 const { execFileSync } = require("node:child_process");
-const { mkdtempSync, writeFileSync, rmSync } = require("node:fs");
-const { tmpdir } = require("node:os");
+const { writeFileSync, rmSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { once } = require("node:events");
 const assert = require("node:assert/strict");
 
 // Start the MCP process on a different indexed root to verify per-call selection.
 async function mcpEvidence(executable, options, args) {
-  const other = mkdtempSync(join(tmpdir(),"atlas-control-"));
+  const other = checkout("atlas-control-");
   const control = {...options, cwd:other};
   let host;
   try {
@@ -57,7 +57,7 @@ async function verifyMcp(executable, options, args, expected) {
 
 async function check() {
   const executable = resolve(process.argv[2]);
-  const cwd = mkdtempSync(join(tmpdir(), "atlas-browser-"));
+  const cwd = checkout("atlas-browser-");
   const options = { cwd, env: {...process.env, PROJECTATLAS_NO_TELEMETRY:"1"} };
   const cli = (...args) => JSON.parse(execFileSync(executable, ["--format","json",...args], options));
   let browser, service, page;

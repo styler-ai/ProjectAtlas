@@ -34,7 +34,7 @@ pub(crate) fn schema_inspection_count() -> usize {
 }
 
 /// Current `SQLite` schema version supported by this crate.
-pub(crate) const SCHEMA_VERSION: i64 = MEMORY_SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = ARCHITECTURE_REVIEW_SCHEMA_VERSION;
 /// Released 0.3.26 schema accepted by the migration inventory.
 pub(crate) const PREVIOUS_SCHEMA_VERSION: i64 = 8;
 /// First internal schema with explicit publication invalidation.
@@ -69,6 +69,8 @@ const GRAPH_IDENTITY_REJECTION_FACT_INDEX_SCHEMA_VERSION: i64 = 22;
 const WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION: i64 = 23;
 /// First schema with independently revised authored Memory Atlas state.
 const MEMORY_SCHEMA_VERSION: i64 = 24;
+/// Checkout-scoped architecture reviews and conditional request receipts.
+const ARCHITECTURE_REVIEW_SCHEMA_VERSION: i64 = 25;
 /// Metadata key for the durable schema version.
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
 /// Metadata key for the owning project root.
@@ -215,6 +217,11 @@ const MIGRATIONS: &[Migration] = &[
         from: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
         to: MEMORY_SCHEMA_VERSION,
         apply: crate::memory::create_schema,
+    },
+    Migration {
+        from: MEMORY_SCHEMA_VERSION,
+        to: ARCHITECTURE_REVIEW_SCHEMA_VERSION,
+        apply: crate::architecture::create_schema,
     },
 ];
 
@@ -364,6 +371,8 @@ static WORKTREE_NATIVE_IDENTITY_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaCont
     OnceLock::new();
 /// Frozen schema contract immediately before Memory Atlas storage.
 static MEMORY_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaContract> = OnceLock::new();
+/// Frozen schema contract immediately before architecture reviews.
+static REVIEW_PREDECESSOR_SCHEMA_CONTRACT: OnceLock<SchemaContract> = OnceLock::new();
 
 /// Immutable physical schema emitted by the released 0.3.26 runtime.
 #[cfg(test)]
@@ -2542,8 +2551,8 @@ fn create_fresh(
     expected_root: Option<&str>,
     expected_identity: Option<&CanonicalProjectRoot>,
 ) -> DbResult<()> {
-    create_native_worktree_schema(connection)?;
-    crate::memory::create_schema(connection)?;
+    create_review_predecessor_schema(connection)?;
+    crate::architecture::create_schema(connection)?;
     set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
     set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
     crate::telemetry::initialize_empty_storage(connection)?;
@@ -2976,7 +2985,10 @@ pub(crate) fn drop_worktree_native_identity_schema(connection: &Connection) -> D
 #[cfg(test)]
 pub(crate) fn drop_memory_atlas_schema(connection: &Connection) -> DbResult<()> {
     connection.execute_batch(
-        "DROP TABLE IF EXISTS memory_atlas_handoffs;
+        "DROP TABLE IF EXISTS architecture_inputs;
+         DROP TABLE IF EXISTS architecture_impact;
+         DROP TABLE IF EXISTS architecture_reviews;
+         DROP TABLE IF EXISTS memory_atlas_handoffs;
          DROP TABLE IF EXISTS memory_atlas_checkpoints;
          DROP TABLE IF EXISTS memory_atlas_assignments;
          DROP TABLE IF EXISTS memory_atlas_facts;
@@ -3116,6 +3128,7 @@ fn validate_schema_shape(connection: &Connection, state: SchemaState) -> DbResul
                     worktree_native_identity_predecessor_schema_contract()?
                 }
                 WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION => memory_predecessor_schema_contract()?,
+                MEMORY_SCHEMA_VERSION => review_predecessor_schema_contract()?,
                 found => {
                     return Err(DbError::SchemaVersion {
                         found,
@@ -3496,10 +3509,27 @@ fn schema_contract() -> DbResult<&'static SchemaContract> {
         return Ok(contract);
     }
     let connection = Connection::open_in_memory()?;
-    create_native_worktree_schema(&connection)?;
-    crate::memory::create_schema(&connection)?;
+    create_review_predecessor_schema(&connection)?;
+    crate::architecture::create_schema(&connection)?;
     let contract = read_schema_contract(&connection)?;
     Ok(SCHEMA_CONTRACT.get_or_init(|| contract))
+}
+
+/// Create the schema shared by RC1 and the base of a fresh installation.
+fn create_review_predecessor_schema(connection: &Connection) -> DbResult<()> {
+    create_native_worktree_schema(connection)?;
+    crate::memory::create_schema(connection)
+}
+
+/// Build the frozen schema-24 contract without the new review table.
+fn review_predecessor_schema_contract() -> DbResult<&'static SchemaContract> {
+    if let Some(contract) = REVIEW_PREDECESSOR_SCHEMA_CONTRACT.get() {
+        return Ok(contract);
+    }
+    let connection = Connection::open_in_memory()?;
+    create_review_predecessor_schema(&connection)?;
+    let contract = read_schema_contract(&connection)?;
+    Ok(REVIEW_PREDECESSOR_SCHEMA_CONTRACT.get_or_init(|| contract))
 }
 
 /// Build the frozen schema-23 contract immediately before Memory Atlas.
@@ -4264,10 +4294,14 @@ mod tests {
         fs::create_dir(&other)?;
         let identity = CanonicalProjectRoot::from_path(&root)?;
         let other_identity = CanonicalProjectRoot::from_path(&other)?;
-        for version in CANONICAL_ROOT_SCHEMA_VERSION..=WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+        for version in CANONICAL_ROOT_SCHEMA_VERSION..SCHEMA_VERSION {
             let database = temp.path().join(format!("native-predecessor-{version}.db"));
             let store = AtlasStore::open_for_project(&database, &root)?;
-            if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
+            if version == MEMORY_SCHEMA_VERSION {
+                store
+                    .connection
+                    .execute_batch("DROP TABLE architecture_inputs; DROP TABLE architecture_impact; DROP TABLE architecture_reviews;")?;
+            } else if version == WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION {
                 drop_memory_atlas_schema(&store.connection)?;
             } else {
                 drop_worktree_native_identity_schema(&store.connection)?;
@@ -4355,6 +4389,62 @@ mod tests {
     }
 
     #[test]
+    fn review_migration_preserves_authored_memory_on_failure_and_retry()
+    -> Result<(), Box<dyn Error>> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let database = root.join("memory.db");
+        let store = AtlasStore::open_for_project(&database, root)?;
+        let goal = serde_json::json!({
+            "scope": "shared_context", "expected_revision": "0",
+            "upsert": [{"key":"intent","summary":"Preserve reviewed decisions","review":"reviewed",
+                "lifecycle":{"state":"current"},"body":{"kind":"project_goal"}}]
+        });
+        store.apply_memory_update(
+            projectatlas_core::memory::decode_memory_request(&serde_json::to_vec(&goal)?)?,
+            &crate::MemoryWriteAuthority::LocalOperator,
+            projectatlas_core::memory::MemoryBudgetLimits::default(),
+            100,
+        )?;
+        let memory = store.memory_store_state()?;
+        store
+            .connection
+            .execute_batch("DROP TABLE architecture_inputs; DROP TABLE architecture_impact; DROP TABLE architecture_reviews;")?;
+        set_metadata(
+            &store.connection,
+            SCHEMA_VERSION_KEY,
+            &MEMORY_SCHEMA_VERSION.to_string(),
+        )?;
+        drop(store);
+        let connection = Connection::open(&database)?;
+        configure_writable(&connection)?;
+        let expected = normalize_native_path_display(root);
+        let before = current_schema_snapshot(&connection)?;
+        connection.execute_batch(
+            "CREATE TEMP TRIGGER refuse_review_schema BEFORE UPDATE OF value ON metadata
+             WHEN OLD.key = 'schema_version' BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )?;
+        if !matches!(
+            initialize(&connection, Some(&expected)),
+            Err(DbError::Sqlite(_))
+        ) || current_schema_snapshot(&connection)? != before
+        {
+            return Err(io::Error::other("partial review migration changed RC1").into());
+        }
+        connection.execute_batch("DROP TRIGGER refuse_review_schema")?;
+        initialize(&connection, Some(&expected))?;
+        drop(connection);
+        let ready = AtlasStore::open_read_only_for_project(&database, root)?;
+        if ready.memory_store_state()? != memory
+            || memory.usage.rows != 1
+            || ready.review_revision()? != projectatlas_core::memory::MemoryRevision::INITIAL
+        {
+            return Err(io::Error::other("review upgrade changed authored memory").into());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn memory_migration_from_native_worktree_schema_is_atomic_and_preserves_generation()
     -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
@@ -4402,7 +4492,7 @@ mod tests {
             attempted,
             Err(DbError::SchemaVersion {
                 found: WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION,
-                expected: MEMORY_SCHEMA_VERSION
+                expected: SCHEMA_VERSION
             })
         ) || fs::read(&database)? != before_open
         {
@@ -4733,7 +4823,6 @@ mod tests {
 
     #[test]
     fn foreign_internal_prefix_lookalikes_are_not_initialized() -> Result<(), Box<dyn Error>> {
-        let temp = tempfile::tempdir()?;
         for (name, view_only) in [
             ("sqlitex_foreign_view", true),
             ("ordinary_foreign", false),
@@ -4742,6 +4831,8 @@ mod tests {
             ("sqlite☃foreign", false),
             ("sqlite!foreign", false),
         ] {
+            // Case variants must not share a file on case-insensitive volumes.
+            let temp = tempfile::tempdir()?;
             let database = temp.path().join(format!("{name}.db"));
             {
                 let connection = Connection::open(&database)?;
@@ -6005,6 +6096,21 @@ mod tests {
         Ok(())
     }
 
+    /// Prepare a fixture from before worktree, root identity and authored review storage.
+    #[cfg(windows)]
+    fn drop_worktree_control_schema(connection: &Connection) -> DbResult<()> {
+        drop_memory_atlas_schema(connection)?;
+        connection.execute_batch(
+            "DROP TABLE usage_instance_worktree_origins;
+             DROP TABLE worktree_usage_aggregates;
+             DROP TABLE worktree_registrations;
+             DROP TABLE usage_aggregate_revisions;
+             DROP TABLE project_root_identity;
+             DROP TABLE IF EXISTS graph_identity_rejections;",
+        )?;
+        Ok(())
+    }
+
     #[cfg(windows)]
     #[test]
     fn lexical_schema_upgrade_preserves_identity_and_authored_purpose_only()
@@ -6019,15 +6125,9 @@ mod tests {
             [],
             |row| row.get::<_, Vec<u8>>(0),
         )?;
+        drop_worktree_control_schema(&store.connection)?;
         store.connection.execute_batch(
-            "DROP TABLE file_content_classifications;
-             DROP INDEX idx_nodes_path_kind;
-             DROP TABLE usage_instance_worktree_origins;
-             DROP TABLE worktree_usage_aggregates;
-             DROP TABLE worktree_registrations;
-             DROP TABLE usage_aggregate_revisions;
-             DROP TABLE project_root_identity;
-             DROP TABLE IF EXISTS graph_identity_rejections;",
+            "DROP TABLE file_content_classifications; DROP INDEX idx_nodes_path_kind;",
         )?;
         recreate_disposable_graph_projection(&store.connection, false)?;
         recreate_pre_selector_symbol_storage_for_test(&store.connection)?;
@@ -6156,13 +6256,9 @@ mod tests {
             [],
             |row| row.get::<_, Vec<u8>>(0),
         )?;
+        drop_worktree_control_schema(&store.connection)?;
         store.connection.execute_batch(
-            "DROP TABLE file_content_classifications;
-             DROP INDEX idx_nodes_path_kind;
-             DROP TABLE usage_instance_worktree_origins;
-             DROP TABLE worktree_usage_aggregates;
-             DROP TABLE worktree_registrations;
-             DROP TABLE usage_aggregate_revisions;",
+            "DROP TABLE file_content_classifications; DROP INDEX idx_nodes_path_kind;",
         )?;
         recreate_disposable_graph_projection(&store.connection, false)?;
         recreate_pre_selector_symbol_storage_for_test(&store.connection)?;
@@ -6185,9 +6281,6 @@ mod tests {
                  'Run the library.', 4, 4, NULL, 'tree-sitter', NULL
              );
              UPDATE project_identity SET active_generation = 3 WHERE singleton = 1;",
-        )?;
-        store.connection.execute_batch(
-            "DROP TABLE project_root_identity; DROP TABLE IF EXISTS graph_identity_rejections;",
         )?;
         set_metadata(&store.connection, INDEX_PUBLICATION_STATE_KEY, "complete")?;
         set_metadata(
@@ -6458,14 +6551,7 @@ mod tests {
             params![project_identity.as_slice(), dimension_id],
         )?;
         recreate_disposable_graph_projection(&store.connection, true)?;
-        store.connection.execute_batch(
-            "DROP TABLE usage_instance_worktree_origins;
-             DROP TABLE worktree_usage_aggregates;
-             DROP TABLE worktree_registrations;
-             DROP TABLE usage_aggregate_revisions;
-             DROP TABLE project_root_identity;
-             DROP TABLE IF EXISTS graph_identity_rejections;",
-        )?;
+        drop_worktree_control_schema(&store.connection)?;
         set_metadata(
             &store.connection,
             SCHEMA_VERSION_KEY,

@@ -126,6 +126,22 @@ For a new assignment, use the next worktree sequence followed by a hyphen and a 
 
 Ordinary scan, watch, and source-index repair preserve authored memory and purpose records. The legacy `atlas reset-index --apply` removes the local database file, including its authored state. Back up the database before that explicit reset if the worktree must retain its memory or purposes.
 
+## Recover and submit an architecture review
+
+At an architecture checkpoint or handoff, run `atlas architecture pending` in the exact checkout. Follow `next_after` with `--after` for more subjects and `next_after_path` with `--after-path` for changed files without a proposed owner. These are separate continuations. A page may contain no outstanding subjects and still have a continuation. The command works with the Center closed and hooks disabled. It starts no agent and performs no repair.
+
+If files changed since publication, `refresh_required` identifies the changes and `last_confirmed` contains the older queue. Follow `next` in the same checkout when authorized, then read the current queue again before reviewing. A failed identity or policy check still blocks the read.
+
+Run `atlas architecture pending --worktree feature` from the control checkout to compare its proposals with a registered sibling. Both publications must be current. The result names both projects and generations. It keeps outstanding control reviews and includes settled findings when cited files, approved purposes, callers or dependencies differ. Check the missing and incomplete references on each page. When `inbound_incomplete` is true, caller discovery is uncertain even on an empty page. This includes unresolved calls, incomplete coverage and checkouts above the 512-file comparison budget. Inspect the affected caller and the control overview before relying on an omitted finding. Continue with `--after` even if a page is empty. Read the original decision by subject in the control checkout and inspect the change in the named sibling. Matching evidence alone cannot verify behavior. Claims, decisions and grants stay with their original project.
+
+Use `atlas architecture overview` to see the proposed model. Inspect a subject with `atlas architecture inspect <subject>` or preview new evidence with `--scope <file>`. Read the cited implementation, callers, contracts and tests. Explain the responsibility, alternatives and uncertainty. Use `atlas architecture history <subject>` to check prior intent, including exceptions. Use `atlas architecture tasks --input -` with the current assignment target and revision for local checklist progress.
+
+An admitted agent submits `atlas architecture update --input -` with a JSON object containing `reviewer` and `request`. The reviewer supplies the assignment's `target` and `assignment_revision`. The request carries the exact `project_instance`, stable `subject`, unique `request_id`, `expected_revision`, `evidence_revision` and one `change`. Inspect the current revision before each transition. First propose a scope, then claim the review and assess it. Reuse an ID only to retry the same request. After a stale response or reassignment, read the current evidence and compare it with your draft.
+
+An operator can review and confirm a decision or a verification report at an interactive terminal with `atlas architecture confirm --input <file>`. Check the displayed project and request before entering the ID. A report records observed results and never executes a test command. Keep private reasoning, credentials and raw test output out of saved reports. See the [paired workflow](architecture-steering-center.md#review-a-component-or-relationship) and [executable request examples](design/architecture-steering/check_reviews.cjs).
+
+A user can [share one proposal](architecture-steering-center.md#share-a-selection-with-one-agent) with an admitted agent. Read it with `atlas center context --session <window>`. Only report a highlight after the named window acknowledges it. Treat unavailable access as a stop for that request. Never ask the user to paste a private link or credentials into chat.
+
 ## Purpose maintenance during an agent task
 
 Act on an actionable low-scope purpose handoff for your assigned work. Before handoff, verify folder or file purposes affected by a responsibility change with current source and graph evidence. Correct them through `atlas purpose set`, `atlas_purpose_set`, or the bounded review workflow. Use `atlas watch --once` when ordinary source changes need incremental refresh. The packaged readiness hook prompts this practice, and the reviewed purpose changes remain explicit.
@@ -753,7 +769,7 @@ but their line ranges come from the deep symbol index and should be kept fresh b
 
 ProjectAtlas ships public agent guidance through repository docs and the packaged plugin skill.
 The packaged Codex plugin registers its read-only readiness command for root `SessionStart`
-startup/resume/clear/compaction and `SubagentStart`. On those events, it checks the manifest
+on startup, resume, clear, compaction and fork, and for `SubagentStart`. On those events, it checks the manifest
 version and a safe readiness receipt against the installed package guidance and skill asset hashes.
 When that package check passes, it prints the package-bound routing reminder and skill path. Project
 readiness remains incomplete until the separate project-root, runtime, database, generated config,
@@ -761,8 +777,9 @@ and Codex registration checks pass; the hook does not run Atlas commands during 
 or invalid receipts, or damaged package assets, suppress the guidance and path. The subagent event
 reuses the same package-bound scripts and instructions; it does not initialize, scan, or rebind
 project state.
-The current Codex 0.162.1 hook contract supports root `SessionStart` context on startup and
-compaction, and `SubagentStart` context when a child starts. The packaged Windows command explicitly
+A [fork](https://learn.chatgpt.com/docs/hooks) starts a separate thread. Recover the exact checkout and assignment before reading or publishing. A fork inherits no steering permission.
+
+The packaged Windows command explicitly
 uses the Windows PowerShell executable under `SystemRoot`; it does not resolve a bare executable from
 the session directory. This command requires PowerShell interpretation. When the hook is launched
 through CMD, it does not provide automatic guidance; read the installed skill manually.

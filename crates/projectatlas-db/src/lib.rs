@@ -1,5 +1,6 @@
 //! Purpose: Persist `ProjectAtlas` 3 indexes in `SQLite`.
 
+pub mod architecture;
 mod content_classification;
 mod database_file_identity;
 mod derived_snapshot;
@@ -191,6 +192,15 @@ pub enum DbError {
     /// `SQLite` operation failed.
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// Another author changed the subject or its evidence before commit.
+    #[error("architecture review changed; read current evidence and retry")]
+    ReviewConflict,
+    /// Request identities can be retried only for the original operation and actor.
+    #[error("architecture request id was already used for a different operation")]
+    ReviewRequestReused,
+    /// Stored review data or a submitted record violates a storage invariant.
+    #[error("invalid or oversized architecture review record")]
+    ReviewInvalid,
     /// One Memory Atlas request violates a shared typed contract.
     #[error(transparent)]
     MemoryContract(#[from] projectatlas_core::memory::MemoryContractError),
@@ -1034,6 +1044,8 @@ pub struct IndexPublicationGuard<'store> {
     contract: PublicationContract,
     /// Generation visible before this publication began.
     previous_generation: IndexGeneration,
+    /// Source and prior graph endpoints captured before replacement, if applicable.
+    review_delta: bool,
     /// Whether a full scan replacement still needs absent-projection cleanup.
     scan_replacement_pending: bool,
     /// Whether drop must roll the transaction back.
@@ -1062,9 +1074,9 @@ pub struct AtlasStore {
     library_usage_instances: RefCell<HashMap<String, Option<UsageInstanceId>>>,
 }
 
-/// Caller-owned purpose mutation transaction with an explicit commit boundary.
+/// Caller-owned source-dependent mutation transaction with an explicit commit boundary.
 ///
-/// Purpose adapters keep this guard alive while they revalidate saved-source
+/// Purpose and review adapters keep this guard alive while they revalidate saved-source
 /// admission. Dropping it before [`Self::commit`] rolls the mutation back.
 pub struct PurposeMutationTransaction<'connection> {
     /// Immediate transaction rolled back on drop until the caller accepts the mutation.
@@ -1072,7 +1084,7 @@ pub struct PurposeMutationTransaction<'connection> {
 }
 
 impl PurposeMutationTransaction<'_> {
-    /// Commit the admitted purpose mutation.
+    /// Commit the admitted mutation.
     ///
     /// # Errors
     ///
@@ -1273,18 +1285,31 @@ impl IndexPublicationGuard<'_> {
     ///
     /// Returns an error if generation metadata is invalid, a projection-only
     /// refresh no longer matches its established contract, or commit fails.
-    pub fn complete(mut self) -> DbResult<()> {
+    pub fn complete(self) -> DbResult<()> {
+        self.complete_controlled(None)
+    }
+
+    /// Validate and commit the complete generation with cooperative cancellation.
+    ///
+    /// # Errors
+    /// As for [`Self::complete`], including cancellation before the commit.
+    pub fn complete_controlled(mut self, control: Option<&IndexWorkControl>) -> DbResult<()> {
         if self.scan_replacement_pending {
             return Err(DbError::ScanReplacementIncomplete);
         }
-        content_classification::validate_complete_file_content_classifications(
-            &self.store.connection,
-        )?;
-        repository_graph::validate_complete_document_unresolved_reasons(&self.store.connection)?;
         let next_generation = self
             .previous_generation
             .checked_next()
             .ok_or(DbError::PublicationGenerationOverflow)?;
+        let connection = &self.store.connection;
+        with_sqlite_read_progress(connection, control, IndexWorkStage::Publication, || {
+            content_classification::validate_complete_file_content_classifications(connection)?;
+            repository_graph::validate_complete_document_unresolved_reasons(connection)?;
+            if self.review_delta {
+                architecture::impact::publish(connection, next_generation)?;
+            }
+            Ok(())
+        })?;
         match &self.contract {
             PublicationContract::Full(contract_fingerprint) => {
                 set_metadata(
@@ -1316,6 +1341,9 @@ impl IndexPublicationGuard<'_> {
             INDEX_PUBLICATION_STATE_KEY,
             IndexPublicationState::Complete.as_str(),
         )?;
+        if let Some(control) = control {
+            control.check(IndexWorkStage::Publication)?;
+        }
         self.store.connection.execute_batch("COMMIT")?;
         self.active = false;
         Ok(())
@@ -1715,6 +1743,14 @@ impl AtlasStore {
     /// Returns an error when mutation is unavailable, the binding changed, or
     /// `SQLite` cannot start the transaction.
     pub fn begin_purpose_mutation(&self) -> DbResult<PurposeMutationTransaction<'_>> {
+        self.begin_source_mutation()
+    }
+
+    /// Hold a conditional source-dependent write until the caller verifies saved files.
+    ///
+    /// # Errors
+    /// Refuses a read snapshot, changed binding or unavailable writer.
+    pub fn begin_source_mutation(&self) -> DbResult<PurposeMutationTransaction<'_>> {
         self.require_mutation_scope()?;
         let transaction =
             rusqlite::Transaction::new_unchecked(&self.connection, TransactionBehavior::Immediate)?;
@@ -1818,6 +1854,14 @@ impl AtlasStore {
     /// Returns an error before schema creation or migration if the database is
     /// absent, incompatible, or does not bind to the exact selected project.
     pub fn open_current_for_memory(path: &Path, root: &Path) -> DbResult<Self> {
+        Self::open_current_for_project(path, root)
+    }
+
+    /// Open writable exact-root storage without initializing or migrating it.
+    ///
+    /// # Errors
+    /// Refuses missing storage, incompatible schemas and wrong-root bindings.
+    pub fn open_current_for_project(path: &Path, root: &Path) -> DbResult<Self> {
         let expected = CanonicalProjectRoot::from_path(root)?;
         Self::open_with_binding_requirement(
             path,
@@ -2098,6 +2142,12 @@ impl AtlasStore {
         Ok(self
             .connection
             .query_row("PRAGMA data_version", [], |row| row.get(0))?)
+    }
+
+    /// Return whether a caller already owns a transaction, including an immediate write.
+    #[must_use]
+    pub fn has_active_transaction(&self) -> bool {
+        !self.connection.is_autocommit()
     }
 
     /// Return whether this store currently owns an open read snapshot.
@@ -2939,6 +2989,7 @@ impl AtlasStore {
             store: self,
             contract,
             previous_generation,
+            review_delta: false,
             scan_replacement_pending: false,
             active: true,
         })
@@ -4783,6 +4834,30 @@ impl AtlasStore {
             .ok_or_else(|| DbError::PathNotIndexed {
                 path: path.to_string(),
             })
+    }
+
+    /// Stream one ordered comparison without retaining a second copy of the indexed tree.
+    /// Returns the number of decoded rows, including unchanged files.
+    ///
+    /// # Errors
+    /// Propagates storage, control and consumer failures.
+    pub fn visit_source_comparison(
+        &self,
+        nodes: &[Node],
+        control: &IndexWorkControl,
+        mut visit: impl FnMut(Option<&Node>, Option<&Node>) -> DbResult<()>,
+    ) -> DbResult<u64> {
+        let mut current = nodes.iter().peekable();
+        let mut decoded = 0_u64;
+        self.visit_source_nodes_controlled(control, |row| {
+            decoded = decoded.saturating_add(1);
+            row.compare_source_row(&mut current, &mut visit)
+        })?;
+        for node in current {
+            control.check(IndexWorkStage::RepositoryTraversal)?;
+            visit(Some(node), None)?;
+        }
+        Ok(decoded)
     }
 
     /// Visit live source-derived nodes in path order without loading authored metadata.
@@ -7239,6 +7314,8 @@ pub mod sqlite_progress_test_observer {
     pub enum SqliteReadProgressProbe {
         /// Cancel at the first repository traversal progress callback.
         CancelTraversal(projectatlas_core::IndexCancellation),
+        /// Cancel at the first publication progress callback.
+        CancelPublication(projectatlas_core::IndexCancellation),
         /// Hold the live relation-family callback until this work deadline.
         WaitForRelationDeadline(projectatlas_core::IndexWorkControl),
     }
@@ -7334,6 +7411,12 @@ pub mod sqlite_progress_test_observer {
             let stage = IndexWorkStage::RepositoryTraversal;
             match (&*probe, event) {
                 (
+                    SqliteReadProgressProbe::CancelPublication(cancellation),
+                    SqliteReadProgressEvent::CallbackEntered {
+                        stage: IndexWorkStage::Publication,
+                    },
+                )
+                | (
                     SqliteReadProgressProbe::CancelTraversal(cancellation),
                     SqliteReadProgressEvent::CallbackEntered {
                         stage: IndexWorkStage::RepositoryTraversal,
@@ -7374,7 +7457,7 @@ pub mod sqlite_progress_test_observer {
                     _,
                     SqliteReadProgressEvent::CallbackEvaluated {
                         interrupted: true,
-                        stage: IndexWorkStage::RepositoryTraversal,
+                        stage: IndexWorkStage::RepositoryTraversal | IndexWorkStage::Publication,
                     },
                 ) if observation.family_query_active
                     && observation.relation_deadline == RelationDeadline::LiveCallback =>
@@ -15890,7 +15973,7 @@ mod tests {
     }
 
     /// Build a representative Rust file node for store tests.
-    fn test_file_node(path: &str, hash: &str) -> Node {
+    pub(crate) fn test_file_node(path: &str, hash: &str) -> Node {
         Node {
             path: path.to_string(),
             kind: NodeKind::File,

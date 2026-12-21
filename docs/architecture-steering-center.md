@@ -4,7 +4,7 @@ Open Overview to see every admitted agent and subagent, their current task, stat
 
 Expand a task in Overview to see who reported it and when. A reported location describes the host or agent’s claim. **Show in architecture** requires a verified match. A GitHub issue opens in a new tab only when its assignment identifies the owner and repository. For an OpenSpec task, expand its number to find the change, checkout and checklist path. Confirm its current status in that checkout.
 
-In Token Savings, choose **Exact checkout** for local events. On the control checkout, **Repository · last sync** also includes synchronized totals from active and retired worktrees. Open a metric to inspect the estimate policy and coverage. For a day, week, month or year, open a period and expand a category to see signed savings, baseline and confidence. **Report fields** shows the underlying values. A negative estimate means the Atlas response cost more tokens than the baseline. Provider charges are unavailable.
+In Token Savings, choose **Exact checkout** for local events. On the control checkout, **Repository** synchronizes active worktrees while the report is visible and retains totals from retired worktrees. **Partial** names unavailable origins. Their retained values are historical. The last full sync time advances only when every active origin is available. Open a metric to inspect the estimate policy and coverage. For a day, week, month or year, open a period and expand a category to see signed savings, baseline and confidence. **Report fields** shows the underlying values. A negative estimate means the Atlas response cost more tokens than the baseline. Provider charges are unavailable.
 
 ## Start a session
 
@@ -76,6 +76,36 @@ In this Linux development run, the parent and a Terra High reviewer used separat
 
 In Overview, select an assignment and choose **Show published handoff**. Only this open detail subscribes to the agent’s public summary. Replacements and withdrawals update the panel independently of task or source changes. The panel hides unconfirmed text after a failed check, when the tab is hidden or when confirmation expires. Returning to the tab verifies the publication again. A new assignment requires a new selection. Choose **Hide published handoff** to stop checking.
 
+## Review a component or relationship
+
+The map can start from an agent proposal even when the checkout has no prepared catalog. For example, an agent can cite an Orders caller, a Payments handler, the request contract and both test files. The agent explains why those references describe a payment boundary. Rust checks the paths, assignment and evidence revision. A matching name alone cannot establish that the services communicate.
+
+Select the proposal to inspect the scope and prior judgments. After a relevant edit, the previous assessment remains available for comparison. An accepted exception stays in the history. A failed check leaves the concern open. A verified result requires both an explicit decision and successful checks covering the accepted scope.
+
+In a paired session, choose **Review with host**, check the checkout and subject, then **Share this review**. The parent matches the request in `center.reviews(slot)` and grants that window an agent session, architect or verifier role. The agent claims the review before assessing it. The architect can accept, request a correction, defer, dismiss or record an exception with a reason. The verifier reports which tests actually ran and their outcome. A draft stays in the window until confirmation. A changed revision requires a fresh inspection.
+
+The [Orders and Payments walkthrough](design/architecture-steering/check_reviews.cjs) exercises both the local commands and the paired calls. For work with the Center closed, follow [architecture review in the agent guide](agent-integration.md#recover-and-submit-an-architecture-review).
+
+### Share a selection with one agent
+
+Select **Share selection** on a proposal. If you also want the agent to point to it, check **Allow one highlight in this window**. Choose **Share selection now**. Compare the window ID, checkout, subject and revision with the host request before approving it. Leave the window visible. **Stop sharing** ends access. Changing the selection, checkout or model also ends sharing. A lost connection can leave the last grant active for up to three seconds after the last check-in. Share again after five minutes.
+
+The parent finds the matching request in `await center.reviews(slot)`. For the assigned, active recipient it can call `await center.grant(window, {role: "guide", session: lane.binding.session, navigate: false})`. Allow `navigate: true` only with the user's explicit consent in that window. Pass the JSON encoding of `lane.binding` privately as `PROJECTATLAS_CENTER_BINDING` to the approved child process only. Keep the parent and browser credentials separate. The full public window ID identifies the request. It grants no access by itself.
+
+In the admitted checkout run `atlas --format json center context --session <window>`. Check the returned project, generation, model and selection. When highlighting is allowed, send a JSON object with a fresh `request_id`, the returned `model`, and the selection's `subject` and `revision` to `atlas --format json center navigate --session <window> --input -`. Wait for `rendered: true` before reporting success. Retry the same request if its status is uncertain. Other windows keep their selection and camera. A guide cannot assess, accept or verify a review.
+
+An MCP Apps host can launch `atlas center embed --session <window>` over stdio with the same private grant. `atlas_center_show` loads the selected proposal in the shared renderer. The app rechecks permission through `atlas_center_context`. The same one-highlight limit applies to `atlas_center_navigate`. This server exposes no checkout picker, general repository tools, review history or unsent draft. An unavailable Center requires a fresh check of the checkout and permission. It never opens a replacement window.
+
+## Follow task progress
+
+Select an assignment in Overview and expand **Task progress**. Assigned and overall counts come from the selected checkout's indexed OpenSpec checklist. Expand the other tasks for context. A checkbox never accepts an architecture decision. A missing, ambiguous or incomplete source stays visible.
+
+GitHub access is optional. A parent can supply `readIssue: adapter.githubIssues(token)` to `startCenter` using its own read credential, or omit the token for a public issue. Keep that credential private. The assignment must explicitly name the repository and issue. For mirror comparison, the top-level `repository` object in `openspec/issue-map.json` must identify the same `owner` and `name`. Existing unqualified maps still supply local progress.
+
+1. Choose **Connect** for the issue. The parent inspects `center.tracker.windows(slot)` and approves only the intended window and issue with `center.tracker.grant(window, slot)`.
+2. Authorized views share a conditional read within the same host session. Visible views check about once a minute. **Refresh issue** honors server delays. A failed request retains the last confirmed state and backs off up to five minutes, or longer if requested. A permission refusal removes cached issue details.
+3. Use **Disconnect** or `center.tracker.revoke(window, slot)` to withdraw access. A hidden or closed reader stops renewing requests. Approval expires after five minutes. Neither source writes to the other.
+
 ## Repeat the browser checks
 
 Use a native candidate, Node and a checkout containing the matching catalog and plugin. Install the locked Playwright dependency and Chromium shell in the test directory. Set `PROJECTATLAS_NATIVE` to the absolute path of the executable. Run these checks from the repository root in Bash.
@@ -88,14 +118,14 @@ set -e
   npm run install-browser
   node check_process.cjs
 )
-for check in camera density workspace worktrees recovery platform graph heartbeat handoff
+for check in browser_exit camera density workspace reviews worktrees recovery platform graph heartbeat handoff
 do
   node "docs/design/architecture-steering/check_$check.cjs" "$PROJECTATLAS_NATIVE"
 done
 node docs/design/architecture-steering/check_fanout.cjs "$PROJECTATLAS_NATIVE" "" --graph-only
 ```
 
-To test the installer path after that setup, run `PROJECTATLAS_TEST_CENTER_BROWSER=1 cargo test --locked -p projectatlas-cli plugin_installer_writes_real_harness_configs --test e2e_delivery`. The test selects the native executable from the generated host configuration and runs the same ten checks. Release rehearsal runs those checks from the packaged CLI contract against the digest-verified executable on each platform. The installer process supervisor gives each check three minutes and retires its process group or Windows job on exit. The staged npm check also exercises the local server with the materialized executable. These checks cover automated fixture actors. Verify live host delivery separately with a real parent and child.
+To test the installer path after that setup, run `PROJECTATLAS_TEST_CENTER_BROWSER=1 cargo test --locked -p projectatlas-cli plugin_installer_writes_real_harness_configs --test e2e_delivery`. The test selects the native executable from the generated host configuration and runs the same browser checks. Release rehearsal runs those checks from the packaged CLI contract against the digest-verified executable on each platform. The installer process supervisor gives each check three minutes and retires its process group or Windows job on exit. The staged npm check also exercises the local server with the materialized executable. These checks cover automated fixture actors. Verify live host delivery separately with a real parent and child.
 
 These checks create disposable checkouts. The camera test copies the real ProjectAtlas catalog and exercises its layout without depending on the working index. The workspace and worktree tests use small source fixtures to verify exact bindings, remapping and assignment isolation. Keep installed-runtime walkthroughs and resource measurements separate.
 
@@ -136,27 +166,29 @@ The earlier [landscape](design/architecture-steering/enterprise-landscape.png), 
 
 The app renders versioned structured views on its own interactive canvas. Mermaid remains an optional import format. The diagrams on this page document the design.
 
-The following planning diagram describes the ownership boundaries. The authored catalog controls the views and their links. Current source evidence verifies a mapping. The viewer presents admitted activity over that map. Switch between System, Flow, Sequence, UML, and Platform without leaving Architecture. The overview brings the software and platform boundaries together through verified links.
+The current checkout verifies the agent proposal and any optional authored views. The Center overlays admitted activity, even when Follow is off. A file edit can make a review stale. Only an explicit checkpoint asks the agent for a new assessment. Task progress and token accounting have their own sources and revision checks.
 
 ```mermaid
 flowchart LR
-    Catalog["Authored view catalog"] --> Canvas["Architecture canvas"]
-    Current["Current checkout source"] --> Mapping["Typed architecture mapping"]
-    Infra["Terraform and Kubernetes declarations"] --> Mapping
-    Mapping --> Canvas
-    Canvas --> Detail["Linked detail view"]
-    Detail --> Selector["Exact source selector"]
-    Selector --> Evidence["ProjectAtlas source evidence"]
-    Memory["Memory Atlas assignments"] --> Overlay["Activity projection"]
-    Host["Supported host activity"] --> Overlay
-    Worktree["Scoped worktree changes"] --> Overlay
-    Catalog --> Overlay
-    Evidence --> Overlay
-    Overlay --> Canvas
-    Overlay --> Overview["Agent overview and current tasks"]
-    Evidence --> Graph["Code and documentation graph"]
-    Telemetry["Scoped token report"] --> Savings["Token Savings"]
+    Code["Files and contracts"] --> Index["Checkout index"]
+    Index --> Graph["Code and Docs Graph"]
+    Index --> Bind["Verify references"]
+    Catalog["Optional view catalog"] --> Bind
+    Reviews["Proposals and reviews"] --> Bind
+    Bind --> Canvas["Architecture"]
+    Host["Host reports"] --> Activity["Agent activity"]
+    Memory["Active assignments"] --> Activity
+    Activity --> Canvas
+    Activity --> Overview["Overview"]
+    Memory --> Tasks["Task progress"]
+    Local["OpenSpec checklist"] --> Tasks
+    Remote["Authorized issue read"] --> Tasks
+    Tasks --> Overview
+    Usage["Worktree usage"] --> Sync["Synchronize changes"]
+    Sync --> Savings["Token Savings"]
 ```
+
+See the [review lifecycle](../openspec/changes/share-rust-review-and-freshness-services/design.md#architecture-diagrams) for publication, assessment, decisions and verification.
 
 ## Following live work in Architecture
 

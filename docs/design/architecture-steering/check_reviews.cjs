@@ -1,0 +1,408 @@
+"use strict";
+// No authored catalog and no code import. The only link is the proposed API contract.
+const checkout=require("./checkout.cjs");
+const { chromium }=require("playwright");
+const { startCenter,recipient }=require("../../../plugins/projectatlas/scripts/center-host.cjs");
+const {execFileSync,spawnSync}=require("node:child_process");
+const {writeFileSync,rmSync}=require("node:fs");
+const {resolve,join}=require("node:path");
+const assert=require("node:assert/strict");
+
+async function check(){
+  const exe=resolve(process.argv[2]);
+  const cwd=checkout("atlas-review-");
+  let server,browser;
+  function cli(args,data) {
+    return JSON.parse(execFileSync(exe,["--format","json",...args],
+      {cwd,input:JSON.stringify(data),timeout:30000,encoding:"utf8"}));
+  }
+  const inspect=(id="reference",scope)=>cli(["architecture","inspect",id,...scope?["--scope","-"]:[]],scope);
+  function request({project_instance,subject,revision:expected_revision,evidence_revision},request_id,change){
+    return {project_instance,subject,expected_revision,evidence_revision,request_id,change};
+  }
+  const button=(page,name)=>page.getByRole("button",{name,exact:true});
+  const inspector=page=>page.locator("#details");
+  const errors=[],tabs=[];
+  const launch=async()=>{
+    server=await startCenter({executable:exe,cwd});
+    browser=await chromium.launch();
+    for(const width of [1440,1080]){
+      const page=await browser.newPage({viewport:{width,height:900},reducedMotion:"reduce"});
+      tabs.push(page);
+      page.on("pageerror",error=>errors.push(error.message));
+      page.on("response",async response=>{
+        if(!response.url().endsWith("/api") || !response.ok())return;
+        const body=await response.text().catch(()=>"");
+        if(body.includes("private-judgment") || body.includes("private-assignment"))errors.push("Private data disclosed");
+      });
+      page.setDefaultTimeout(7500);
+      await page.goto(server.url);
+      await button(page,"Architecture").click();
+      await page.locator('[data-key="@reference"]').click();
+      await button(page,"Review with host").waitFor();
+      assert.equal(await page.locator(".entity").count(),3);
+      assert.equal(await page.locator(".connector").count(),1);
+      const link=await page.locator('[data-key="@reference"]').boundingBox();
+      const target=await page.locator('[data-key="payments"]').boundingBox();
+      const source=await page.locator('[data-key="orders"]').boundingBox();
+      assert.ok(link.height<source.height,"Long proposal title obscured the diagram");
+      assert.match(await inspector(page).locator("h2").innerText(),/POST \/v1\/charges/);
+      assert.ok(target.x-link.x-link.width>link.height/4,"Payment arrow must remain visible beside its label");
+    }
+  };
+  const visible=async label=>Promise.all(tabs.map(page=>inspector(page).getByText(label,{exact:true}).first().waitFor()));
+  async function checkGuidance(lane,detail) {
+    const {binding}=lane;
+    let sequence=0;
+    const [page,other]=tabs;
+    const pair=async navigate=>{
+      await lane.observe({sequence:++sequence,status:"active",file:"orders.cjs",current:"Compare contract",open:[]});
+      await button(page,"Share selection").click();
+      if(navigate) await page.getByLabel("Allow one highlight in this window").check();
+      await button(page,"Share selection now").click();
+      await page.getByText(/Waiting for host approval/).waitFor();
+      const [context]=await server.reviews();
+      const grant={role:"guide",session:binding.session,navigate};
+      assert.equal(context.highlight_allowed,navigate);
+      await assert.rejects(server.grant(context.window,{role:"architect"}));
+      if(!navigate)await assert.rejects(server.grant(context.window,{...grant,navigate:true}));
+      await server.grant(context.window,grant);
+      await page.getByText(navigate?/Selection and highlight/:/Selection only/).waitFor();
+      return context.window;
+    };
+    const command=(window,data,credentials=binding)=>{
+      const args=["--format","json","center",data?"navigate":"context","--session",window];
+      if(data) args.push("--input","-");
+      const {stdout,stderr,status}=spawnSync(exe,args,{cwd,timeout:8500,encoding:"utf8",
+        input:JSON.stringify(data),env:{...process.env,PROJECTATLAS_CENTER_BINDING:JSON.stringify(credentials)}});
+      assert.ok(![binding.key,"private-assignment","private-judgment","http://"].some(s=>(stdout+stderr).includes(s)));
+      if(status===0)return JSON.parse(stdout);
+      assert.equal(status,1);
+      assert.match(stderr,/Center unavailable/);
+      assert.equal(stdout,"");
+      return null;
+    };
+    const selection=await pair(false);
+    const {window,model,selection:summary,project_instance,generation,navigate}=command(selection);
+    assert.equal(window,selection);
+    assert.equal(project_instance,detail.project_instance);
+    assert.equal(generation,detail.generation);
+    assert.equal(summary.evidence_revision,detail.evidence_revision);
+    assert.equal(summary.subject,"reference");
+    assert.deepEqual(summary.boundary,{kind:"relationship",from:"orders",to:"payments"});
+    assert.equal(navigate,false);
+    assert.ok(!summary.events);
+    const nav={request_id:"show-contract",subject:summary.subject,revision:summary.revision,model};
+    assert.equal(command(selection,nav),null);
+    await button(page,"Stop sharing").click();
+    await page.locator("dialog.paired").waitFor({state:"detached"});
+    assert.equal(command(selection),null);
+    const guide=await pair(true);
+    // An ordinary shell command can wake the observer even with unchanged evidence.
+    const checking=route=>route.request().postDataJSON().op==="workspace"
+      ? route.fulfill({json:{checkouts:[{alias:"main",status:"Reconciling"}]}})
+      : route.continue();
+    await page.route("**/api",checking);
+    await page.locator("#health").filter({hasText:"Reconciling"}).waitFor();
+    await page.unroute("**/api",checking);
+    await page.locator("#health").filter({hasText:"Current"}).waitFor();
+    assert.ok(await button(page,"Stop sharing").isVisible(),"A recheck of the same model revoked the selection");
+    await lane.observe({sequence:++sequence,status:"active",file:"orders.cjs",current:"Compare contract",open:[]});
+    const camera=tab=>tab.locator(".diagram").first().evaluate(el=>el.style.transform);
+    const before=await Promise.all(tabs.map(camera));
+    assert.equal(command(guide,undefined,{...binding,key:"0".repeat(64)}),null);
+    assert.equal(command(guide,{...nav,subject:"inventory"}),null);
+    assert.equal(command(guide,{...nav,revision:"0"}),null);
+    assert.equal(command(guide,{...nav,model:"old"}),null);
+    const outline=()=>page.locator('[data-key="@reference"]').evaluate(el=>getComputedStyle(el).outlineColor);
+    const selectedColor=await outline();
+    const receipt=command(guide,nav);
+    assert.deepEqual(receipt,{window:guide,navigation:nav,rendered:true});
+    assert.deepEqual(command(guide,nav),receipt);
+    assert.equal(command(guide,{...nav,request_id:"again"}),null);
+    assert.equal(await page.locator('[data-key="@reference"].guided').count(),1);
+    assert.equal(await other.locator(".guided").count(),0);
+    assert.deepEqual(await Promise.all(tabs.map(camera)),before);
+    const original=await page.locator('[data-key="@reference"]').elementHandle();
+    await lane.observe({sequence:++sequence,status:"active",file:"payments.cjs",current:"Compare responder",open:[]});
+    await page.waitForFunction(old=>!old.isConnected,original);
+    await original.dispose();
+    assert.equal(await page.locator('[data-key="@reference"].guided').count(),1);
+    assert.notEqual(await outline(),selectedColor);
+    assert.equal(await other.locator(".guided").count(),0);
+    await require("./embedded.cjs")({browser,exe,cwd,binding,window:guide,expected:command(guide),receipt,
+      revoke:()=>server.revoke(guide)});
+    assert.equal(command(guide,nav),null);
+    await page.locator("dialog.paired").waitFor({state:"detached"});
+    assert.equal(await page.locator(".guided").count(),0);
+    const moved=await pair(true);
+    await page.locator('[data-key="inventory"]').click();
+    assert.equal(command(moved),null);
+    assert.equal(command(moved,nav),null);
+    assert.equal(await page.locator(".guided").count(),0);
+    await page.locator('[data-key="@reference"]').click();
+    const lost=await pair(true);
+    let dropped=false,release,started;
+    const heartbeat=new Promise(resolve=>{started=resolve;});
+    const held=new Promise(resolve=>{release=resolve;});
+    const disconnect=route=>{
+      const request=route.request().postDataJSON();
+      if(request.op==="reviews" && request.action==="status"){
+        started();
+        return held.then(()=>route.continue().catch(()=>{}));
+      }
+      if(request.op==="reviews" && request.action==="revoke"){
+        dropped=true;
+        return route.abort();
+      }
+      return route.continue();
+    };
+    await page.route("**/api",disconnect);
+    await Promise.race([heartbeat,page.waitForTimeout(4000).then(()=>{throw Error("No status check");})]);
+    await button(page,"Stop sharing").click();
+    release();
+    await page.waitForTimeout(3200); // Last delivered heartbeat expires even when revoke was lost.
+    await page.unroute("**/api",disconnect);
+    assert.ok(dropped);
+    assert.equal(command(lost),null);
+    assert.equal(command(lost,nav),null);
+    console.log("Verified scoped CLI selection, rendered highlight in one window, retry, denial and revocation");
+  }
+  const share=async(page,grant)=>{
+    await button(page,"Review with host").click();
+    await button(page,"Share this review").click();
+    const modal=page.getByRole("dialog",{name:"Share review"});
+    await modal.getByText(/Waiting for host approval/).waitFor();
+    const rows=await server.reviews();
+    assert.equal(rows.length,1);
+    const [context]=rows;
+    assert.equal(context.subject,"reference");
+    assert.equal(context.grant,null);
+    assert.ok(!("key" in context));
+    assert.ok((await modal.innerText()).includes(context.window.slice(0,10)));
+    if(grant) await server.grant(context.window,grant);
+    assert.equal(await tabs[1].locator("dialog[open]").count(),0);
+    return context;
+  };
+  const decide=async(disposition,reason)=>{
+    const [page]=tabs;
+    await share(page,{role:"architect"});
+    await page.getByLabel("Decision",{exact:true}).selectOption(disposition);
+    await page.getByLabel("Reason",{exact:true}).fill(reason);
+    const dialog=page.getByRole("dialog",{name:"Share review"});
+    if(disposition==="redirect"){
+      const attempts=[];
+      let recorded;
+      const interrupt=async route=>{
+        const body=route.request().postDataJSON();
+        if(body.action==="submit"){
+          attempts.push(body.request);
+          if(attempts.length===2){
+            // Commit the decision, then lose the response on the way back.
+            const response=await route.fetch();
+            if(!response.ok())return route.fulfill({response});
+            recorded=await response.json();
+          }
+          if(attempts.length<=2)return route.fulfill({status:503,body:"Unavailable"});
+        }
+        return route.continue();
+      };
+      await page.route("**/api",interrupt);
+      await button(page,"Confirm decision").click();
+      await button(page,"Retry decision").waitFor();
+      assert.match(await dialog.getByRole("alert").innerText(),/Decision unconfirmed/);
+      assert.equal(await page.getByLabel("Reason",{exact:true}).inputValue(),reason);
+      await button(page,"Retry decision").click();
+      await visible(reason);
+      assert.ok(recorded?.revision);
+      const draft=page.getByLabel("Reason",{exact:true});
+      await draft.fill("A different decision");
+      assert.ok(await button(page,"Confirm decision").isDisabled());
+      await draft.fill(reason);
+      await button(page,"Retry decision").click();
+      await dialog.getByText("Decision recorded · r"+recorded.revision,{exact:true}).waitFor();
+      await page.unroute("**/api",interrupt);
+      assert.ok(attempts[0].request_id);
+      assert.deepEqual(attempts,[attempts[0],attempts[0],attempts[0]]);
+      assert.equal(inspect().revision,recorded.revision);
+    }else await button(page,"Confirm decision").click();
+    await dialog.getByText(/Decision recorded/).waitFor();
+    await button(page,"Close").click();
+    await visible(reason);
+  };
+  try {
+    const correct="exports.accepts = ref => typeof ref === 'string' && ref.trim().length > 0;\n";
+    for(const name of ["orders","payments"]){
+      writeFileSync(join(cwd,name+".cjs"),correct);
+      writeFileSync(join(cwd,name+".test.cjs"),[
+        "const assert=require('node:assert/strict');",
+        "const {accepts}=require('./"+name+".cjs');",
+        "assert.equal(accepts('abc'),true);",
+        "assert.equal(accepts(''),false);",
+        "assert.equal(accepts(' '),false);"
+      ].join("\n"));
+    }
+    writeFileSync(join(cwd,"payment-api.md"),"# Payment request\nOrders calls Payments with POST /v1/charges. Reject blank references.\n");
+    writeFileSync(join(cwd,"inventory.cjs"),"exports.available = n => n > 0;\n");
+    cli(["init"]);
+    const pending=(...args)=>cli(["architecture","pending",...args]);
+    assert.deepEqual(pending().unassigned??[],[]);
+    const extra=Array.from({length:25},(_,i)=>"module-"+String(i).padStart(2,"0")+".cjs");
+    for(const path of extra)writeFileSync(join(cwd,path),"exports.enabled = true;\n");
+    writeFileSync(join(cwd,"orders.cjs"),correct+"// API entry\n");
+    cli(["scan","."]);
+    const first=pending();
+    assert.equal(first.subjects.length,0);
+    assert.ok(first.next_after_path);
+    assert.deepEqual([...first.unassigned,...pending("--after-path",first.next_after_path).unassigned]
+      .map(row=>row.path),[...extra,"orders.cjs"]);
+    const {project_instance}=cli(["memory","status"]);
+    const target={project_instance,agent_instance:"payments-reviewer",assignment:"1-reference"};
+    const assigned=cli(["memory","update","--input","-"],{scope:"assignment",target,expected_revision:"0",
+      change:{action:"admit",terms:{outcome:"Compare payment APIs",completion:"Check both services",constraints:"private-assignment"}}});
+    const reviewer={target,assignment_revision:assigned.revision};
+    const update=(detail,id,change)=>cli(["architecture","update","--input","-"],{reviewer,request:request(detail,id,change)});
+    const component=name=>({title:name,boundary:{kind:"component"},evidence:[{path:name.toLowerCase()+".cjs",role:"implementation"}]});
+    const edge={title:"Payment reference validation on POST /v1/charges",boundary:{kind:"relationship",from:"orders",to:"payments"},evidence:[
+      {path:"orders.cjs",role:"caller"},{path:"payments.cjs",role:"handler"},{path:"payment-api.md",role:"contract"},
+      {path:"orders.test.cjs",role:"test"},{path:"payments.test.cjs",role:"test"}]};
+    for(const [id,scope] of Object.entries({orders:component("Orders"),payments:component("Payments"),inventory:component("Inventory"),reference:edge})){
+      const detail=inspect(id,scope), proposal={action:"propose",scope};
+      const receipt=update(detail,"propose-"+id,proposal);
+      assert.deepEqual(receipt,update(detail,"propose-"+id,proposal));
+      assert.equal(inspect(id).state,"pending");
+    }
+    const report=finding=>({action:"assess",assessment:{finding,recommendation:"Use the contract examples",
+      alternatives:"A shared library couples releases",tags:["contracts"]}});
+    const inventory=inspect("inventory"),payments=inspect("payments");
+    assert.deepEqual(pending("--after-path",first.next_after_path).unassigned.map(row=>row.path),extra.slice(24));
+    update(inspect(),"claim-first",{action:"claim"});
+    await launch();
+    await visible("In review · r5");
+    const graph=await tabs[0].locator("#health").innerText();
+    update(inspect(),"assess-first",report("Both services reject blank input"));
+    await visible("Both services reject blank input");
+    assert.equal(await tabs[0].locator("#health").innerText(),graph);
+    const draft=await share(tabs[0],{role:"architect"});
+    const reason=tabs[0].getByLabel("Reason",{exact:true});
+    await reason.fill("private-judgment");
+    await server.revoke(draft.window);
+    await tabs[0].getByText(/Sharing has ended/).waitFor();
+    assert.equal(await reason.inputValue(),"private-judgment");
+    await reason.fill("private-judgment revised");
+    assert.ok(await button(tabs[0],"Confirm decision").isDisabled());
+    await button(tabs[0],"Close").click();
+    await decide("exception","Keep both validators while services deploy separately");
+    const old=inspect();
+    assert.equal(old.state,"exception");
+    for(let i=0;i<8;i++)writeFileSync(join(cwd,"orders.cjs"),"exports.accepts = ref => typeof ref === 'string'; // "+i+"\n");
+    await visible("Needs reassessment · r"+old.revision);
+    await visible("Keep both validators while services deploy separately");
+    assert.notEqual(await tabs[0].locator("#health").innerText(),graph);
+    assert.equal(inspect("inventory").evidence_revision,inventory.evidence_revision);
+    assert.notEqual(inspect("payments").evidence_revision,payments.evidence_revision);
+    assert.equal(inspect("payments").impact.reason,"scope");
+    assert.equal(cli(["architecture","pending"]).subjects.filter(s=>s.subject==="reference").length,1);
+    const [page]=tabs;
+    const guide=await server.admit(target,assigned.revision);
+    await checkGuidance(guide,inspect());
+    const lane=await server.admit(target,assigned.revision);
+    const agent=recipient(lane.binding);
+    const grant={role:"agent",session:lane.binding.session};
+    await lane.observe({sequence:1,status:"active",file:"orders.cjs",current:"Compare contract",open:[]});
+    const close=()=>button(page,"Stop sharing").click();
+    const claim=request(inspect(),"claim-again",{action:"claim"});
+    const revoked=await share(page,grant);
+    await server.revoke(revoked.window);
+    await assert.rejects(agent.review(revoked.window,claim));
+    await close();
+    const claiming=await share(page,grant);
+    await assert.rejects(server.verify(claiming.window,claim));
+    const receipt=await agent.review(claiming.window,claim);
+    assert.deepEqual(receipt,await agent.review(claiming.window,claim));
+    await visible("In review · r"+receipt.revision);
+    await close();
+    const holding=inspect();
+    await lane.observe({sequence:2,status:"active",file:"payments.cjs",current:"Review results",open:[]});
+    const assessing=await share(page,grant);
+    await assert.rejects(agent.review(assessing.window,request(holding,"decide-self",
+      {action:"decide",disposition:"accept",reason:"private-judgment"})));
+    await agent.review(assessing.window,request(holding,"assess-again",report("Orders accepts blank input")));
+    await visible("Orders accepts blank input");
+    await close();
+    const tests=["orders.test.cjs","payments.test.cjs"];
+    const checkTest=file=>spawnSync(process.execPath,[file],{cwd,timeout:5000}).status;
+    assert.deepEqual(tests.map(checkTest),[1,0]);
+    const failed=await share(page,{role:"verifier"});
+    await server.verify(failed.window,request(inspect(),"failed",{action:"verify",tests,passed:false,summary:"Orders failed the blank example"}));
+    await visible("Orders failed the blank example");
+    await close();
+    await decide("redirect","Check whitespace on both sides");
+    writeFileSync(join(cwd,"orders.cjs"),correct);
+    await visible("Previous assessment");
+    update(inspect(),"final-claim",{action:"claim"});
+    update(inspect(),"final-assessment",report("Both services trim the reference"));
+    await visible("Both services trim the reference");
+    await decide("accept","Both boundaries enforce the same rule");
+    assert.deepEqual(tests.map(checkTest),[0,0]);
+    const accepted=inspect();
+    const verifying=await share(page,{role:"verifier"});
+    const result={action:"verify",tests,passed:true,summary:"Both contract tests passed"};
+    await assert.rejects(server.verify(verifying.window,request(accepted,"partial",{...result,tests:tests.slice(1)})));
+    const verified=await server.verify(verifying.window,request(accepted,"verified",result));
+    await visible("Verified · r"+verified.revision);
+    await close();
+    // The relationship sorts past its components. Only one window changes pages.
+    const stock=component("Inventory");
+    for(let i=0;i<14;i++){
+      const id="stock-"+i;
+      update(inspect(id,stock),"propose-"+id,{action:"propose",scope:stock});
+    }
+    const remote="transfer";
+    update(inspect(remote,edge),"propose-transfer",{action:"propose",scope:edge});
+    // Hide the claimant beyond the visible assignment list, then revoke its claim.
+    for(let i=0;i<32;i++) cli(["memory","update","--input","-"],{
+      scope:"assignment",target:{...target,agent_instance:"inventory-"+i},expected_revision:"0",
+      change:{action:"admit",terms:{outcome:"Check inventory",completion:"Review counts"}}
+    });
+    await button(page,"Next subjects").click();
+    const transfer=page.locator('[data-key="@transfer"]');
+    await transfer.click();
+    await button(page,"Review with host").waitFor();
+    for(const id of ["orders","payments"]) await page.locator('[data-key="'+id+'"]').waitFor();
+    assert.equal(await tabs[1].locator('[data-key="@transfer"]').count(),0);
+    await tabs[1].locator('[data-key="@reference"]').waitFor();
+    const claimed=update(inspect(remote),"claim-transfer",{action:"claim"});
+    await inspector(page).getByText("In review · r"+claimed.revision,{exact:true}).first().waitFor();
+    cli(["memory","update","--input","-"],{scope:"assignment",target,expected_revision:assigned.revision,
+      change:{action:"revise",terms:{outcome:"Review refunds",completion:"Check refunds"}}});
+    await inspector(page).getByText("Pending review · r"+claimed.revision,{exact:true}).first().waitFor();
+    await button(page,"Previous subjects").click();
+    await page.locator('[data-key="@reference"]').waitFor();
+    // The catalog already uses the full allowance of 100 selectors over 64 files.
+    const views=["a","b"].map((id,part)=>({id,kind:"system",title:"Authored "+id,
+      elements:Array.from({length:50},(_,i)=>{
+        const path="part-"+((i+part*50)%64)+".cjs";
+        writeFileSync(join(cwd,path),"exports.ready=true;\n");
+        return {id:id+i,label:path,source:{path}};
+      }),edges:[]}));
+    writeFileSync(join(cwd,"atlas.architecture.json"),JSON.stringify({version:1,root_view:"a",views}));
+    // Publishing 64 new source files together can exceed the observer's incremental limit.
+    cli(["scan","."]);
+    await button(page,"Authored diagrams").click();
+    await page.locator('[data-key="a49"]').waitFor();
+    await button(page,"Authored b").click();
+    await page.locator('[data-key="b49"]').waitFor();
+    await button(page,"Agent proposals").click();
+    await page.locator('[data-key="@reference"]').waitFor();
+    await server.close();
+    assert.equal(inspect().state,"verified");
+    assert.equal(cli(["architecture","pending"]).subjects.some(s=>s.subject==="reference"),false);
+    assert.deepEqual(errors,[]);
+  } finally {
+    await browser?.close();
+    await server?.close();
+    rmSync(cwd,{recursive:true,force:true});
+  }
+}
+check().catch(error=>{console.error(error);process.exitCode=1;});

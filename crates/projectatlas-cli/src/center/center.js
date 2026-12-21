@@ -1,8 +1,9 @@
 "use strict";
 const byId = id => document.getElementById(id);
 const canvas = byId("canvas"), inspector = byId("inspector");
-const token = location.hash.slice(1);
-history.replaceState(null, "", "/");
+const embedded=document.documentElement.hasAttribute("data-embedded");
+const token = embedded?"":location.hash.slice(1);
+if(!embedded)history.replaceState(null, "", "/");
 const trail = [];
 let slot = 0, renderedRevision, sourceRevision, loadingGraph = false;
 let openMap, graphContext, graphRetry, pendingRevision;

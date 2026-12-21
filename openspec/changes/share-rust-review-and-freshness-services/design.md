@@ -18,7 +18,13 @@ A shared facade can hide duplicate implementations. Review the actual call paths
 
 ## Migration Plan
 
-Run old and shared paths against isolated copies, compare revisions, operation counts and totals, then retire superseded rules. Exercise rollback before switching storage writers.
+The [schema owner](../../../crates/projectatlas-db/src/schema.rs) admits the exact predecessor layout and root before migration. Schema 25 adds the review log, its reverse evidence lookup and the current impact queue to schema 24. A failed migration rolls the whole change back. Repair the reported cause and retry with the same checkout. The migration test injects a failure before publication and checks that the original Memory Atlas state remains readable on retry.
+
+Before an installed upgrade, keep a consistent backup of the prior checkout database and its compatible runtime. Direct rollback to a binary that cannot open the new layout requires that matching backup. Preserve the upgraded store separately if it has received new decisions. Never downgrade a schema marker, copy a live SQLite main file in isolation or reset authored state. Test package replacement and recovery under #857.
+
+An index publication captures old and new graph endpoints in the same writer transaction as the affected review queue. The service reads this queue with the evidence revision. Each subject keeps its latest impact and an independent immutable review history. A worktree created from a hydrated index starts without the source checkout's review history or pending work.
+
+An isolated edit to visible checkbox marks still updates indexed text and advances the graph generation. If the checklist has no cross-file neighbors or cited review evidence, the publication records just its path and generation as a reuse hint. An observer can reuse an unaffected mapping across one such generation, including a publication from another process. A skipped revision, changed purpose, changed link, mixed edit, expired claim or referenced path requires normal verification. Always rekey the viewer's source authorization.
 
 ## Dependencies / Cross-issue Impact
 
@@ -45,6 +51,40 @@ Inventory the existing crates and installed entry points. For each capability, r
 | CLI, TUI, hooks, HTTP, optional Center MCP and shared web view | Parse requests, validate transport, invoke shared operations and present results. Enforce domain permissions and expected revisions at the common Rust boundary regardless of caller. UI owns presentation, accessibility and local window state. |
 
 Review navigation, indexing and recovery, purposes, graph, health and lint, architecture, findings, memory, assignments, task sources, telemetry, worktrees, host delivery and upgrade paths. Reuse a rule when its meaning, authority and lifecycle match. Keep separate rules when the semantics differ. Document why. Avoid generic shared helpers based only on similar syntax. Migrate overlapping behavior exercised by RC2 under its owning changes and remove superseded branches after parity tests. Record unrelated findings with an owner. Avoid a repository-wide rewrite.
+
+#### Operation owners
+
+The [workspace dependencies](../../../docs/projectatlas-3-architecture.md#workspace-layout) also apply to AtlasArchitect. The following inventory identifies existing owners and the gaps the implementation must close. Paths are relative to the selected checkout. Every read starts from its admitted project and worktree. A changed identity ends the operation. Tests use an isolated control checkout and a registered sibling with the same filenames.
+
+| Input and consumers | Owner, scope and invalidation | Failure control and proof |
+| --- | --- | --- |
+| CLI, host and Center select a checkout | [Git structure](../../../crates/projectatlas-fs/src/worktree.rs), [registration guard](../../../crates/projectatlas-db/src/worktree_registry.rs) and [registration validation](../../../crates/projectatlas-cli/src/runtime/registration.rs) check native identity, registration lifecycle and database binding on access. | Refuse alias reuse and missing state without initializing another root. Exercise removal, replacement and re-registration in [worktree tests](../../../crates/projectatlas-cli/tests/e2e_worktrees.rs). #797 moves adapter routing. |
+| Startup, resume, admission and handoff | [Hooks](../../../plugins/projectatlas/hooks/hooks.json) supply readiness. [Memory service](../../../crates/projectatlas-service/src/memory.rs) bounds recovery by scope and revision. [AtlasStore](../../../crates/projectatlas-db/src/memory.rs) owns assignments, per-agent checkpoints and conditional publication. | Recheck access after reassignment. Only publish the shared handoff. Compare hooks on and off in #797 and the [scoped memory tests](../../../crates/projectatlas-cli/tests/e2e_navigation.rs). |
+| Watch, explicit refresh and Center observe saved inputs | [Source observation](../../../crates/projectatlas-cli/src/runtime/source_observation.rs) verifies hints. [Graph projection](../../../crates/projectatlas-cli/src/runtime/graph_projection.rs) uses [parsers](../../../crates/projectatlas-symbols/src/lib.rs) and old and new resolution keys. [Graph storage](../../../crates/projectatlas-db/src/repository_graph.rs) commits the affected closure. | Keep the prior generation historical on cancellation, ambiguity or closure limits. Check held peers and recovery in [observer tests](../../../crates/projectatlas-cli/src/center/live.rs) and #847, #848 and #852. |
+| Navigation, summaries, exact slices and relation pages | [Service](../../../crates/projectatlas-service/src/lib.rs) resolves selected source and [analysis](../../../crates/projectatlas-service/src/analysis.rs) traverses the scoped index. Structural generation and purpose revision guard the read. | Preserve separate decode and output limits, unresolved occurrences and continuation. Run [navigation tests](../../../crates/projectatlas-cli/tests/e2e_navigation.rs) and #849 and #854 before removing the predecessor handler. |
+| Purpose review, health and lint | [Runtime](../../../crates/projectatlas-cli/src/runtime.rs) validates review batches and evaluates the existing inventory. Authored purpose changes use the expected state token. [Core health](../../../crates/projectatlas-core/src/health.rs) supplies deterministic findings. | Refuse stale reviews. Keep enforcement independent of report formatting. Use [maintenance tests](../../../crates/projectatlas-cli/tests/e2e_maintenance.rs) and #858. A health finding alone cannot accept an architectural decision. |
+| Agent proposes a component, contract or explanation | [Catalog bindings](../../../crates/projectatlas-cli/src/center/architecture.rs) verify scoped selectors. [Review evidence](../../../crates/projectatlas-service/src/architecture.rs) verifies a proposal against saved files and purposes even without an authored catalog. The agent groups responsibilities and cites callers, contracts and tests. Rust checks references and distinguishes proposal, observation and reviewed intent. | Verify Orders and Payments with no import, then remove the contract and check the unrelated component. Never promote a route name to a confirmed call. #859 owns hierarchy and history. |
+| Agent focus and assignments reach the map, outline and recovery | [Host](../../../crates/projectatlas-cli/src/center/host.rs) admits sequenced reports. [Live publication](../../../crates/projectatlas-cli/src/center/live.rs) returns unique verified targets per view at the matching revision. Windows choose a view and camera from these targets. | [The renderer](../../../crates/projectatlas-cli/src/center/workspace.js) uses these targets for both activity and navigation. Check ambiguity, expiry and remapping in the [Reader fixture](../../../docs/design/architecture-steering/check_workspace.cjs), #845 and #853. |
+| Local task, authorized issue or published checkpoint changes | [Assignment tasks](../../../crates/projectatlas-service/src/tasks.rs) join project, worktree, assignment, issue, change and task ID. [Tracker](../../../crates/projectatlas-service/src/tasks/tracker.rs) schedules one conditional read per subscribed issue. The parent owns transport and credentials. OpenSpec owns checklist state, GitHub owns issue status and recorded checks own verification. Keep separate revisions and refresh only the subscribed projection. | Test an offline issue, a local change and a failed check under #857. A checkbox edit still publishes the saved Markdown. Reuse an unaffected mapping when the isolated edit has no review dependents. Never write back or share private memory. |
+| Material evidence change or explicit review | [AtlasStore](../../../crates/projectatlas-db/src/architecture.rs) retains the subject, relevant evidence revision, outstanding review, decision and verification. [Impact](../../../crates/projectatlas-db/src/architecture/impact.rs) updates affected scope in the publication transaction. The assigned agent evaluates meaning at a checkpoint. Only authorized decisions change intent. | Use the same ID across both API endpoints. Exercise competing claims, a late reply, failed verification, exception and restart with the Center closed and open. No lock spans the agent wait. |
+| Eligible usage, report entry, rollover or resume | [Telemetry](../../../crates/projectatlas-db/src/telemetry.rs) owns counters and revisions. The [runtime](../../../crates/projectatlas-cli/src/runtime.rs) coordinates repository synchronization for CLI, TUI and Center. Exact reports use the [pure service read](../../../crates/projectatlas-service/src/lib.rs). | Within five seconds show one new sibling call before invoking the CLI. Keep the prior total with coverage on loss. Check the [snapshot and retention tests](../../../crates/projectatlas-db/src/telemetry.rs) and #857. |
+| Local and embedded requests, installation or upgrade | [HTTP](../../../crates/projectatlas-cli/src/center/http.rs) and [host inbox](../../../crates/projectatlas-cli/src/center/host.rs) own transport and ephemeral delivery. [Window grants](../../../crates/projectatlas-cli/src/center/host/reviews.rs) authorize selection and delivery. #823 owns discovery and host integration. The [installers](../../../plugins/projectatlas/scripts) own runtime replacement and registration. | Require an acknowledgment from the named view, reject revoked requests and keep the CLI usable alone. Exercise a running predecessor, rollback and opt-in host setup in #846, #797 and #823. |
+
+#### One proposal across clients
+
+The [local commands](../../../crates/projectatlas-cli/src/architecture.rs) and [host review handler](../../../crates/projectatlas-cli/src/center/host/reviews.rs) call the same [review service](../../../crates/projectatlas-service/src/architecture.rs). `inspect_review` and `review_page` read one snapshot. `prepare_review` checks the assignment, evidence, transition and request identity before a writer is acquired. The runtime verifies the source witness at commit. SQLite rechecks the publication and subject revision and appends the event once. A duplicate request returns the original receipt. No writer remains open for agent or browser input.
+
+The control project owns the decision. `pending_worktree_reviews` compares that evidence in a registered sibling using the existing [federation](../../../crates/projectatlas-service/src/federation.rs) capture and final checks. Missing coverage, unresolved relations or a comparison above 512 paths cannot prove that all callers are unchanged. Copies of review history never authorize work in a sibling.
+
+[Paired commands](../../../crates/projectatlas-cli/src/center/paired.rs) and the [embedded adapter](../../../crates/projectatlas-cli/src/center/paired/embedded.rs) both call the local host with one recipient identity. Only the approved selection enters `shared_summary`. The app receives its scoped diagram separately. A guide may request one highlight when permitted. The browser confirms the original element after paint. A brief source recheck suspends access. A changed model requires a new grant. No remote relay or model call belongs to this path.
+
+#### Baseline and integration checks
+
+On the installed Windows RC1, initialize two Git worktrees and register the sibling. Read the control Center's repository overview, run one eligible `summary reader.ts` in the sibling and poll the overview for five seconds. The call count stayed at zero. Running `atlas token` in the control made the next overview show one. RC1 synchronized before CLI and TUI reads but its Center timestamped a local read. The new path compares the accepted origin revision under the registration guard before exporting an aggregate. A missing origin makes the Center show partial coverage with its last complete result. CLI readers require complete synchronization. Both policies prevent an incomplete result from being called current.
+
+The Reader fixture checks repeated labels across views. RC1 selected the first unique match in Rust and repeated the match in JavaScript. Rust now returns each unique target. The reader chooses the view. An ambiguous declaration cannot receive an individual badge. A published activity change must preserve the evidence revision.
+
+Run `cargo test --locked -p projectatlas-db --all-features worktree_usage` for aggregate publication, `cargo test --locked -p projectatlas-cli --all-features --bin projectatlas synchronization` for control replacement and catalog races, and `node docs/design/architecture-steering/check_workspace.cjs <installed-executable>` for browser interaction. Compare the same Orders and Payments changes through the local commands (#797), paired and embedded windows (#823) and installed matrix (#857). Keep source publication, agent response and rendered confirmation times separate.
 
 ### Capabilities
 
@@ -79,22 +119,18 @@ Use one Rust reporting path with an explicit freshness policy. Separate bounded 
 ### Architecture Diagrams
 
 ```mermaid
-flowchart TD
-    Source["Source and Git hints"] --> Verify["Verify checkout and impact"]
-    Verify --> Facts["Publish indexed evidence"]
-    Facts --> Map["Architecture and graph"]
-    Facts --> Pending["Affected reviews"]
-    Pending --> Agent["Agent at checkpoint"]
-    Agent --> Check["Validate scope and evidence"]
-    Check --> Findings["Findings and assessment"]
-    Human["Architect decision"] --> Decisions["Reviewed intent"]
-    Decisions --> Pending
-    Usage["Usage recorded"] --> Report["Scoped token report"]
-    Map --> Read["Shared Rust queries"]
-    Findings --> Read
-    Decisions --> Read
-    Report --> Read
-    Read --> Views["CLI, TUI and Center adapters"]
+flowchart TB
+    Files["Saved evidence"] --> Verify["Verify checkout and revisions"]
+    Verify -->|One transaction| Index["Index and affected scopes"]
+    Index --> Pending["Pending review"]
+    Pending -->|Explicit checkpoint| Agent["Assigned agent"]
+    Agent -->|Claim and assessment| Review["Shared Rust review service"]
+    Architect["Architect"] -->|Decision or exception| Review
+    Tests["Verifier"] -->|Observed results| Review
+    Review -->|Recheck and commit| History["SQLite review history"]
+    History --> Pending
+    History --> Map["Verified map and inspector"]
+    Index --> Map
 ```
 
 These are logical responsibilities over existing Rust services and SQLite. An update in one domain must not invalidate every other domain.

@@ -492,7 +492,7 @@ const SHORT_CLI_FILE_NAME: &str = "short-cli.md";
 const MCP_CONTRACT_PLUGIN_ROOT_ENV: &str = "PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT";
 
 const CURRENT_MCP_TOOL_COUNT: usize = 45;
-const CURRENT_CLI_CONTRACT: &str = "v0.6.0-rc1";
+const CURRENT_CLI_CONTRACT: &str = "v0.6.0-rc2";
 const MCP_TOOLS_SHA256: &str = "f9ede53c7a4e38cd65b553bfc8eed151f3fc8f78d434e55c3760360ea22b4aaf";
 
 const WRONG_PROJECT_OWNER_DIR_NAME: &str = "wrong-owner";
@@ -3376,6 +3376,22 @@ fn filtered_custom_harness_contract_rejects_timeout_borrowed_from_unnamed_step()
         "      - name: Filtered custom harness compatibility\n        run: {FILTERED_CUSTOM_HARNESS_COMMAND}\n      - uses: actions/checkout@v4\n        timeout-minutes: 10\n"
     );
     assert!(assert_filtered_custom_harness_step(&drifted).is_err());
+}
+
+/// Temporary projects inside a checkout must never write the enclosing project's host files.
+fn isolate_nested_project(repo: &Path) -> Result<(), Box<dyn Error>> {
+    if inside_checkout(repo) {
+        git_success(repo, &["init", "--quiet"])?;
+    }
+    Ok(())
+}
+
+/// A Gitless test cannot operate inside another checkout. Reject it before
+/// discovery can place generated configuration in the outer project.
+fn inside_checkout(repo: &Path) -> bool {
+    repo.ancestors()
+        .skip(1)
+        .any(|dir| dir.join(GIT_DIR_NAME).exists())
 }
 
 fn git_success(root: &Path, arguments: &[&str]) -> Result<(), Box<dyn Error>> {
@@ -7330,6 +7346,7 @@ fn plugin_installer_writes_real_harness_configs() -> Result<(), Box<dyn Error>> 
     let temp = tempfile::tempdir()?;
     let repo = temp.path().join(TEST_REPO_DIR);
     fs::create_dir(&repo)?;
+    isolate_nested_project(&repo)?;
     fs::create_dir_all(repo.join(ATLAS_DIR_NAME))?;
     fs::write(
         repo.join(ATLAS_DIR_NAME).join("config.toml"),
@@ -21354,6 +21371,13 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
             expected_exit_code: 0,
         },
         CliContractCase {
+            name: "architecture",
+            arguments: vec!["architecture".to_string(), "overview".to_string()],
+            output: CliContractOutput::JsonObject,
+            effect: McpSqliteEffect::None,
+            expected_exit_code: 0,
+        },
+        CliContractCase {
             name: "memory",
             arguments: vec!["memory".to_string(), "status".to_string()],
             output: CliContractOutput::JsonObject,
@@ -21733,6 +21757,13 @@ fn packaged_cli_commands_own_their_real_sqlite_effects() -> Result<(), Box<dyn E
     assert_cli_snapshot_archive(&snapshot_archive)?;
 
     assert_packaged_cli_legacy_leaf_contracts(
+        &executable,
+        &repo,
+        &database,
+        temp.path(),
+        &mut tested_routes,
+    )?;
+    check_review_commands(
         &executable,
         &repo,
         &database,
@@ -23762,7 +23793,7 @@ fn assert_mcp_contract_runtime_and_skill(executable: &Path) -> Result<(), Box<dy
     require_json_string(
         &hooks,
         &["hooks", "SessionStart", "0", "matcher"],
-        "startup|resume|clear|compact",
+        "startup|resume|clear|compact|fork",
     )?;
     if json_at(&hooks, &["hooks", "SubagentStart", "0", "hooks", "0"])?
         != json_at(&hooks, &["hooks", "SessionStart", "0", "hooks", "0"])?
@@ -24023,6 +24054,7 @@ fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> 
         "check_platform.cjs",
         "check_recovery.cjs",
         "check_workspace.cjs",
+        "check_reviews.cjs",
         "check_worktrees.cjs",
         "check_handoff.cjs",
         "check_heartbeat.cjs",
@@ -24246,6 +24278,7 @@ fn assert_cli_contract_payload(name: &str, payload: &Value) -> Result<(), Box<dy
         }
         "strip-legacy-purpose" => require_json_bool(payload, &["applied"], false)?,
         "reset-index" => require_json_bool(payload, &["dry_run"], true)?,
+        "architecture" => require_json_array_len(payload, &["subjects"], 0)?,
         "memory" => require_json_string(payload, &["outcome", "view"], "status")?,
         "mcp" => require_json_array_len(payload, &["result", "tools"], CURRENT_MCP_TOOL_COUNT)?,
         "mcp-config" => {
@@ -24348,6 +24381,7 @@ fn assert_packaged_cli_first_init_filesystem(
 ) -> Result<(), Box<dyn Error>> {
     let repo = temp.join("cli-first-init-contract");
     fs::create_dir_all(repo.join(SRC_DIR_NAME))?;
+    isolate_nested_project(&repo)?;
     fs::write(
         repo.join(SRC_DIR_NAME).join("lib.rs"),
         "pub fn init_contract() {}\n",
@@ -24508,6 +24542,165 @@ fn assert_cli_contract_filesystem_delta(
         "{name} changed an undeclared repository filesystem path: before={before:?} after={after:?}"
     ))
     .into())
+}
+
+/// Exercise actual local review writes and prove a noninteractive actor cannot accept them.
+fn check_review_commands(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    temp: &Path,
+    tested: &mut BTreeSet<String>,
+) -> Result<(), Box<dyn Error>> {
+    let input = temp.join("review-request.json");
+    let path = input.to_string_lossy();
+    let mut run = |route: &str, args: &[&str]| -> Result<Value, Box<dyn Error>> {
+        let mut command = vec!["architecture", route];
+        command.extend_from_slice(args);
+        let value = run_packaged_cli_json(executable, repo, database, &command)?;
+        tested.insert(format!("architecture {route}"));
+        Ok(value)
+    };
+    let pending = run("pending", &[])?;
+    require_json_array_len(&pending, &["subjects"], 0)?;
+    let project = json_at(&pending, &["project_instance"])?;
+    // The earlier memory reflection consumed the first project sequence.
+    let target = serde_json::json!({"project_instance":project,"agent_instance":"reader","assignment":"2-reader"});
+    fs::write(
+        &input,
+        serde_json::to_vec(&serde_json::json!({
+            "scope":"assignment","target":target,"expected_revision":"0",
+            "change":{"action":"admit","terms":{"outcome":"Inspect reader","completion":"Identify source"}}
+        }))?,
+    )?;
+    let assignment = run_packaged_cli_json(
+        executable,
+        repo,
+        database,
+        &["memory", "update", "--input", &path],
+    )?;
+    require_json_string(&assignment, &["status"], "changed")?;
+    require_json_string(&assignment, &["revision"], "2")?;
+    let before = mcp_database_snapshot(database)?;
+    let reviewer =
+        serde_json::json!({"target":target,"assignment_revision":assignment["revision"]});
+    fs::write(&input, serde_json::to_vec(&reviewer)?)?;
+    let board = run("tasks", &["--input", &path])?;
+    require_json_string(&board, &["revision"], "2")?;
+    require_json_array_len(&board, &["changes"], 0)?;
+    require_json_array_len(&board, &["issues"], 0)?;
+    let scope = serde_json::json!({"title":"Reader","boundary":{"kind":"component"},
+        "evidence":[{"path":"src/lib.rs","role":"implementation"}]});
+    fs::write(&input, serde_json::to_vec(&scope)?)?;
+    let inspected = run("inspect", &["reader", "--scope", &path])?;
+    require_json_string(&inspected, &["revision"], "0")?;
+    let mut request = serde_json::json!({"project_instance":project,"subject":"reader","expected_revision":"0",
+        "request_id":"propose","evidence_revision":inspected["evidence_revision"],
+        "change":{"action":"propose","scope":scope}});
+    fs::write(
+        &input,
+        serde_json::to_vec(&serde_json::json!({
+            "reviewer":reviewer,"request":request
+        }))?,
+    )?;
+    let accepted = run("update", &["--input", &path])?;
+    require_json_string(&accepted, &["revision"], "1")?;
+    let after = mcp_database_snapshot(database)?;
+    let remaining = run("pending", &[])?;
+    let changes = changed_snapshot_keys(&before.authoritative, &after.authoritative);
+    let uncovered = pending["unassigned"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("missing uncovered files"))?;
+    let expected = uncovered
+        .iter()
+        .filter(|row| row["path"] != "src/lib.rs")
+        .collect::<Vec<_>>();
+    require(
+        expected.len() + 1 == uncovered.len()
+            && remaining["unassigned"] == serde_json::json!(expected)
+            && changes
+                == BTreeSet::from([
+                    "architecture_reviews".to_string(),
+                    "architecture_inputs".to_string(),
+                    "architecture_impact".to_string(),
+                ])
+            && before.usage == after.usage,
+        format!(
+            "proposal should cover only its evidence, changed {changes:?}, prior paths {uncovered:?}, remaining {}",
+            remaining["unassigned"]
+        ),
+    )?;
+    // Neither a Center observer nor a hook is running when the file changes.
+    let source = repo.join("src/lib.rs");
+    let original = fs::read(&source)?;
+    fs::write(&source, b"pub fn changed_while_closed() {}\n")?;
+    let recovery = run("pending", &[])?;
+    require_json_string(&recovery, &["refresh_required", "reason"], "source_changed")?;
+    require_json_string(
+        &recovery,
+        &["refresh_required", "sample_paths", "0"],
+        "src/lib.rs",
+    )?;
+    require_json_string(&recovery, &["next", "command"], "watch")?;
+    require_json_bool(&recovery, &["next", "once"], true)?;
+    require(
+        recovery.get("subjects").is_none()
+            && recovery["last_confirmed"] == remaining
+            && after == mcp_database_snapshot(database)?,
+        "pending must separate the last confirmed queue without repairing the index".to_string(),
+    )?;
+    fs::write(&source, original)?;
+    let history = run("history", &["reader"])?;
+    require_json_string(&history, &["0", "request", "subject"], "reader")?;
+    request["expected_revision"] = accepted["revision"].clone();
+    request["request_id"] = "accept".into();
+    request["change"] =
+        serde_json::json!({"action":"decide","disposition":"accept","reason":"Unattended test"});
+    fs::write(&input, serde_json::to_vec(&request)?)?;
+    let denied = StdCommand::new(executable)
+        .current_dir(repo)
+        .env("PROJECTATLAS_NO_TELEMETRY", "1")
+        .args(["--format", "json", "--db"])
+        .arg(database)
+        .args(["architecture", "confirm", "--input", &path])
+        .stdin(Stdio::null())
+        .output()?;
+    require_json_string(
+        &serde_json::from_slice(&denied.stderr)?,
+        &["error", "reason"],
+        "outside_scope",
+    )?;
+    require(
+        denied.status.code() == Some(1)
+            && denied.stdout.is_empty()
+            && after == mcp_database_snapshot(database)?,
+        "noninteractive review confirmation must fail closed".to_string(),
+    )?;
+    tested.insert("architecture confirm".to_string());
+    // Installed browser checks exercise the positive route. Neither command
+    // may start a listener or create authority from a window ID on its own.
+    for route in ["embed", "context", "navigate"] {
+        let mut command = StdCommand::new(executable);
+        command
+            .current_dir(repo)
+            .env_remove("PROJECTATLAS_CENTER_BINDING")
+            .args(["--format", "json", "--db"])
+            .arg(database)
+            .args(["center", route, "--session", &"a".repeat(64)]);
+        if route == "navigate" {
+            command.args(["--input", &path]);
+        }
+        let result = command.stdin(Stdio::null()).output()?;
+        require(
+            result.status.code() == Some(1)
+                && result.stdout.is_empty()
+                && String::from_utf8_lossy(&result.stderr).contains("Center unavailable")
+                && after == mcp_database_snapshot(database)?,
+            format!("unpaired center {route} must fail closed"),
+        )?;
+        tested.insert(format!("center {route}"));
+    }
+    Ok(())
 }
 
 /// Execute and record nested routes through the real packaged executable.
@@ -25072,8 +25265,11 @@ fn assert_cli_non_git_freshness(executable: &Path) -> Result<(), Box<dyn Error>>
         repo.join(SRC_DIR_NAME).join(LIB_RS_FILE_NAME),
         "pub fn baseline() {}\n",
     )?;
-    if repo.join(GIT_DIR_NAME).exists() {
-        return Err(io::Error::other("non-Git CLI fixture unexpectedly contained .git").into());
+    if repo.join(GIT_DIR_NAME).exists() || inside_checkout(&repo) {
+        return Err(io::Error::other(
+            "non-Git CLI proof requires a temporary directory outside a checkout",
+        )
+        .into());
     }
     let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
     for arguments in [
@@ -25436,8 +25632,11 @@ fn assert_mcp_non_git_freshness(executable: &Path) -> Result<(), Box<dyn Error>>
         repo.join(SRC_DIR_NAME).join(LIB_RS_FILE_NAME),
         "pub fn baseline() {}\n",
     )?;
-    if repo.join(GIT_DIR_NAME).exists() {
-        return Err(io::Error::other("non-Git MCP fixture unexpectedly contained .git").into());
+    if repo.join(GIT_DIR_NAME).exists() || inside_checkout(&repo) {
+        return Err(io::Error::other(
+            "non-Git MCP proof requires a temporary directory outside a checkout",
+        )
+        .into());
     }
     let database = repo.join(ATLAS_DIR_NAME).join("projectatlas.db");
     run_mcp_contract_json(
@@ -25577,6 +25776,7 @@ fn mcp_source_publication_table(table: &str) -> bool {
     matches!(
         table,
         "metadata"
+            | "architecture_impact"
             | "nodes"
             | "summaries"
             | "symbols"

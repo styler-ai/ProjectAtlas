@@ -246,6 +246,16 @@ stay in `runtime.rs` or the reusable `projectatlas-service`,
 `projectatlas-db`, `projectatlas-fs`, `projectatlas-symbols`, and
 `projectatlas-core` crates.
 
+### Shared operations in the Center
+
+The [ownership map for live evidence](../openspec/changes/share-rust-review-and-freshness-services/design.md#operation-owners)
+traces the commands, observer, host and web view back to their Rust operations.
+The host agent proposes responsibilities and explanations from the selected
+project's code, contracts, tests and decisions. Rust checks the cited evidence
+and records which conclusions still need review. The same model must remain
+queryable with the window closed. Selection, camera and drafts belong to the
+window. Only explicitly shared context can cross a host boundary.
+
 ## Architecture Views
 
 These diagrams describe the current seven-crate ownership and the ProjectAtlas

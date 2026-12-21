@@ -1,15 +1,15 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise live source, assignment privacy and lifecycle on an isolated native checkout.
 const { chromium } = require("playwright");
 const { execFileSync } = require("node:child_process");
-const { mkdtempSync, writeFileSync, renameSync, rmSync, copyFileSync, existsSync, readFileSync } = require("node:fs");
-const { tmpdir } = require("node:os");
+const { writeFileSync, renameSync, rmSync, copyFileSync, existsSync, readFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const assert = require("node:assert/strict");
 
 async function check() {
   const executable=resolve(process.argv[2]);
-  const cwd=mkdtempSync(join(tmpdir(),"atlas-live-"));
+  const cwd=checkout("atlas-live-");
   const options={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const cli=(args,data)=>JSON.parse(execFileSync(executable,["--format","json",...args],
     {...options,input:JSON.stringify(data)}));
@@ -461,7 +461,7 @@ async function check() {
     assert.equal(bucket.token_savings_bucket,"full_file_compression");
     assert.ok((await breakdown.innerText()).includes(bucket.estimated_saved.toLocaleString()));
     await breakdown.getByText("Report fields").click();
-    await button("Repository · last sync").click();
+    await button("Repository").click();
     await page.getByText("Retained repository totals").waitFor();
     // Check both sides of reassignment. An already queued note cannot be
     // claimed, and a preview can no longer be sent under the prior terms.

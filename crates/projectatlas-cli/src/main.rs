@@ -1,5 +1,6 @@
 //! Purpose: Provide the `ProjectAtlas` 3 command-line adapter.
 
+mod architecture;
 mod atlas_map;
 mod center;
 #[cfg(feature = "derived-snapshot")]
@@ -243,9 +244,11 @@ enum CliError {
         /// Cleanup failure observed before releasing process ownership.
         cleanup: Box<Self>,
     },
-    /// Purpose mutation failed and its mandatory rollback also failed.
-    #[error("purpose mutation failed: {operation}; mandatory rollback also failed: {rollback}")]
-    PurposeMutationRollback {
+    /// Source-dependent mutation failed and its mandatory rollback also failed.
+    #[error(
+        "source-dependent mutation failed: {operation}; mandatory rollback also failed: {rollback}"
+    )]
+    SourceMutationRollback {
         /// Original mutation, freshness, or cancellation failure.
         operation: Box<Self>,
         /// Storage failure observed while rolling the transaction back.
@@ -475,6 +478,21 @@ struct CliNextCall<'a> {
     /// Run exactly one refresh cycle.
     #[serde(skip_serializing_if = "Option::is_none")]
     once: Option<bool>,
+}
+
+impl<'a> From<&'a runtime::IndexRefreshRequired> for CliNextCall<'a> {
+    fn from(report: &'a runtime::IndexRefreshRequired) -> Self {
+        let scan = report.requires_explicit_scan();
+        Self {
+            command: if scan {
+                CLI_SCAN_COMMAND
+            } else {
+                CLI_REFRESH_COMMAND
+            },
+            project_path: report.project_root.as_deref(),
+            once: (!scan).then_some(true),
+        }
+    }
 }
 
 /// CLI output serialization format.
@@ -1138,6 +1156,12 @@ enum Command {
     },
     /// Print a repository overview.
     Overview,
+    /// Inspect evidence, recover pending reviews and submit scoped architecture changes.
+    Architecture {
+        /// Selected architecture operation.
+        #[command(subcommand)]
+        command: architecture::ArchitectureCommand,
+    },
     /// Read or explicitly update worktree-local agent memory.
     Memory {
         /// Selected authored-memory operation.
@@ -1369,7 +1393,11 @@ enum Command {
         strict_untracked: bool,
     },
     /// Open the local Architecture Steering Center for this checkout.
+    #[command(args_conflicts_with_subcommands = true)]
     Center {
+        /// Communicate with one explicitly paired window.
+        #[command(subcommand)]
+        command: Option<center::CenterCommand>,
         /// Serve only the read-only graph, without automatic refresh.
         #[arg(long)]
         graph_only: bool,
@@ -2872,6 +2900,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                 )?;
             }
         },
+        Command::Architecture { command } => architecture::run(cli, command)?,
         Command::Memory { command } => memory::run(cli, command)?,
         Command::Settings => {
             cli.preflight_implicit_project_root()?;
@@ -3181,10 +3210,14 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
             }
         }
         Command::Center {
+            command,
             graph_only,
             worktree,
             host_stdin,
-        } => center::serve(cli, *graph_only, worktree, *host_stdin)?,
+        } => match command {
+            Some(action) => center::paired::run(cli, action)?,
+            None => center::serve(cli, *graph_only, worktree, *host_stdin)?,
+        },
         Command::Token {
             session,
             view,
@@ -3201,6 +3234,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                         &cli.project_root()?,
                         None,
                         request,
+                        None,
                     )
                 } else {
                     load_token_report(&store, request).map_err(CliError::from)
@@ -3596,6 +3630,15 @@ fn legacy_relation_error_response(error: &CliError) -> Option<LegacyRelationErro
 
 /// Render typed source-state failures in the selected agent/script format.
 fn render_cli_error(format: OutputFormat, error: &CliError) -> Result<String, serde_json::Error> {
+    if let Some(reason) = architecture::refusal(error) {
+        let response = serde_json::json!({"error":{"kind":"architecture_review","reason":reason,"message":error.to_string()}});
+        return match format {
+            OutputFormat::Toon => Ok(encode_agent_payload(&response)),
+            OutputFormat::Json => {
+                serde_json::to_string_pretty(&response).map(|text| format!("{text}\n"))
+            }
+        };
+    }
     if let Some(response) = document_failure::response(error) {
         return match format {
             OutputFormat::Toon => {
@@ -3719,15 +3762,7 @@ fn render_cli_error(format: OutputFormat, error: &CliError) -> Result<String, se
             project_mismatch: None,
             database_filesystem: None,
             search_capability: None,
-            next: Some(CliNextCall {
-                command: if report.requires_explicit_scan() {
-                    CLI_SCAN_COMMAND
-                } else {
-                    CLI_REFRESH_COMMAND
-                },
-                project_path: report.project_root.as_deref(),
-                once: (!report.requires_explicit_scan()).then_some(true),
-            }),
+            next: Some(report.as_ref().into()),
         }),
         CliError::VerificationIncomplete(report) => Some(CliErrorPayload {
             kind: AgentErrorKind::VerificationIncomplete,
@@ -3923,29 +3958,36 @@ fn with_admitted_purpose_mutation<T>(
     let config = cli.config.as_deref().map(absolute_path).transpose()?;
     let admission = observations.admit_mutation(&database, &root, config.as_deref(), &control)?;
     let store = open_index_for_mutation(cli)?;
-    let transaction = store.begin_purpose_mutation()?;
-    let operation = (|| {
+    with_source_commit(&store, || {
         let value = mutation(&store)?;
         admission.verify(&store)?;
         Ok(value)
-    })();
-    match operation {
+    })
+}
+
+/// Keep conditional mutations and their final saved-source check in one short write.
+fn with_source_commit<T>(
+    store: &AtlasStore,
+    operation: impl FnOnce() -> Result<T, CliError>,
+) -> Result<T, CliError> {
+    let transaction = store.begin_source_mutation()?;
+    match operation() {
         Ok(value) => {
             transaction.commit()?;
             Ok(value)
         }
-        Err(operation) => Err(rollback_rejected_purpose_mutation(transaction, operation)),
+        Err(operation) => Err(rollback_rejected_mutation(transaction, operation)),
     }
 }
 
-/// Preserve a rejected purpose mutation when its explicit rollback also fails.
-fn rollback_rejected_purpose_mutation(
+/// Preserve a rejected source-dependent mutation when its explicit rollback also fails.
+fn rollback_rejected_mutation(
     transaction: PurposeMutationTransaction<'_>,
     operation: CliError,
 ) -> CliError {
     match transaction.rollback() {
         Ok(()) => operation,
-        Err(rollback) => CliError::PurposeMutationRollback {
+        Err(rollback) => CliError::SourceMutationRollback {
             operation: Box::new(operation),
             rollback,
         },
@@ -5902,6 +5944,7 @@ fn cli_command_name(command: &Command) -> &'static str {
         Command::Search { .. } => "search",
         Command::Slice { .. } => "slice",
         Command::Symbols { .. } => "symbols",
+        Command::Architecture { .. } => "architecture",
         Command::Memory { .. } => "memory",
         Command::Settings => "settings",
         #[cfg(feature = "derived-snapshot")]
@@ -7168,6 +7211,7 @@ mod tests {
         require_stable_command_descriptions::<super::ParityCommand>()?;
         require_stable_command_descriptions::<HealthCommand>()?;
         require_stable_command_descriptions::<super::SymbolsCommand>()?;
+        require_stable_command_descriptions::<super::architecture::ArchitectureCommand>()?;
         require_stable_command_descriptions::<super::memory::MemoryCommand>()?;
         #[cfg(feature = "optional-parser-supervisor")]
         require_stable_command_descriptions::<ParserPackCommand>()?;
