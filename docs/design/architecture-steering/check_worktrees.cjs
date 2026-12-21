@@ -500,13 +500,14 @@ async function check(){
     const sibling=page.locator(".lane").filter({hasText:"Check sibling"});
     const control=page.locator(".lane").filter({hasText:"Check control"});
     await page.locator(".lanes summary").click();
-    await control.filter({hasText:"Current · root"}).waitFor();
-    await sibling.filter({hasText:"Current · root"}).waitFor();
+    await control.filter({hasText:"Current · Owner"}).waitFor();
+    await sibling.filter({hasText:"Current · Owner"}).waitFor();
     const alternate={file:"alternate.ts",symbol:"alternate"};
     const follow=page.getByRole("button",{name:"Follow agent",exact:true});
     await follow.click();
     await reportSibling(2,"Confirm alternate",alternate);
     await page.locator(".entity.activity.followed[data-key=alternate][aria-pressed=false]").waitFor();
+    await page.locator(".lane").filter({hasText:"Confirm alternate"}).filter({hasText:"Current · Alternate"}).waitFor();
     await reportSibling(3,"Check sibling");
     await page.locator(".entity.activity.followed[data-key=owner][aria-pressed=true]").waitFor();
     // Hold a real focus report across the switch. Watch every lane update
@@ -550,7 +551,7 @@ async function check(){
     await verify("Verified declaration");
     write(other,"export function renamed(){}\n");
     await sibling.filter({hasText:"Current · Unmapped"}).waitFor();
-    await control.filter({hasText:"Current · root"}).waitFor();
+    await control.filter({hasText:"Current · Owner"}).waitFor();
     await sibling.click();
     await choose();
     await verify("Unresolved symbol");

@@ -3,7 +3,7 @@
   "source_contract": {
     "normalization": "UTF-8 source with CRLF and CR normalized to LF; relative binary keys only; no absolute paths or line metadata",
     "files": {
-      "crates/projectatlas-cli/tests/e2e_delivery.rs": "dabada64c5d27e839ae27abcba6ed64a470c2823fd11b76487c31d6d8b43b52c",
+      "crates/projectatlas-cli/tests/e2e_delivery.rs": "238d39a40beecd230fa077fa86cce486792cc0c384c4214f52384fc573120b4a",
       "crates/projectatlas-cli/tests/e2e_lifecycle.rs": "6bb0eaa116877eed0d06ba7af695813b55001036b92bfe42e050631501382cfa",
       "crates/projectatlas-cli/tests/e2e_maintenance.rs": "eef39e20e6e40bcafaef4cbf61c5fd394aa2f530a266f3a734f3b612ccb99339",
       "crates/projectatlas-cli/tests/e2e_navigation.rs": "24fedc7a1897b82d7dfac549eeacad1d4f99037e21f3fea32d8750dc36104eb0",
