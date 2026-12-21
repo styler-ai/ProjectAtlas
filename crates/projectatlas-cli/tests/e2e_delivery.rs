@@ -5413,9 +5413,11 @@ gate_status={gate_status}
             function == "bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation";
         let has_fail_closed_source_fallback = is_bundled_hook_contract
             && body.contains("assert_cmd::cargo::cargo_bin(\"projectatlas\")")
-            && body.contains("MCP_CONTRACT_EXECUTABLE_ENV")
-            && body.contains("PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT")
-            && body.contains("(Some(_), Some(plugin_root))")
+            && body.contains("var_os(MCP_CONTRACT_EXECUTABLE_ENV)")
+            && body.contains("var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV)")
+            && body.contains("workspace_root()?")
+            && body.contains("workspace.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH)")
+            && body.contains("(Some(_), Some(_))")
             && body.contains("(None, None)")
             && body.contains("must be supplied together");
         if !uses_contract_runtime
