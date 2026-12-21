@@ -723,6 +723,20 @@ impl AtlasStore {
         })
     }
 
+    /// Read the origin and usage revision from an admitted read snapshot.
+    ///
+    /// # Errors
+    ///
+    /// Fails without a pinned snapshot or if the origin or revision is invalid.
+    pub fn worktree_usage_version(&self) -> DbResult<(ProjectInstanceId, u64)> {
+        if !self.has_active_read_snapshot() {
+            return Err(DbError::WorktreeRegistrationRow {
+                reason: "usage version requires a read snapshot",
+            });
+        }
+        telemetry::worktree_usage_version(&self.connection)
+    }
+
     /// Export this exact atlas's bounded local aggregate snapshot.
     ///
     /// # Errors

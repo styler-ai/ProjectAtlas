@@ -1,16 +1,16 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise the packaged browser with a private checkout and real graph publication.
 const { chromium } = require("playwright");
 const { execFileSync } = require("node:child_process");
-const { mkdtempSync, writeFileSync, rmSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const { join, resolve } = require("node:path");
+const { writeFileSync, rmSync } = require("node:fs");
+const { join } = require("node:path");
 const { once } = require("node:events");
 const assert = require("node:assert/strict");
 
 // Start the MCP process on a different indexed root to verify per-call selection.
 async function mcpEvidence(executable, options, args) {
-  const other = mkdtempSync(join(tmpdir(),"atlas-control-"));
+  const other = checkout("atlas-control-");
   const control = {...options, cwd:other};
   let host;
   try {
@@ -56,8 +56,8 @@ async function verifyMcp(executable, options, args, expected) {
 }
 
 async function check() {
-  const executable = resolve(process.argv[2]);
-  const cwd = mkdtempSync(join(tmpdir(), "atlas-browser-"));
+  const {executable,screenshot}=require("./native.cjs")({capture:true});
+  const cwd = checkout("atlas-browser-");
   const options = { cwd, env: {...process.env, PROJECTATLAS_NO_TELEMETRY:"1"} };
   const cli = (...args) => JSON.parse(execFileSync(executable, ["--format","json",...args], options));
   let browser, service, page;
@@ -103,7 +103,7 @@ async function check() {
     await button("Find communities").click();
     await page.getByText("Community 1",{exact:true}).waitFor();
     await page.getByText(/complete · converged/).waitFor();
-    if (process.argv[3]) await page.screenshot({path:process.argv[3]+".community.png"});
+    if (screenshot) await page.screenshot({path:screenshot+".community.png"});
     await page.locator(".result").filter({hasText:"read.ts"}).click();
     await page.getByRole("complementary").getByRole("heading",{name:"read.ts"}).waitFor();
     await button("← Back").first().click();
@@ -159,7 +159,7 @@ async function check() {
       assert.deepEqual(bounds,{overflow:0,visible:true,lines:1,keyboard:true});
     }
     await page.setViewportSize(original);
-    if (process.argv[3]) await page.screenshot({path:process.argv[3]});
+    if (screenshot) await page.screenshot({path:screenshot});
     writeFileSync(join(cwd,"design.md"),"# Reader\n");
     await button("Refresh").click();
     await page.getByRole("status").getByText(/Saved files changed/).waitFor();

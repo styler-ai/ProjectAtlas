@@ -1,15 +1,15 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Delay real local replies across publication and liveness boundaries.
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
-const {join,resolve}=require("node:path");
-const {tmpdir}=require("node:os");
-const {mkdtempSync,writeFileSync,rmSync}=require("node:fs");
+const {join}=require("node:path");
+const {writeFileSync,rmSync}=require("node:fs");
 const assert=require("node:assert/strict");
 
 async function check(){
-  const exe=resolve(process.argv[2]);
-  const cwd=mkdtempSync(join(tmpdir(),"atlas-races-"));
+  const {executable:exe,screenshot}=require("./native.cjs")({capture:true});
+  const cwd=checkout("atlas-races-");
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const write=(file,content)=>writeFileSync(join(cwd,file),content);
   const point=name=>write("entry.ts","import { step } from './"+name+"';\nexport function run(){step();}\n");
@@ -101,7 +101,7 @@ async function check(){
     await button("← Architecture").click();
     await page.locator("#surface .result").filter({hasText:"entry.ts"}).click();
     await dependency("first.ts").waitFor();
-    if(process.argv[3]) await page.screenshot({path:process.argv[3]});
+    if(screenshot) await page.screenshot({path:screenshot});
     assert.deepEqual(errors,[]);
     console.log("Verified automatic recovery from 503 and 409, delayed graph and source over publication and disconnect");
   } finally {

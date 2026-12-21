@@ -30,7 +30,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub(crate) enum MemoryCommand {
     /// Read project guidance, an exact admitted agent lane, or a published projection.
     Read {
-        /// JSON Memory Atlas read input. Pass `-` for stdin, or omit for shared recovery.
+        /// JSON request file or `-` for stdin. Omit for shared recovery. For one assignment
+        /// send {"scope":{"view":"agent","target":{...}}} using the admitted target.
         #[arg(long)]
         input: Option<PathBuf>,
         /// Verify a structural generation for source-reference navigation.
@@ -59,18 +60,6 @@ pub(crate) enum MemoryCommand {
         #[arg(long)]
         quiet: bool,
     },
-}
-
-/// Remove the unreleased authored tables from a test fixture prepared as an older schema.
-#[cfg(test)]
-pub(crate) fn drop_fixture_schema(connection: &rusqlite::Connection) -> rusqlite::Result<()> {
-    connection.execute_batch(
-        "DROP TABLE IF EXISTS memory_atlas_handoffs;
-         DROP TABLE IF EXISTS memory_atlas_checkpoints;
-         DROP TABLE IF EXISTS memory_atlas_assignments;
-         DROP TABLE IF EXISTS memory_atlas_facts;
-         DROP TABLE IF EXISTS memory_atlas_state;",
-    )
 }
 
 /// Capability and accounting that can be included in ordinary settings without private content.
@@ -283,10 +272,7 @@ impl<'target> MemoryTarget<'target> {
     /// Admit writable access without implicit migration, initialization, or rebinding.
     fn open_write(&self) -> Result<AtlasStore, CliError> {
         let observed = self.open_read()?.memory_store_state()?.project_instance;
-        let admission = runtime::preflight_managed_database(self.db, self.root)?;
-        let path = runtime::admitted_database_path(self.db, admission.as_ref());
-        let store = AtlasStore::open_current_for_memory(path, self.root)
-            .map_err(runtime::project_store_error)?;
+        let store = runtime::open_current_store(self.db, self.root)?;
         if store.project_instance_id()? != Some(observed) {
             return Err(DbError::from(MemoryContractError::ScopeNotAdmitted).into());
         }
@@ -349,7 +335,7 @@ pub(crate) fn decode_value<T: DeserializeOwned>(input: &serde_json::Value) -> Re
 }
 
 /// Read at most one bounded input from trusted operator stdin or an explicit file.
-fn read_input<T: DeserializeOwned>(path: &Path) -> Result<T, CliError> {
+pub(crate) fn read_input<T: DeserializeOwned>(path: &Path) -> Result<T, CliError> {
     let mut buffer = Vec::new();
     let limit = MAX_MEMORY_REQUEST_BYTES as u64 + 1;
     let read = if path == Path::new("-") {
@@ -388,7 +374,7 @@ fn print_serialized(output: MemoryOutput, result: &impl Serialize) -> Result<(),
 }
 
 /// Capture one wall-clock instant for a scoped read or atomic write.
-fn now() -> Result<u64, CliError> {
+pub(crate) fn now() -> Result<u64, CliError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())

@@ -1,15 +1,15 @@
+const checkout=require("./checkout.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise live source, assignment privacy and lifecycle on an isolated native checkout.
 const { chromium } = require("playwright");
 const { execFileSync } = require("node:child_process");
-const { mkdtempSync, writeFileSync, renameSync, rmSync, copyFileSync, existsSync, readFileSync } = require("node:fs");
-const { tmpdir } = require("node:os");
-const { join, resolve } = require("node:path");
+const { writeFileSync, renameSync, rmSync, copyFileSync, existsSync, readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const assert = require("node:assert/strict");
 
 async function check() {
-  const executable=resolve(process.argv[2]);
-  const cwd=mkdtempSync(join(tmpdir(),"atlas-live-"));
+  const {executable}=require("./native.cjs")();
+  const cwd=checkout("atlas-live-");
   const options={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const cli=(args,data)=>JSON.parse(execFileSync(executable,["--format","json",...args],
     {...options,input:JSON.stringify(data)}));
@@ -109,7 +109,12 @@ async function check() {
       await choose("lead");
       await inspector.getByText(/#43.*repository unavailable/i).waitFor();
       assert.equal(await inspector.locator("a").count(),0);
+      // Sample the selection in the click itself, before another poll can fill in the age.
+      await page.evaluate(()=>document.addEventListener("click",()=>{
+        window.initialAge=document.querySelector("#details time")?.textContent;
+      },{once:true}));
       await choose("storage-worker");
+      assert.match(await page.evaluate(()=>window.initialAge),/^\d+s ago$/);
       const issue=inspector.getByRole("link",{name:"example/reader#42"});
       assert.equal(await issue.getAttribute("href"),"https://github.com/example/reader/issues/42");
       assert.equal(await issue.getAttribute("rel"),"noopener noreferrer");
@@ -179,8 +184,20 @@ async function check() {
     assert.equal(await paused.locator(".entity.activity").count(),0);
     const move=activity(worker,2,"Inspect next");
     Object.assign(move.event,{file:"next.ts",symbol:"next"});
+    // Keep dragging in the independent window while a new worker report arrives.
+    const diagram=tabs[0].locator("#viewport"), mouse=tabs[0].mouse;
+    const {x,y}=await diagram.boundingBox();
+    await mouse.move(x+12,y+12);
+    await mouse.down();
+    await mouse.move(x+23,y+17);
+    await tabs[0].locator("#viewport.dragging").waitFor();
     await send(worker.recipient,move);
     await tabs[0].locator(".entity.activity[data-key=next]").waitFor();
+    const left=await diagram.evaluate(p=>p.scrollLeft);
+    await mouse.move(x+67,y+38,{steps:4});
+    await mouse.up();
+    assert.ok(Math.abs(left-await diagram.evaluate(p=>p.scrollLeft)-44)<3,"Activity interrupted the drag");
+    assert.equal(await tabs[0].locator("#viewport.dragging").count(),0);
     await tabs[0].waitForResponse(r=>r.url().endsWith("/api") &&
       r.request().postDataJSON().op==="workspace" && r.ok());
     paused.off("request",countRenewals);
@@ -461,7 +478,7 @@ async function check() {
     assert.equal(bucket.token_savings_bucket,"full_file_compression");
     assert.ok((await breakdown.innerText()).includes(bucket.estimated_saved.toLocaleString()));
     await breakdown.getByText("Report fields").click();
-    await button("Repository · last sync").click();
+    await button("Repository").click();
     await page.getByText("Retained repository totals").waitFor();
     // Check both sides of reassignment. An already queued note cannot be
     // claimed, and a preview can no longer be sent under the prior terms.

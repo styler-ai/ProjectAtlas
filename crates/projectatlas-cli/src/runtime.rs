@@ -7,13 +7,17 @@ mod module_resolution;
 #[cfg(feature = "optional-parser-supervisor")]
 mod optional_parser_runtime;
 mod policy_watch;
+pub(crate) mod registration;
 mod source_observation;
 
+#[cfg(test)]
+pub(crate) use source_observation::VerifiedReadWork;
 #[cfg(test)]
 use source_observation::read_timing::Stage as ReadStage;
 
 pub(crate) use source_observation::{
-    SourceObservationRegistry, SourceReadAdmission, VerifiedReadOutcome, VerifiedReadStamp,
+    SourceObservationRegistry, SourceReadAdmission, VerifiedMutationAdmission, VerifiedReadOutcome,
+    VerifiedReadStamp,
 };
 
 use crate::atlas_map::{
@@ -820,6 +824,34 @@ pub(crate) fn open_exact_saved_source_matches_index_controlled(
     )
 }
 
+/// Recover a confirmed queue from the same snapshot used to identify changed files.
+/// A policy or identity failure still prevents access to the prior publication.
+pub(crate) fn open_pending_index(
+    db_path: &Path,
+    root: &Path,
+    config_path: Option<&Path>,
+) -> Result<(AtlasStore, Option<IndexRefreshRequired>), CliError> {
+    let (store, _, assessment) = open_exact_index_assessment(
+        db_path,
+        root,
+        config_path,
+        ScanLimits::default(),
+        &standalone_index_work_control(),
+    )?;
+    match assessment.delta.map(|delta| delta.report) {
+        None => Ok((store, None)),
+        Some(report)
+            if matches!(
+                report.reason,
+                IndexRefreshReason::SourceChanged | IndexRefreshReason::PathsChanged
+            ) =>
+        {
+            Ok((store, Some(report)))
+        }
+        Some(report) => Err(CliError::RefreshRequired(Box::new(report))),
+    }
+}
+
 /// A prepared publication can be run exactly once inside control-catalog exclusion.
 pub(crate) type PreparedCommit<'a> =
     Box<dyn FnOnce() -> Result<IndexPublicationOutcome, CliError> + 'a>;
@@ -1150,21 +1182,15 @@ pub(crate) fn open_federated_atlas_stores_for_project(
     Ok(stores)
 }
 
-/// Synchronize active registrations and read the aggregate before catalog writers resume.
-fn with_synchronized_registered_worktree_usage<T>(
-    control_db: &Path,
-    control_root: &Path,
-    expected_control_project: Option<ProjectInstanceId>,
-    read: impl FnOnce(&AtlasStore) -> DbResult<T>,
-) -> Result<T, CliError> {
-    synchronize_registered_worktree_usage_with_catalog_validation(
-        control_db,
-        control_root,
-        expected_control_project,
-        |_, _| Ok(()),
-        || Ok(()),
-        read,
-    )
+/// A live reader can display retained totals with explicit gaps. Batch callers
+/// require all bound origins and fail closed when any is unavailable.
+pub(crate) struct LiveTokenRead<'a> {
+    /// Native control file admitted for this session.
+    pub(crate) identity: &'a projectatlas_db::DatabaseFileIdentity,
+    /// Shared deadline and cancellation of this request.
+    pub(crate) budget: &'a IndexWorkControl,
+    /// Aliases only. Never return local paths or storage errors to a window.
+    pub(crate) missing: Vec<String>,
 }
 
 /// Load one combined repository report while active worktree membership is stable.
@@ -1173,6 +1199,7 @@ pub(crate) fn load_synchronized_repository_token_report(
     control_root: &Path,
     expected_control_project: Option<ProjectInstanceId>,
     request: TokenReportRequest<'_>,
+    live: Option<&mut LiveTokenRead<'_>>,
 ) -> Result<TokenReport, CliError> {
     let (benchmark_results, trend_window) = match request {
         TokenReportRequest::RepositoryOverview { benchmark_results } => (benchmark_results, None),
@@ -1183,10 +1210,13 @@ pub(crate) fn load_synchronized_repository_token_report(
             ));
         }
     };
-    let mut report = with_synchronized_registered_worktree_usage(
+    let mut report = synchronize_registered_worktree_usage_with_catalog_validation(
         control_db,
         control_root,
         expected_control_project,
+        live,
+        |_, _| Ok(()),
+        || Ok(()),
         |control| match trend_window {
             None => Ok(TokenReport::Overview(Box::new(
                 control.repository_token_overview()?,
@@ -1215,10 +1245,13 @@ pub(crate) fn synchronize_registered_worktree_usage(
     control_root: &Path,
     expected_control_project: Option<ProjectInstanceId>,
 ) -> Result<(), CliError> {
-    with_synchronized_registered_worktree_usage(
+    synchronize_registered_worktree_usage_with_catalog_validation(
         control_db,
         control_root,
         expected_control_project,
+        None,
+        |_, _| Ok(()),
+        || Ok(()),
         |_| Ok(()),
     )
 }
@@ -1228,156 +1261,197 @@ fn synchronize_registered_worktree_usage_with_catalog_validation<T>(
     control_db: &Path,
     control_root: &Path,
     expected_control_project: Option<ProjectInstanceId>,
+    mut live: Option<&mut LiveTokenRead<'_>>,
     mut before_snapshot_revalidation: impl FnMut(&WorktreeRegistration, &Path) -> Result<(), CliError>,
     before_catalog_validation: impl FnOnce() -> Result<(), CliError>,
     read: impl FnOnce(&AtlasStore) -> DbResult<T>,
 ) -> Result<T, CliError> {
-    let control_reader = open_atlas_store_read_only_for_project(control_db, control_root)?;
-    let control_project =
-        require_synchronization_control_identity(&control_reader, expected_control_project)?;
-    let mut registrations = control_reader.worktree_registrations(false)?;
-    drop(control_reader);
-    if registrations.is_empty() {
-        before_catalog_validation()?;
-        let control = open_atlas_store_for_project(control_db, control_root)?;
-        require_synchronization_control_identity(&control, Some(control_project))?;
-        return match control.with_matching_active_worktree_catalog(&registrations, || read(&control))?
-        {
-            Some(value) => Ok(value),
-            None => Err(CliError::InvalidInput(
-                    "registered worktree catalog changed during aggregate synchronization; retry the token report"
-                        .to_string(),
-                )),
-        };
-    }
-    let repository = match projectatlas_fs::worktree::discover_repository_structure(control_root)? {
-        RepositoryStructure::Git(repository) => repository,
-        RepositoryStructure::NonGit { selected_root } => {
-            return Err(CliError::InvalidInput(format!(
-                "registered worktree synchronization requires Git control evidence at '{}'",
-                normalize_native_path_display(selected_root)
-            )));
+    // Publishing a usage snapshot requires a writer, but a report cannot authorize migration.
+    let control = open_current_store(control_db, control_root)?;
+    require_synchronization_control_identity(&control, expected_control_project)?;
+    let verify = |session: &LiveTokenRead<'_>| -> Result<(), CliError> {
+        session.budget.check(IndexWorkStage::Publication)?;
+        if !session.identity.matches_path(control_db) || !session.identity.matches_store(&control) {
+            return Err(CliError::InvalidInput(
+                "control atlas changed during token synchronization".into(),
+            ));
         }
-        RepositoryStructure::InvalidGit {
-            selected_root,
-            issue,
-        } => {
-            return Err(CliError::InvalidInput(format!(
-                "registered worktree synchronization found invalid Git evidence for '{}': {:?} at '{}'",
-                normalize_native_path_display(selected_root),
-                issue.kind,
-                normalize_native_path_display(issue.path)
-            )));
-        }
+        Ok(())
     };
-    let control = open_atlas_store_for_project(control_db, control_root)?;
-    require_synchronization_control_identity(&control, Some(control_project))?;
-    let common = CanonicalProjectRoot::from_path(&repository.common_directory)
-        .map_err(|source| CliError::InvalidInput(source.to_string()))?;
-    let active_roots = repository
-        .worktrees
-        .iter()
-        .filter_map(|entry| match &entry.state {
-            GitWorktreeState::Active { root, .. } => {
-                CanonicalProjectRoot::from_path(&entry.administrative_directory)
-                    .ok()
-                    .map(|administrative_directory| (administrative_directory, root.as_path()))
+    let mut registrations = control.worktree_registrations(false)?;
+    if !registrations.is_empty() {
+        let repository = match projectatlas_fs::worktree::discover_repository_structure(
+            control_root,
+        )? {
+            RepositoryStructure::Git(repository) => repository,
+            RepositoryStructure::NonGit { selected_root } => {
+                return Err(CliError::InvalidInput(format!(
+                    "registered worktree synchronization requires Git control evidence at '{}'",
+                    normalize_native_path_display(selected_root)
+                )));
             }
-            GitWorktreeState::Missing { .. } | GitWorktreeState::Invalid { .. } => None,
-        })
-        .collect::<HashMap<_, _>>();
-    for registration in &mut registrations {
-        let synchronization_incomplete = || {
-            CliError::InvalidInput(format!(
-                "registered worktree '{}': its bound local atlas is unavailable, so aggregate token totals cannot be synchronized",
-                registration.alias
-            ))
+            RepositoryStructure::InvalidGit {
+                selected_root,
+                issue,
+            } => {
+                return Err(CliError::InvalidInput(format!(
+                    "registered worktree synchronization found invalid Git evidence for '{}': {:?} at '{}'",
+                    normalize_native_path_display(selected_root),
+                    issue.kind,
+                    normalize_native_path_display(issue.path)
+                )));
+            }
         };
-        if registration.git_common_directory_identity != common {
-            if registration.project_instance_id.is_some() {
-                return Err(synchronization_incomplete());
-            }
-            continue;
-        }
-        let root = active_roots
-            .get(&registration.git_administrative_directory_identity)
-            .copied()
-            .filter(|_| {
-                git_administrative_identity(
-                    registration.git_administrative_directory_identity.as_path(),
-                )
-                .is_ok_and(|identity| identity == registration.git_administrative_identity)
-            });
-        let Some(root) = root else {
-            if registration.project_instance_id.is_some() {
-                return Err(synchronization_incomplete());
-            }
-            continue;
-        };
-        let synchronized_project = control.with_active_worktree_registration(
-            registration.registration_id,
-            &registration.alias,
-            |guard| {
-                if let Err(error) =
-                    require_registered_worktree_lifecycle(guard.registration(), root)
-                {
-                    return Ok(Err(error));
+        let common = CanonicalProjectRoot::from_path(&repository.common_directory)
+            .map_err(|source| CliError::InvalidInput(source.to_string()))?;
+        let active_roots = repository
+            .worktrees
+            .iter()
+            .filter_map(|entry| match &entry.state {
+                GitWorktreeState::Active { root, .. } => {
+                    CanonicalProjectRoot::from_path(&entry.administrative_directory)
+                        .ok()
+                        .map(|administrative_directory| (administrative_directory, root.as_path()))
                 }
-                let database = root.join(".projectatlas").join("projectatlas.db");
-                match fs::symlink_metadata(&database) {
-                    Ok(_) => {}
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        return Ok(if guard.registration().project_instance_id.is_some() {
-                            Err(synchronization_incomplete())
-                        } else {
-                            Ok(None)
-                        });
+                GitWorktreeState::Missing { .. } | GitWorktreeState::Invalid { .. } => None,
+            })
+            .collect::<HashMap<_, _>>();
+        for registration in &mut registrations {
+            if let Some(session) = &live {
+                verify(session)?;
+            }
+            let synchronization_incomplete = || {
+                CliError::InvalidInput(format!(
+                    "registered worktree '{}': its bound local atlas is unavailable, so aggregate token totals cannot be synchronized",
+                    registration.alias
+                ))
+            };
+            let root = active_roots
+                .get(&registration.git_administrative_directory_identity)
+                .copied()
+                .filter(|_| {
+                    registration.git_common_directory_identity == common
+                        && git_administrative_identity(
+                            registration.git_administrative_directory_identity.as_path(),
+                        )
+                        .is_ok_and(|identity| identity == registration.git_administrative_identity)
+                });
+            let Some(root) = root else {
+                if let Some(session) = &mut live {
+                    session.missing.push(registration.alias.to_string());
+                } else if registration.project_instance_id.is_some() {
+                    return Err(synchronization_incomplete());
+                }
+                continue;
+            };
+            let synchronized_project = control.with_active_worktree_registration(
+                registration.registration_id,
+                &registration.alias,
+                |guard| {
+                    if let Err(error) =
+                        require_registered_worktree_lifecycle(guard.registration(), root)
+                    {
+                        return Ok(Err(error));
                     }
-                    Err(error) => return Ok(Err(error.into())),
+                    let database = root.join(".projectatlas").join("projectatlas.db");
+                    match fs::symlink_metadata(&database) {
+                        Ok(_) => {}
+                        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                            return Ok(if guard.registration().project_instance_id.is_some() {
+                                Err(synchronization_incomplete())
+                            } else {
+                                Ok(None)
+                            });
+                        }
+                        Err(error) => return Ok(Err(error.into())),
+                    }
+                    let target = match open_atlas_store_read_only_for_project(&database, root) {
+                        Ok(target) => target,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    let (project, revision) = match target.worktree_usage_version() {
+                        Ok(version) => version,
+                        Err(error) => return Ok(Err(error.into())),
+                    };
+                    let current = guard.registration();
+                    if let Some(bound) = current.project_instance_id {
+                        if bound != project {
+                            return Ok(Err(
+                                projectatlas_db::DbError::WorktreeTelemetryProjectMismatch {
+                                    registration_id: current.registration_id,
+                                }
+                                .into(),
+                            ));
+                        }
+                        if revision < current.accepted_telemetry_revision {
+                            return Ok(Err(synchronization_incomplete()));
+                        }
+                        // Compare under catalog exclusion so another tab or process that
+                        // already synchronized this origin saves us both aggregate reads.
+                        if revision == current.accepted_telemetry_revision {
+                            return Ok(Ok(Some(bound)));
+                        }
+                    }
+                    let snapshot = match target.export_worktree_usage_snapshot() {
+                        Ok(snapshot) => snapshot,
+                        Err(error) => return Ok(Err(error.into())),
+                    };
+                    drop(target);
+                    if let Err(error) = before_snapshot_revalidation(guard.registration(), root) {
+                        return Ok(Err(error));
+                    }
+                    if let Err(error) =
+                        require_registered_worktree_lifecycle(guard.registration(), root)
+                    {
+                        return Ok(Err(error));
+                    }
+                    if let Err(error) =
+                        require_current_worktree_usage_snapshot(&database, root, &snapshot)
+                    {
+                        return Ok(Err(error));
+                    }
+                    if let Some(session) = &live
+                        && let Err(error) = verify(session)
+                    {
+                        return Ok(Err(error));
+                    }
+                    let project = snapshot.project_instance_id();
+                    if guard.registration().project_instance_id.is_none() {
+                        guard.bind_project_with_usage_snapshot(root, project, &snapshot)?;
+                    } else {
+                        guard.synchronize_usage_snapshot(&snapshot)?;
+                    }
+                    Ok(Ok(Some(project)))
+                },
+            )?;
+            match synchronized_project {
+                Ok(Some(project)) => registration.project_instance_id = Some(project),
+                Ok(None) if live.is_none() => {}
+                Err(error) if live.is_none() => return Err(error),
+                _ => {
+                    if let Some(session) = &mut live {
+                        session.missing.push(registration.alias.to_string());
+                    }
                 }
-                let target = match open_atlas_store_read_only_for_project(&database, root) {
-                    Ok(target) => target,
-                    Err(error) => return Ok(Err(error)),
-                };
-                let snapshot = match target.export_worktree_usage_snapshot() {
-                    Ok(snapshot) => snapshot,
-                    Err(error) => return Ok(Err(error.into())),
-                };
-                drop(target);
-                if let Err(error) = before_snapshot_revalidation(guard.registration(), root) {
-                    return Ok(Err(error));
-                }
-                if let Err(error) =
-                    require_registered_worktree_lifecycle(guard.registration(), root)
-                {
-                    return Ok(Err(error));
-                }
-                if let Err(error) =
-                    require_current_worktree_usage_snapshot(&database, root, &snapshot)
-                {
-                    return Ok(Err(error));
-                }
-                let project = snapshot.project_instance_id();
-                if guard.registration().project_instance_id.is_none() {
-                    guard.bind_project_with_usage_snapshot(root, project, &snapshot)?;
-                } else {
-                    guard.synchronize_usage_snapshot(&snapshot)?;
-                }
-                Ok(Ok(Some(project)))
-            },
-        )??;
-        if let Some(project) = synchronized_project {
-            registration.project_instance_id = Some(project);
+            }
         }
     }
     before_catalog_validation()?;
-    match control.with_matching_active_worktree_catalog(&registrations, || read(&control))? {
-        Some(value) => Ok(value),
-        None => Err(CliError::InvalidInput(
-                "registered worktree catalog changed during aggregate synchronization; retry the token report"
-                    .to_string(),
-            )),
+    if let Some(session) = &live {
+        verify(session)?;
     }
+    let report =
+        || control.with_matching_active_worktree_catalog(&registrations, || read(&control));
+    let result = if let Some(session) = &live {
+        let result = control.with_navigation_read_control(session.budget, report)?;
+        verify(session)?;
+        result
+    } else {
+        report()?
+    };
+    result.ok_or_else(|| CliError::InvalidInput(
+        "registered worktree catalog changed during aggregate synchronization; retry the token report".into()
+    ))
 }
 
 /// Require the atlas currently published at this path to match a captured snapshot exactly.
@@ -1561,16 +1635,12 @@ fn assess_source_against_publication(
     work.filesystem_entries = scan.work.entries;
     work.filesystem_bytes = scan.work.source_bytes;
     let current_nodes = scan.nodes;
-    let mut current = current_nodes.iter().peekable();
     let mut delta = SourceDelta::default();
-    store.visit_source_nodes_controlled(control, |indexed| {
-        delta.compare_next(&mut current, &indexed);
-        work.decoded_nodes = work.decoded_nodes.saturating_add(1);
+    let decoded = store.visit_source_comparison(&current_nodes, control, |current, indexed| {
+        delta.record(current, indexed);
         Ok(())
     })?;
-    for node in current {
-        delta.record(Some(node), None);
-    }
+    work.decoded_nodes = work.decoded_nodes.saturating_add(decoded);
     work.sqlite_read_statements = work.sqlite_read_statements.saturating_add(1);
     #[cfg(test)]
     let after_documents = DOCUMENT_POLICY_TEST_HOOKS.with_borrow_mut(|hooks| {
@@ -1664,7 +1734,11 @@ fn source_node_delta(
     let mut current = current.into_iter().peekable();
     let mut delta = SourceDelta::default();
     for node in indexed {
-        delta.compare_next(&mut current, node);
+        node.compare_source_row(&mut current, |live, stored| {
+            delta.record(live, stored);
+            Ok::<_, std::convert::Infallible>(())
+        })
+        .unwrap_or_else(|never| match never {});
     }
     for node in current {
         delta.record(Some(node), None);
@@ -1690,27 +1764,11 @@ struct SourceDelta {
 }
 
 impl SourceDelta {
-    /// Merge one ordered stored row with the current-source cursor.
-    fn compare_next<'a>(
-        &mut self,
-        current: &mut std::iter::Peekable<impl Iterator<Item = &'a Node>>,
-        indexed: &Node,
-    ) {
-        while current.peek().is_some_and(|node| node.path < indexed.path) {
-            self.record(current.next(), None);
-        }
-        if current.peek().is_some_and(|node| node.path == indexed.path) {
-            self.record(current.next(), Some(indexed));
-        } else {
-            self.record(None, Some(indexed));
-        }
-    }
-
     /// Accumulate only a real addition, deletion, or source-field modification.
     fn record(&mut self, current: Option<&Node>, indexed: Option<&Node>) {
         let path = match (current, indexed) {
             (Some(current), Some(indexed)) => {
-                if same_indexed_source(current, indexed) {
+                if current.same_indexed_source(indexed) {
                     return;
                 }
                 self.modified += 1;
@@ -2163,7 +2221,7 @@ fn complete_index_publication(
     control: &IndexWorkControl,
 ) -> Result<(), CliError> {
     control.check(IndexWorkStage::Publication)?;
-    publication.complete()?;
+    publication.complete_controlled(Some(control))?;
     Ok(())
 }
 
@@ -2200,17 +2258,6 @@ fn verification_incomplete(
         scope: IndexRefreshScope::Full,
         message: source.to_string(),
     }))
-}
-
-/// Compare source-derived node identity while ignoring non-semantic mtimes.
-fn same_indexed_source(current: &Node, indexed: &Node) -> bool {
-    current.path == indexed.path
-        && current.kind == indexed.kind
-        && current.parent_path == indexed.parent_path
-        && current.extension == indexed.extension
-        && current.language == indexed.language
-        && current.size_bytes == indexed.size_bytes
-        && current.content_hash == indexed.content_hash
 }
 
 /// Refuse publication when source bytes no longer match their staged node.
@@ -2998,14 +3045,28 @@ pub(crate) fn open_atlas_store_for_project(
     open_atlas_store_for_project_with_location_validator(path, root, validate_database_location)
 }
 
-/// Open initialized storage without permitting absent or empty schema creation.
+/// Open the exact current checkout for writes without creating or migrating it.
+pub(crate) fn open_current_store(path: &Path, root: &Path) -> Result<AtlasStore, CliError> {
+    open_initialized_store(path, root, AtlasStore::open_current_for_project)
+}
+
+/// Open initialized storage for an operation that permits schema migration.
 pub(crate) fn open_existing_atlas_store_for_project(
     path: &Path,
     root: &Path,
 ) -> Result<AtlasStore, CliError> {
+    open_initialized_store(path, root, AtlasStore::open_existing_for_project)
+}
+
+/// Enforce location checks and preserve init guidance for every initialized-store policy.
+fn open_initialized_store(
+    path: &Path,
+    root: &Path,
+    open: fn(&Path, &Path) -> DbResult<AtlasStore>,
+) -> Result<AtlasStore, CliError> {
     let admission = preflight_managed_database(path, root)?;
     let path = admitted_database_path(path, admission.as_ref());
-    AtlasStore::open_existing_for_project(path, root).map_err(|source| {
+    open(path, root).map_err(|source| {
         if matches!(source, projectatlas_db::DbError::InitializationRequired) {
             index_init_required(root, path)
         } else {
@@ -3035,15 +3096,7 @@ pub(crate) fn open_atlas_store_read_only_for_project(
     path: &Path,
     root: &Path,
 ) -> Result<AtlasStore, CliError> {
-    let admission = preflight_managed_database(path, root)?;
-    let path = admitted_database_path(path, admission.as_ref());
-    AtlasStore::open_read_only_for_project(path, root).map_err(|source| {
-        if matches!(source, projectatlas_db::DbError::InitializationRequired) {
-            index_init_required(root, path)
-        } else {
-            project_store_error(source)
-        }
-    })
+    open_initialized_store(path, root, AtlasStore::open_read_only_for_project)
 }
 
 /// Preserve typed selected-root mismatch diagnostics across store adapters.
@@ -3895,11 +3948,32 @@ fn publish_index_batch(
         structural_summaries,
     } = batch;
     graph.revalidate_document_targets(&root, scan_options, control)?;
+    let progress = if let NodePublicationBatch::Incremental {
+        nodes,
+        absent_paths,
+        ..
+    } = &nodes
+        && absent_paths.is_empty()
+        && let [row] = text.rows.as_slice()
+        && let Some(file) = &row.text
+        && nodes
+            .iter()
+            .filter(|n| n.kind == NodeKind::File)
+            .map(|n| &n.path)
+            .eq([&file.path])
+        && graph.is_single_update(&file.path)
+        && projectatlas_service::tasks::isolated_progress_edit(store, file)?
+    {
+        Some(file.path.as_str())
+    } else {
+        None
+    };
     let mut publication =
         store.begin_index_publication_from(&contract_fingerprint, base_generation)?;
     publication.set_project_root(&root)?;
     let indexed_nodes = match nodes {
         NodePublicationBatch::Full { nodes } => {
+            publication.stage_full_review_impact(&nodes, control)?;
             publication.begin_scan_replacement()?;
             for batch in nodes.chunks(PUBLICATION_NODE_BATCH_SIZE) {
                 control.check(IndexWorkStage::Publication)?;
@@ -3919,6 +3993,16 @@ fn publish_index_batch(
             absent_paths,
             expected_nodes: _,
         } => {
+            if progress.is_none() {
+                publication.stage_review_impact(
+                    nodes
+                        .iter()
+                        .filter(|node| node.kind == NodeKind::File)
+                        .map(|node| node.path.as_str())
+                        .chain(absent_paths.iter().map(String::as_str)),
+                    Some(control),
+                )?;
+            }
             for batch in nodes.chunks(PUBLICATION_NODE_BATCH_SIZE) {
                 control.check(IndexWorkStage::Publication)?;
                 publication.upsert_scan_node_batch(batch)?;
@@ -3943,6 +4027,14 @@ fn publish_index_batch(
     )?;
     apply_symbol_build_stage(&mut publication, &mut symbols, control)?;
     let mut publication = graph.apply(publication, control)?;
+    // An intervening proposal or newly resolved edge makes even this file evidence.
+    if let Some(path) = progress {
+        if publication.has_review_connections(path)? {
+            publication.stage_review_impact([path], Some(control))?;
+        } else {
+            publication.record_task_progress(path)?;
+        }
+    }
     apply_structural_summary_stage(&mut publication, &structural_summaries, control)?;
     complete_index_publication(publication, control)?;
     Ok(IndexPublicationOutcome {
@@ -9496,7 +9588,7 @@ fn staged_full_refresh_is_unchanged(
         || !current
             .iter()
             .zip(expected)
-            .all(|(current, expected)| same_indexed_source(current, expected))
+            .all(|(current, expected)| current.same_indexed_source(expected))
     {
         return Ok(false);
     }
@@ -9761,7 +9853,7 @@ fn attempt_scoped_incremental_refresh(
     nodes.retain(|node| {
         existing_nodes
             .get(&node.path)
-            .is_none_or(|indexed| !same_indexed_source(node, indexed))
+            .is_none_or(|indexed| !node.same_indexed_source(indexed))
     });
     absent_paths.retain(|path| existing_nodes.contains_key(path));
     let changed_paths = nodes
@@ -11089,20 +11181,6 @@ mod tests {
         Ok(())
     }
 
-    /// Downgrade a current fixture to the released schema-19 worktree shape.
-    fn drop_native_worktree_identity_schema(
-        connection: &rusqlite::Connection,
-    ) -> rusqlite::Result<()> {
-        crate::memory::drop_fixture_schema(connection)?;
-        connection.execute_batch(
-            "DROP INDEX IF EXISTS idx_worktree_registrations_active_native_administrative_directory;
-             DROP INDEX IF EXISTS idx_worktree_registrations_active_native_root;
-             ALTER TABLE worktree_registrations DROP COLUMN git_common_directory_identity;
-             ALTER TABLE worktree_registrations DROP COLUMN git_administrative_directory_identity;
-             ALTER TABLE worktree_registrations DROP COLUMN last_root_identity;",
-        )
-    }
-
     #[test]
     fn synchronization_control_identity_rejects_replacement_without_caller_identity()
     -> Result<(), Box<dyn Error>> {
@@ -11212,7 +11290,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            crate::memory::drop_fixture_schema(&connection)?;
+            crate::schema_fixtures::drop_memory_atlas_schema(&connection)?;
             connection.execute(
                 "UPDATE metadata SET value = ?1 WHERE key = 'schema_version'",
                 [NATIVE_WORKTREE_SCHEMA.to_string()],
@@ -11266,7 +11344,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            drop_native_worktree_identity_schema(&connection)?;
+            crate::schema_fixtures::drop_worktree_native_identity_schema(&connection)?;
             connection.execute_batch(
                 "DROP TABLE project_root_identity;
                  DROP TABLE IF EXISTS graph_identity_rejections;
@@ -11532,7 +11610,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &bound_root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            drop_native_worktree_identity_schema(&connection)?;
+            crate::schema_fixtures::drop_worktree_native_identity_schema(&connection)?;
             connection.execute_batch(
                 "DROP TABLE project_root_identity;
                  DROP TABLE IF EXISTS graph_identity_rejections;
@@ -11600,7 +11678,7 @@ mod tests {
         drop(AtlasStore::open_for_project(&database, &raw_root)?);
         {
             let connection = rusqlite::Connection::open(&database)?;
-            drop_native_worktree_identity_schema(&connection)?;
+            crate::schema_fixtures::drop_worktree_native_identity_schema(&connection)?;
             connection.execute_batch(
                 "DROP TABLE project_root_identity;
                  DROP TABLE IF EXISTS graph_identity_rejections;
@@ -11707,6 +11785,7 @@ mod tests {
             &database,
             &root,
             Some(control_project),
+            None,
             |_, _| Ok(()),
             || Ok(()),
             |reader| {
@@ -11764,6 +11843,7 @@ mod tests {
             &database,
             &root,
             Some(control_project),
+            None,
             |_, _| Ok(()),
             || {
                 control.register_worktree(
@@ -11886,6 +11966,7 @@ mod tests {
             &control_database,
             &primary,
             control.project_instance_id()?,
+            None,
             |captured, captured_root| {
                 require_eq(
                     &captured.registration_id,
@@ -12016,6 +12097,7 @@ mod tests {
             &control_database,
             &primary,
             control.project_instance_id()?,
+            None,
             |_, _| Ok(()),
             || {
                 fs::rename(&preserved_target, root.join(".projectatlas"))?;
@@ -12044,7 +12126,71 @@ mod tests {
                 .project_instance_id,
             &Some(replacement_project),
             "concurrently committed project binding",
-        )
+        )?;
+
+        let target = AtlasStore::open_for_project(&target_database, &root)?;
+        target.record_usage(&usage_from_text(
+            "replacement",
+            "atlas_overview",
+            None,
+            None,
+            "pub fn example() {}",
+            "overview",
+        ))?;
+        drop(target);
+        let identity = control
+            .session_database_file_identity()
+            .ok_or_else(|| io::Error::other("missing control file identity"))?;
+        let budget = standalone_index_work_control();
+        let project = control.project_instance_id()?;
+        let captures = std::sync::atomic::AtomicUsize::new(0);
+        let read = || -> Result<_, CliError> {
+            let mut session = LiveTokenRead {
+                identity: &identity,
+                budget: &budget,
+                missing: Vec::new(),
+            };
+            let report = synchronize_registered_worktree_usage_with_catalog_validation(
+                &control_database,
+                &primary,
+                project,
+                Some(&mut session),
+                |_, _| {
+                    captures.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    Ok(())
+                },
+                || Ok(()),
+                AtlasStore::repository_token_overview,
+            )?;
+            Ok((report.calls, session.missing))
+        };
+        let start = std::sync::Barrier::new(2);
+        let concurrent = || {
+            start.wait();
+            read()
+        };
+        let (first, second) = std::thread::scope(|scope| {
+            let peer = scope.spawn(concurrent);
+            (concurrent(), peer.join())
+        });
+        require_eq(&first?, &(1, vec![]), "first live import")?;
+        let second = second.map_err(|_panic| io::Error::other("second reader panicked"))??;
+        require_eq(&second, &(1, vec![]), "second window")?;
+        fs::rename(root.join(".projectatlas"), &preserved_target)?;
+        require_eq(
+            &read()?,
+            &(1, vec![replacement_alias.to_string()]),
+            "missing origin",
+        )?;
+        fs::rename(&preserved_target, root.join(".projectatlas"))?;
+        require_eq(&read()?, &(1, vec![]), "reconnected origin")?;
+        require_eq(
+            &captures.load(std::sync::atomic::Ordering::Relaxed),
+            &1,
+            "one snapshot for one revision",
+        )?;
+        budget.cancel();
+        require_eq(&read().is_err(), &true, "cancelled live import")
     }
 
     #[test]

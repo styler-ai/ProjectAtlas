@@ -45,7 +45,6 @@ nav strong:before{content:"◫";color:var(--mint);margin-right:9px}
 @media(max-width:930px){#details,#surface{min-height:0}.center main{margin:15px}.center header{padding:10px 15px}.agentRow{font-size:13px;padding:10px}.switcher{margin:0}}
 #surface footer .action,#tools>.action{width:auto;margin-block:0;text-align:center}
 #surface footer{flex-wrap:nowrap}
-.diagram:not(.sequence) .connector{max-width:72px}
 #viewport{display:flex;align-items:safe center;height:clamp(490px,calc(100vh - 295px),1050px)}
 .diagram{flex:none}
 .diagram.class .entity{width:254px}
@@ -64,6 +63,11 @@ nav strong:before{content:"◫";color:var(--mint);margin-right:9px}
 .metric strong.negative{color:var(--gold)}
 #details time{color:var(--mint)}
 dialog.direction{width:min(490px,90vw);padding:22px}
+dialog.paired[open]{position:static;display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:auto;margin:0;padding:0;border:0;background:transparent}
+dialog.paired[open] [role=status]{margin:0;font-size:14px}
+dialog.paired[open] .action,#bar>.action{width:auto;margin:0}
+dialog.paired h2,dialog.paired p:not([role]){display:none}
+.direction input[type=checkbox]{width:auto;margin-right:8px;accent-color:var(--mint)}
 .direction textarea,.direction input{font:inherit;width:100%;margin:12px 0;padding:10px;border:1px solid #61827b;border-radius:6px;color:var(--ink);background:#142828}
 .direction textarea{min-height:120px;resize:vertical}
 .direction [role=status]{color:var(--mint);margin:8px 0 16px}
@@ -108,6 +112,8 @@ dialog.direction{width:min(490px,90vw);padding:22px}
 .diagram path.traced{stroke:var(--mint);stroke-width:3}
 .diagram button.traced,.extraLinks button.traced{border-color:var(--mint);background:#284844}
 .diagram button[aria-pressed=true]{outline-color:var(--mint);background:#28544e}
+.diagram button.guided,.extraLinks button.guided{outline:3px solid #65daf7;outline-offset:4px}
+.diagram .connector.proposal{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .diagram .entity.activity{border-color:var(--gold)}
 .route b{color:var(--ink)}
 .location{color:var(--mint)}
@@ -146,3 +152,29 @@ dialog.finder{width:min(700px,94vw);padding:20px}
 #toggleDetails{min-width:8em;font-size:14px;padding:5px 8px}
 #details .category>summary{color:var(--mint);font-weight:600}
 #details .category[open]{border-bottom:1px solid var(--line);padding-bottom:12px}
+
+@media(min-width:931px){
+  #desk .workspace:has(#details:not([hidden]) .taskProgress){grid-template-columns:minmax(0,1fr) clamp(315px,32vw,460px)}
+  #desk .workspace:has(#details:not([hidden]) .taskProgress) #details{max-height:calc(100dvh - 200px);overflow:auto;scrollbar-gutter:stable}
+}
+#details .taskProgress>div{display:grid;gap:8px;overflow-wrap:anywhere}
+#details .taskProgress h3,#details .taskProgress p,.taskProgress details,#details .taskProgress a{margin:0;padding:0;border:0}
+.taskProgress h3,.taskProgress small{color:var(--sub)}
+#details .taskProgress .assigned{padding-inline-start:10px;border-inline-start:2px solid var(--mint);color:var(--ink)}
+[data-embedded] .center{padding:0;min-height:0;background:var(--base)}
+[data-embedded] .center main{margin:12px}
+[data-embedded] #bar{padding:10px 12px}
+[data-embedded] #health{margin:0 auto 0 0}
+[data-embedded] #desk>h1,[data-embedded] .switcher{display:none}
+[data-embedded] .diagram:not(.sequence) .connector{max-width:128px}
+[data-embedded] #desk:has(#viewport){height:auto;min-height:0}
+[data-embedded][data-mode=fullscreen] #viewport{height:clamp(265px,calc(100dvh - 220px),980px)}
+[data-embedded][data-mode=inline] #viewport{height:260px;min-height:0}
+[data-embedded][data-mode=inline] :is(#surface,#details){min-height:0}
+[data-embedded][data-theme=light]{color-scheme:light;--base:#f8fbfa;--panel:white;--line:#c8d6d3;--ink:#172a2a;--sub:#415e5b;--mint:#00674d;--gold:#805500}
+[data-embedded][data-theme=light] :is(header,section,aside,button,#viewport){background:var(--panel);color:var(--ink)}
+[data-embedded][data-theme=light] .diagram button.traced{background:#dbf5ec;border-color:var(--mint)}
+#details .taskProgress details p+p{margin-top:8px}
+.taskProgress .tracker,.taskProgress .checklist+.checklist{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+.issueActions{display:flex;flex-wrap:wrap;gap:8px}
+#details .issueActions .action{margin:0;width:auto;font-size:14px;min-height:36px}

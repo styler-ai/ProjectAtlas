@@ -1,14 +1,24 @@
-//! Resolve a versioned, repository-owned catalog against one accepted graph.
+//! Resolve agent proposals and a repository-owned catalog against one accepted graph.
 
 mod platform;
 
 use crate::{
     AtlasStore, CliError, IndexWorkControl, read_indexed_file_content, validated_indexed_file_key,
 };
+use projectatlas_core::{
+    architecture::Boundary,
+    memory::{MemoryKey, MemoryRevision},
+};
 use projectatlas_db::{SymbolBatchRead, SymbolBatchReadBudget};
+use projectatlas_service::architecture::{
+    ReviewSelection, ReviewState, ReviewSummary, review_page,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{collections::BTreeSet, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 
 /// Only one conventional file is consulted in each private checkout.
 const CATALOG: &str = "atlas.architecture.json";
@@ -93,6 +103,9 @@ struct Edge {
     #[serde(skip_deserializing)]
     /// Computed evidence from this checkout only.
     binding: Value,
+    /// Only persisted proposals can supply a review target.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    review: Option<ReviewLink>,
 }
 
 /// Class members remain authored descriptions, independent of symbol evidence.
@@ -119,6 +132,9 @@ struct Element {
     #[serde(skip_deserializing)]
     /// Computed evidence from this checkout only.
     binding: Value,
+    /// Only persisted proposals can supply a review target.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    review: Option<ReviewLink>,
 }
 
 /// Never guess a symbol when a path contains several declarations.
@@ -133,6 +149,64 @@ struct Selector {
     symbol: Option<String>,
     /// Typed role in this view or selector.
     kind: Option<String>,
+}
+
+/// One unambiguous element in a specific diagram.
+#[derive(Serialize)]
+pub(super) struct Target<'a> {
+    /// Local view ID, never a display label.
+    pub(super) view: &'a str,
+    /// ID scoped to this view.
+    pub(super) node: &'a str,
+    /// Memory recovery may link to the same verified specification.
+    #[serde(skip)]
+    pub(super) specification: Option<&'a str>,
+}
+
+/// Resolve host focus and memory references by the same source identity.
+/// Repeated elements make that view ambiguous without hiding other views.
+pub(super) fn locate<'a>(
+    views: &'a [Value],
+    path: &str,
+    symbol: Option<&str>,
+) -> (Vec<Target<'a>>, bool) {
+    let mut ambiguous = false;
+    let targets = views
+        .iter()
+        .filter_map(|view| {
+            let mut elements = view["elements"].as_array()?.iter().filter(|node| {
+                let source = &node["source"];
+                if source["path"] != path
+                    || !source["resource"].is_null()
+                    || source["symbol"].as_str() != symbol
+                {
+                    return false;
+                }
+                let binding = &node["binding"];
+                if symbol.is_some() {
+                    ambiguous |=
+                        binding["status"] == "Ambiguous symbol" || binding["unique"] == false;
+                    binding["status"] == "Verified declaration" && binding["unique"] == true
+                } else {
+                    binding["status"] == "Verified file"
+                }
+            });
+            let element = elements.next()?;
+            if elements.next().is_some() {
+                ambiguous = true;
+                return None;
+            }
+            let explanation = &view["explanation"];
+            Some(Target {
+                view: view["id"].as_str()?,
+                node: element["id"].as_str()?,
+                specification: explanation["specification"]
+                    .as_str()
+                    .filter(|_| explanation["binding"]["status"] == "Verified file"),
+            })
+        })
+        .collect();
+    (targets, ambiguous)
 }
 
 /// Validate names independently of user-facing labels.
@@ -190,10 +264,146 @@ impl Catalog {
     }
 }
 
-/// Read only indexed catalog bytes. Missing or invalid authoring leaves agent
-/// and graph navigation available without silently substituting demo content.
-pub(super) fn resolve(store: &AtlasStore, control: &IndexWorkControl) -> Result<Value, CliError> {
-    resolve_with_declarations(store, control, &mut SymbolBatchRead::default())
+/// A label and an address for detail. Do not copy assessment text to every tab.
+#[derive(Serialize)]
+struct ReviewLink {
+    /// Stable subject identity, including on edges.
+    subject: String,
+    /// Expected revision when opening the inspector.
+    revision: MemoryRevision,
+    /// Current interpretation status, independent of file binding.
+    state: ReviewState,
+}
+
+impl From<&ReviewSummary> for ReviewLink {
+    fn from(row: &ReviewSummary) -> Self {
+        Self {
+            subject: row.subject.as_str().to_owned(),
+            revision: row.revision,
+            state: row.state,
+        }
+    }
+}
+
+/// Optional diagrams remain available even when a review supersedes the default view.
+fn authored(store: &AtlasStore) -> Result<(Option<Catalog>, &'static str), CliError> {
+    let Some(node) = store.load_node_by_path(CATALOG)? else {
+        return Ok((None, "No indexed catalog"));
+    };
+    if !matches!(node.node.size_bytes, Some(1..=131_072)) {
+        return Ok((None, "Catalog size limit"));
+    }
+    let key = validated_indexed_file_key(store, Path::new(CATALOG))?;
+    let text = read_indexed_file_content(store, &key)?;
+    Ok((
+        serde_json::from_str::<Catalog>(&text)
+            .ok()
+            .filter(Catalog::valid),
+        "Invalid catalog",
+    ))
+}
+
+/// Project explicit boundaries only. Code proximity and labels never create links.
+fn proposed_view(subjects: &[ReviewSummary]) -> View {
+    let mut view = View {
+        id: "review:model".into(),
+        kind: "system".into(),
+        title: "Agent proposals".into(),
+        explanation: None,
+        elements: Vec::new(),
+        edges: Vec::new(),
+    };
+    for row in subjects {
+        let source = Some(Selector {
+            path: row.source.path().as_str().to_owned(),
+            resource: None,
+            symbol: None,
+            kind: None,
+        });
+        let label = row.title.as_str().to_owned();
+        let review = Some(ReviewLink::from(row));
+        match &row.boundary {
+            Boundary::Component { .. } => view.elements.push(Element {
+                id: row.subject.as_str().to_owned(),
+                label,
+                kind: "Component".into(),
+                fields: Vec::new(),
+                methods: Vec::new(),
+                opens_view: None,
+                source,
+                binding: Value::Null,
+                review,
+            }),
+            Boundary::Relationship { from, to } => view.edges.push(Edge {
+                from: from.as_str().to_owned(),
+                to: to.as_str().to_owned(),
+                label,
+                kind: "Relationship".into(),
+                opens_view: None,
+                source,
+                binding: Value::Null,
+                review,
+            }),
+        }
+    }
+    view
+}
+
+/// The embedded view receives exactly the shared proposal. Its endpoints
+/// are names from that boundary, never additional reviews or source selectors.
+pub(super) fn shared_view(selection: &ReviewSummary) -> Value {
+    let mut view = proposed_view(std::slice::from_ref(selection));
+    view.title = "Shared selection".into();
+    for element in &mut view.elements {
+        element.binding = json!({"status":"Shared reference"});
+    }
+    for edge in &mut view.edges {
+        edge.binding = json!({"status":"Shared reference"});
+        for endpoint in [&edge.from, &edge.to] {
+            view.elements.push(Element {
+                id: endpoint.clone(),
+                label: endpoint.clone(),
+                kind: "Component".into(),
+                fields: Vec::new(),
+                methods: Vec::new(),
+                opens_view: None,
+                source: None,
+                binding: json!({"status":"Endpoint only"}),
+                review: None,
+            });
+        }
+    }
+    json!(Catalog {
+        version: 1,
+        root_view: view.id.clone(),
+        views: vec![view]
+    })
+}
+
+/// Cached map with an independent review publication and a bounded claim lifetime.
+pub(super) struct Mapping {
+    /// Catalog selectors and linked specifications that need rebinding on edits.
+    pub(super) paths: Vec<String>,
+    /// Payload sent only on a real model change.
+    pub(super) value: Value,
+    /// Store sequence for conditional reuse and steering.
+    pub(super) reviews: MemoryRevision,
+    /// Do not reuse a claim beyond expiry or a change of assignment.
+    pub(super) lease: Option<(i64, MemoryRevision)>,
+}
+
+impl Mapping {
+    /// This check does not traverse evidence or decode reviews.
+    pub(super) fn current(&self, store: &AtlasStore) -> Result<bool, CliError> {
+        if store.review_revision()? != self.reviews {
+            return Ok(false);
+        }
+        if let Some((until, sequence)) = self.lease {
+            return Ok(crate::architecture::now()? < until
+                && sequence == store.memory_store_state()?.sequence);
+        }
+        Ok(true)
+    }
 }
 
 /// Keep the same bounded declaration batch available for graph identity
@@ -202,21 +412,76 @@ pub(super) fn resolve_with_declarations(
     store: &AtlasStore,
     control: &IndexWorkControl,
     batch: &mut SymbolBatchRead,
-) -> Result<Value, CliError> {
-    let Some(node) = store.load_node_by_path(CATALOG)? else {
-        return Ok(json!({"status":"No indexed catalog"}));
+) -> Result<Mapping, CliError> {
+    let reviews = store.review_revision()?;
+    let (authored, reason) = authored(store)?;
+    let (value, paths) = if let Some(catalog) = authored {
+        // An existing catalog can legitimately use its entire selector and payload budget.
+        // Keep proposal pages independent so neither can crowd out the other.
+        let (mut value, paths) = bind(store, control, batch, catalog, None)?;
+        if reviews != MemoryRevision::INITIAL {
+            value["hasProposals"] = json!(true);
+        }
+        (value, paths)
+    } else if reviews != MemoryRevision::INITIAL {
+        return resolve_page(store, control, None);
+    } else {
+        (json!({"status":reason}), Vec::new())
     };
-    if !matches!(node.node.size_bytes, Some(1..=131_072)) {
-        return Ok(json!({"status":"Catalog size limit"}));
+    Ok(Mapping {
+        paths,
+        value,
+        reviews,
+        lease: None,
+    })
+}
+
+/// Load only the requested agent proposals and the endpoints they cite.
+pub(super) fn resolve_page(
+    store: &AtlasStore,
+    control: &IndexWorkControl,
+    after: Option<&MemoryKey>,
+) -> Result<Mapping, CliError> {
+    let now = crate::architecture::now()?;
+    let page = store.with_navigation_read_control(control, || {
+        review_page(store, after, ReviewSelection::Diagram, now)
+    })?;
+    let lease = match page.subjects.iter().filter_map(|row| row.claim_until).min() {
+        Some(until) => Some((until, store.memory_store_state()?.sequence)),
+        None => None,
+    };
+    let view = proposed_view(&page.subjects);
+    if view.elements.is_empty() {
+        return Err(projectatlas_db::DbError::ReviewInvalid.into());
     }
-    let key = validated_indexed_file_key(store, Path::new(CATALOG))?;
-    let text = read_indexed_file_content(store, &key)?;
-    let Some(mut catalog) = serde_json::from_str::<Catalog>(&text)
-        .ok()
-        .filter(Catalog::valid)
-    else {
-        return Ok(json!({"status":"Invalid catalog"}));
+    let catalog = Catalog {
+        version: 1,
+        root_view: view.id.clone(),
+        views: vec![view],
     };
+    let (value, paths) = bind(
+        store,
+        control,
+        &mut SymbolBatchRead::default(),
+        catalog,
+        page.next_after.as_ref(),
+    )?;
+    Ok(Mapping {
+        paths,
+        value,
+        reviews: page.revision,
+        lease,
+    })
+}
+
+/// Verify each distinct saved source once across all visible views.
+fn bind(
+    store: &AtlasStore,
+    control: &IndexWorkControl,
+    batch: &mut SymbolBatchRead,
+    mut catalog: Catalog,
+    next_after: Option<&MemoryKey>,
+) -> Result<(Value, Vec<String>), CliError> {
     let selectors: Vec<_> = catalog
         .views
         .iter()
@@ -238,10 +503,10 @@ pub(super) fn resolve_with_declarations(
         .chain(specs.iter().cloned())
         .collect();
     if paths.len() > 64 || selectors.len() + specs.len() > 100 {
-        return Ok(json!({"status":"Selector limit"}));
+        return Ok((json!({"status":"Selector limit"}), Vec::new()));
     }
-    let nodes = store
-        .load_nodes_by_paths_controlled(&paths.into_iter().collect::<Vec<_>>(), Some(control))?;
+    let paths = paths.into_iter().collect::<Vec<_>>();
+    let nodes = store.load_nodes_by_paths_controlled(&paths, Some(control))?;
     let mut platform = platform::Evidence::default();
     for node in &nodes {
         if selectors
@@ -303,6 +568,7 @@ pub(super) fn resolve_with_declarations(
             _ => json!({"status":"Ambiguous symbol"}),
         }
     };
+    let mut identities = BTreeMap::new();
     for view in &mut catalog.views {
         if let Some(explanation) = &mut view.explanation
             && let Some(path) = &explanation.specification
@@ -323,10 +589,35 @@ pub(super) fn resolve_with_declarations(
         if view.kind == "platform" {
             platform.connect(view);
         }
+        // Identity is local to this verified publication. A shared label or
+        // element ID is insufficient to carry selection to a different view.
+        for (source, binding) in view
+            .elements
+            .iter_mut()
+            .map(|e| (&e.source, &mut e.binding))
+            .chain(view.edges.iter_mut().map(|e| (&e.source, &mut e.binding)))
+        {
+            if let (Some(source), Some(line)) = (source, binding["line"].as_u64()) {
+                let key = (
+                    &source.path,
+                    &source.symbol,
+                    &source.resource,
+                    line,
+                    binding["kind"].as_str().map(str::to_owned),
+                    binding["hash"].as_str().map(str::to_owned),
+                );
+                let next = identities.len();
+                binding["identity"] = json!(identities.entry(key).or_insert(next));
+            }
+        }
     }
-    let output = json!({"status":"Mapped","digest":blake3::hash(text.as_bytes()).to_hex().to_string(),"model":catalog});
+    let digest = blake3::hash(&serde_json::to_vec(&catalog)?)
+        .to_hex()
+        .to_string();
+    let output =
+        json!({"status":"Mapped","digest":digest,"model":catalog, "next_after":next_after});
     if serde_json::to_vec(&output)?.len() > 160 * 1024 {
-        return Ok(json!({"status":"Mapping size limit"}));
+        return Ok((json!({"status":"Mapping size limit"}), paths));
     }
-    Ok(output)
+    Ok((output, paths))
 }

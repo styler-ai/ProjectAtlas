@@ -399,7 +399,9 @@ impl AtlasStore {
         let project_instance = self
             .validated_project_instance_id
             .ok_or(DbError::ProjectInstanceIdentityMissing)?;
-        if self.read_snapshot_active.get() {
+        // A review can check a claim under the source writer. The outer
+        // transaction owns commit and rollback for both kinds of snapshot.
+        if self.has_active_transaction() {
             crate::schema::validate_active_native_binding(
                 &self.connection,
                 Some(root),

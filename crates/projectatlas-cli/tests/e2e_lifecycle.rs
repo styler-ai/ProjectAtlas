@@ -78,7 +78,8 @@ use std::sync::{
 use std::thread;
 use std::time::{Duration, Instant};
 use support::{
-    MCP_CONTRACT_EXECUTABLE_ENV, McpDatabaseSnapshot, PARSER_PACK_RELEASE_VERIFIER_ENV,
+    MCP_CONTRACT_EXECUTABLE_ENV, MCP_CONTRACT_PLUGIN_ROOT_ENV, McpDatabaseSnapshot,
+    PARSER_PACK_RELEASE_VERIFIER_ENV, PROJECTATLAS_PLUGIN_RELATIVE_PATH,
     complete_mcp_test_after_shutdown, git_command_for_root, json_at, json_summary_command,
     mcp_contract_executable, mcp_database_snapshot, mcp_tool_text, require_json_array_len,
     require_json_bool, require_json_contains, require_json_string, require_json_usize,
@@ -381,7 +382,7 @@ fn bundled_hook_without_receipt_omits_guidance_and_path_execution() -> Result<()
             "Read the complete installed ProjectAtlas skill now: {}",
             skill.display()
         ))
-        || hook_config["hooks"]["SessionStart"][0]["matcher"] != "startup|resume|clear|compact"
+        || hook_config["hooks"]["SessionStart"][0]["matcher"] != "startup|resume|clear|compact|fork"
         || hook_config["hooks"]["SessionStart"][0]["hooks"][0]["timeout"] != 30
         || !actual.contains("ProjectAtlas integration incomplete")
         || stdout.contains("shadow-projectatlas-should-not-run")
@@ -646,33 +647,30 @@ fn bundled_hook_distinguishes_ready_and_stale_mcp_without_mutation() -> Result<(
     assert_bundled_hook_sanitizes_control_paths_without_python()?;
     let workspace = workspace_root()?;
     let fixture = tempfile::tempdir()?;
-    let (executable, source_plugin) = match (
+    let source_plugin = workspace.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH);
+    let executable = match (
         std::env::var_os(MCP_CONTRACT_EXECUTABLE_ENV),
-        std::env::var_os("PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT"),
+        std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV),
     ) {
-        (Some(_), Some(plugin_root)) => {
+        (Some(_), Some(_)) => {
             let executable = mcp_contract_executable();
             if !executable.is_file() {
                 return Err(
                     io::Error::other("packaged hook contract executable is not a file").into(),
                 );
             }
-            let plugin_root = fs::canonicalize(plugin_root)?;
-            if !plugin_root.is_dir() {
+            if !source_plugin.is_dir() {
                 return Err(io::Error::other(
                     "packaged hook contract plugin root is not a directory",
                 )
                 .into());
             }
-            (executable, plugin_root)
+            executable
         }
-        (None, None) => (
-            assert_cmd::cargo::cargo_bin("projectatlas"),
-            workspace.join("plugins").join("projectatlas"),
-        ),
+        (None, None) => assert_cmd::cargo::cargo_bin("projectatlas"),
         _ => {
             return Err(io::Error::other(format!(
-                "{MCP_CONTRACT_EXECUTABLE_ENV} and PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT must be supplied together"
+                "{MCP_CONTRACT_EXECUTABLE_ENV} and {MCP_CONTRACT_PLUGIN_ROOT_ENV} must be supplied together"
             ))
             .into());
         }
@@ -4380,16 +4378,24 @@ fn supported_predecessor_recovery_preserves_explicit_database_selection()
             return Err(io::Error::other("CLI recovery created the default database").into());
         }
 
+        let before = fs::read(&mcp_db)?;
         let mut mcp = McpContractSession::spawn(&executable, &repo, &mcp_db)?;
         let mcp_result = (|| -> Result<(), Box<dyn Error>> {
-            let migration = mcp.call_tool_error("atlas_token_report", &json!({}))?;
-            if !migration.contains("schema_migration_required")
-                || !migration.contains("same MCP server/database binding")
-            {
-                return Err(io::Error::other(format!(
-                    "MCP recovery did not preserve the configured database binding: {migration}"
-                ))
-                .into());
+            for arguments in [
+                json!({}),
+                json!({"trend_window":"day"}),
+                json!({"session":"a"}),
+            ] {
+                let migration = mcp.call_tool_error("atlas_token_report", &arguments)?;
+                if !migration.contains("schema_migration_required")
+                    || !migration.contains("same MCP server/database binding")
+                    || fs::read(&mcp_db)? != before
+                {
+                    return Err(io::Error::other(format!(
+                        "MCP report {arguments} changed the predecessor or lost recovery: {migration}"
+                    ))
+                    .into());
+                }
             }
             mcp.call_tool("atlas_init", &json!({"no_scan": true}))?;
             let settings = mcp.call_tool("atlas_settings", &json!({}))?;

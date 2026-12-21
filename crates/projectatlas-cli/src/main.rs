@@ -1,5 +1,6 @@
 //! Purpose: Provide the `ProjectAtlas` 3 command-line adapter.
 
+mod architecture;
 mod atlas_map;
 mod center;
 #[cfg(feature = "derived-snapshot")]
@@ -9,6 +10,9 @@ mod mcp;
 mod memory;
 mod project_state;
 mod runtime;
+#[cfg(test)]
+#[path = "../../projectatlas-db/src/schema/fixtures.rs"]
+mod schema_fixtures;
 mod structural;
 mod token_tui;
 
@@ -243,9 +247,11 @@ enum CliError {
         /// Cleanup failure observed before releasing process ownership.
         cleanup: Box<Self>,
     },
-    /// Purpose mutation failed and its mandatory rollback also failed.
-    #[error("purpose mutation failed: {operation}; mandatory rollback also failed: {rollback}")]
-    PurposeMutationRollback {
+    /// Source-dependent mutation failed and its mandatory rollback also failed.
+    #[error(
+        "source-dependent mutation failed: {operation}; mandatory rollback also failed: {rollback}"
+    )]
+    SourceMutationRollback {
         /// Original mutation, freshness, or cancellation failure.
         operation: Box<Self>,
         /// Storage failure observed while rolling the transaction back.
@@ -298,6 +304,9 @@ struct CliErrorPayload<'a> {
     kind: AgentErrorKind,
     /// Human-readable recovery guidance.
     message: String,
+    /// Rejected review transition, shared with the host transport.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<projectatlas_service::architecture::ReviewError>,
     /// Local-source mismatch details when a refresh is required.
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh_required: Option<&'a runtime::IndexRefreshRequired>,
@@ -330,6 +339,8 @@ struct CliErrorPayload<'a> {
 enum AgentErrorKind {
     /// General command, input, storage, or service failure.
     Error,
+    /// A review failed admission against its assignment or evidence.
+    ArchitectureReview,
     /// A complete legacy relation array reached its work, row or output bound.
     LegacyRelationLimit,
     /// The selected project root needs explicit initialization.
@@ -475,6 +486,21 @@ struct CliNextCall<'a> {
     /// Run exactly one refresh cycle.
     #[serde(skip_serializing_if = "Option::is_none")]
     once: Option<bool>,
+}
+
+impl<'a> From<&'a runtime::IndexRefreshRequired> for CliNextCall<'a> {
+    fn from(report: &'a runtime::IndexRefreshRequired) -> Self {
+        let scan = report.requires_explicit_scan();
+        Self {
+            command: if scan {
+                CLI_SCAN_COMMAND
+            } else {
+                CLI_REFRESH_COMMAND
+            },
+            project_path: report.project_root.as_deref(),
+            once: (!scan).then_some(true),
+        }
+    }
 }
 
 /// CLI output serialization format.
@@ -1138,6 +1164,12 @@ enum Command {
     },
     /// Print a repository overview.
     Overview,
+    /// Inspect evidence, recover pending reviews and submit scoped architecture changes.
+    Architecture {
+        /// Selected architecture operation.
+        #[command(subcommand)]
+        command: architecture::ArchitectureCommand,
+    },
     /// Read or explicitly update worktree-local agent memory.
     Memory {
         /// Selected authored-memory operation.
@@ -1369,7 +1401,11 @@ enum Command {
         strict_untracked: bool,
     },
     /// Open the local Architecture Steering Center for this checkout.
+    #[command(args_conflicts_with_subcommands = true)]
     Center {
+        /// Communicate with one explicitly paired window.
+        #[command(subcommand)]
+        command: Option<center::CenterCommand>,
         /// Serve only the read-only graph, without automatic refresh.
         #[arg(long)]
         graph_only: bool,
@@ -2872,6 +2908,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                 )?;
             }
         },
+        Command::Architecture { command } => architecture::run(cli, command)?,
         Command::Memory { command } => memory::run(cli, command)?,
         Command::Settings => {
             cli.preflight_implicit_project_root()?;
@@ -3181,10 +3218,14 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
             }
         }
         Command::Center {
+            command,
             graph_only,
             worktree,
             host_stdin,
-        } => center::serve(cli, *graph_only, worktree, *host_stdin)?,
+        } => match command {
+            Some(action) => center::paired::run(cli, action)?,
+            None => center::serve(cli, *graph_only, worktree, *host_stdin)?,
+        },
         Command::Token {
             session,
             view,
@@ -3201,6 +3242,7 @@ fn run(cli: &mut Cli) -> Result<(), CliError> {
                         &cli.project_root()?,
                         None,
                         request,
+                        None,
                     )
                 } else {
                     load_token_report(&store, request).map_err(CliError::from)
@@ -3594,27 +3636,28 @@ fn legacy_relation_error_response(error: &CliError) -> Option<LegacyRelationErro
     })
 }
 
+/// Preserve the structured error envelope in both agent encodings.
+fn render_error_payload(
+    format: OutputFormat,
+    response: impl Serialize,
+) -> Result<String, serde_json::Error> {
+    match format {
+        OutputFormat::Toon => {
+            serde_json::to_value(response).map(|value| encode_agent_payload(&value))
+        }
+        OutputFormat::Json => {
+            serde_json::to_string_pretty(&response).map(|text| format!("{text}\n"))
+        }
+    }
+}
+
 /// Render typed source-state failures in the selected agent/script format.
 fn render_cli_error(format: OutputFormat, error: &CliError) -> Result<String, serde_json::Error> {
     if let Some(response) = document_failure::response(error) {
-        return match format {
-            OutputFormat::Toon => {
-                serde_json::to_value(response).map(|value| encode_agent_payload(&value))
-            }
-            OutputFormat::Json => {
-                serde_json::to_string_pretty(&response).map(|text| format!("{text}\n"))
-            }
-        };
+        return render_error_payload(format, response);
     }
     if let Some(response) = legacy_relation_error_response(error) {
-        return match format {
-            OutputFormat::Toon => {
-                serde_json::to_value(response).map(|value| encode_agent_payload(&value))
-            }
-            OutputFormat::Json => {
-                serde_json::to_string_pretty(&response).map(|text| format!("{text}\n"))
-            }
-        };
+        return render_error_payload(format, response);
     }
     if let Some(schema_version_mismatch) = schema_version_mismatch_payload(error) {
         let response = SchemaVersionMismatchErrorResponse {
@@ -3624,14 +3667,7 @@ fn render_cli_error(format: OutputFormat, error: &CliError) -> Result<String, se
                 schema_version_mismatch,
             },
         };
-        return match format {
-            OutputFormat::Toon => {
-                serde_json::to_value(response).map(|value| encode_agent_payload(&value))
-            }
-            OutputFormat::Json => {
-                serde_json::to_string_pretty(&response).map(|text| format!("{text}\n"))
-            }
-        };
+        return render_error_payload(format, response);
     }
     if let Some(schema_migration_required) = schema_migration_required_payload(error) {
         let message = schema_migration_required.message();
@@ -3642,164 +3678,86 @@ fn render_cli_error(format: OutputFormat, error: &CliError) -> Result<String, se
                 schema_migration_required,
             },
         };
-        return match format {
-            OutputFormat::Toon => {
-                serde_json::to_value(response).map(|value| encode_agent_payload(&value))
-            }
-            OutputFormat::Json => {
-                serde_json::to_string_pretty(&response).map(|text| format!("{text}\n"))
-            }
-        };
+        return render_error_payload(format, response);
     }
+    let payload = |kind| CliErrorPayload {
+        kind,
+        message: error.to_string(),
+        reason: None,
+        refresh_required: None,
+        init_required: None,
+        worktree_required: None,
+        verification_incomplete: None,
+        project_mismatch: None,
+        database_filesystem: None,
+        search_capability: None,
+        next: None,
+    };
     let details = match error {
         CliError::AtlasMap(atlas_map::AtlasMapError::ResponseLimitExceeded { .. }) => {
-            Some(CliErrorPayload {
-                kind: AgentErrorKind::ResponseLimitExceeded,
-                message: error.to_string(),
-                refresh_required: None,
-                init_required: None,
-                worktree_required: None,
-                verification_incomplete: None,
-                project_mismatch: None,
-                database_filesystem: None,
-                search_capability: None,
-                next: None,
-            })
+            payload(AgentErrorKind::ResponseLimitExceeded)
         }
         #[cfg(feature = "optional-parser-supervisor")]
         CliError::ParserPack(source) if source.is_unsupported_containment() => {
-            Some(CliErrorPayload {
-                kind: AgentErrorKind::UnsupportedContainment,
-                message: error.to_string(),
-                refresh_required: None,
-                init_required: None,
-                worktree_required: None,
-                verification_incomplete: None,
-                project_mismatch: None,
-                database_filesystem: None,
-                search_capability: None,
-                next: None,
-            })
+            payload(AgentErrorKind::UnsupportedContainment)
         }
-        CliError::InitRequired(report) => Some(CliErrorPayload {
-            kind: AgentErrorKind::InitRequired,
-            message: error.to_string(),
-            refresh_required: None,
+        CliError::InitRequired(report) => CliErrorPayload {
             init_required: Some(report.as_ref()),
-            worktree_required: None,
-            verification_incomplete: None,
-            project_mismatch: None,
-            database_filesystem: None,
-            search_capability: None,
             next: Some(CliNextCall {
                 command: CLI_INIT_COMMAND,
                 project_path: report.project_root.as_deref(),
                 once: None,
             }),
-        }),
-        CliError::WorktreeRequired(report) => Some(CliErrorPayload {
-            kind: AgentErrorKind::WorktreeRequired,
-            message: error.to_string(),
-            refresh_required: None,
-            init_required: None,
+            ..payload(AgentErrorKind::InitRequired)
+        },
+        CliError::WorktreeRequired(report) => CliErrorPayload {
             worktree_required: Some(report.as_ref()),
-            verification_incomplete: None,
-            project_mismatch: None,
-            database_filesystem: None,
-            search_capability: None,
-            next: None,
-        }),
-        CliError::RefreshRequired(report) => Some(CliErrorPayload {
-            kind: AgentErrorKind::RefreshRequired,
-            message: error.to_string(),
+            ..payload(AgentErrorKind::WorktreeRequired)
+        },
+        CliError::RefreshRequired(report) => CliErrorPayload {
             refresh_required: Some(report.as_ref()),
-            init_required: None,
-            worktree_required: None,
-            verification_incomplete: None,
-            project_mismatch: None,
-            database_filesystem: None,
-            search_capability: None,
-            next: Some(CliNextCall {
-                command: if report.requires_explicit_scan() {
-                    CLI_SCAN_COMMAND
-                } else {
-                    CLI_REFRESH_COMMAND
-                },
-                project_path: report.project_root.as_deref(),
-                once: (!report.requires_explicit_scan()).then_some(true),
-            }),
-        }),
-        CliError::VerificationIncomplete(report) => Some(CliErrorPayload {
-            kind: AgentErrorKind::VerificationIncomplete,
-            message: error.to_string(),
-            refresh_required: None,
-            init_required: None,
-            worktree_required: None,
+            next: Some(report.as_ref().into()),
+            ..payload(AgentErrorKind::RefreshRequired)
+        },
+        CliError::VerificationIncomplete(report) => CliErrorPayload {
             verification_incomplete: Some(report.as_ref()),
-            project_mismatch: None,
-            database_filesystem: None,
-            search_capability: None,
-            next: None,
-        }),
-        CliError::ProjectMismatch(report) => Some(CliErrorPayload {
-            kind: AgentErrorKind::ProjectMismatch,
-            message: error.to_string(),
-            refresh_required: None,
-            init_required: None,
-            worktree_required: None,
-            verification_incomplete: None,
+            ..payload(AgentErrorKind::VerificationIncomplete)
+        },
+        CliError::ProjectMismatch(report) => CliErrorPayload {
             project_mismatch: Some(report.as_ref()),
-            database_filesystem: None,
-            search_capability: None,
-            next: None,
-        }),
+            ..payload(AgentErrorKind::ProjectMismatch)
+        },
         CliError::Service(ServiceError::SearchCapabilityUnavailable {
             requested_mode,
             state,
             guidance,
-        }) => Some(CliErrorPayload {
-            kind: AgentErrorKind::SearchCapabilityUnavailable,
-            message: error.to_string(),
-            refresh_required: None,
-            init_required: None,
-            worktree_required: None,
-            verification_incomplete: None,
-            project_mismatch: None,
-            database_filesystem: None,
+        }) => CliErrorPayload {
             search_capability: Some(SearchCapabilityErrorPayload {
                 requested_mode: *requested_mode,
                 state,
                 recovery: guidance,
             }),
-            next: None,
-        }),
-        _ => database_filesystem_error_payload(error).map(|(kind, database_filesystem)| {
-            CliErrorPayload {
-                kind,
-                message: error.to_string(),
-                refresh_required: None,
-                init_required: None,
-                worktree_required: None,
-                verification_incomplete: None,
-                project_mismatch: None,
-                database_filesystem: Some(database_filesystem),
-                search_capability: None,
-                next: None,
+            ..payload(AgentErrorKind::SearchCapabilityUnavailable)
+        },
+        _ => {
+            if let Some(reason) = architecture::refusal(error) {
+                CliErrorPayload {
+                    reason: Some(reason),
+                    ..payload(AgentErrorKind::ArchitectureReview)
+                }
+            } else if let Some((kind, database_filesystem)) =
+                database_filesystem_error_payload(error)
+            {
+                CliErrorPayload {
+                    database_filesystem: Some(database_filesystem),
+                    ..payload(kind)
+                }
+            } else {
+                return Ok(format!("error: {error}\n"));
             }
-        }),
-    };
-    let Some(error) = details else {
-        return Ok(format!("error: {error}\n"));
-    };
-    let response = CliErrorResponse { error };
-    match format {
-        OutputFormat::Toon => {
-            serde_json::to_value(response).map(|value| encode_agent_payload(&value))
         }
-        OutputFormat::Json => {
-            serde_json::to_string_pretty(&response).map(|text| format!("{text}\n"))
-        }
-    }
+    };
+    render_error_payload(format, CliErrorResponse { error: details })
 }
 
 /// Extract a stable content-free `SQLite` placement failure from a CLI error.
@@ -3923,29 +3881,36 @@ fn with_admitted_purpose_mutation<T>(
     let config = cli.config.as_deref().map(absolute_path).transpose()?;
     let admission = observations.admit_mutation(&database, &root, config.as_deref(), &control)?;
     let store = open_index_for_mutation(cli)?;
-    let transaction = store.begin_purpose_mutation()?;
-    let operation = (|| {
+    with_source_commit(&store, || {
         let value = mutation(&store)?;
         admission.verify(&store)?;
         Ok(value)
-    })();
-    match operation {
+    })
+}
+
+/// Keep conditional mutations and their final saved-source check in one short write.
+fn with_source_commit<T>(
+    store: &AtlasStore,
+    operation: impl FnOnce() -> Result<T, CliError>,
+) -> Result<T, CliError> {
+    let transaction = store.begin_source_mutation()?;
+    match operation() {
         Ok(value) => {
             transaction.commit()?;
             Ok(value)
         }
-        Err(operation) => Err(rollback_rejected_purpose_mutation(transaction, operation)),
+        Err(operation) => Err(rollback_rejected_mutation(transaction, operation)),
     }
 }
 
-/// Preserve a rejected purpose mutation when its explicit rollback also fails.
-fn rollback_rejected_purpose_mutation(
+/// Preserve a rejected source-dependent mutation when its explicit rollback also fails.
+fn rollback_rejected_mutation(
     transaction: PurposeMutationTransaction<'_>,
     operation: CliError,
 ) -> CliError {
     match transaction.rollback() {
         Ok(()) => operation,
-        Err(rollback) => CliError::PurposeMutationRollback {
+        Err(rollback) => CliError::SourceMutationRollback {
             operation: Box::new(operation),
             rollback,
         },
@@ -5902,6 +5867,7 @@ fn cli_command_name(command: &Command) -> &'static str {
         Command::Search { .. } => "search",
         Command::Slice { .. } => "slice",
         Command::Symbols { .. } => "symbols",
+        Command::Architecture { .. } => "architecture",
         Command::Memory { .. } => "memory",
         Command::Settings => "settings",
         #[cfg(feature = "derived-snapshot")]
@@ -6421,6 +6387,22 @@ mod tests {
         } else {
             Err(io::Error::other(message.to_string()).into())
         }
+    }
+
+    #[test]
+    fn cli_architecture_refusals_keep_the_same_reason_in_json_and_toon()
+    -> Result<(), Box<dyn Error>> {
+        let error = CliError::Db(DbError::ReviewConflict);
+        let json: Value = serde_json::from_str(&render_cli_error(OutputFormat::Json, &error)?)?;
+        let toon: Value =
+            toon_format::decode_default(&render_cli_error(OutputFormat::Toon, &error)?)?;
+        require_condition(
+            json == toon
+                && json.pointer("/error/kind").and_then(Value::as_str)
+                    == Some("architecture_review")
+                && json.pointer("/error/reason").and_then(Value::as_str) == Some("stale"),
+            "Review refusal lost its recovery reason or diverged between formats",
+        )
     }
 
     #[test]
@@ -7168,6 +7150,7 @@ mod tests {
         require_stable_command_descriptions::<super::ParityCommand>()?;
         require_stable_command_descriptions::<HealthCommand>()?;
         require_stable_command_descriptions::<super::SymbolsCommand>()?;
+        require_stable_command_descriptions::<super::architecture::ArchitectureCommand>()?;
         require_stable_command_descriptions::<super::memory::MemoryCommand>()?;
         #[cfg(feature = "optional-parser-supervisor")]
         require_stable_command_descriptions::<ParserPackCommand>()?;

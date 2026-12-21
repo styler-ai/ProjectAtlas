@@ -2,10 +2,10 @@ const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process
 // Use Git lifecycle authority, native MCP registration and browser selection together.
 const {chromium}=require("playwright");
 const {execFileSync}=require("node:child_process");
-const {join,resolve}=require("node:path");
+const {join}=require("node:path");
 const {tmpdir}=require("node:os");
 const {once}=require("node:events");
-const {mkdtempSync,mkdirSync,writeFileSync,rmSync}=require("node:fs");
+const {mkdtempSync,mkdirSync,readFileSync,writeFileSync,renameSync,rmSync}=require("node:fs");
 const assert=require("node:assert/strict");
 
 // Two independently valid projections can exceed the aggregate response
@@ -183,14 +183,153 @@ async function capacity(browser,server,local,roots,lanes){
   console.log("Verified bounded 64-agent paging, reassignment, slow peer isolation and final confirmation");
 }
 
+// The same issue is explicitly authorized twice. The second checkout has
+// different local state and must never inherit the first one's checkmarks.
+async function checkTasks(browser,server,local,roots,lanes,issue,fixture){
+  const pages=[];
+  try {
+    for(const [slot,dir] of roots.entries()) {
+      const row=lanes[slot], assignment={target:row.target,assignment_revision:row.revision};
+      const board=local(dir,["architecture","tasks","--input","-"],assignment);
+      assert.deepEqual(board.issues,[issue]);
+      assert.equal(board.changes[0].state,"current");
+      assert.deepEqual(board.changes[0].assigned,{done:0,total:1});
+      const page=await browser.newPage();
+      pages.push(page);
+      page.setDefaultTimeout(12000);
+      await page.goto(server.url);
+      await page.locator("button.agentRow").nth(slot).click();
+      await page.getByText("Task progress",{exact:true}).click();
+      await page.getByText("Assigned 0/1 · Overall 1/2",{exact:true}).waitFor();
+      await page.getByText("1 other task",{exact:true}).click();
+      await page.locator(".taskProgress details[open]").getByText(/1\.1 Model/).waitFor();
+      await page.getByRole("button",{name:"Connect #41"}).click();
+      await page.getByText("Awaiting host approval",{exact:true}).waitFor();
+      assert.equal(fixture.calls,slot);
+      const [view]=await server.tracker.windows(slot);
+      assert.deepEqual(view.assignment,assignment);
+      assert.deepEqual(view.issue,issue);
+      assert.equal(view.approved,false);
+      await assert.rejects(server.tracker.grant(view.window,1-slot));
+      await server.tracker.grant(view.window,slot);
+      await page.getByText("Checklist matches OpenSpec",{exact:true}).waitFor();
+      await page.locator(".taskProgress details[open]").getByText(/1\.1 Model/).waitFor();
+      assert.equal(fixture.calls,1);
+    }
+    const [main,sibling]=pages;
+    const source=join(roots[1],fixture.path);
+    writeFileSync(source,fixture.initial.replace("[ ]","[x]"));
+    await sibling.getByText("Assigned 1/1 · Overall 2/2",{exact:true}).waitFor();
+    await sibling.getByText("GitHub checklist differs from OpenSpec.",{exact:true}).waitFor();
+    assert.match(await main.locator(".taskProgress").innerText(),/Assigned 0\/1 · Overall 1\/2/);
+    await main.getByRole("button",{name:"Refresh issue"}).click();
+    await main.getByText(/GitHub offline/).waitFor();
+    await sibling.getByText(/GitHub offline/).waitFor();
+    assert.equal(fixture.calls,2);
+    assert.deepEqual(fixture.etags,[null,'"revision"']);
+    assert.match(await sibling.locator(".taskProgress").innerText(),/Checked/);
+    assert.equal(require("node:fs").readFileSync(source,"utf8"),fixture.initial.replace("[ ]","[x]"));
+    const [view]=await server.tracker.windows(1);
+    await server.tracker.revoke(view.window,1);
+    await sibling.getByRole("button",{name:"Connect #41"}).waitFor();
+    assert.doesNotMatch(await sibling.locator(".taskProgress").innerText(),/Checked|GitHub offline/);
+    await main.getByRole("button",{name:"Disconnect",exact:true}).click();
+    await main.getByRole("button",{name:"Connect #41"}).waitFor();
+    const connect=async()=>{
+      await main.getByRole("button",{name:"Connect #41"}).click();
+      await main.getByText("Awaiting host approval",{exact:true}).waitFor();
+      const [next]=await server.tracker.windows();
+      await server.tracker.grant(next.window);
+    };
+    fixture.read=async()=>({result:"issue",state:"open",body:"x".repeat(256*1024)});
+    await connect();
+    await main.getByText("GitHub offline",{exact:true}).waitFor();
+    assert.equal(fixture.calls,3);
+    await main.getByRole("button",{name:"Disconnect",exact:true}).click();
+    // Revoking consent must interrupt the network request, not just hide its response.
+    let started;
+    const pending=new Promise(resolve=>{started=resolve;});
+    fixture.read=async signal=>{
+      started(signal);
+      await once(signal,"abort");
+      throw Error("cancelled");
+    };
+    await connect();
+    const signal=await Promise.race([pending,main.waitForTimeout(5000)]);
+    assert.ok(signal && !signal.aborted);
+    const cancelled=once(signal,"abort",{signal:AbortSignal.timeout(4000)});
+    await main.getByRole("button",{name:"Disconnect",exact:true}).click();
+    await cancelled;
+    assert.ok(signal.aborted);
+    assert.deepEqual(await server.tracker.windows(),[]);
+    console.log("Verified exact worktree progress, one conditional issue read, offline history, oversized reply and in-flight cancellation");
+  } finally {for(const page of pages)await page.close();}
+}
+
+// Compare the control subject even when the sibling has no proposals of its own.
+function checkComparisons(local,cwd,other,lane,siblingId){
+  const paths=["source.ts","alternate.ts"];
+  const subject="selection";
+  const scope={title:"Selection contract",boundary:{kind:"component"},evidence:[
+    {path:paths[0],role:"implementation"},{path:paths[1],role:"contract"}]};
+  const detail=local(cwd,["architecture","inspect",subject,"--scope","-"],scope);
+  const reviewer={target:lane.target,assignment_revision:lane.revision};
+  const request={subject,project_instance:detail.project_instance,request_id:"propose-selection",
+    expected_revision:detail.revision,evidence_revision:detail.evidence_revision,change:{action:"propose",scope}};
+  const receipt=local(cwd,["architecture","update","--input","-"],{reviewer,request});
+  const compare=()=>local(cwd,["architecture","pending","--worktree","feature"]);
+  const initial=compare();
+  assert.equal(initial.control.project,detail.project_instance);
+  assert.equal(initial.sibling.worktree,"feature");
+  assert.equal(initial.sibling.project,siblingId);
+  const same={subject,revision:receipt.revision,control_state:"pending",changed:[],missing:[],missing_control:[],connections:[],incomplete:[]};
+  assert.deepEqual(initial.subjects,[same]);
+  const path=join(other,paths[1]);
+  const original=readFileSync(path);
+  const history=()=>local(cwd,["architecture","history",subject]);
+  const before=history();
+  try{
+    writeFileSync(path,"export function alternate(){return false;}\n");
+    assert.throws(compare,error=>{
+      const {refresh_required}=JSON.parse(error.stderr).error;
+      return refresh_required?.worktree==="feature" && refresh_required.reason==="source_changed";
+    });
+    local(other,["scan","."]);
+    const affected={...same,changed:[paths[1]]};
+    assert.deepEqual(compare().subjects,[affected]);
+    rmSync(path);
+    local(other,["scan","."]);
+    assert.deepEqual(compare().subjects,[{...affected,changed:[],missing:[paths[1]]}]);
+  } finally {
+    writeFileSync(path,original);
+    local(other,["scan","."]);
+  }
+  assert.deepEqual(compare().subjects,[same]);
+  // The only edit now is an uncited caller moving to another endpoint.
+  const caller=join(other,"caller.ts"), saved=readFileSync(caller);
+  try{
+    writeFileSync(caller,'import {alternate} from "./alternate"; alternate();\n');
+    local(other,["scan","."]);
+    assert.deepEqual(compare().subjects,[{...same,connections:["alternate.ts","source.ts"]}]);
+  } finally {
+    writeFileSync(caller,saved);
+    local(other,["scan","."]);
+  }
+  assert.deepEqual(compare().subjects,[same]);
+  assert.deepEqual(history(),before);
+  assert.deepEqual(local(other,["architecture","overview"]).subjects,[]);
+  console.log("Verified one control finding across changed, missing and restored sibling evidence");
+  return compare;
+}
+
 async function check(){
-  const exe=resolve(process.argv[2]);
+  const {executable:exe}=require("./native.cjs")();
   const root=mkdtempSync(join(tmpdir(),"atlas-routing-"));
   const cwd=join(root,"control"), other=join(root,"feature");
   const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
   const git=(...args)=>execFileSync("git",args,opts);
   const local=(path,args,input)=>JSON.parse(execFileSync(exe,["--format","json",...args],
-    {...opts,cwd:path,input:JSON.stringify(input)}));
+    {...opts,cwd:path,input:JSON.stringify(input),stdio:"pipe"}));
   const write=(dir,text)=>writeFileSync(join(dir,"source.ts"),text);
   let browser,server,mcp;
   try {
@@ -198,31 +337,31 @@ async function check(){
     git("init","-q","-b","main");
     writeFileSync(join(cwd,".gitignore"),".projectatlas/\n");
     write(cwd,"export function select(){}\n");
+    writeFileSync(join(cwd,"caller.ts"),'import {select} from "./source"; select();\n');
     writeFileSync(join(cwd,"alternate.ts"),"export function alternate(){}\n");
     writeFileSync(join(cwd,"atlas.architecture.json"),JSON.stringify({version:1,root_view:"root",views:[
       {id:"root",title:"Checkout",kind:"system",elements:[{id:"owner",label:"Owner",
         source:{path:"source.ts",symbol:"select"}},{id:"alternate",label:"Alternate",
         source:{path:"alternate.ts",symbol:"alternate"}}],edges:[]}]}));
+    const repository={owner:"demo",name:"shop"},issue={repository,number:41};
+    const fixture={path:"openspec/changes/shop/tasks.md",initial:"- [x] 1.1 Model\n- [ ] 2.1 Verify\n",calls:0,etags:[]};
+    mkdirSync(join(cwd,"openspec/changes/shop"),{recursive:true});
+    writeFileSync(join(cwd,fixture.path),fixture.initial);
+    writeFileSync(join(cwd,"openspec/issue-map.json"),JSON.stringify({schema_version:2,repository,changes:{shop:41}}));
     git("add",".");
     git("-c","user.name=Local fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false",
       "commit","-qm","Fixture");
     git("worktree","add","-q","-b","feature",other);
+    // Avoid a Git line-ending conversion appearing as an unrelated evidence change.
+    for(const file of ["source.ts","alternate.ts","caller.ts"])writeFileSync(join(other,file),readFileSync(join(cwd,file)));
     local(cwd,["init"]);
     mcp=startLocal(exe,["mcp"],opts);
-    const lines=require("node:readline").createInterface({input:mcp.stdout});
-    let id=0;
-    const send=request=>mcp.stdin.write(JSON.stringify({jsonrpc:"2.0",...request})+"\n");
-    const call=async(method,params)=>{
-      const response=once(lines,"line",{signal:AbortSignal.timeout(20000)});
-      send({id:++id,method,params});
-      const result=JSON.parse((await response)[0]);
-      assert.equal(result.id,id);
-      assert.ok(result.result && !result.result.isError);
-      return result.result;
+    const call=await require("./mcp-client.cjs")(mcp);
+    const tool=async(name,args)=>{
+      const result=await call("tools/call",{name,arguments:args});
+      assert.ok(!result.isError);
+      return result.content.map(x=>x.text).join("\n");
     };
-    await call("initialize",{protocolVersion:"2024-11-05",capabilities:{},clientInfo:{name:"live",version:"1"}});
-    send({method:"notifications/initialized"});
-    const tool=async(name,args)=>(await call("tools/call",{name,arguments:args})).content.map(x=>x.text).join("\n");
     const inventory=await tool("atlas_worktree_list",{include_retired:false});
     // This disposable repository contains exactly one linked checkout.
     // Native paths may be displayed in short, expanded or verbatim form.
@@ -248,7 +387,7 @@ async function check(){
     const mainReport=local(cwd,["token"]);
     record(other);
     record(other);
-    const siblingReport=local(other,["token"]);
+    let siblingReport=local(other,["token"]);
     assert.equal(mainReport.calls,1);
     assert.equal(siblingReport.calls,2);
     const lanes=[];
@@ -256,12 +395,25 @@ async function check(){
       const project=local(dir,["memory","status"]).project_instance;
       const target={project_instance:project,agent_instance:"same-name",assignment:"1-scope"};
       const admitted=local(dir,["memory","update","--input","-"],{scope:"assignment",target,expected_revision:"0",
-        change:{action:"admit",terms:{outcome:"Review",completion:"Done"}}});
+        change:{action:"admit",terms:{outcome:"Review",completion:"Done",
+          scope:[{kind:"issue",issue},{kind:"open_spec",change:"shop",task:"2.1"},
+            {kind:"file",path:"source.ts"},{kind:"file",path:"alternate.ts"}]}}});
       assert.equal(admitted.status,"changed");
       lanes.push({target,revision:admitted.revision});
     }
+    const compareFindings=checkComparisons(local,cwd,other,lanes[0],siblingId);
     const {startCenter,recipient}=require("../../../plugins/projectatlas/scripts/center-host.cjs");
-    server=await startCenter({executable:exe,cwd,worktrees:["feature"]});
+    const readIssue=async (target,etag,signal)=>{
+      fixture.etags.push(etag ?? null);
+      fixture.calls++;
+      assert.deepEqual(target,issue);
+      if(fixture.read)return fixture.read(signal);
+      if(fixture.calls>1)throw Error("offline");
+      return {result:"issue",state:"open",etag:'"revision"',body:"## Implementation Tasks\n"+fixture.initial};
+    };
+    server=await startCenter({executable:exe,cwd,worktrees:["feature"],readIssue});
+    browser=await chromium.launch();
+    await checkTasks(browser,server,local,[cwd,other],lanes,issue,fixture);
     const {url}=server;
     let reportSibling;
     for(const [slot,lane] of lanes.entries()){
@@ -274,7 +426,6 @@ async function check(){
         await reportSibling(1,event.current);
       } else await observe(event);
     }
-    browser=await chromium.launch();
     const page=await browser.newPage();
     page.setDefaultTimeout(9000);
     await page.goto(url);
@@ -438,9 +589,46 @@ async function check(){
     };
     await button("Token Savings").click();
     await compare("feature · local events",siblingReport);
-    assert.equal(await button("Repository · last sync").count(),0);
+    assert.equal(await button("Repository").count(),0);
+    await picker.selectOption("main");
+    await button("Repository").click();
+    const calls=metric("Calls").locator("strong");
+    await calls.getByText("3",{exact:true}).waitFor();
+    await page.getByText(/^Synced /).waitFor();
+    const second=await browser.newPage();
+    await second.goto(url);
+    await second.getByRole("button",{name:"Token Savings",exact:true}).click();
+    await second.getByRole("button",{name:"Repository",exact:true}).click();
+    const peerCalls=second.locator(".metric").filter({hasText:"Calls"}).locator("strong");
+    await peerCalls.getByText("3",{exact:true}).waitFor();
+    record(other);
+    // Neither tab may rely on a CLI report to import this event.
+    await Promise.all([calls,peerCalls].map(row=>row.getByText("4",{exact:true}).waitFor({timeout:5000})));
+    await second.close();
+    siblingReport=local(other,["token"]);
+    assert.equal(siblingReport.calls,3);
+    const current=local(cwd,["token"]);
+    assert.equal(current.calls,4);
+    await compare("Retained repository totals",current);
+    const dashboard=(...args)=>require("node:util").stripVTControlCharacters(
+      execFileSync(exe,["token","--view","tui",...args],{...opts,encoding:"utf8"}));
+    const tui=dashboard();
+    assert.ok(tui.includes("Lookups: "+current.calls));
+    assert.ok(tui.includes(current.average_tokens_avoided.toLocaleString("en-US")));
+    // Withhold only the disposable sibling's Git link. Keep all retained events.
+    const link=join(other,".git"),paused=join(other,".git-paused");
+    renameSync(link,paused);
+    try {
+      await page.getByText(/^Partial · feature unavailable · Last full sync /).waitFor();
+      await verifyNumber(metric("Calls"),current.calls);
+      await verifyNumber(metric("Average tokens avoided"),current.average_tokens_avoided);
+    } finally {renameSync(paused,link);}
+    await page.getByText(/^Synced /).waitFor();
+    assert.equal(local(cwd,["token"]).calls,current.calls);
+    await picker.selectOption("feature");
     await button("Architecture").click();
     assert.match(await tool("atlas_worktree_remove",{worktree:"feature"}),/status: retired/);
+    assert.throws(compareFindings,error=>error.status===1 && !error.stdout.length);
     await page.locator("#health").filter({hasText:"Checkout changed"}).waitFor();
     write(other,"export function select(){}\n");
     await picker.selectOption("main");
@@ -451,9 +639,11 @@ async function check(){
     assert.equal(combined.measured_tokens_saved,mainReport.measured_tokens_saved+siblingReport.measured_tokens_saved);
     await button("Token Savings").click();
     await compare("main · local events",mainReport);
-    await button("Repository · last sync").click();
+    await button("Repository").click();
     await compare("Retained repository totals",combined);
     const trend=local(cwd,["token","--trend","day"]);
+    const byDay=dashboard("--trend","day");
+    assert.ok(byDay.includes("window: day") && byDay.includes(trend.estimate_scope));
     await page.getByLabel("Time range").selectOption("day");
     await page.getByText("Estimated savings by day · "+trend.estimator+" · "+trend.detail_availability,{exact:true}).waitFor();
     assert.ok(trend.periods.length);

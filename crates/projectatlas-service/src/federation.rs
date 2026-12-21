@@ -628,12 +628,8 @@ pub fn load_federated_detailed_relations(
         )?;
         Ok((primary, rendezvous, rendezvous_identity_bytes))
     })();
-    let (closed, close_ms, close_error) = close_participants(stores);
-    let (primary, rendezvous, rendezvous_identity_bytes) = operation?;
-    if let Some(error) = close_error {
-        return Err(error);
-    }
-    revalidate_participants(&closed, control)?;
+    let ((primary, rendezvous, rendezvous_identity_bytes), close_ms) =
+        finish_federation(stores, operation, control)?;
     let base_work = base_work(&captured, &rendezvous, close_ms, elapsed_ms(started))?;
     Ok(FederatedDetailedRelationDraft {
         primary,
@@ -697,12 +693,7 @@ pub fn load_federated_relation_analysis(
         )?;
         Ok((primary, rendezvous))
     })();
-    let (closed, close_ms, close_error) = close_participants(stores);
-    let (primary, rendezvous) = operation?;
-    if let Some(error) = close_error {
-        return Err(error);
-    }
-    revalidate_participants(&closed, control)?;
+    let ((primary, rendezvous), close_ms) = finish_federation(stores, operation, control)?;
     let base_work = base_work(&captured, &rendezvous, close_ms, elapsed_ms(started))?;
     Ok(FederatedAnalysisDraft {
         primary,
@@ -716,6 +707,54 @@ pub fn load_federated_relation_analysis(
             budget,
         },
     })
+}
+
+/// Compare the control proposals against one explicitly admitted worktree.
+///
+/// # Errors
+/// Returns an error for an invalid pair, incomplete publication or changed binding.
+pub fn pending_worktree_reviews(
+    stores: Vec<FederatedStore>,
+    after: Option<&projectatlas_core::memory::MemoryKey>,
+    now: i64,
+    control: &IndexWorkControl,
+) -> ServiceResult<crate::architecture::WorktreeReviewPage> {
+    let captured = capture_federation(&stores, Some(control))?;
+    let [source, target] = stores.as_slice() else {
+        return Err(ServiceError::InvalidInput(
+            "Select one registered sibling".into(),
+        ));
+    };
+    let [owner, sibling] = captured
+        .participants
+        .try_into()
+        .map_err(|_participants| DbError::ReviewInvalid)?;
+    let result = crate::architecture::compare_findings(
+        source.store(),
+        target.store(),
+        owner,
+        sibling,
+        after,
+        control,
+        now,
+    );
+    let (page, _) = finish_federation(stores, result, Some(control))?;
+    Ok(page)
+}
+
+/// Close every participant before reopening any of them to verify a successful read.
+fn finish_federation<T>(
+    stores: Vec<FederatedStore>,
+    operation: ServiceResult<T>,
+    control: Option<&IndexWorkControl>,
+) -> ServiceResult<(T, u64)> {
+    let (closed, close_ms, close_error) = close_participants(stores);
+    let value = operation?;
+    if let Some(error) = close_error {
+        return Err(error);
+    }
+    revalidate_participants(&closed, control)?;
+    Ok((value, close_ms))
 }
 
 /// Validate all open participants and capture their ordered snapshot identity.
