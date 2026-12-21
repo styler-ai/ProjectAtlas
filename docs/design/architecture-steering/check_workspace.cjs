@@ -109,7 +109,12 @@ async function check() {
       await choose("lead");
       await inspector.getByText(/#43.*repository unavailable/i).waitFor();
       assert.equal(await inspector.locator("a").count(),0);
+      // Sample the selection in the click itself, before another poll can fill in the age.
+      await page.evaluate(()=>document.addEventListener("click",()=>{
+        window.initialAge=document.querySelector("#details time")?.textContent;
+      },{once:true}));
       await choose("storage-worker");
+      assert.match(await page.evaluate(()=>window.initialAge),/^\d+s ago$/);
       const issue=inspector.getByRole("link",{name:"example/reader#42"});
       assert.equal(await issue.getAttribute("href"),"https://github.com/example/reader/issues/42");
       assert.equal(await issue.getAttribute("rel"),"noopener noreferrer");

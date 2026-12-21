@@ -117,6 +117,7 @@ if (token || embedded) {
     rail.hidden=page!==1;
     if (page===0) overview();
     if (page===1) architecture();
+    if (page<2) updateActivityTimes();
     if (drag && (!refresh || viewKey!==drag.key || !byId("viewport"))) stopDrag();
     sharedSelection?.reconcile();
     if (page===2) {
@@ -161,6 +162,14 @@ if (token || embedded) {
   // Preserve the text node across unchanged heartbeats, especially for live regions.
   function updateLabel(field,text) {
     if(field.textContent!==text) field.textContent=text;
+  }
+  function updateActivityTimes() {
+    const now=performance.now();
+    for(const field of document.querySelectorAll("time[data-at]")) {
+      const age=Math.max(0,Math.floor((now-Number(field.dataset.at))/1000));
+      updateLabel(field,age<15 || !field.closest(".lane") ? age+"s ago" :
+        age<60 ? "≥"+Math.floor(age/15)*15+"s ago" : Math.floor(age/60)+"m ago");
+    }
   }
   function health() {
     const s = here();
@@ -268,14 +277,9 @@ if (token || embedded) {
       else if(pending) delay=55;
       if (!initialized) setup();
       else if (redraw && page<2) show(page,true);
+      else if (page<2) updateActivityTimes();
       health();
       reconcileGraph();
-      const now=performance.now();
-      for(const field of document.querySelectorAll("time[data-at]")) {
-        const age=Math.max(0,Math.floor((now-Number(field.dataset.at))/1000));
-        updateLabel(field,age<15 || !field.closest(".lane") ? age+"s ago" :
-          age<60 ? "≥"+Math.floor(age/15)*15+"s ago" : Math.floor(age/60)+"m ago");
-      }
       clearTimeout(expiry);
       const until = Math.min(...scopes.filter(s=>s.status==="Current").map(s=>s.until));
       if (Number.isFinite(until)) expiry=setTimeout(expire,Math.max(1,Math.ceil(until-performance.now())));

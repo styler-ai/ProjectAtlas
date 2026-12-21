@@ -62,6 +62,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::error::Error;
 use std::ffi::OsStr;
+#[cfg(windows)]
 use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
@@ -78,14 +79,15 @@ use std::thread;
 use std::time::{Duration, Instant};
 use support::{
     MCP_CONTRACT_METADATA_CANARY, McpDatabaseSnapshot, McpStdioCleanupPacket,
-    assert_planted_community_values, complete_mcp_test_after_shutdown, git_command_for_root,
-    json_at, json_community_values, json_summary_command, mcp_contract_executable,
-    mcp_database_snapshot, mcp_tool_text, reap_mcp_stdio_packet, require_json_array_len,
-    require_json_bool, require_json_contains, require_json_string, require_json_usize,
-    require_json_usize_at_least, require_json_usize_greater_than, run_mcp_stdio,
-    run_mcp_stdio_with_env, run_mcp_stdio_with_env_and_test_delay,
+    PROJECTATLAS_PLUGIN_RELATIVE_PATH, assert_planted_community_values,
+    complete_mcp_test_after_shutdown, git_command_for_root, json_at, json_community_values,
+    json_summary_command, mcp_contract_executable, mcp_database_snapshot, mcp_tool_text,
+    reap_mcp_stdio_packet, require_json_array_len, require_json_bool, require_json_contains,
+    require_json_string, require_json_usize, require_json_usize_at_least,
+    require_json_usize_greater_than, run_mcp_stdio, run_mcp_stdio_with_env,
+    run_mcp_stdio_with_env_and_test_delay,
     run_mcp_stdio_with_env_and_test_delay_and_kill_and_handoff, sha256_hex, sqlite_table_digests,
-    synchronize_prompt_exit_before_delayed_observation, workspace_root,
+    synchronize_prompt_exit_before_delayed_observation, workspace_root, workspace_root_for,
 };
 use yaml_rust2::{Yaml, YamlLoader};
 #[cfg(windows)]
@@ -179,7 +181,6 @@ const FILTERED_CUSTOM_HARNESS_COMMAND: &str = "cargo test --locked -p projectatl
 const CODEX_CONFIG_DIR: &str = ".codex";
 const AGENT_INSTRUCTIONS_RELATIVE_PATH: &str = "hooks/agent-instructions.txt";
 const CODEX_HOOKS_CONFIG_RELATIVE_PATH: &str = "hooks/hooks.json";
-const PROJECTATLAS_PLUGIN_RELATIVE_PATH: &str = "plugins/projectatlas";
 const CODEX_PLUGIN_BASELINE_ASSETS: &[&str] =
     &[".codex-plugin/plugin.json", "skills/projectatlas/SKILL.md"];
 const CODEX_PLUGIN_CURRENT_ASSETS: &[&str] = &[
@@ -489,8 +490,6 @@ const SKILL_REFERENCES_DIR: &str = "references";
 const LANGUAGE_SUPPORT_FILE_NAME: &str = "language-support.md";
 const SHORT_CLI_FILE_NAME: &str = "short-cli.md";
 
-const MCP_CONTRACT_PLUGIN_ROOT_ENV: &str = "PROJECTATLAS_MCP_CONTRACT_PLUGIN_ROOT";
-
 const CURRENT_MCP_TOOL_COUNT: usize = 45;
 const CURRENT_CLI_CONTRACT: &str = "v0.6.0-rc2";
 const MCP_TOOLS_SHA256: &str = "f9ede53c7a4e38cd65b553bfc8eed151f3fc8f78d434e55c3760360ea22b4aaf";
@@ -576,7 +575,7 @@ const CLI_E2E_SELECTORS_BEFORE_MOVE_DIGEST: &str =
     "cc3a43c320d863ce3f42e42488959b8e2195b28504835289174c7544f1869689";
 
 const CLI_E2E_SUPPORT_SHA256: &str =
-    "432ece2b99e132be18514d9e0e524441e8c6bafef6dac607c9fd20bb7e9faf8e";
+    "c5d7970cc9a3bff6e76bc4cc0cdbff64a3ebdbf8b690e21da625e817735263e7";
 const CLI_E2E_INVENTORY_LIST_SEPARATOR: &str = "\u{1d}";
 
 const CLI_E2E_SOURCE_PATHS: &[&str] = &[
@@ -876,6 +875,8 @@ fn inventory_selector_before_move_digest(
 
 fn cli_e2e_support_owners(name: &str) -> Option<&'static [&'static str]> {
     match name {
+        // The original delivery fixture now also protects lifecycle plugin reads.
+        "MCP_CONTRACT_PLUGIN_ROOT_ENV" => Some(&["e2e_delivery"]),
         "workspace_root" => Some(CLI_E2E_SUPPORT_WORKSPACE_ROOT_OWNERS),
         "require_json_usize_at_least" => Some(CLI_E2E_SUPPORT_USIZE_AT_LEAST_OWNERS),
         "require_json_usize_greater_than" => Some(CLI_E2E_SUPPORT_USIZE_GREATER_THAN_OWNERS),
@@ -21231,12 +21232,24 @@ fn released_upgrade_authority(database: &Path) -> Result<BTreeMap<String, String
 
 #[test]
 fn packaged_cli_surface_preserves_frozen_routes_and_defaults() -> Result<(), Box<dyn Error>> {
-    let sibling = std::env::current_dir()?
-        .join("other")
-        .join(PROJECTATLAS_PLUGIN_RELATIVE_PATH);
+    let source = workspace_root()?;
+    let sibling = source.join("other");
+    let plugin = sibling.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH);
+    let runner = Path::new("e2e_delivery").with_extension(std::env::consts::EXE_EXTENSION);
     require(
-        contract_workspace(Some(sibling.into_os_string())).is_err(),
+        workspace_root_for(&source.join("target").join(&runner), Some(&plugin)).is_err()
+            && workspace_root_for(&sibling.join("bin").join(&runner), Some(&plugin)).is_err(),
         "a plugin from another checkout selected the contract workspace",
+    )?;
+    let relocated = sibling.join("contract-artifacts/bin").join(runner);
+    require(
+        workspace_root_for(&relocated, Some(&plugin))? == sibling
+            && workspace_root_for(
+                &relocated,
+                Some(&source.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH)),
+            )
+            .is_err(),
+        "the packaged runner must use its own checkout",
     )?;
     let executable = mcp_contract_executable();
     assert_mcp_contract_runtime_and_skill(&executable)?;
@@ -23874,28 +23887,9 @@ fn ordered_subsequence(expected: &[String], actual: &[String]) -> bool {
         .all(|expected| actual.by_ref().any(|actual| actual == expected))
 }
 
-/// Cargo runs from the crate. Packaged contracts run from the checked-out
-/// repository, which can differ from the build machine's manifest path.
-fn contract_workspace(plugin: Option<OsString>) -> Result<PathBuf, Box<dyn Error>> {
-    let Some(plugin) = plugin else {
-        return workspace_root();
-    };
-    let cwd = std::env::current_dir()?;
-    let root = if cwd == Path::new(env!("CARGO_MANIFEST_DIR")) {
-        workspace_root()?
-    } else {
-        cwd
-    };
-    require(
-        Path::new(&plugin) == root.join(PROJECTATLAS_PLUGIN_RELATIVE_PATH),
-        "The contract plugin must belong to the selected checkout",
-    )?;
-    Ok(root)
-}
-
 /// Require the selected runtime and plugin skill to be the exact workspace release candidate.
 fn assert_mcp_contract_runtime_and_skill(executable: &Path) -> Result<(), Box<dyn Error>> {
-    let root = contract_workspace(std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV))?;
+    let root = workspace_root()?;
     let runtime = run_mcp_contract_json(
         executable,
         &root,
@@ -24178,7 +24172,7 @@ fn run_center_contract(
 
 /// Keep the installer and the packaged CLI on the same bounded browser suite.
 fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> {
-    let root = contract_workspace(std::env::var_os(MCP_CONTRACT_PLUGIN_ROOT_ENV))?;
+    let root = workspace_root()?;
     let suite = root.join("docs/design/architecture-steering");
     let installed = executable.canonicalize()?;
     let runtime_dir = installed.parent().ok_or("runtime has no parent")?;

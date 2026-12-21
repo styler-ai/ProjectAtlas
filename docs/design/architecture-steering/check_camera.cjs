@@ -12,12 +12,17 @@ const assert=require("node:assert/strict");
 // scale. Require the actual node geometry to settle before aiming the wheel.
 async function settledBox(node) {
   return node.evaluate(async item=>{
+    const key=item.dataset.key;
     let last,stable=0;
     for(let i=0;i<20;i++){
       await new Promise(requestAnimationFrame);
+      // A live refresh can replace the selected card without changing its identity.
+      const current=document.querySelector('#viewport .entity[aria-pressed="true"]');
+      if(!key || current?.dataset.key!==key) throw Error("Diagram selection changed");
+      if(current!==item) {item=current;last=null;}
       const {x,y,width,height}=item.getBoundingClientRect();
       if(last && last.x===x && last.y===y && last.width===width && last.height===height) {
-        if(++stable===2 && item.isConnected && width>0 && height>0) return last;
+        if(++stable===2 && width>0 && height>0) return last;
       } else stable=0;
       last={x,y,width,height};
     }
@@ -63,8 +68,10 @@ async function check(gutters){
       const picker=await page.getByRole("combobox",{name:"Worktree",exact:true}).boundingBox();
       const disclosure=await btn("Hide details").boundingBox();
       assert.ok(Math.abs(picker.y-disclosure.y)<2 && picker.width>50,name+" worktree and inspector split rows");
-      const fit=await btn("Fit").boundingBox();
-      assert.ok(fit.y<760 && fit.y+fit.height<=800,name+" Fit outside narrow screen at "+fit.y);
+      // Measure the live footer in one browser turn, before another redraw can detach it.
+      const fit=await page.evaluate(()=>Array.from(document.querySelectorAll("#desk footer button"))
+        .find(b=>b.textContent==="Fit")?.getBoundingClientRect().toJSON());
+      assert.ok(fit && fit.width>0 && fit.height>0 && fit.y<760 && fit.bottom<=800,name+" Fit outside narrow screen at "+fit?.y);
       await page.setViewportSize({width:1280,height:800});
       await page.waitForFunction(()=>document.querySelector("#viewport").scrollWidth<=document.querySelector("#viewport").clientWidth+1);
       await page.setViewportSize({width:420,height:800});
@@ -83,7 +90,7 @@ async function check(gutters){
       await page.mouse.move(x,y);
       await page.mouse.wheel(0,-230);
       await page.locator("#viewport.manual").waitFor();
-      const after=await node.boundingBox();
+      const after=await settledBox(node);
       assert.ok(after.width>before.width*1.3,name+" wheel did not enlarge node");
       const dx=after.x+after.width/2-x,dy=after.y+after.height/2-y;
       assert.ok(Math.abs(dx)<3 && Math.abs(dy)<3,name+" zoom drift "+dx+","+dy);
@@ -106,7 +113,7 @@ async function check(gutters){
       await page.mouse.down();
       await page.mouse.move(start.x+55,start.y+26,{steps:5});
       await page.mouse.up();
-      const moved=await node.boundingBox();
+      const moved=await settledBox(node);
       assert.ok(Math.abs(moved.x-after.x-55)<3 && Math.abs(moved.y-after.y-26)<3,name+" pan "+(moved.x-after.x)+","+(moved.y-after.y));
       assert.equal(await node.getAttribute("aria-pressed"),"true");
       assert.ok(await pane.locator("path.traced").count());
