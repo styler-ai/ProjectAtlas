@@ -25,9 +25,15 @@ The checkout’s SQLite database owns the code graph, reviewed purposes, Memory 
 
 ## Navigate a diagram
 
+**Architecture** opens the agent's proposed components when available. The map shows the responsibilities and connections the agent named. A proposal can cover a single workflow. **Current** means the checkout is current. The scope and evidence in Details tell you what the model covers. **Authored diagrams** opens the optional repository catalog.
+
+Use **Outline** to search a component name, parent path or source path, including closed branches. Select a name to locate it on the canvas. For a component with children, double-click or choose **Open** in Details. Enter selects the focused component. Press Enter again to open its children. **Back** returns to the parent level. **All levels** includes the other components in the proposal. Opening source is a separate action.
+
+The Center reads up to 512 proposal titles and boundaries for the outline. Larger models use subject pages and show a notice. Each diagram page includes up to 16 selected subjects plus any missing endpoints of its connections. The Center checks the selected subjects against the current checkout before displaying their evidence. Sharing still requires a separate grant.
+
 Roll the mouse wheel over a component to zoom around it. Drag the background to pan. Use **Fit** to see the entire diagram. In a narrow tab, a wide diagram opens at a readable scale and may extend beyond the pane. Widening the tab adjusts the scale automatically. After you pan or zoom, choose **Fit** to resume automatic fitting. Use **Find in diagram** to search components, file paths or connections. Press Enter to focus the first match and pause Follow. With the diagram focused, use + and − to zoom, the arrow keys to scroll and 0 to fit. Browser zoom shortcuts remain available.
 
-Hover or focus a component to trace its connections. Select it to keep its name in the path and its mint outline on the diagram. Gold marks active agents. Double-click a component marked ↗ to open its linked diagram, or use the corresponding button in Details. Back restores the prior selection and camera. Use **Hide details** to give the diagram more room. **Show details** restores the inspector without resetting a manual zoom or pan. Selecting another component also reveals its details. Live updates leave a collapsed panel closed.
+Hover or focus a component to trace its connections. Select it to keep its name in the path and its mint outline on the diagram. Gold marks active agents. Double-click a component marked ↗ to open its linked diagram, or use the corresponding button in Details. Back restores the prior selection and camera. Use **Hide details** to give the diagram more room. **Show details** restores the inspector without resetting a manual zoom or pan. A single click on a component that opens another level keeps the canvas still for the second click. Use **Show details** to inspect it. Live updates leave a collapsed panel closed.
 
 The repository file supplies the design intent for the current branch. ProjectAtlas indexes it like other saved text. A new graph or purpose revision triggers a check of the catalog bytes against the indexed hash. Tabs reuse the resolved catalog until that revision changes. Moving an agent does not rewrite the catalog.
 

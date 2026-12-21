@@ -248,6 +248,7 @@ async function check() {
     const button=name=>page.getByRole("button",{name,exact:true});
     await button("Hide details").click();
     assert.ok(await page.locator("#details").isHidden());
+    for(const tab of tabs) await tab.locator(".lanes summary").click();
     await page.locator(".lane").filter({hasText:"lead"}).click();
     await page.locator("#tools").filter({hasText:"Review results"}).waitFor();
     assert.ok(await page.locator("#details").isVisible(),"rail selection kept details hidden");

@@ -1,24 +1,24 @@
 [hidden]{display:none!important}
 .center{padding-left:222px;background:#122122;min-height:100vh}
-.center nav{position:fixed;inset:0 auto 0 0;width:222px;padding:26px 14px;background:#152727;border-right:1px solid var(--line)}
+.center nav{position:fixed;inset:0 auto 0 0;width:222px;padding:20px 12px;background:#152727;border-right:1px solid var(--line)}
 .brand{display:flex;align-items:center;gap:9px;letter-spacing:-.6px;font-size:19px;color:var(--ink)}
 .brand img{border-radius:9px;outline:1px solid #8884}
-nav .brand{margin:0 4px 32px}
+nav .brand{margin:0 6px 22px}
 #worktrees{max-width:min(38vw,26rem);text-overflow:ellipsis}
-.tab,.choice{display:block;width:100%;text-align:left;background:transparent;color:var(--sub);border-color:transparent;margin:5px 0;font-weight:600;min-height:44px}
-.tab:before{display:inline-block;width:25px;content:"▤";color:var(--mint)}
-.tab:nth-of-type(2):before{content:"◩"}
-.tab:nth-of-type(3):before{content:"⌘"}
-.tab:nth-of-type(4):before{content:"◫"}
+.tab,.choice{display:block;width:100%;text-align:left;background:transparent;color:var(--sub);border-color:transparent;margin:2px 0;font-weight:550;min-height:38px}
+.tab .short{display:none}
 [aria-current=true],[aria-pressed=true]{color:white;background:#294744;border-color:#567a71}
 .center header{padding:12px 28px}
 #health{margin-left:auto;color:var(--mint);font-size:14px}
 #health.warn{color:var(--gold)}
-.center main{width:auto;margin:22px 28px}
-.center #graphShell header{background:none;border:0;padding:16px 28px 0}
-.center #graphShell header>:nth-child(-n+2){display:none}
+.center main{width:auto;margin:16px 22px}
+.center h1{font-size:22px;margin-bottom:8px}
+.center #graphShell header,.center #desk:has(#viewport) #pageTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0}
+.center .heading h1{margin:0}
+.center #status{margin:4px 0 12px}
 #tools,.switcher,.metric,.agentRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-#tools{margin:0 0 18px;min-height:41px}
+#tools{margin:0 0 12px;min-height:38px}
+#tools:empty{display:none}
 .switcher{margin-left:auto;border:1px solid var(--line);border-radius:7px;padding:3px;gap:2px}
 .choice{width:auto;min-height:31px;font-size:13px;font-weight:500;margin:0;padding:4px 10px}
 #surface,#details{min-height:520px;min-width:0}
@@ -28,6 +28,9 @@ nav .brand{margin:0 4px 32px}
 .notice,#surface>h2{padding:20px}
 .agentRow,.metric{width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;text-align:left;padding:17px;font-size:15px}
 .agentRow{display:grid;grid-template-columns:1fr 1.6fr 1fr .55fr;gap:4px 12px}
+.singleScope .agentRow{grid-template-columns:1fr 1.6fr .5fr}
+.singleScope .agentRow>:nth-child(3){display:none}
+.agentRow small{grid-column:1}
 .labels{font-size:13px;color:var(--sub);padding-block:10px}
 .metric strong{margin-left:auto;color:var(--mint);font-size:22px}
 #viewport{overflow:auto;height:clamp(470px,57vh,800px);background:radial-gradient(#395455 1px,transparent 1px) 0 0 / 22px 22px,#172b2b;border-radius:10px}
@@ -36,7 +39,7 @@ nav .brand{margin:0 4px 32px}
 .diagram path{stroke:#82ac9f;stroke-width:1.55;fill:none}
 .diagram .lifeline{stroke-dasharray:6 5}
 .entity,.connector{position:absolute;transform:translate(-50%,-50%);overflow-wrap:anywhere}
-.entity{text-align:left;width:182px;display:grid;gap:3px;min-height:68px;max-height:154px;overflow:auto;background:#203b38}
+.entity{text-align:left;width:182px;display:grid;align-content:center;gap:3px;min-height:68px;max-height:154px;overflow:auto;background:#203b38}
 .entity small,.entity span{font-size:12px;color:var(--sub)}
 .entity[aria-pressed=true],.connector[aria-pressed=true]{outline:2px solid var(--gold);outline-offset:3px}
 .entity.unresolved{border:1px dashed var(--gold)}
@@ -76,8 +79,16 @@ dialog.paired h2,dialog.paired p:not([role]){display:none}
 .direction textarea{min-height:120px;resize:vertical}
 .direction [role=status]{color:var(--mint);margin:8px 0 16px}
 .center nav{overflow-y:auto}
-.lanes{margin-top:24px;padding-top:16px;border-top:1px solid var(--line)}
-.lanes h2{margin:0 10px 12px;color:var(--sub);font-size:14px}
+nav details{border-top:1px solid var(--line);margin-top:14px;padding-top:8px}
+nav summary{cursor:pointer;padding:7px 8px;color:var(--sub);font-size:14px;font-weight:600}
+.outline input{margin:5px 0 10px;width:100%;font-size:14px}
+.outline ul{margin:0;padding:0;list-style:none}
+.outline li{display:grid;grid-template-columns:28px minmax(0,1fr);align-items:center;font-size:14px}
+.outline li>ul{grid-column:1/-1;margin-left:9px;border-left:1px solid var(--line)}
+.outline button{padding:5px;border-color:transparent;background:none;min-height:32px}
+.outline .branch{font-size:18px;padding:0}
+.outline .leaf{grid-column:2;text-align:left;overflow-wrap:anywhere}
+.outline .leaf[aria-current=true]{color:var(--mint);background:#294744}
 .lane{width:100%;margin-bottom:6px;padding:10px;text-align:left;background:transparent;border-color:transparent;overflow-wrap:anywhere}
 .lane[aria-pressed=true]{background:#294744;border-color:#567a71}
 .lane b,.lane span,.lane small{display:block;line-height:1.45}
@@ -95,9 +106,9 @@ dialog.paired h2,dialog.paired p:not([role]){display:none}
 .targets .dependency:before{height:1px;width:19px;left:-20px;top:24px}
 .targets .dependency:first-child:before{width:38px;left:-39px}
 @media(max-width:1180px){
-  .lanes{margin:0;padding:4px 0;display:flex;width:100%;gap:4px;overflow-x:auto}
-  .lane{flex:0 0 210px;margin:0}
-  .lanes h2{flex:none}
+  nav details{border:none;margin:0;padding:0}
+  nav details[open]{flex-basis:100%;max-height:34vh;overflow:auto}
+  .lane{width:205px;margin:0;vertical-align:top}
 }
 .extraLinks{max-height:145px;overflow:auto;padding:8px;display:grid;gap:6px}
 .extraLinks button{text-align:left;overflow-wrap:anywhere;white-space:normal}
@@ -121,6 +132,7 @@ dialog.paired h2,dialog.paired p:not([role]){display:none}
 .diagram .entity.activity{border-color:var(--gold)}
 .route b{color:var(--ink)}
 .location{color:var(--mint)}
+footer .location{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .magnification{font-variant-numeric:tabular-nums;min-width:4ch;text-align:right}
 #surface footer .magnification{margin-left:auto}
 #surface footer .magnification~button{margin-left:0}
@@ -132,14 +144,15 @@ dialog.finder{width:min(700px,94vw);padding:20px}
 
 /* Keep the diagram and camera controls within reach beside a chat. */
 @media(max-width:600px){
-  .center nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:6px 10px}
-  nav .brand,.lanes{grid-column:1/-1}
+  .center nav{display:grid;grid-template-columns:repeat(4,auto);gap:2px;padding:6px 10px}
+  nav .brand,nav details[open]{grid-column:1/-1}
+  nav details{grid-column:span 2}
   .brand{font-size:16px}
   .brand img{display:none}
-  .center .tab{font-size:13px;min-height:34px;padding:4px 6px}
-  .tab:before{width:20px}
-  .lanes:not(:has(.lane)){display:none}
-  .lanes{max-height:120px}
+  .center .tab{font-size:13px;min-height:36px;padding:4px 1px;text-align:center}
+  .tab .short{display:inline}
+  .tab .full{display:none}
+  .lane{width:100%}
   .center #bar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:5px 10px;gap:6px}
   #bar label span,#bar .brand{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   html:not([data-embedded]) #health{grid-row:2;grid-column:1/-1;text-align:left}
@@ -147,11 +160,10 @@ dialog.finder{width:min(700px,94vw);padding:20px}
   #worktrees{width:100%;max-width:none;padding-inline:6px}
   #health{margin:0;text-align:center;overflow-wrap:anywhere;font-size:13px}
   .center #desk{margin:10px}
-  #desk:has(#viewport) #pageTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   #tools{gap:5px;margin-bottom:8px}
   #tools .action{padding:5px 8px;font-size:13px}
   .choice{padding-inline:7px}
-  #viewport{height:clamp(280px,calc(100dvh - 438px),560px)}
+  #viewport{height:clamp(280px,calc(100dvh - 370px),560px)}
   #surface footer{padding:6px;gap:4px;flex-wrap:wrap;font-size:12px}
 }
 

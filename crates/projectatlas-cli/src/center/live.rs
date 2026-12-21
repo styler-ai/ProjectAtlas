@@ -793,7 +793,19 @@ fn diagram_detail(
         return Err(wrong_checkout());
     }
     let after: Option<_> = serde_json::from_value(input["after"].clone())?;
-    let page = Arc::new(architecture::resolve_page(store, control, after.as_ref())?);
+    if input["op"] == "reviewOutline" {
+        let outline = store.with_navigation_read_control(control, || {
+            projectatlas_service::architecture::review_outline(store, after.as_ref())
+        })?;
+        return Ok(serde_json::to_value(outline)?);
+    }
+    let subjects: Option<Vec<_>> = serde_json::from_value(input["subjects"].clone())?;
+    let page = Arc::new(architecture::resolve_page(
+        store,
+        control,
+        after.as_ref(),
+        subjects.as_deref(),
+    )?);
     if !page.value["digest"].is_string() {
         return Err(wrong_checkout());
     }
@@ -839,7 +851,7 @@ pub(super) fn detail(
             if !store.has_active_read_snapshot() {
                 store.begin_index_read_snapshot()?;
             }
-            let data = if input["op"] == "reviewPage" {
+            let data = if matches!(input["op"].as_str(), Some("reviewPage" | "reviewOutline")) {
                 diagram_detail(checkout, &store, input, control)?
             } else {
                 store.with_navigation_read_control(control, || -> Result<Value, CliError> {

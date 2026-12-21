@@ -66,7 +66,7 @@ async function check(gutters){
       await page.waitForFunction(()=>parseInt(document.querySelector(".magnification").textContent,10)>=65 && document.documentElement.scrollWidth<=innerWidth);
       await page.evaluate(()=>window.scrollTo(0,0));
       const picker=await page.getByRole("combobox",{name:"Worktree",exact:true}).boundingBox();
-      const disclosure=await btn("Hide details").boundingBox();
+      const disclosure=await page.locator("#toggleDetails").boundingBox();
       assert.ok(Math.abs(picker.y-disclosure.y)<2 && picker.width>50,name+" worktree and inspector split rows");
       // Measure the live footer in one browser turn, before another redraw can detach it.
       const fit=await page.evaluate(()=>Array.from(document.querySelectorAll("#desk footer button"))
@@ -157,7 +157,7 @@ async function check(gutters){
       await btn("Fit").click();
     }
     await btn("System").click();
-    const reader=pane.locator(".entity").filter({hasText:"Local MCP reader"});
+    const reader=pane.locator(".entity").filter({hasText:"MCP stdio adapter"});
     await reader.dblclick();
     await page.locator(".diagram.flow").waitFor();
     await btn("← Back").click();

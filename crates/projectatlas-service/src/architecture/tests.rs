@@ -276,6 +276,80 @@ fn diagram_keeps_cross_page_endpoints_without_skipping_subjects() -> Result<(), 
     Ok(())
 }
 
+#[test]
+fn outline_keeps_stable_parents_across_pages_and_hydrates_only_selected_subjects()
+-> Result<(), Box<dyn Error>> {
+    use super::{ReviewSelection, review_outline, review_page};
+    use projectatlas_core::architecture::Boundary;
+    use std::collections::BTreeMap;
+
+    let dir = tempfile::tempdir()?;
+    let db = dir.path().join("shop.db");
+    let mut store = AtlasStore::open_for_project(&db, dir.path())?;
+    publish(&mut store, "empty-allowed")?;
+    let agent = assignment(&store, None)?;
+    let link = model(&store, &agent)?;
+    let item = |name: &str, parent: &str| {
+        json!({
+            "title":name,"boundary":{"kind":"component","parent":parent},
+            "evidence":[{"path":"inventory.rs","role":"implementation"}]
+        })
+    };
+    for i in 0..405 {
+        propose(
+            &store,
+            &agent,
+            &format!("bin-{i:03}"),
+            item("Bin", "inventory"),
+        )?;
+    }
+    let moved = propose(&store, &agent, "bin-002", item("Reserved", "orders"))?;
+    drop(store);
+    let store = AtlasStore::open_current_for_memory(&db, dir.path())?;
+    let mut all = BTreeMap::new();
+    let mut after = None;
+    loop {
+        let page = review_outline(&store, after.as_ref())?;
+        require(page.entries.len() <= 32, "oversized outline page")?;
+        for row in page.entries {
+            require(
+                all.insert(row.subject.clone(), row).is_none(),
+                "duplicate after move",
+            )?;
+        }
+        let Some(next) = page.next_after else { break };
+        require(
+            Some(&next) == all.keys().next_back(),
+            "outline skipped a subject",
+        )?;
+        after = Some(next);
+    }
+    require(all.len() == 409, "missing outline subjects")?;
+    let Some(row) = all.get(&moved) else {
+        return Err(io::Error::other("lost moved node").into());
+    };
+    require(
+        row.title.as_str() == "Reserved"
+            && matches!(&row.boundary, Boundary::Component {parent:Some(parent)} if parent.as_str()=="orders"),
+        "stale name or parent",
+    )?;
+    let select =
+        |keys: &[MemoryKey]| review_page(&store, None, ReviewSelection::DiagramSubjects(keys), 10);
+    let keys = [link, moved];
+    let diagram = select(&keys)?;
+    require(
+        diagram.subjects.len() == 4 && diagram.next_after.is_none(),
+        "missing edge endpoints",
+    )?;
+    require(
+        select(&[]).is_err()
+            && select(&[keys[0].clone(), keys[0].clone()]).is_err()
+            && select(&all.into_keys().take(17).collect::<Vec<_>>()).is_err(),
+        "invalid diagram selection accepted",
+    )?;
+    Ok(())
+}
+
 /// One interpretation to exercise the lifecycle.
 fn assessment() -> Value {
     json!({"action":"assess","assessment":{"finding":"Reference validation differs",

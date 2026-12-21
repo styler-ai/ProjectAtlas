@@ -103,6 +103,11 @@ const CURRENT: &str = "SELECT revision, subject, request_id, slot, recorded_at, 
 const SUBJECTS: &str = "SELECT subject FROM architecture_reviews
     WHERE current = 1 AND slot = 1 AND subject > ?1 ORDER BY subject LIMIT ?2";
 
+/// Same keyset as SUBJECTS, but read only the current proposal for each subject.
+const PROPOSALS: &str = "SELECT revision, subject, request_id, slot, recorded_at, payload
+    FROM architecture_reviews WHERE current = 1 AND slot = 1 AND subject > ?1
+    ORDER BY subject LIMIT ?2";
+
 /// Bounded newest-first history without replaying unrelated subjects.
 const HISTORY: &str = "SELECT revision, subject, request_id, slot, recorded_at, payload
     FROM architecture_reviews WHERE subject = ?1 AND revision < ?2 ORDER BY revision DESC LIMIT ?3";
@@ -151,6 +156,28 @@ impl AtlasStore {
             keys.push(MemoryKey::try_from(row.get::<_, String>(0)?)?);
         }
         Ok(keys)
+    }
+
+    /// Fetch current proposals in one seek, independent of assessment and decision history.
+    ///
+    /// # Errors
+    /// Returns storage errors or a corrupt proposal, including a different project binding.
+    pub fn review_proposals(
+        &self,
+        after: Option<&MemoryKey>,
+        limit: u8,
+    ) -> DbResult<Vec<ReviewEvent>> {
+        let mut statement = self.connection.prepare_cached(PROPOSALS)?;
+        let mut rows = statement.query(params![after.map_or("", MemoryKey::as_str), limit])?;
+        let mut events = Vec::new();
+        while let Some(row) = rows.next()? {
+            let event = decode(row)?;
+            if self.validated_project_instance_id != Some(event.request.project_instance) {
+                return Err(DbError::ReviewInvalid);
+            }
+            events.push(event);
+        }
+        Ok(events)
     }
 
     /// Read up to sixteen earlier events for the requested subject.

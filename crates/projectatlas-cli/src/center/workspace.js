@@ -7,7 +7,20 @@ if (token || embedded) {
   let following=false, expiry, pollController, detailController, stack = [], viewId, viewKey;
   let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
   let sharedSelection;
-  const rail=element("section","","lanes");
+  const rail=element("details","","lanes"), roster=element("summary","Agents");
+  rail.append(roster);
+  const outline=element("details","","outline");
+  const wide=matchMedia("(min-width:1181px)");
+  outline.open=wide.matches;
+  wide.onchange=()=>{outline.open=wide.matches;};
+  const filterTree=element("input","");
+  filterTree.type="search";
+  filterTree.placeholder="Filter by name or path";
+  filterTree.setAttribute("aria-label","Filter outline");
+  const tree=element("ul","");
+  outline.append(element("summary","Outline"),filterTree,tree);
+  const openBranches=new Set();
+  let outlineKey,level,levelOffset=0,selectedComponent,restoreCard;
   const positions = new Map();
   const here = () => scopes[slot];
   const live = () => here()?.status === "Current" && performance.now()<here().until;
@@ -36,6 +49,9 @@ if (token || embedded) {
   // Only deliberate selection reopens a collapsed panel. A passive refresh
   // can restore the same selection without a click.
   for(const container of [surface,canvas,rail]) container.addEventListener("click",event=>{
+    // Resizing the diagram between the two clicks would move the branch
+    // out from under the pointer. The inspector remains available on demand.
+    if(event.detail && event.target.closest("button.entity")?.ondblclick) return;
     if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric)"))
       expandDetails(true);
   },true);
@@ -76,6 +92,9 @@ if (token || embedded) {
     byId("source").close();
     byId("query").value = "";
     byId("checkout").textContent = "";
+    level=undefined;
+    levelOffset=0;
+    selectedComponent=restoreCard=null;
     slot = next;
     picker.selectedIndex = slot;
     viewId = agent = pendingAgent = focus = viewKey = null;
@@ -85,11 +104,14 @@ if (token || embedded) {
   async function show(next,refresh=false) {
     remember();
     const changingPage=page!==next;
+    if(changingPage || !refresh) restoreCard=null;
+    else if(page===1 && surface.contains(document.activeElement))
+      restoreCard=document.activeElement.dataset.key;
     page = next;
     // Pause on a source hint. The existing grant can resume only for the same
     // model and selection within its visibility lease. Never renew while paused.
     if(page!==1 || dependency || (!live() && here()?.status!=="Reconciling")) sharedSelection?.stop();
-    if(changingPage) expandDetails(true);
+    if(changingPage) expandDetails(page===1 ? !!(focus || dependency) : page===2 && current?.op==="graph");
     if(progress && (next!==0 || agent!==progress.agent || document.hidden)){progress.stop();progress=undefined;}
     if(next!==0 || agent!==handoffKey) handoffKey=undefined;
     if(!handoffKey || document.hidden) stopHandoff();
@@ -109,14 +131,22 @@ if (token || embedded) {
     byId("graphShell").hidden = page!==2;
     byId("desk").hidden = page===2;
     document.title = pages[page]+" · ProjectAtlas";
-    byId("pageTitle").textContent = page ? pages[page] : "Agent overview";
+    byId("pageTitle").textContent = page ? pages[page] : "Agents & Tasks";
     nav.querySelectorAll(".tab").forEach((b,i)=>b.setAttribute("aria-current",String(i===page)));
     surface.replaceChildren();
     details.replaceChildren();
     tools.replaceChildren();
     rail.hidden=page!==1;
+    outline.hidden=true;
+    filterTree.oninput=null;
     if (page===0) overview();
     if (page===1) architecture();
+    if(outline.hidden) tree.replaceChildren();
+    if(restoreCard && byId("viewport")) {
+      if(document.activeElement===document.body)
+        surface.querySelector('[data-key="'+CSS.escape(restoreCard)+'"]')?.focus({preventScroll:true});
+      restoreCard=null;
+    }
     if (page<2) updateActivityTimes();
     if (drag && (!refresh || viewKey!==drag.key || !byId("viewport"))) stopDrag();
     sharedSelection?.reconcile();
@@ -153,8 +183,14 @@ if (token || embedded) {
     graphContext = () => live() ? here().revision : null;
     document.body.classList.add("center");
     nav.hidden = byId("bar").hidden = false;
-    pages.forEach((name,i)=>{const b=button(name,()=>show(i),"tab");b.setAttribute("aria-label",name);nav.append(b);});
-    nav.append(rail);
+    pages.forEach((name,i)=>{
+      const b=button("",()=>show(i),"tab");
+      b.setAttribute("aria-label",name);
+      b.append(element("span",name,"full"),element("span",["Overview","Architecture","Graph","Tokens"][i],"short"));
+      nav.append(b);
+    });
+    nav.append(rail,outline);
+    expandDetails(false);
     scopes.forEach(s=>picker.append(new Option(scopeLabel(s),s.alias)));
     picker.onchange = () => {changeScope(picker.selectedIndex); show(page);};
     show(0);
@@ -177,8 +213,10 @@ if (token || embedded) {
   }
   function health() {
     const s = here();
-    updateLabel(byId("health"),s.status+" · "+short(s.revision)+(live()?"":s.revision?" · Historical":""));
-    byId("health").classList.toggle("warn",!live());
+    const health=byId("health");
+    updateLabel(health,s.status+(!live() && s.revision?" · Historical":""));
+    if(health.title!==(s.revision || "")) health.title=s.revision || "";
+    health.classList.toggle("warn",!live());
   }
   function expire() {
     let expired = false;
@@ -268,8 +306,11 @@ if (token || embedded) {
           s.catalogId = data.model;
           if(data.catalog.hasProposals && !old.catalog?.hasProposals && !old.extra) s.extra={trail:[null]};
         }
-        if(data.status==="Current" && old.extra?.catalog && data.diagram!==old.extra.catalog.digest) {
-          s.extra={trail:old.extra.trail};
+        if(data.catalog && old.model!==data.model && old.extra) {
+          // A cursor or list of subjects from the previous publication cannot select a new page.
+          s.extra=data.catalog.hasProposals?{trail:[null]}:null;
+        } else if(data.status==="Current" && old.extra?.catalog && data.diagram!==old.extra.catalog.digest) {
+          s.extra={trail:old.extra.trail,subjects:old.extra.subjects};
           redraw=true;
         }
         if(data.activity) for(const event of s.activity) event.at=sampled-event.age*1000;
@@ -383,16 +424,17 @@ if (token || embedded) {
     return entry;
   }
   function overview() {
-    tools.append(element("p","Shared assignments · "+scopes.length+" checkout"+(scopes.length===1?"":"s")));
+    if(scopes.length>1) tools.append(element("p","Shared assignments · "+scopes.length+" checkouts"));
     const rows=assignments();
     const head=element("div","","agentRow labels");
+    surface.classList.toggle("singleScope",scopes.length===1);
     for (const text of ["Agent","Current task","Worktree","Open"]) head.append(element("span",text));
     surface.append(head);
     for (const {row,i,key,a,status} of rows) {
       const b=button("",()=>{changeScope(i);following=false;agent=key;show(0);},"agentRow");
       b.setAttribute("aria-pressed",String(key===agent));
       b.append(element("strong",(row.parent?"↳ ":"")+row.target.agent_instance),
-        element("span",a?.event.current || (status==="idle"?"No active task":"No task reported")),element("span",scopes[i].alias),element("span",a?String(a.event.open.length):"—"));
+        element("span",a?.event.current || (status==="idle"?"No active task":"No task reported")),element("span",scopeLabel(scopes[i])),element("span",a?String(a.event.open.length):"—"));
       b.append(element("small",status));
       surface.append(b);
     }
@@ -405,7 +447,7 @@ if (token || embedded) {
       progress?.stop();progress=undefined;
       handoffKey=undefined;
       stopHandoff();
-      details.append(element("h2",here().alias),element("p",agent?"Previous assignment is historical. Select its current revision.":"Select an assignment to inspect its scope and published handoff."));
+      details.append(element("h2",scopeLabel(here())),element("p",agent?"Previous assignment is historical. Select its current revision.":"Select an assignment to inspect its scope and published handoff."));
       put(details,"Architecture",here().catalog?.status || here().status);
       details.append(button("Open architecture ↗",()=>show(1)));
       return;
@@ -704,7 +746,7 @@ if (token || embedded) {
       panel.append(raw);
     }
     function render(r) {
-      surface.append(element("h2",repository?"Retained repository totals":here().alias+" · local events"));
+      surface.append(element("h2",repository?"Retained repository totals":scopeLabel(here())+" · local events"));
       if(r.trend) {
         const t=r.trend;
         surface.append(element("p","Estimated savings by "+range+" · "+t.estimator+" · "+t.detail_availability));
@@ -829,7 +871,9 @@ if (token || embedded) {
     const rows=assignments();
     const previous=rail.contains(document.activeElement)?document.activeElement.dataset.lane:null;
     const top=nav.scrollTop;
-    rail.replaceChildren(element("h2","Agents · "+rows.length));
+    rail.hidden=!rows.length;
+    updateLabel(roster,"Agents · "+rows.filter(item=>item.status==="active").length+" active");
+    for(const lane of rail.querySelectorAll(".lane")) lane.remove();
     for(const item of rows) {
       const {row,key,i,a,status}=item;
       const scope=scopes[i];
@@ -1412,32 +1456,191 @@ if (token || embedded) {
     here().extra=trail.length?{trail}:null;
     here().activityId=undefined;
     viewId=focus=null;
+    level=undefined;
+    levelOffset=0;
     following=false;
     stack=[];
     show(1);
   }
-  function pageControls(s,catalog) {
+  // Page titles and explicit boundaries separately. Only the visible diagram
+  // is hydrated with verified evidence and eligible for sharing.
+  function readOutline(s) {
+    const panel=element("section","");
+    surface.append(panel);
+    const entries=[];
+    function read(after) {
+      detail({op:"reviewOutline",model:s.model,id:s.id,after},panel,result=>{
+        if(!live() || here().model!==s.model || here().id!==s.id) return;
+        entries.push(...result.entries);
+        if(result.next_after && entries.length<512) {read(result.next_after);return;}
+        here().directory={model:s.model,entries,limit:result.diagram_limit,partial:!!result.next_after};
+        show(1,true);
+      },true);
+    }
+    read(null);
+  }
+  function pageControls(s,catalog,hierarchy) {
     const trail=s.extra?.trail || [];
     if(s.catalog?.hasProposals) {
       tools.append(trail.length?button("Authored diagrams",()=>browseProposals([])):
         button("Agent proposals",()=>browseProposals([null])));
+    }
+    if(hierarchy?.subjects) {
+      const {offset,limit,total}=hierarchy;
+      if(offset) tools.append(button("Previous subjects",()=>changeLevel(level,null,offset-limit)));
+      if(offset+limit<total) tools.append(button("Next subjects",()=>changeLevel(level,null,offset+limit)));
+      if(total>limit) tools.append(element("small",`${offset+1}–${Math.min(offset+limit,total)} of ${total}`));
+      return;
     }
     const first=s.catalog?.hasProposals?1:0;
     if(trail.length>first) tools.append(button("Previous subjects",()=>browseProposals(trail.slice(0,-1))));
     if(trail.length>first+1) tools.append(button("First subjects",()=>browseProposals(first?[null]:[])));
     if(catalog?.next_after) tools.append(button("Next subjects",()=>browseProposals([...trail.slice(-11),catalog.next_after])));
   }
+  // A level filters the published diagram. It never rewires connections through ancestors.
+  function componentLevel(model,directory) {
+    const items=new Map();
+    for(const entry of directory?.entries || []) if(entry.boundary.kind==="component")
+      items.set(entry.subject,{id:entry.subject,label:entry.title,review:entry.boundary,source:{path:entry.source}});
+    for(const row of model.elements) items.set(row.id,row);
+    const branches=new Map();
+    for(const row of items.values()) {
+      const parent=items.get(row.review?.parent);
+      if(!parent && row.review?.parent) continue;
+      if(!branches.has(parent)) branches.set(parent,[]);
+      branches.get(parent).push(row);
+    }
+    const roots=branches.get(undefined) || [];
+    const top=roots.length===1 && branches.has(roots[0]) ? roots[0] : undefined;
+    const path=row=>{
+      const labels=[];
+      while(row && labels.length<items.size) {
+        labels.unshift(row.label);
+        const parent=row.review?.parent;
+        row=items.get(parent);
+        if(parent && !row) labels.unshift("Parent unavailable");
+      }
+      return labels.join(" / ");
+    };
+    const selected=items.get(focus);
+    // Follow an explicit reparenting of the selected component, never a matching label.
+    if(!directory?.partial && level!==null && selected && selectedComponent?.id===focus &&
+       selected.review.parent!==selectedComponent.parent) {
+      level=selected.review.parent ?? (selected===top?null:undefined);
+      levelOffset=0;
+    }
+    const owner=directory?.partial?undefined:level===undefined?top:items.get(level);
+    const members=branches.get(owner);
+    const direct=level!==null && members && branches.size>1 ? new Set(members.map(r=>r.id)) : null;
+    const connected=edge=>direct.has(edge.from) || direct.has(edge.to);
+    const result={view:model,branches,owner,top,path,items};
+    if(directory && !directory.partial) {
+      const keys=directory.entries.filter(({subject,boundary})=>!direct || direct.has(subject) ||
+        boundary.kind==="relationship" && connected(boundary)).map(row=>row.subject);
+      const limit=directory.limit;
+      const chosen=focus?keys.indexOf(focus.replace(/^@/,"")):-1;
+      const offset=chosen>=0?Math.floor(chosen/limit)*limit:levelOffset<keys.length?levelOffset:0;
+      return {...result,subjects:keys.slice(offset,offset+limit),limit,offset,total:keys.length};
+    }
+    if(direct && !directory) {
+      const edges=model.edges.filter(connected);
+      const visible=new Set(direct);
+      for(const edge of edges) {visible.add(edge.from);visible.add(edge.to);}
+      result.view={...model,elements:model.elements.filter(row=>visible.has(row.id)),edges};
+    }
+    return result;
+  }
+  function changeLevel(id,selection=null,offset=0) {
+    sharedSelection?.stop();
+    following=false;
+    level=id;
+    levelOffset=offset;
+    focus=selection;
+    if(!selection) expandDetails(false);
+    show(1);
+  }
+  function bindOutline(hierarchy,key,select) {
+    if(!hierarchy) {outline.hidden=true;return;}
+    if(outlineKey!==key) {
+      openBranches.clear();
+      if(hierarchy.top) openBranches.add(hierarchy.top.id);
+      filterTree.value="";
+      outlineKey=key;
+    }
+    outline.hidden=false;
+    const {branches,view,path,items}=hierarchy;
+    function reveal(row) {
+      const visited=new Set();
+      while(row && !visited.has(row)) {
+        visited.add(row);
+        openBranches.add(row.id);
+        row=items.get(row.review?.parent);
+      }
+    }
+    if(hierarchy.owner && hierarchy.owner!==hierarchy.top) reveal(hierarchy.owner);
+    function render() {
+      const term=filterTree.value.trim().toLowerCase();
+      const active=tree.contains(document.activeElement)?document.activeElement:null;
+      const id=active?.dataset.subject;
+      const key=active?.className;
+      const fragment=document.createDocumentFragment();
+      function append(parent,list) {
+        for(const row of branches.get(parent) || []) {
+          const item=element("li","");
+          const children=element("ul","");
+          if(branches.has(row) && (term || openBranches.has(row.id))) append(row,children);
+          if(term && !children.childElementCount && ![path(row),row.source?.path].some(v=>v?.toLowerCase().includes(term))) continue;
+          if(branches.has(row) && (!term || children.childElementCount)) {
+            children.hidden=!term && !openBranches.has(row.id);
+            const toggle=button(children.hidden?"›":"⌄",()=>{
+              if(children.hidden) openBranches.add(row.id); else openBranches.delete(row.id);
+              render();
+            },"branch");
+            toggle.setAttribute("aria-label",(children.hidden?"Expand ":"Collapse ")+row.label);
+            toggle.setAttribute("aria-expanded",String(!children.hidden));
+            toggle.disabled=!!term;
+            toggle.dataset.subject=row.id;
+            item.append(toggle);
+          }
+          const pick=button(row.label,()=>{
+            reveal(items.get(row.review?.parent));
+            following=false;
+            filterTree.value="";
+            if(!view.elements.includes(row)) changeLevel(row.review?.parent ?? (hierarchy.top===row?null:undefined),row.id);
+            else {select(row,row.id);render();}
+            if(!wide.matches) outline.open=false;
+            const card=surface.querySelector('[data-key="'+CSS.escape(row.id)+'"]');
+            card?.scrollIntoView({block:"nearest",inline:"nearest"});
+          },"leaf");
+          pick.dataset.subject=row.id;
+          pick.title=path(row);
+          pick.setAttribute("aria-label",pick.title);
+          pick.setAttribute("aria-current",String(row.id===focus));
+          item.append(pick);
+          if(children.childElementCount) item.append(children);
+          list.append(item);
+        }
+      }
+      append(undefined,fragment);
+      if(!fragment.childElementCount) fragment.append(element("li","No matching components"));
+      tree.replaceChildren(fragment);
+      if(id) (Array.from(tree.querySelectorAll("button")).find(b=>b.dataset.subject===id && b.className===key) || filterTree).focus({preventScroll:true});
+    }
+    filterTree.oninput=render;
+    render();
+  }
   function architecture() {
     if(!embedded) agentList();
     if(dependency) {sourceMap();return;}
     const s=here(), catalog=s.extra?s.extra.catalog:s.catalog, model=catalog?.model;
     if(s.extra && !catalog) {
+      outline.hidden=true;
       pageControls(s);
       if(!live()) {surface.append(element("p",s.status,"notice"));return;}
       const extra=s.extra;
       const panel=element("section","");
       surface.append(panel);
-      detail({op:"reviewPage",model:s.model,id:s.id,after:extra.trail.at(-1)},panel,result=>{
+      detail({op:"reviewPage",model:s.model,id:s.id,after:extra.trail.at(-1),subjects:extra.subjects},panel,result=>{
         if(!live() || here().extra!==extra || here().id!==s.id)return;
         extra.catalog=result;
         here().activityId=undefined;
@@ -1451,6 +1654,7 @@ if (token || embedded) {
       return;
     }
     if (!model || (live() && s.catalogId!==s.model)) {
+      outline.hidden=true;
       if(s.catalog?.hasProposals) pageControls(s);
       surface.append(element("p",catalog?.status || s.status,"notice"));
       if (live()) {
@@ -1479,16 +1683,40 @@ if (token || embedded) {
       }
       pendingAgent=null;
     }
-    const view=lookup(viewId || model.root_view);
+    const published=lookup(viewId || model.root_view);
+    if(following && target && published?.kind==="components") {
+      const row=published.elements.find(e=>e.id===target.node);
+      if(row) level=row.review?.parent || null;
+    }
+    const components=!embedded && published?.kind==="components";
+    const directory=s.directory?.model===s.model?s.directory:null;
+    if(components && live() && !directory && (catalog.next_after || s.extra?.trail.at(-1))) {
+      readOutline(s);
+      return;
+    }
+    const hierarchy=components ? componentLevel(published,directory) : null;
+    if(hierarchy?.subjects?.length && live()) {
+      const keys=hierarchy.subjects;
+      if(!s.extra?.subjects || keys.length!==s.extra.subjects.length || keys.some((key,i)=>s.extra.subjects[i]!==key)) {
+        s.extra={trail:s.catalog?.hasProposals?[null]:[],subjects:keys};
+        s.activityId=undefined;
+        show(1,true);
+        return;
+      }
+    }
+    if(components && directory?.partial) tools.append(element("p","Large model · showing one page of proposals","warn"));
+    const view=hierarchy?.view || published;
     if(finder && finder.view!==view?.id) finder.dialog.close();
     if (!view) {
+      outline.hidden=true;
       pageControls(s,catalog);
       surface.append(element("p","This diagram is no longer available.","notice"),button("Return to root",()=>{viewId=null;stack=[];show(1);}));
       return;
     }
     viewId=view.id;
-    viewKey=JSON.stringify([slot,view.id,s.extra?.trail.at(-1)]);
-    const names={system:"System",landscape:"Landscape",flow:"Flow",sequence:"Sequence",class:"UML",platform:"Platform"};
+    const key=JSON.stringify([slot,view.id]);
+    viewKey=hierarchy ? JSON.stringify([key,level===null?null:hierarchy.owner?.id || "",hierarchy.offset || s.extra?.trail.at(-1)]) : key;
+    const names={components:"Components",system:"System",landscape:"Landscape",flow:"Flow",sequence:"Sequence",class:"UML",platform:"Platform"};
     function equivalents(row,other) {
       if(!live() || row?.binding.identity==null || !other) return [];
       return other.elements.filter(e=>e.binding.identity===row.binding.identity);
@@ -1510,18 +1738,26 @@ if (token || embedded) {
     const trailNames=stack.map(item=>lookup(item.id)?.title || "Historical");
     route.title=trailNames.concat(view.title).join(" / ");
     if(stack.length) route.append((stack.length>1?"… / ":"")+trailNames.at(-1)+" / ");
-    route.append(element("b",view.title),locationLabel);
+    const owner=hierarchy?.owner;
+    route.append(element("b",owner?hierarchy.path(owner):view.title));
+    if(!hierarchy) route.append(locationLabel);
+    if(hierarchy?.branches.size>1 && !directory?.partial) {
+      if(owner && owner!==hierarchy.top)
+        tools.append(button("← Back",()=>changeLevel(owner.review.parent ?? undefined,owner.id)));
+      tools.append(button(level===null?"Top level":"All levels",()=>changeLevel(level===null?undefined:null)));
+    }
     tools.append(route);
-    pageControls(s,catalog);
+    pageControls(s,catalog,hierarchy);
     const tabs=element("div","","switcher");
     for(const v of model.views){
       const b=button(model.views.filter(x=>x.kind===v.kind).length>1?v.title:names[v.kind],()=>open(v.id),"choice");
       b.setAttribute("aria-pressed",String(view.id===v.id));
       tabs.append(b);
     }
-    tools.append(tabs);
+    if(model.views.length>1 || view.kind!=="components") tools.append(tabs);
     function explain() {
-      locationLabel.textContent="";
+      locationLabel.textContent=locationLabel.title="";
+      for(const entry of tree.querySelectorAll(".leaf")) entry.setAttribute("aria-current","false");
       trace(null);
       focus=null;
       for(const b of surface.querySelectorAll("[data-key]")) b.setAttribute("aria-pressed","false");
@@ -1544,10 +1780,6 @@ if (token || embedded) {
         }
       } else if(view.elements.some(row=>row.review)) {
         details.append(element("p","An agent proposed these boundaries from saved evidence. Select a component or connection to review its sources and decisions."));
-        for(const row of [...view.elements,...view.edges]) {
-          const key=row.id || "@"+row.review.subject;
-          details.append(button(row.label,()=>select(row,key)));
-        }
       } else details.append(element("p","Select a component or relationship to inspect evidence."));
       put(details,"Catalog revision",short(catalog.digest));
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
@@ -1566,10 +1798,18 @@ if (token || embedded) {
     surface.append(viewport);
 
     const cards=new Map(), links=[];
+    bindOutline(directory?.partial?null:hierarchy,key,select);
     function select(row,key) {
       focus=key;
+      selectedComponent=hierarchy && !row.from ? {id:key,parent:row.review.parent} : null;
       sharedSelection?.reconcile();
-      locationLabel.textContent=" / "+(row.from?cards.get(row.from).row.label+" → "+cards.get(row.to).row.label:row.label);
+      const name=row.from?cards.get(row.from).row.label+" → "+cards.get(row.to).row.label:row.label;
+      locationLabel.textContent=hierarchy?name:" / "+name;
+      locationLabel.title=name;
+      if(!outline.hidden) for(const entry of tree.querySelectorAll(".leaf")) {
+        const selected=entry.dataset.subject===key;
+        entry.setAttribute("aria-current",String(selected));
+      }
       trace(key);
       for(const b of surface.querySelectorAll("[data-key]")) b.setAttribute("aria-pressed",String(b.dataset.key===key));
       details.replaceChildren(element("h2",row.label || row.kind || "Connection"),element("p",view.title));
@@ -1599,7 +1839,7 @@ if (token || embedded) {
         }));
       }
       if (live() && row.binding.line) {
-        for (const other of model.views.filter(v=>v!==view)) {
+        for (const other of model.views.filter(v=>v.id!==view.id)) {
           const linked=equivalents(row,other);
           for (const target of linked) details.append(button(names[other.kind]+" · "+target.label+" ↗",()=>{
             if(!live() || here().revision!==s.revision) return;
@@ -1607,6 +1847,7 @@ if (token || embedded) {
           }));
         }
       }
+      if(!directory?.partial && hierarchy?.branches.has(row)) details.append(button("Open "+row.label,()=>changeLevel(row.id)));
       if(row.opens_view) details.append(button("Open "+lookup(row.opens_view).title+" ↗",()=>open(row.opens_view)));
       if(row.from) put(details,"Relationship",cards.get(row.from).row.label+" → "+cards.get(row.to).row.label);
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
@@ -1622,11 +1863,28 @@ if (token || embedded) {
       put(details,view.id==="review:model"?"Proposal / graph":"Catalog / graph",short(catalog.digest)+" / "+short(s.revision));
     }
     const sequence=view.kind==="sequence";
-    const columns=sequence?view.elements.length:Math.min(3,view.elements.length);
+    // Keep sibling order stable within each Rust-computed layer. Pixel geometry
+    // stays local to the visible subset and the user's font and viewport.
+    const layers=new Map();
+    for(const row of view.elements) {
+      const layer=row.review?.layer;
+      if(!layers.has(layer)) layers.set(layer,[]);
+      layers.get(layer).push(row);
+    }
+    const rows=[...layers.keys()].sort((a,b)=>a-b).map(k=>layers.get(k));
+    const directed=rows.length>1 && rows.every(group=>group.length<=4);
+    // Place callers near their first target in the next row. Ties keep their stable order.
+    if(directed) for(let i=rows.length-2;i>=0;i--) {
+      const next=rows[i+1];
+      const position=row=>next.findIndex(target=>view.edges.some(e=>e.from===row.id && e.to===target.id));
+      rows[i].sort((a,b)=>position(a)-position(b));
+    }
+    const columns=directed ? Math.max(...rows.map(group=>group.length)) :
+      sequence?view.elements.length:Math.min(3,view.elements.length);
     // Keep the arrowhead clear of the selected link's outline between proposal cards.
     const pitch=view.kind==="class"?364:view.id==="review:model"?(embedded?344:300):266;
     const width=columns*pitch+20;
-    const height=sequence?146+view.edges.length*80:24+Math.ceil(view.elements.length/columns)*158;
+    const height=sequence?146+view.edges.length*80:24+(directed?rows.length:Math.ceil(view.elements.length/columns))*158;
     map.style.width=width+"px";
     map.style.height=height+"px";
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
@@ -1640,12 +1898,26 @@ if (token || embedded) {
       return p;
     }
     view.elements.forEach((row,i)=>{
-      const col=i%columns, line=Math.floor(i/columns);
-      const cx=10+pitch/2+pitch*(line%2?columns-col-1:col), cy=sequence?65:91+158*line;
+      const siblings=layers.get(row.review?.layer);
+      const line=directed?rows.indexOf(siblings):Math.floor(i/columns);
+      const col=directed?(columns-siblings.length)/2+siblings.indexOf(row):line%2?columns-i%columns-1:i%columns;
+      const cx=10+pitch/2+pitch*col, cy=sequence?65:91+158*line;
       const b=button("",()=>select(row,row.id),"entity "+(row.kind==="decision"?"decision":""));
       b.dataset.key=row.id;
       if(!row.review) b.append(element("small",row.binding.namespace || row.kind || (row.source?.symbol?"Declaration":row.source?"File":"Authored")));
       b.append(element("strong",row.label+(row.opens_view?" ↗":"")));
+      const children=directory?.partial?null:hierarchy?.branches.get(row);
+      if(children) {
+        b.append(element("small",children.length+(children.length===1?" component":" components")));
+        b.ondblclick=()=>changeLevel(row.id);
+        // First activation selects just like Space or a click. A second Enter
+        // opens the selected branch, as does the inspector's Open action.
+        b.onkeydown=event=>{
+          if(event.key!=="Enter" || event.altKey || event.ctrlKey || event.metaKey) return;
+          if(event.repeat || focus===row.id) event.preventDefault();
+          if(!event.repeat && focus===row.id) changeLevel(row.id);
+        };
+      }
       for(const member of [...row.fields,...row.methods]) b.append(element("span",member));
       b.style.left=cx+"px"; b.style.top=cy+"px";
       if(row.source&&!row.binding.line) b.classList.add("unresolved");
@@ -1728,7 +2000,8 @@ if (token || embedded) {
       })))));
 
     const footer=element("footer","");
-    footer.append(element("span",live()?"Saved source · "+short(s.revision):"Historical · "+s.status));
+    if(hierarchy) footer.append(locationLabel);
+    if(!live()) footer.append(element("span","Historical · "+s.status));
     surface.append(footer);
     cameraObserver=camera(viewport,map,footer,width,height,positions.get(viewKey));
     const chosen=cards.get(focus) || links.find(l=>l.b.dataset.key===focus);

@@ -47,7 +47,9 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
         return Err(io::Error::other("assignment read displaced review transaction").into());
     }
     pending.rollback()?;
-    if !store.current_review(&first.subject)?.is_empty() {
+    if !store.current_review(&first.subject)?.is_empty()
+        || !store.review_proposals(None, 1)?.is_empty()
+    {
         return Err(io::Error::other("assignment read committed a pending review").into());
     }
     let one = store.commit_review(input, &first, None, 100)?;
@@ -90,6 +92,7 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
         request_id: first.request_id.clone(),
         ..later.clone()
     };
+    let current = reopened.review_proposals(None, 2)?;
     if reopened.commit_review(input, &first, None, 104)? != one
         || !matches!(
             reopened.commit_review(input, &changed, None, 104),
@@ -99,6 +102,11 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
         || reopened.review_history(&first.subject, None)?.len() != 2
         || reopened.review_history(&first.subject, Some(two))?.len() != 1
         || reopened.review_subjects(None, 1)? != [first.subject.clone()]
+        || current.first().map(|event| &event.request) != Some(&later)
+        || current.len() != 1
+        || !reopened
+            .review_proposals(Some(&first.subject), 2)?
+            .is_empty()
         || !reopened
             .review_subjects(Some(&first.subject), 1)?
             .is_empty()
@@ -117,6 +125,7 @@ fn review_retries_and_rollback_preserve_the_current_version() -> Result<(), Box<
         (CURRENT, "idx_architecture_current"),
         (HISTORY, "idx_architecture_history"),
         (SUBJECTS, "idx_architecture_current"),
+        (super::PROPOSALS, "idx_architecture_current"),
         (super::impact::SUBJECTS, "idx_architecture_input"),
         (super::impact::ENDPOINTS, "idx_graph_entities_path"),
         (super::impact::ENDPOINTS, "idx_graph_relations_source_kind"),

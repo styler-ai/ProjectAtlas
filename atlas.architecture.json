@@ -5,7 +5,7 @@
     {
       "id": "projectatlas",
       "kind": "system",
-      "title": "ProjectAtlas system",
+      "title": "Local access and source observation",
       "elements": [
         {
           "id": "agent",
@@ -23,7 +23,7 @@
         },
         {
           "id": "mcp-reader",
-          "label": "Local MCP reader",
+          "label": "MCP stdio adapter",
           "opens_view": "file-summary-flow",
           "source": {
             "path": "crates/projectatlas-cli/src/mcp.rs",
@@ -207,7 +207,7 @@
         },
         {
           "id": "reader",
-          "label": "Local MCP reader",
+          "label": "MCP stdio adapter",
           "source": {
             "path": "crates/projectatlas-cli/src/mcp.rs",
             "symbol": "ProjectAtlasMcpServer"
@@ -254,7 +254,7 @@
       ],
       "explanation": {
         "purpose": "See how an agent receives a bounded file summary.",
-        "responsibility": "The MCP reader binds the request to a project and delegates evidence collection to the service.",
+        "responsibility": "The MCP adapter binds the request to a project and delegates evidence collection to the service.",
         "decision": "Return compact navigation evidence first. Exact source stays available through a separate request.",
         "specification": "openspec/changes/advance-rust-repository-intelligence/specs/graph-retrieval-and-analysis/spec.md",
         "github": {

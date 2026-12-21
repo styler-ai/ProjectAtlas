@@ -443,6 +443,7 @@ async function check(){
     await verify("Verified declaration");
     const sibling=page.locator(".lane").filter({hasText:"Check sibling"});
     const control=page.locator(".lane").filter({hasText:"Check control"});
+    await page.locator(".lanes summary").click();
     await control.filter({hasText:"Current · root"}).waitFor();
     await sibling.filter({hasText:"Current · root"}).waitFor();
     const alternate={file:"alternate.ts",symbol:"alternate"};
@@ -639,7 +640,7 @@ async function check(){
     assert.equal(combined.calls,mainReport.calls+siblingReport.calls);
     assert.equal(combined.measured_tokens_saved,mainReport.measured_tokens_saved+siblingReport.measured_tokens_saved);
     await button("Token Savings").click();
-    await compare("main · local events",mainReport);
+    await compare("main · control · local events",mainReport);
     await button("Repository").click();
     await compare("Retained repository totals",combined);
     const trend=local(cwd,["token","--trend","day"]);

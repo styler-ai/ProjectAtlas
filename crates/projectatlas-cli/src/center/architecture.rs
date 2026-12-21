@@ -273,6 +273,12 @@ struct ReviewLink {
     revision: MemoryRevision,
     /// Current interpretation status, independent of file binding.
     state: ReviewState,
+    /// Only an explicit component boundary can establish hierarchy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parent: Option<MemoryKey>,
+    /// Drawing row for a directed proposal. Independent of component containment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    layer: Option<usize>,
 }
 
 impl From<&ReviewSummary> for ReviewLink {
@@ -281,6 +287,11 @@ impl From<&ReviewSummary> for ReviewLink {
             subject: row.subject.as_str().to_owned(),
             revision: row.revision,
             state: row.state,
+            parent: match &row.boundary {
+                Boundary::Component { parent } => parent.clone(),
+                Boundary::Relationship { .. } => None,
+            },
+            layer: None,
         }
     }
 }
@@ -307,8 +318,8 @@ fn authored(store: &AtlasStore) -> Result<(Option<Catalog>, &'static str), CliEr
 fn proposed_view<'a>(subjects: impl IntoIterator<Item = &'a ReviewSummary>) -> View {
     let mut view = View {
         id: "review:model".into(),
-        kind: "system".into(),
-        title: "Agent proposals".into(),
+        kind: "components".into(),
+        title: "Proposed components".into(),
         explanation: None,
         elements: Vec::new(),
         edges: Vec::new(),
@@ -347,6 +358,40 @@ fn proposed_view<'a>(subjects: impl IntoIterator<Item = &'a ReviewSummary>) -> V
         }
     }
     view
+}
+
+/// Place callers before their dependencies. Cycles retain the ordinary grid.
+/// A bounded diagram has at most 48 elements and 16 proposed relationships.
+fn arrange_components(view: &mut View) {
+    if view.edges.len() < 2 {
+        return;
+    }
+    let mut layers = BTreeMap::new();
+    for row in 0..view.elements.len() {
+        let before = layers.len();
+        for node in &view.elements {
+            if !layers.contains_key(&node.id)
+                && view.edges.iter().filter(|e| e.to == node.id).all(|e| {
+                    layers
+                        .get(&e.from)
+                        .is_some_and(|&predecessor| predecessor < row)
+                })
+            {
+                layers.insert(node.id.clone(), row);
+            }
+        }
+        if layers.len() == before {
+            return;
+        }
+        if layers.len() == view.elements.len() {
+            break;
+        }
+    }
+    for node in &mut view.elements {
+        if let Some(review) = &mut node.review {
+            review.layer = layers.remove(&node.id);
+        }
+    }
 }
 
 /// Only the shared proposal and an explicitly approved connection carry sources.
@@ -426,7 +471,7 @@ pub(super) fn resolve_with_declarations(
         }
         (value, paths)
     } else if reviews != MemoryRevision::INITIAL {
-        return resolve_page(store, control, None);
+        return resolve_page(store, control, None, None);
     } else {
         (json!({"status":reason}), Vec::new())
     };
@@ -443,16 +488,18 @@ pub(super) fn resolve_page(
     store: &AtlasStore,
     control: &IndexWorkControl,
     after: Option<&MemoryKey>,
+    subjects: Option<&[MemoryKey]>,
 ) -> Result<Mapping, CliError> {
     let now = crate::architecture::now()?;
-    let page = store.with_navigation_read_control(control, || {
-        review_page(store, after, ReviewSelection::Diagram, now)
-    })?;
+    let selection = subjects.map_or(ReviewSelection::Diagram, ReviewSelection::DiagramSubjects);
+    let page = store
+        .with_navigation_read_control(control, || review_page(store, after, selection, now))?;
     let lease = match page.subjects.iter().filter_map(|row| row.claim_until).min() {
         Some(until) => Some((until, store.memory_store_state()?.sequence)),
         None => None,
     };
-    let view = proposed_view(&page.subjects);
+    let mut view = proposed_view(&page.subjects);
+    arrange_components(&mut view);
     if view.elements.is_empty() {
         return Err(projectatlas_db::DbError::ReviewInvalid.into());
     }

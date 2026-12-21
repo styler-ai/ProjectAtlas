@@ -356,10 +356,11 @@ async function check(){
     await launch();
     await checkConnection(await server.admit(target,assigned.revision));
     await visible("In review · r5");
-    const graph=await tabs[0].locator("#health").innerText();
+    const graph=await tabs[0].locator("#health").getAttribute("title");
+    assert.ok(graph);
     update(inspect(),"assess-first",report("Both services reject blank input"));
     await visible("Both services reject blank input");
-    assert.equal(await tabs[0].locator("#health").innerText(),graph);
+    assert.equal(await tabs[0].locator("#health").getAttribute("title"),graph);
     const draft=await share(tabs[0],{role:"architect"});
     const reason=tabs[0].getByLabel("Reason",{exact:true});
     await reason.fill("private-judgment");
@@ -375,7 +376,7 @@ async function check(){
     for(let i=0;i<8;i++)writeFileSync(join(cwd,"orders.cjs"),"exports.accepts = ref => typeof ref === 'string'; // "+i+"\n");
     await visible("Needs reassessment · r"+old.revision);
     await visible("Keep both validators while services deploy separately");
-    assert.notEqual(await tabs[0].locator("#health").innerText(),graph);
+    assert.notEqual(await tabs[0].locator("#health").getAttribute("title"),graph);
     assert.equal(inspect("inventory").evidence_revision,inventory.evidence_revision);
     assert.notEqual(inspect("payments").evidence_revision,payments.evidence_revision);
     assert.equal(inspect("payments").impact.reason,"scope");
@@ -429,6 +430,44 @@ async function check(){
     const verified=await server.verify(verifying.window,request(accepted,"verified",result));
     await visible("Verified · r"+verified.revision);
     await close();
+    // Linked by parent ID only. A matching name or file does not create a child.
+    const child={...component("Inventory"),title:"Availability",boundary:{kind:"component",parent:"inventory"}};
+    const proposed=update(inspect("available",child),"propose-available",{action:"propose",scope:child});
+    const branch=page.locator('.entity[data-key="inventory"]');
+    const nested=page.locator('.entity[data-key="available"]');
+    const leaf=page.locator('.outline .leaf[data-subject="available"]');
+    await button(page,"Expand Inventory").waitFor();
+    assert.equal(await nested.count(),0);
+    assert.ok(await leaf.isHidden());
+    await branch.press("Enter");
+    await inspector(page).getByRole("heading",{name:"Inventory",exact:true}).waitFor();
+    await button(page,"Share selection").waitFor();
+    assert.equal(await nested.count(),0);
+    await button(page,"Open Inventory").press("Enter");
+    await nested.waitFor();
+    assert.ok(await inspector(page).isHidden());
+    assert.equal(await page.locator(".entity").count(),1);
+    await button(page,"← Back").click();
+    assert.equal(await branch.getAttribute("aria-pressed"),"true");
+    await button(page,"Collapse Inventory").click();
+    const search=page.getByRole("searchbox",{name:"Filter outline"});
+    await search.fill("avail");
+    await button(page,"Inventory / Availability").click();
+    await nested.waitFor();
+    assert.equal(await nested.getAttribute("aria-pressed"),"true");
+    assert.equal(await search.inputValue(),"");
+    await button(page,"Show details").click();
+    await inspector(page).getByText("Pending review · r"+proposed.revision,{exact:true}).first().waitFor();
+    await button(page,"← Back").click();
+    await branch.press("Enter");
+    await nested.waitFor();
+    await button(page,"← Back").click();
+    await branch.click();
+    assert.ok(await inspector(page).isHidden());
+    await branch.dblclick();
+    await nested.waitFor();
+    await button(page,"← Back").click();
+    assert.equal(await tabs[1].locator('.entity[data-key="available"]').count(),0);
     // The relationship sorts past its components. Only one window changes pages.
     const stock=component("Inventory");
     for(let i=0;i<14;i++){
@@ -437,6 +476,34 @@ async function check(){
     }
     const remote="transfer";
     update(inspect(remote,edge),"propose-transfer",{action:"propose",scope:edge});
+    const section={...stock,title:"Warehouse"};
+    update(inspect("z-section",section),"propose-section",{action:"propose",scope:section});
+    const bin={...stock,title:"Bin",boundary:{kind:"component",parent:"z-section"}};
+    update(inspect("a-item",bin),"propose-bin",{action:"propose",scope:bin});
+    // The parent and child sort onto different pages. A keyset boundary is never a root.
+    await button(page,"Expand Warehouse").waitFor();
+    await search.fill("Bin");
+    await button(page,"Warehouse / Bin").click();
+    const item=page.locator('.entity[data-key="a-item"]');
+    await item.waitFor();
+    assert.equal(await item.getAttribute("aria-pressed"),"true");
+    assert.equal(await page.locator(".entity").count(),1);
+    assert.equal(await tabs[1].locator('.entity[data-key="a-item"]').count(),0);
+    await button(page,"← Back").click();
+    await page.locator('.entity[data-key="z-section"][aria-pressed=true]').waitFor();
+    await button(page,"Previous subjects").click();
+    await page.locator('[data-key="@reference"]').waitFor();
+    await search.fill("Bin");
+    await button(page,"Warehouse / Bin").click();
+    await item.focus();
+    const moved={...child,title:"Reserved stock"};
+    const previous=inspect("a-item",moved);
+    update(previous,"relocate-bin",{action:"propose",scope:moved});
+    await page.locator('.entity[data-key="a-item"][aria-pressed=true]').getByText("Reserved stock").waitFor();
+    await button(page,"Inventory / Reserved stock").waitFor();
+    assert.ok(await item.evaluate(button=>button===document.activeElement));
+    await button(page,"← Back").click();
+    await page.locator('.entity[data-key="inventory"][aria-pressed=true]').waitFor();
     // Hide the claimant beyond the visible assignment list, then revoke its claim.
     for(let i=0;i<32;i++) cli(["memory","update","--input","-"],{
       scope:"assignment",target:{...target,agent_instance:"inventory-"+i},expected_revision:"0",

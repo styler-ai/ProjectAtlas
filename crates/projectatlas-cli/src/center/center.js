@@ -163,7 +163,7 @@ function files(data) {
   for (const file of data.files) {
     const item = button(file.path, () => load(options({kind:"file",file:file.path},data.snapshot)), "result");
     item.append(element("small",[file.classification, file.language,
-      file.status === "approved" ? file.file_purpose : "No approved purpose"].filter(Boolean).join(" · ")));
+      file.status === "approved" ? file.file_purpose : ""].filter(Boolean).join(" · ")));
     canvas.append(item);
   }
   if (!data.files.length) canvas.append(element("p","No matching files. Try a shorter query or change the content filter."));

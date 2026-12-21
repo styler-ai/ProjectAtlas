@@ -27,6 +27,8 @@ const CLAIM_SECONDS: i64 = 900;
 const MAX_EVIDENCE: usize = 32;
 /// Maximum control subjects per non-diagram page.
 const SUBJECT_LIMIT: u8 = 24;
+/// At most two additional source bindings per primary relationship.
+const DIAGRAM_LIMIT: u8 = 16;
 
 /// A refused transition leaves the caller's draft available for correction.
 #[derive(Clone, Copy, Debug, Eq, Error, PartialEq, Serialize)]
@@ -739,6 +741,80 @@ pub enum ReviewSelection<'a> {
     },
     /// Also include the components at both ends of each displayed relationship.
     Diagram,
+    /// Resolve specific entries from a published outline, with the same diagram bounds.
+    DiagramSubjects(&'a [MemoryKey]),
+}
+
+/// Navigation only. Evidence and active review state require a bound diagram or inspection.
+#[derive(Debug, Serialize)]
+pub struct OutlineEntry {
+    /// Stable identity independent of the display name or parent.
+    pub subject: MemoryKey,
+    /// Proposed name, including any repeated names.
+    pub title: projectatlas_core::memory::MemoryText,
+    /// Only explicit containment and connections are navigable.
+    pub boundary: Boundary,
+    /// First proposed path for search, never a source-read capability.
+    pub source: projectatlas_core::memory::MemorySourcePath,
+}
+
+/// Keyset continuation within a caller-verified publication.
+#[derive(Debug, Serialize)]
+pub struct ReviewOutline {
+    /// Maximum primary subjects that can be bound together on the canvas.
+    pub diagram_limit: u8,
+    /// Current proposals only, without private assessment text.
+    pub entries: Vec<OutlineEntry>,
+    /// Resume after this subject when present.
+    pub next_after: Option<MemoryKey>,
+}
+
+/// Read a compact page without loading decisions, claims, or inspecting every file.
+/// The caller binds each continuation to the same verified model.
+///
+/// # Errors
+/// Rejects a missing publication, changed binding or invalid proposal.
+pub fn review_outline(
+    store: &AtlasStore,
+    after: Option<&MemoryKey>,
+) -> ServiceResult<ReviewOutline> {
+    // Even maximum-length escaped titles and paths fit the detail budget.
+    const LIMIT: u8 = 32;
+    selected_project_binding(store)?;
+    let page = with_index_read_snapshot(store, || {
+        publication(store)?;
+        let mut proposals = store.review_proposals(after, LIMIT + 1)?;
+        let more = proposals.len() > usize::from(LIMIT);
+        proposals.truncate(usize::from(LIMIT));
+        let mut entries = Vec::with_capacity(proposals.len());
+        for event in proposals {
+            let ReviewAction::Propose { scope } = event.request.change else {
+                return Err(DbError::ReviewInvalid.into());
+            };
+            entries.push(OutlineEntry {
+                subject: event.request.subject,
+                title: scope.title,
+                boundary: scope.boundary,
+                source: scope
+                    .evidence
+                    .into_iter()
+                    .next()
+                    .ok_or(DbError::ReviewInvalid)?
+                    .path,
+            });
+        }
+        let next_after = entries
+            .last()
+            .filter(|_| more)
+            .map(|row| row.subject.clone());
+        Ok(ReviewOutline {
+            diagram_limit: DIAGRAM_LIMIT,
+            entries,
+            next_after,
+        })
+    })?;
+    revalidate_selected_project_binding(store)?;
+    Ok(page)
 }
 
 /// A direct reference requiring review in a different checkout.
@@ -938,14 +1014,29 @@ pub fn review_page(
     let page = with_index_read_snapshot(store, || {
         let input = publication(store)?;
         // Each relationship can add two distinct components. Bound diagrams to 48 rows.
-        let limit = if selection == ReviewSelection::Diagram {
-            16
+        let diagram = matches!(
+            selection,
+            ReviewSelection::Diagram | ReviewSelection::DiagramSubjects(_)
+        );
+        let limit = if diagram {
+            DIAGRAM_LIMIT
         } else {
             SUBJECT_LIMIT
         };
         let mut unassigned = Vec::new();
         let mut next_after_path = None;
-        let (keys, next_after) = if let ReviewSelection::Pending { after_path } = selection
+        let (keys, next_after) = if let ReviewSelection::DiagramSubjects(subjects) = selection {
+            if after.is_some() || subjects.is_empty() || subjects.len() > usize::from(limit) {
+                return Err(ReviewError::InvalidScope.into());
+            }
+            let mut keys = subjects.to_vec();
+            keys.sort_unstable();
+            keys.dedup();
+            if keys.len() != subjects.len() {
+                return Err(ReviewError::InvalidScope.into());
+            }
+            (keys, None)
+        } else if let ReviewSelection::Pending { after_path } = selection
             && after.is_none()
         {
             unassigned = store.unassigned_review_paths(after_path, limit + 1)?;
@@ -969,9 +1060,7 @@ pub fn review_page(
                 continue;
             }
             let row = detail.summary()?;
-            if selection == ReviewSelection::Diagram
-                && let Boundary::Relationship { from, to } = &row.boundary
-            {
+            if diagram && let Boundary::Relationship { from, to } = &row.boundary {
                 for endpoint in [from, to] {
                     if keys.binary_search(endpoint).is_err() {
                         endpoints.insert(endpoint.clone());
