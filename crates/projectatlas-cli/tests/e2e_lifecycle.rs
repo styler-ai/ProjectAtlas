@@ -7857,12 +7857,12 @@ fn root_and_metadata_validation_flow() -> Result<(), Box<dyn Error>> {
     ] {
         require_same_canonical_path(actual, expected, label)?;
     }
-    require_same_canonical_path(
+    require_same_directory(
         json_string_at(&codex_config, &["mcpServers", "projectatlas", "cwd"])?,
         &moved_repo,
         "moved codex cwd",
     )?;
-    require_same_canonical_path(
+    require_same_directory(
         json_string_at(&opencode_config, &["mcp", "projectatlas", "cwd"])?,
         &moved_repo,
         "moved OpenCode cwd",
@@ -10168,6 +10168,19 @@ fn json_string_at<'a>(value: &'a Value, path: &[&str]) -> Result<&'a str, Box<dy
     json_at(value, path)?
         .as_str()
         .ok_or_else(|| io::Error::other(format!("expected string at {path:?}")).into())
+}
+
+/// Require an emitted working directory to point at the expected project root.
+fn require_same_directory(
+    actual: &str,
+    expected: &Path,
+    label: &str,
+) -> Result<(), Box<dyn Error>> {
+    require_same_canonical_path(actual, expected, label)?;
+    if !fs::metadata(expected)?.is_dir() {
+        return Err(io::Error::other(format!("{label} must be a directory")).into());
+    }
+    Ok(())
 }
 
 /// Require an absolute path that resolves to the expected file or directory.
