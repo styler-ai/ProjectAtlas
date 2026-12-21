@@ -116,7 +116,7 @@ In **Agents & Tasks**, select an assignment and choose **Show published handoff*
 
 ## Read earlier architecture changes
 
-Open **History** in Architecture to see recorded proposals, revisions, reviews, checks and retirements for this checkout. Select a revision to read the names, parent components and directed connections recorded then. Use **Older changes** for earlier events and **More components** for larger models. **Return to Live** restores the map. A history read cannot change a review, run tests or contact an agent.
+Open **History** in Architecture to see recorded proposals, revisions, reviews, checks and retirements for this checkout. Select a revision to read the names, parent components and directed connections recorded then. Move the slider to inspect a revision on the current page. **Play page** advances toward newer revisions. At the newest revision it starts from the oldest one on the page. Pause at any time. A gap prevents automatic playback. Use **Older changes** for earlier events and **More components** for larger models. **Return to Live** restores the map. A history read cannot change a review, run tests or contact an agent.
 
 The index number identifies the publication used for a change. **Evidence matches this index** means the cited files and their approved purposes still match. Changes and missing files have separate labels. Older entries may have no comparison or say **Original index unknown**. History keeps the recorded model even if the files disappear. It cannot reconstruct old files or running services. Sharing a selection excludes checkout history.
 

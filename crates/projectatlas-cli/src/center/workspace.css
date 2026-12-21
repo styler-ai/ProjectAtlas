@@ -323,6 +323,10 @@ dialog.timeline{padding:20px;width:min(94vw,850px);color:var(--ink)}
 .recorded .action{display:inline-block;margin:4px 8px 0 0}
 .historyBody{display:grid;grid-template-columns: minmax(0,2fr) minmax(0,3fr);gap:20px}
 .timeline button{margin:0}
+.playback{display:flex;align-items:center;gap:12px;margin:0 6px 12px}
+.playback button{min-width:7em}
+.playback input{flex:1;min-width:0;padding:0;accent-color:var(--mint)}
+.playback span{font-variant-numeric:tabular-nums;color:var(--mint)}
 .revisions,.recorded{overflow:auto;max-height:60vh;padding:6px;scroll-padding:6px;scrollbar-gutter:stable;
   background:linear-gradient(var(--panel) 30%,transparent) top/100% 24px local,
     linear-gradient(transparent,var(--panel) 70%) bottom/100% 24px local,

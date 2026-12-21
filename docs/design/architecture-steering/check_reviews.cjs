@@ -595,6 +595,18 @@ async function check(){
     await button(page,"History").click();
     const history=page.getByRole("dialog",{name:"Architecture history"});
     await history.locator(".recorded li").filter({hasText:moved.title}).waitFor();
+    const seek=history.getByRole("slider",{name:"Revision on this page"});
+    await button(page,"Play page").click();
+    await button(page,"Pause").click();
+    assert.equal(await seek.inputValue(),"0");
+    await seek.press("End");
+    await history.locator(".recorded li").filter({hasText:moved.title}).waitFor();
+    await seek.press("ArrowLeft");
+    await seek.press("ArrowLeft");
+    await button(page,"Play page").click();
+    await history.locator(".recorded li").filter({hasText:"In Warehouse"}).waitFor();
+    await history.locator(".recorded li").filter({hasText:moved.title}).waitFor();
+    await button(page,"Play page").waitFor();
     await history.locator('[data-revision="'+previous.revision+'"]').press("Enter");
     await history.locator(".recorded li").filter({hasText:"In Warehouse"}).waitFor();
     assert.equal(await history.locator(".recorded").getByText(moved.title,{exact:true}).count(),0);

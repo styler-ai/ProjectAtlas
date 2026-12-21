@@ -2192,7 +2192,36 @@ if (token || embedded) {
     const exit=button("Return to Live",()=>modal.close());
     header.append(title,exit);
     report.append(change,detail);
-    modal.append(header,body);
+    const playback=element("div","","playback");
+    const seek=element("input","");
+    seek.type="range";
+    seek.min="0";
+    seek.setAttribute("aria-label","Revision on this page");
+    const stamp=element("span","");
+    let revisions=[],playing=false,gapInPage=false,timer;
+    function pause() {
+      clearTimeout(timer);
+      playing=false;
+      play.textContent="Play page";
+    }
+    const play=button("Play page",()=>{
+      if(playing)return pause();
+      playing=true;
+      play.textContent="Pause";
+      const index=revisions.indexOf(selectedAt);
+      showModel(revisions[index+1] ?? revisions[0],null,true);
+    },"");
+    function preview(index) {
+      seek.value=String(index);
+      stamp.textContent="r"+revisions[index];
+      seek.setAttribute("aria-valuetext","Revision "+revisions[index]);
+    }
+    seek.onpointerdown=pause;
+    seek.oninput=()=>{pause();preview(seek.valueAsNumber);};
+    seek.onchange=()=>showModel(revisions[seek.valueAsNumber]);
+    playback.append(play,seek,stamp);
+    playback.hidden=true;
+    modal.append(header,playback,body);
     document.body.append(modal);
     let read;
     const resize=new ResizeObserver(()=>{
@@ -2200,6 +2229,7 @@ if (token || embedded) {
     });
     resize.observe(list);
     modal.onclose=()=>{
+      pause();
       resize.disconnect();
       read?.abort();
       modal.remove();
@@ -2225,6 +2255,8 @@ if (token || embedded) {
           if(valid() && live()) return fetchHistory(input,render,false);
         }
         if(!valid()) return;
+        pause();
+        play.disabled=true;
         change.textContent="History unavailable";
         detail.replaceChildren(element("p","Check this checkout and revision."),
           button("Try again",()=>fetchHistory(input,render)));
@@ -2233,10 +2265,16 @@ if (token || embedded) {
     const label=row=>names[row.change.action]+" · "+row.title;
     const evidence={indexed:"Evidence matches this index",changed:"Evidence changed",missing:"Evidence missing",pruned:"Source metadata removed",recorded:"Recorded only",unknown:"Original index unknown"};
     let selectedAt,selectedPage;
-    function showModel(at,after=null) {
+    function showModel(at,after=null,automatic=false) {
+      if(!automatic)pause();
+      const position=revisions.indexOf(at);
+      playback.hidden=revisions.length<2 || position<0;
+      if(!playback.hidden)preview(position);
       selectedAt=at;
       selectedPage=after;
       for(const row of list.querySelectorAll("[data-revision]")) row.setAttribute("aria-pressed",String(row.dataset.revision===at));
+      if(!list.contains(document.activeElement))
+        list.querySelector('[aria-pressed=true]')?.scrollIntoView({block:"nearest"});
       if(detail.contains(document.activeElement)) change.focus({preventScroll:true});
       change.textContent="Reading revision "+at+"…";
       detail.replaceChildren();
@@ -2267,16 +2305,31 @@ if (token || embedded) {
         if(after) detail.append(button("First components",()=>showModel(at)));
         if(next_after) detail.append(button("More components",()=>showModel(at,next_after)));
         report.scrollTop=0;
+        play.disabled=gapInPage;
+        // Only a completed read schedules another frame. Never cross a gap,
+        // silently fetch another page or skip a revision on a slow checkout.
+        if(playing) {
+          const next=revisions[position+1];
+          if(!next)pause();
+          else timer=setTimeout(()=>{
+            if(!modal.open || !live() || index!==slot)return pause();
+            showModel(next,null,true);
+          },1800);
+        }
       });
     }
     const cursors=[null];
     modal.suspend=()=>{
+      pause();
+      playback.hidden=true;
       read?.abort();
       updateLabel(change,"Verifying checkout…");
       detail.replaceChildren();
     };
     modal.refresh=()=>changes(selectedAt,selectedPage);
     function changes(at,after) {
+      pause();
+      playback.hidden=true;
       const paging=list.contains(document.activeElement);
       if(paging) change.focus({preventScroll:true});
       list.replaceChildren(element("p","Reading changes…"));
@@ -2284,6 +2337,10 @@ if (token || embedded) {
       change.textContent="";
       fetchHistory({before:cursors.at(-1)},({entries,next_before,gap,incomplete,segments,compacted_through})=>{
         list.replaceChildren();
+        revisions=entries.map(row=>row.revision).reverse();
+        seek.max=String(Math.max(0,revisions.length-1));
+        gapInPage=gap;
+        play.disabled=gap;
         if(gap) list.append(element("p",incomplete.length?"Missing context for r"+incomplete.join(", r"):"Some revisions are unavailable.","warn"));
         if(compacted_through!=="0") list.append(element("p","Source metadata removed through r"+compacted_through+"."));
         if(cursors.length>1) list.append(button("Newer changes",()=>{cursors.pop();changes();}));

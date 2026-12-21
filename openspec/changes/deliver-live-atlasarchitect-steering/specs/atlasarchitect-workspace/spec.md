@@ -129,7 +129,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: History and diagrams
 
 - **WHEN** a reader replays a branch across reindexing and pruning
-- **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity.
+- **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity. Offer keyboard scrubbing and pausable chronological playback of one page. Wait for each read. Do not advance through a gap or a lost checkout confirmation. Return to Live restores the selection and camera.
 
 #### Scenario: Replay a review during a branch switch
 

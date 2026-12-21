@@ -244,15 +244,23 @@ async function check(){
     assert.equal(record.origin.checkout.branch,"codex/replay-source");
     assert.ok(record.origin.checkout.dirty);
     assert.deepEqual(updated.segments,[latest.revision]);
+    const seek=dialog.getByRole("slider",{name:"Revision on this page"});
+    assert.equal(await seek.getAttribute("aria-valuetext"),"Revision "+initial.revision);
+    await button("Play page").click();
+    await dialog.locator(".recorded h3").filter({hasText:"Updated pipeline"}).waitFor();
+    await dialog.locator(".checkoutStamp").filter({hasText:"codex/replay-source"}).waitFor();
+    await seek.press("Home");
+    await dialog.locator(".recorded h3").filter({hasText:"Pipeline entry"}).waitFor();
     rmSync(join(cwd,"entry.ts"));
     await dialog.locator(".recorded p").filter({hasText:"Evidence missing"}).waitFor();
     const absent=at().event;
     assert.equal(absent.evidence,"missing");
     assert.equal(absent.title,"Pipeline entry");
-    point("first");
     git("switch","-q",branch);
-    cli(["scan","."]);
+    point("first");
+    // Confirm the live observer restored the file before starting a second publisher.
     await dialog.locator(".recorded p").filter({hasText:"Evidence matches this index"}).waitFor();
+    cli(["scan","."]);
     assert.equal(at().event.evidence,"indexed");
     const policy=["architecture","compact","--max-bytes","0"];
     const plan=cli(policy);
