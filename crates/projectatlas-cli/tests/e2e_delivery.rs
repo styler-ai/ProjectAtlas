@@ -21234,7 +21234,10 @@ fn packaged_cli_surface_preserves_frozen_routes_and_defaults() -> Result<(), Box
     let sibling = std::env::current_dir()?
         .join("other")
         .join(PROJECTATLAS_PLUGIN_RELATIVE_PATH);
-    assert!(contract_workspace(Some(sibling.into_os_string())).is_err());
+    require(
+        contract_workspace(Some(sibling.into_os_string())).is_err(),
+        "a plugin from another checkout selected the contract workspace",
+    )?;
     let executable = mcp_contract_executable();
     assert_mcp_contract_runtime_and_skill(&executable)?;
     let fixture: Value = serde_json::from_str(include_str!("fixtures/cli-surfaces.json"))?;
