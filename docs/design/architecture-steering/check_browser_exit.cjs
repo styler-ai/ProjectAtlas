@@ -72,6 +72,10 @@ async function verify(stall=false) {
     (async()=>{
       const browser=await require("playwright").chromium.launch({timeout:8000});
       setTimeout(()=>browser.close(),12000);
+      // Finish Chromium startup before killing the driver. On Windows the
+      // browser can otherwise die while its network process is still suspended.
+      const page=await browser.newPage();
+      await page.goto("about:blank");
       const session=await browser.newBrowserCDPSession();
       const {processInfo}=await session.send("SystemInfo.getProcessInfo");
       console.log(processInfo.find(row=>row.type==="browser").id);
