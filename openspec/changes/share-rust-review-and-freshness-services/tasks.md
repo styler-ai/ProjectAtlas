@@ -11,7 +11,7 @@
 - [x] 2.5 Deliver the first working path in Acceptance criteria with #797 and #823 before wider UI rollout. Record the shared Rust entry points used by each adapter and verify behavior with the Center closed.
 - [x] 2.6 Add regression tests for ownership boundaries, duplicated work and divergent results. Include exact Rust test commands and OpenSpec validation commands in the owning tasks. Obtain independent architecture and implementation review.
 - [ ] 2.7 Run `openspec validate share-rust-review-and-freshness-services --strict` and `cargo test --workspace --all-features --locked`. Record focused reproduction, installed results and limitations under #860.
-- [ ] 2.8 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
+- [x] 2.8 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
 
 ## Verification commands
 
