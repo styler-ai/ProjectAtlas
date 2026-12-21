@@ -6426,7 +6426,7 @@ exit 0
     }
     let current_path = std::env::var_os("PATH").unwrap_or_default();
     let test_path = std::env::join_paths(
-        std::iter::once(fake_path.clone()).chain(std::env::split_paths(&current_path)),
+        std::iter::once(fake_path).chain(std::env::split_paths(&current_path)),
     )?;
     fs::write(&dispatch_log, "")?;
     let shell = if cfg!(windows) {
@@ -6466,6 +6466,8 @@ exit 0
         .into());
     }
 
+    // Keep the link blobs as regular files on disk while Git records mode 120000.
+    git_success(&fixture_repo, &["config", "core.symlinks", "false"])?;
     let linked_document = fixture_repo
         .join(LINKED_DOCUMENT_DIR_NAME)
         .join(LINKED_DOCUMENT_FILE_NAME);
@@ -6516,30 +6518,6 @@ exit 0
         ))
         .into());
     }
-    let inherited_path = std::env::var_os("PATH")
-        .ok_or_else(|| io::Error::other("symlink-tree fixture requires PATH"))?;
-    let real_git = std::env::split_paths(&inherited_path)
-        .map(|directory| {
-            if cfg!(windows) {
-                directory.join("git.exe")
-            } else {
-                directory.join("git")
-            }
-        })
-        .find(|candidate| candidate.is_file())
-        .ok_or_else(|| io::Error::other("symlink-tree fixture requires git"))?;
-    let real_git = real_git.to_string_lossy();
-    let git_stub_name = if cfg!(windows) { "git.cmd" } else { "git" };
-    let git_stub = if cfg!(windows) {
-        format!(
-            "@echo off\r\nif /I \"%~1\"==\"status\" exit /b 0\r\n\"{real_git}\" %*\r\nexit /b %ERRORLEVEL%\r\n"
-        )
-    } else {
-        format!(
-            "#!/bin/sh\nif [ \"${{1:-}}\" = status ]; then exit 0; fi\nexec '{real_git}' \"$@\"\n"
-        )
-    };
-    write_executable_script(&fake_path.join(git_stub_name), &git_stub)?;
     let run_candidate_hook = |head: &str| -> Result<(bool, String, String), Box<dyn Error>> {
         fs::write(&dispatch_log, "")?;
         let mut command = StdCommand::new(&shell);
@@ -19268,6 +19246,9 @@ fn windows_plugin_snapshot_cleanup_refuses_path_swap_without_outside_deletion()
 #[cfg(windows)]
 fn windows_plugin_snapshot_cleanup_failure_retains_usable_direct_snapshot()
 -> Result<(), Box<dyn Error>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+
     let temp = tempfile::tempdir()?;
     let repo = temp.path().join(TEST_REPO_DIR);
     fs::create_dir(&repo)?;
@@ -19304,18 +19285,28 @@ fn windows_plugin_snapshot_cleanup_failure_retains_usable_direct_snapshot()
     write_executable_script(
         &fake_codex,
         &format!(
-            "@echo off\r\necho %*>>\"%PROJECTATLAS_FAKE_CODEX_LOG%\"\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"marketplace\" if \"%~3\"==\"list\" (\r\n  echo {{\"marketplaces\":[{{\"name\":\"projectatlas\",\"marketplaceSource\":{{\"source\":\"https://github.com/styler-ai/ProjectAtlas.git\"}}}}]}}\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"list\" goto plugin_list\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"remove\" goto plugin_remove\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"add\" goto plugin_add\r\nif \"%~1\"==\"mcp\" if \"%~2\"==\"get\" exit /b 1\r\nexit /b 0\r\n:plugin_list\r\nif not exist \"%PROJECTATLAS_FAKE_MARKETPLACE_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_MARKETPLACE_INSTALL_RECORD%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_SKILL%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_RUNTIME_INTEGRATION%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_SKILL%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_RUNTIME_INTEGRATION%\" goto plugin_absent\r\necho {installed_json}\r\nexit /b 0\r\n:plugin_absent\r\necho {{\"installed\":[],\"available\":[]}}\r\nexit /b 0\r\n:plugin_remove\r\nif exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\" rmdir /s /q \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\"\r\nexit /b 0\r\n:plugin_add\r\ncopy /y \"%PROJECTATLAS_PACKAGED_SKILL%\" \"%PROJECTATLAS_FAKE_PLUGIN_SKILL%\" >nul\r\nxcopy /e /i /q /y \"%PROJECTATLAS_FAKE_PLUGIN_ROOT%\" \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\" >nul\r\nfor /d %%D in (\"%CODEX_HOME%\\.projectatlas-plugin-state-*\") do (\r\n  icacls \"%%~fD\" /deny \"*S-1-1-0:(OI)(CI)(DE,DC)\" /T /C >nul\r\n  if errorlevel 1 exit /b 19\r\n)\r\nexit /b 0\r\n"
+            "@echo off\r\necho %*>>\"%PROJECTATLAS_FAKE_CODEX_LOG%\"\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"marketplace\" if \"%~3\"==\"list\" (\r\n  echo {{\"marketplaces\":[{{\"name\":\"projectatlas\",\"marketplaceSource\":{{\"source\":\"https://github.com/styler-ai/ProjectAtlas.git\"}}}}]}}\r\n  exit /b 0\r\n)\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"list\" goto plugin_list\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"remove\" goto plugin_remove\r\nif \"%~1\"==\"plugin\" if \"%~2\"==\"add\" goto plugin_add\r\nif \"%~1\"==\"mcp\" if \"%~2\"==\"get\" exit /b 1\r\nexit /b 0\r\n:plugin_list\r\nif not exist \"%PROJECTATLAS_FAKE_MARKETPLACE_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_MARKETPLACE_INSTALL_RECORD%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_SKILL%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_PLUGIN_RUNTIME_INTEGRATION%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_MANIFEST%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_SKILL%\" goto plugin_absent\r\nif not exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_RUNTIME_INTEGRATION%\" goto plugin_absent\r\necho {installed_json}\r\nexit /b 0\r\n:plugin_absent\r\necho {{\"installed\":[],\"available\":[]}}\r\nexit /b 0\r\n:plugin_remove\r\nif exist \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\" rmdir /s /q \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\"\r\nexit /b 0\r\n:plugin_add\r\ncopy /y \"%PROJECTATLAS_PACKAGED_SKILL%\" \"%PROJECTATLAS_FAKE_PLUGIN_SKILL%\" >nul\r\nxcopy /e /i /q /y \"%PROJECTATLAS_FAKE_PLUGIN_ROOT%\" \"%PROJECTATLAS_FAKE_INSTALLED_PLUGIN_ROOT%\" >nul\r\necho ready>\"%CODEX_HOME%\\snapshot-ready\"\r\npowershell -NoProfile -NonInteractive -Command \"$until = [DateTime]::UtcNow.AddSeconds(25); while (-not [IO.File]::Exists((Join-Path $env:CODEX_HOME 'snapshot-held'))) {{ if ([DateTime]::UtcNow -gt $until) {{ exit 19 }}; Start-Sleep -Milliseconds 25 }}\"\r\nif errorlevel 1 exit /b 19\r\nexit /b 0\r\n"
         ),
     )?;
 
     let runtime = isolated_installer_runtime(temp.path())?;
-    let output_result = run_plugin_installer_with_codex_fixture(
+    let mut command = projectatlas_plugin_installer_command_with_optional_path_and_home(
         &workspace_root()?,
         &repo,
         &runtime,
-        &fake_path,
-        &isolated_home,
-    );
+        Some(&fake_path),
+        Some(&isolated_home),
+    )?;
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = spawn_plugin_installer_process(&mut command)?;
+    let ready = codex_dir.join("snapshot-ready");
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while !ready.is_file() {
+        if child.try_wait()?.is_some() || Instant::now() >= deadline {
+            return Err(plugin_installer_failure(&child.wait_with_output()?).into());
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
     let snapshots = fs::read_dir(&codex_dir)?
         .filter_map(Result::ok)
         .filter(|entry| {
@@ -19326,58 +19317,53 @@ fn windows_plugin_snapshot_cleanup_failure_retains_usable_direct_snapshot()
         })
         .map(|entry| entry.path())
         .collect::<Vec<_>>();
-    let mut acl_restore_failures = Vec::new();
-    for snapshot in &snapshots {
-        let restore = StdCommand::new("icacls")
-            .arg(snapshot)
-            .args(["/remove:d", "*S-1-1-0", "/T", "/C"])
-            .output()?;
-        if !restore.status.success() {
-            acl_restore_failures.push(format!(
-                "{}:\n{}\n{}",
-                snapshot.display(),
-                String::from_utf8_lossy(&restore.stdout),
-                String::from_utf8_lossy(&restore.stderr)
-            ));
-        }
-    }
-    if !acl_restore_failures.is_empty() {
-        return Err(io::Error::other(format!(
-            "failed to restore cleanup-fault ACLs:\n{}",
-            acl_restore_failures.join("\n")
-        ))
-        .into());
-    }
-    let output = output_result?;
+    let [snapshot] = snapshots.as_slice() else {
+        return Err(io::Error::other("expected exactly one recovery snapshot").into());
+    };
+    // Deny deletion through open handles regardless of the runner's inherited ACLs.
+    let before = snapshot_real_host_tree(snapshot)?;
+    let mut options = fs::OpenOptions::new();
+    options.read(true).share_mode(FILE_SHARE_READ);
+    let held = before
+        .keys()
+        .map(|path| options.open(snapshot.join(path)))
+        .collect::<io::Result<Vec<_>>>()?;
+    fs::write(codex_dir.join("snapshot-held"), b"ready")?;
+    let output = require_successful_plugin_installer_output(wait_for_plugin_installer_output(
+        child,
+        "snapshot cleanup",
+        Duration::from_secs(45),
+    )?)?;
+    drop(held);
     let output_text = format!(
         "{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    if snapshots.len() != 1
-        || !snapshots[0].join("config.toml").is_file()
-        || !snapshots[0]
+    if snapshot_real_host_tree(snapshot)? != before
+        || !snapshot.join("config.toml").is_file()
+        || !snapshot
             .join(CODEX_MARKETPLACE_SNAPSHOT_DIR_NAME)
             .join("plugins")
             .join("projectatlas")
             .join(CODEX_PLUGIN_RUNTIME_INTEGRATION_FILE_NAME)
             .is_file()
-        || !snapshots[0]
+        || !snapshot
             .join(FAKE_CODEX_PLUGIN_CACHE_DIR)
             .join(CODEX_PLUGIN_RUNTIME_INTEGRATION_FILE_NAME)
             .is_file()
-        || !snapshots[0]
+        || !snapshot
             .join(CODEX_MARKETPLACE_SNAPSHOT_DIR_NAME)
             .join(CODEX_MARKETPLACE_METADATA_DIR)
             .join("plugins")
             .join(CODEX_MARKETPLACE_MANIFEST_FILE_NAME)
             .is_file()
-        || !snapshots[0]
+        || !snapshot
             .join(CODEX_MARKETPLACE_SNAPSHOT_DIR_NAME)
             .join(CODEX_MARKETPLACE_INSTALL_RECORD_FILE_NAME)
             .is_file()
         || !output_text.contains("state snapshot cleanup failed; retained at")
-        || !output_contains_path_name(&output_text, &snapshots[0])
+        || !output_contains_path_name(&output_text, snapshot)
         || output_text.contains("state snapshot cleanup refused/path changed at")
         || !output_text.contains(&format!(
             "Codex ProjectAtlas plugin marketplace updated to {release_tag}."
@@ -33871,7 +33857,7 @@ fn projectatlas_plugin_installer_command_with_optional_path_and_home(
     if let Some(path_shadow) = path_shadow {
         let fake_codex = path_shadow.join(if cfg!(windows) { "codex.cmd" } else { "codex" });
         let has_fixture = fake_codex.is_file();
-        // cmd.exe discards an oversized Cargo PATH, hiding xcopy and icacls from codex.cmd.
+        // cmd.exe discards an oversized Cargo PATH, hiding Windows tools from codex.cmd.
         #[cfg(windows)]
         let inherited_path = if has_fixture {
             std::env::join_paths(windows_installer_fixture_paths()?)?
