@@ -538,6 +538,26 @@ async function check(){
     await branch.dblclick();
     await nested.waitFor();
     await button(page,"← Back").click();
+    const scale=page.locator(".magnification");
+    const scaleBefore=await scale.innerText();
+    await page.locator("#viewport").dispatchEvent("wheel",{deltaY:-120});
+    assert.equal(await scale.innerText(),scaleBefore);
+    await button(page,"Open Inventory layer").click();
+    await nested.waitFor();
+    await nested.dispatchEvent("wheel",{deltaY:-120});
+    assert.equal(await nested.count(),1,"a leaf stays in Components");
+    await nested.dispatchEvent("wheel",{deltaY:120});
+    await branch.waitFor();
+    assert.equal(await branch.getAttribute("aria-pressed"),"true");
+    assert.equal(await scale.innerText(),scaleBefore);
+    // Opposite momentum in the same gesture cannot reopen the component.
+    await branch.dispatchEvent("wheel",{deltaY:-120});
+    assert.equal(await nested.count(),0);
+    await branch.hover();
+    await page.waitForTimeout(300);
+    await page.mouse.wheel(0,-120);
+    await nested.waitFor();
+    await button(page,"← Back").click();
     assert.equal(await tabs[1].locator('.entity[data-key="available"]').count(),0);
     // The relationship sorts past its components. Only one window changes pages.
     const stock=component("Inventory");
@@ -595,6 +615,8 @@ async function check(){
     await button(page,"History").click();
     const history=page.getByRole("dialog",{name:"Architecture history"});
     await history.locator(".recorded li").filter({hasText:moved.title}).waitFor();
+    await history.getByText("Before · Bin · In Warehouse",{exact:true}).waitFor();
+    await history.locator("[data-changed]").filter({hasText:"In Inventory"}).waitFor();
     const seek=history.getByRole("slider",{name:"Revision on this page"});
     await button(page,"Play page").click();
     await button(page,"Pause").click();
@@ -610,6 +632,7 @@ async function check(){
     await history.locator('[data-revision="'+previous.revision+'"]').press("Enter");
     await history.locator(".recorded li").filter({hasText:"In Warehouse"}).waitFor();
     assert.equal(await history.locator(".recorded").getByText(moved.title,{exact:true}).count(),0);
+    assert.equal(await history.getByText("Before · Bin · In Warehouse",{exact:true}).count(),0);
     assert.equal(await history.locator("textarea,[data-key]").count(),0);
     assert.equal(await tabs[1].getByRole("dialog").count(),0);
     await button(page,"Older changes").press("Enter");

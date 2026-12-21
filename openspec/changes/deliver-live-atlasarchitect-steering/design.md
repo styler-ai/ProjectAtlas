@@ -132,7 +132,7 @@ Switch views without losing selection, filters, Follow or navigation history. Th
 
 **Presets** · Save up to 32 named views in the same revision-checked local preferences as themes. Store the content filter, arrows, list choice, and either the network camera mode, sizing metric and disconnected filter or the local layout, direction, relationship and depth. Do not retain repository paths, a group identity, search text, sessions or cursors. Restore a local preset against an explicit current anchor.
 
-**Architecture timeline** · Scrub or play retained worktree revisions. Compare added, changed and removed components and links with their decisions. Show gaps. Play the current page in chronological order, waiting for each recorded model. Stop on a gap, lost confirmation, a manual selection or the end of the page. Keep history read-only, hide live activity and restore position on return to Live.
+**Architecture timeline** · Scrub or play retained worktree revisions. Compare added, changed and removed components and links with their decisions. Resolve the previous name and parent or directed endpoints in the same historical read. Show the prior decision only if it followed the superseded proposal. Show gaps. Play the current page in chronological order, waiting for each recorded model. Stop on a gap, lost confirmation, a manual selection or the end of the page. Keep history read-only, hide live activity and restore position on return to Live.
 
 Support continuous wheel zoom, drag to pan, Fit, keyboard focus and click to select. Hover highlights neighbors and dims unrelated paths. Reveal labels progressively. Match keyboard and right-click actions. Follow [diagram notation](https://github.com/styler-ai/ProjectAtlas/issues/859#diagram-notation).
 

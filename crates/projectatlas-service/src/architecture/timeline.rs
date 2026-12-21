@@ -131,22 +131,32 @@ pub struct TimelineEntry {
     pub change: RecordedChange,
 }
 
+/// Only the five subject slots at the expected predecessor can explain this change.
+/// They may be much older than the preceding checkout-wide revision.
+fn predecessors(store: &AtlasStore, event: &ReviewEvent) -> ServiceResult<Vec<ReviewEvent>> {
+    let request = &event.request;
+    if request.expected_revision == MemoryRevision::INITIAL {
+        return Ok(Vec::new());
+    }
+    let prior = store.review_at(&request.subject, request.expected_revision)?;
+    if prior.last().map(|row| row.revision) != Some(request.expected_revision) {
+        return Err(ReviewError::HistoryGap.into());
+    }
+    Ok(prior)
+}
+
 /// Project earlier judgments for local readers only. A window grant never authorizes history.
 fn entry(
     store: &AtlasStore,
     event: ReviewEvent,
     compacted: MemoryRevision,
+    prior: &[ReviewEvent],
 ) -> ServiceResult<TimelineEntry> {
     let request = &event.request;
-    let prior;
     let scope = if let ReviewAction::Propose { scope } = &request.change {
         scope
     } else {
-        prior = store.review_at(&request.subject, request.expected_revision)?;
-        if prior.last().map(|row| row.revision) != Some(request.expected_revision) {
-            return Err(ReviewError::HistoryGap.into());
-        }
-        proposed_scope(&prior).ok_or(ReviewError::HistoryGap)?
+        proposed_scope(prior).ok_or(ReviewError::HistoryGap)?
     };
     let title = scope.title.clone();
     let evidence = availability(store, &event, scope, compacted)?;
@@ -236,7 +246,9 @@ pub fn review_timeline(
         let mut incomplete = Vec::new();
         for event in events {
             let revision = event.revision;
-            match entry(store, event, compacted_through) {
+            let row = predecessors(store, &event)
+                .and_then(|prior| entry(store, event, compacted_through, &prior));
+            match row {
                 Ok(row) => entries.push(row),
                 Err(crate::ServiceError::Review(ReviewError::HistoryGap)) => {
                     gap = true;
@@ -272,6 +284,57 @@ pub struct RecordedSubject {
     pub boundary: Boundary,
 }
 
+/// Last recorded placement of a revised or retired subject.
+#[derive(Debug, Serialize)]
+pub struct PreviousBoundary {
+    /// Name of the superseded proposal.
+    pub title: MemoryText,
+    /// Its former parent or directed endpoints.
+    pub boundary: Boundary,
+    /// Last explicit decision during that proposal, never authority over the next one.
+    pub decision: Option<PreviousDecision>,
+}
+
+/// Historical operator intent for the superseded proposal.
+#[derive(Debug, Serialize)]
+pub struct PreviousDecision {
+    /// Checkout revision that recorded the decision.
+    pub revision: MemoryRevision,
+    /// Explicit choice, independent of later verification.
+    pub disposition: Disposition,
+    /// Operator explanation at that time.
+    pub reason: MemoryText,
+}
+
+/// Slots are in revision order. A decision predating the previous proposal
+/// concerns an older scope and cannot be attached to its successor.
+fn previous_boundary(events: Vec<ReviewEvent>) -> ServiceResult<PreviousBoundary> {
+    let mut decision = None;
+    for row in events.into_iter().rev() {
+        match row.request.change {
+            ReviewAction::Decide {
+                disposition,
+                reason,
+            } => {
+                decision = Some(PreviousDecision {
+                    revision: row.revision,
+                    disposition,
+                    reason,
+                });
+            }
+            ReviewAction::Propose { scope } => {
+                return Ok(PreviousBoundary {
+                    title: scope.title,
+                    boundary: scope.boundary,
+                    decision,
+                });
+            }
+            _ => {}
+        }
+    }
+    Err(ReviewError::HistoryGap.into())
+}
+
 /// Bounded historical model, independent of the current proposal index.
 #[derive(Debug, Serialize)]
 pub struct RecordedModel {
@@ -279,6 +342,8 @@ pub struct RecordedModel {
     pub project_instance: ProjectInstanceId,
     /// The exact change that selected this point in the timeline.
     pub event: TimelineEntry,
+    /// What was replaced or removed, even on a different page of the model.
+    pub previous: Option<PreviousBoundary>,
     /// Active responsibilities and connections then in effect.
     pub entries: Vec<RecordedSubject>,
     /// Names of referenced parents and endpoints, including those on another page.
@@ -304,7 +369,16 @@ pub fn review_model_at(
             .filter(|row| row.revision == at)
             .ok_or(ReviewError::HistoryGap)?;
         let compacted = store.compacted_review_origin()?;
-        let event = entry(store, event, compacted)?;
+        let prior = predecessors(store, &event)?;
+        let event = entry(store, event, compacted, &prior)?;
+        let previous = if matches!(
+            event.change,
+            RecordedChange::Revised | RecordedChange::Retired { .. }
+        ) {
+            Some(previous_boundary(prior)?)
+        } else {
+            None
+        };
         let mut rows = store.historical_proposals(at, after, DIAGRAM_LIMIT + 1)?;
         let more = rows.len() > usize::from(DIAGRAM_LIMIT);
         rows.truncate(usize::from(DIAGRAM_LIMIT));
@@ -335,8 +409,14 @@ pub fn review_model_at(
             }
             Ok(())
         };
-        for item in &entries {
-            match &item.boundary {
+        // Each revision changes just one subject. The previous parent and
+        // endpoints are independent subjects, unchanged by this revision.
+        for boundary in entries
+            .iter()
+            .map(|item| &item.boundary)
+            .chain(previous.iter().map(|item| &item.boundary))
+        {
+            match boundary {
                 Boundary::Component { parent: Some(key) } => include(key)?,
                 Boundary::Component { parent: None } => {}
                 Boundary::Relationship { from, to } => {
@@ -348,6 +428,7 @@ pub fn review_model_at(
         Ok(RecordedModel {
             project_instance,
             event,
+            previous,
             entries,
             names,
             next_after,

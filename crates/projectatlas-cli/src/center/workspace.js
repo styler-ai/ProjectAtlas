@@ -24,7 +24,7 @@ if (token || embedded) {
   const tree=element("ul","");
   outline.append(element("summary","Outline"),filterTree,tree);
   const openBranches=new Set();
-  let outlineKey,level,levelOffset=0,selectedComponent,restoreCard;
+  let outlineKey,level,levelOffset=0,selectedComponent,restoreCard,layerGesture;
   const positions = new Map();
   const here = () => scopes[slot];
   const live = () => here()?.status === "Current" && performance.now()<here().until;
@@ -104,7 +104,7 @@ if (token || embedded) {
     byId("checkout").textContent = "";
     level=undefined;
     levelOffset=0;
-    selectedComponent=restoreCard=null;
+    selectedComponent=restoreCard=layerGesture=null;
     monitorQuery={};
     findingReturn=monitorPosition=null;
     slot = next;
@@ -1524,7 +1524,7 @@ if (token || embedded) {
   }
   // Keep the canvas point under the cursor fixed. Extra space around a
   // manually positioned diagram lets even its outer nodes reach the center.
-  function camera(pane,map,footer,width,height,saved,entryX,marker) {
+  function camera(pane,map,footer,width,height,saved,entryX,marker,step) {
     let restingLeft,restingTop,frameWidth,frameHeight;
     const percent=element("span","","magnification");
     const scale=()=>Number(map.style.zoom || 1);
@@ -1579,15 +1579,18 @@ if (token || embedded) {
     footer.addEventListener("click",stopFollowing,true);
     pane.addEventListener("click",stopFollowing,true);
     footer.append(percent,button("−",()=>zoom(scale()/1.2)),button("+",()=>zoom(scale()*1.2)),button("Fit",overview));
-    pane.setAttribute("aria-label","Diagram. Wheel to zoom, drag background to pan. Plus, minus, arrows and zero to fit.");
+    pane.setAttribute("aria-label",(step?"Components. Scroll up over a component to open it and down to return.":"Diagram. Wheel over an item to zoom.")+
+      " Drag the background to pan. Plus and minus zoom, arrows scroll and zero fits.");
     pane.addEventListener("wheel",e=>{
       if(e.ctrlKey || e.metaKey || e.shiftKey || !e.deltaY) return;
-      const card=e.target.closest(".entity");
+      const card=e.target.closest(".branchCard")?.firstElementChild || e.target.closest(".entity");
       if(card && card.scrollHeight>card.clientHeight) return;
       e.preventDefault();
+      if(!card) return;
+      const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?pane.clientHeight:1);
+      if(step) return step(card.dataset.key,delta,e.timeStamp);
       stopFollowing();
       const rect=pane.getBoundingClientRect();
-      const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?pane.clientHeight:1);
       zoom(scale()*Math.exp(-Math.max(-.4,Math.min(.4,delta*.002))),[e.clientX-rect.left,e.clientY-rect.top]);
     },{passive:false});
     pane.onkeydown=e=>{
@@ -2278,7 +2281,9 @@ if (token || embedded) {
       if(detail.contains(document.activeElement)) change.focus({preventScroll:true});
       change.textContent="Reading revision "+at+"…";
       detail.replaceChildren();
-      fetchHistory({at,after},({event,entries,next_after,names:namesById})=>{
+      fetchHistory({at,after},({event,previous,entries,next_after,names:namesById})=>{
+        const placement=where=>where.kind==="relationship"?namesById[where.from]+" → "+namesById[where.to]:
+          where.parent?"In "+namesById[where.parent]:"";
         change.textContent="r"+at+" · "+label(event);
         const date=new Date(event.recorded_at*1000).toLocaleString();
         const source=event.origin?.checkout;
@@ -2287,17 +2292,21 @@ if (token || embedded) {
         if(source) detail.append(element("p",[source.branch || "Detached",source.commit?.slice(0,10) || "No commit",source.dirty?"Local changes":"No reported changes"].join(" · "),"checkoutStamp"));
         if(event.change.reason) detail.append(element("p",(event.change.disposition?event.change.disposition+" · ":"")+event.change.reason));
         if(event.change.action==="checked") detail.append(element("p",event.change.passed?"Checks passed":"Checks failed"));
+        if(previous) {
+          detail.append(element("p","Before · "+previous.title+" · "+(placement(previous.boundary)||"Top level")));
+          const prior=previous.decision;
+          if(prior) detail.append(element("p","Earlier decision · r"+prior.revision+" · "+prior.disposition+" · "+prior.reason));
+        }
         detail.append(element("small","Recorded boundaries only"));
         const rows=element("ul","");
         for(const item of entries) {
           const line=element("li","");
-          const where=item.boundary;
+          const where=placement(item.boundary);
           line.title=item.subject;
           if(item.subject===event.subject) line.dataset.changed="";
           line.append(element("strong",item.title));
           if(item.evidence!=="indexed" && evidence[item.evidence] && item.evidence!==event.evidence) line.append(element("small",evidence[item.evidence]));
-          if(where.kind==="relationship") line.append(element("span",namesById[where.from]+" → "+namesById[where.to]));
-          else if(where.parent) line.append(element("span","In "+namesById[where.parent]));
+          if(where) line.append(element("span",where));
           rows.append(line);
         }
         if(!entries.length) detail.append(element("p","No components remained."));
@@ -2526,11 +2535,31 @@ if (token || embedded) {
     // Diagram history is not containment. Only the current parent path is a breadcrumb.
     const viewActions=element("div","","viewOptions");
     const owner=hierarchy?.owner;
+    const back=owner && owner!==hierarchy.top ? ()=>changeLevel(owner.review.parent ?? undefined,owner.id) : null;
+    // Keep a consumed gesture across redraws. Trackpad momentum can land
+    // on a different child after the first level has already opened.
+    function step(key,delta,at) {
+      if(!live() || directory?.partial) return;
+      if(!layerGesture || at-layerGesture.at>220) layerGesture={key,delta:0,used:false};
+      const gesture=layerGesture;
+      gesture.at=at;
+      if(gesture.used) return;
+      if(key!==gesture.key || delta*gesture.delta<0) gesture.delta=0;
+      gesture.key=key;
+      gesture.delta+=delta;
+      if(Math.abs(gesture.delta)<64) return;
+      if(delta<0 && hierarchy.branches.has(hierarchy.items.get(key))) {
+        gesture.used=true;
+        changeLevel(key);
+      } else if(delta>0 && back) {
+        gesture.used=true;
+        back();
+      }
+    }
     route.append(element("b",owner?hierarchy.path(owner):view.title));
     if(!hierarchy) route.append(locationLabel);
     if(hierarchy?.branches.size>1 && !directory?.partial) {
-      if(owner && owner!==hierarchy.top)
-        tools.append(button("← Back",()=>changeLevel(owner.review.parent ?? undefined,owner.id)));
+      if(back) tools.append(button("← Back",back));
       viewActions.append(button(level===null?"Top level":"All levels",()=>changeLevel(level===null?undefined:null)));
     }
     tools.append(route);
@@ -2750,8 +2779,13 @@ if (token || embedded) {
         if(row.source) b.append(element("code",row.source.path));
         b.append(element("small",live()?row.binding.status:"Historical · pending verification"));
       }
+      let node=b;
       const children=directory?.partial?null:hierarchy?.branches.get(row);
       if(children) {
+        node=element("div","","branchCard");
+        const enter=button("›",()=>changeLevel(row.id),"openBranch");
+        enter.setAttribute("aria-label","Open "+row.label+" layer");
+        node.append(b,enter);
         b.append(element("small",children.length+(children.length===1?" component":" components")));
         b.ondblclick=()=>changeLevel(row.id);
         // First activation selects just like Space or a click. A second Enter
@@ -2763,7 +2797,7 @@ if (token || embedded) {
         };
       }
       for(const member of [...row.fields,...row.methods]) b.append(element("span",member));
-      b.style.left=cx+"px"; b.style.top=cy+"px";
+      node.style.left=cx+"px"; node.style.top=cy+"px";
       if(row.source&&!row.binding.line) b.classList.add("unresolved");
       const group=groups.get(row.id);
       if(group?.length && group.some(item=>locations.get(item)===row.id)){
@@ -2781,7 +2815,7 @@ if (token || embedded) {
         b.append(mark);
       }
       cards.set(row.id,{row,b,cx,cy});
-      map.append(b);
+      map.append(node);
       if(sequence) path("M"+cx+" 100 V"+(height-24),"lifeline");
     });
     view.edges.forEach((row,i)=>{
@@ -2884,7 +2918,7 @@ if (token || embedded) {
     surface.append(footer);
     const chosen=cards.get(focus) || links.find(l=>l.b.dataset.key===focus);
     cameraObserver=camera(viewport,map,footer,width,height,positions.get(viewKey),
-      directed && rows[0].length===1 ? width/2 : 0,cards.get(tracked)?.b);
+      directed && rows[0].length===1 ? width/2 : 0,cards.get(tracked)?.b,hierarchy?step:null);
     if(chosen) select(chosen.row,focus);
     else {
       const missing=focus;

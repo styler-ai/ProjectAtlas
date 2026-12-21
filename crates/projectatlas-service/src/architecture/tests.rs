@@ -361,7 +361,8 @@ fn timeline_replays_only_recorded_boundaries_across_reindex_and_restart()
     let at = store.review_revision()?;
     let initial = review_model_at(&store, at, None)?;
     require(
-        initial.entries.len() == 4
+        initial.previous.is_none()
+            && initial.entries.len() == 4
             && initial.entries.iter().any(|e| e.subject == link)
             && initial
                 .names
@@ -448,6 +449,17 @@ fn timeline_replays_only_recorded_boundaries_across_reindex_and_restart()
     let original_rows = replay(at)?;
     let without_link = replay(removed)?;
     let current = replay(head)?;
+    let retired = review_model_at(&store, removed, None)?;
+    require(
+        retired.previous.is_some_and(|former| {
+            matches!(former.boundary, projectatlas_core::architecture::Boundary::Relationship { from, to }
+                if retired.names.get(&from).is_some_and(|name| name.as_str() == "orders")
+                && retired.names.get(&to).is_some_and(|name| name.as_str() == "payments"))
+                && former.decision.is_none()
+        }) && review_model_at(&store, head, None)?.previous.is_some_and(|former|
+            former.title.as_str() == "inventory" && former.decision.is_none()),
+        "lost previous placement or borrowed a decision",
+    )?;
     require(
         original_rows.len() == 4
             && original_rows.iter().any(|e| {
@@ -1388,6 +1400,51 @@ fn api_change_invalidates_only_scoped_judgment_and_requires_both_checks()
             && inspect_review(&reopened, &inventory, None, 21)?.evidence_revision
                 == unaffected.evidence_revision,
         "reparenting failed to invalidate exactly the former and current owners",
+    )
+}
+
+#[test]
+fn history_keeps_decisions_on_their_own_proposals() -> Result<(), Box<dyn Error>> {
+    use super::timeline::review_model_at;
+    let fixture = tempfile::tempdir()?;
+    let root = fixture.path();
+    let mut store = AtlasStore::open_for_project(&root.join("review.db"), root)?;
+    publish(&mut store, "entry")?;
+    let reviewer = assignment(&store, None)?;
+    let agent = ReviewAuthority::Agent(&reviewer);
+    let operator = ReviewAuthority::Architect;
+    let link = model(&store, &reviewer)?;
+    change(&store, &link, agent, "claim", json!({"action":"claim"}))?;
+    change(&store, &link, agent, "answer", assessment())?;
+    let decision = change(
+        &store,
+        &link,
+        operator,
+        "defer",
+        json!({"action":"decide","disposition":"defer","reason":"Wait for clients"}),
+    )?;
+    let mut next = serde_json::to_value(super::proposed_scope(&decision.events))?;
+    next["title"] = json!("Submit payment reference");
+    propose(&store, &reviewer, link.as_str(), next)?;
+    let renamed = store.review_revision()?;
+    let removal = request(
+        &inspect_review(&store, &link, None, 10)?,
+        "remove",
+        json!({"action":"retire","reason":"Replaced"}),
+    )?;
+    let removed = apply_review(&store, &removal, operator, 12)?;
+    let old = review_model_at(&store, renamed, None)?;
+    let last = review_model_at(&store, removed, None)?;
+    require(
+        old.previous
+            .and_then(|scope| scope.decision)
+            .is_some_and(|prior| {
+                prior.revision == decision.revision && prior.reason.as_str() == "Wait for clients"
+            })
+            && last.previous.is_some_and(|prior| {
+                prior.decision.is_none() && prior.title.as_str() == "Submit payment reference"
+            }),
+        "decision from a different proposal attached to the recorded revision",
     )
 }
 

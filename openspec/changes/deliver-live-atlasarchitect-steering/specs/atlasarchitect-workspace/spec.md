@@ -6,8 +6,8 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 
 #### Scenario: Enter one level
 
-- **WHEN** a reader opens Storefront by double-click or keyboard and continues to Checkout
-- **THEN** advance exactly one component layer, restore each parent and camera on Back, and reserve wheel zoom for the current layer. Open source only on explicit request.
+- **WHEN** a reader opens a proposed component by double-click, the chevron, keyboard or a deliberate wheel gesture
+- **THEN** advance exactly one meaningful layer. Accumulate small wheel deltas over the same component and require a new gesture before the next step. Reverse over a component or use Back to restore the parent, selection and camera. Keep the empty canvas and leaf components stable when scrolling inward. Preserve browser zoom shortcuts, explicit magnification controls and wheel magnification in flat diagrams. Open source only on explicit request.
 
 #### Scenario: Choose a diagram at the current scope
 
@@ -129,7 +129,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: History and diagrams
 
 - **WHEN** a reader replays a branch across reindexing and pruning
-- **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity. Offer keyboard scrubbing and pausable chronological playback of one page. Wait for each read. Do not advance through a gap or a lost checkout confirmation. Return to Live restores the selection and camera.
+- **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity. Show the previous name, parent or directed endpoints when a subject moves or is removed. Keep earlier decisions with the proposal they concerned. Offer keyboard scrubbing and pausable chronological playback of one page. Wait for each read. Do not advance through a gap or a lost checkout confirmation. Return to Live restores the selection and camera.
 
 #### Scenario: Replay a review during a branch switch
 
