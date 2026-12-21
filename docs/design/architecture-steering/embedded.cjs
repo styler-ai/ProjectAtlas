@@ -64,6 +64,7 @@ module.exports=async function checkEmbedded({browser,exe,cwd,binding,window,expe
       assert.equal(await frame.locator('[data-key="payments"]').count(),1);
     }
     assert.equal(await frame.locator("nav:visible").count(),0);
+    assert.equal(await frame.getByRole("button",{name:"Architecture Monitor",includeHidden:true}).count(),0);
     assert.equal(await frame.locator("#bar .brand img").evaluate(img=>img.naturalWidth),96);
     assert.ok(!resource.text.includes(require("node:path").basename(cwd)));
     assert.ok(!(await frame.locator("body").innerText()).includes("Inventory"));

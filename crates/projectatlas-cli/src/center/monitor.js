@@ -1,0 +1,188 @@
+"use strict";
+// The Rust projection supplies counts, coverage and every transition. This view
+// only formats those results and requests another scope on deliberate navigation.
+function renderMonitor(panel,report,query,read,reviewLabel,showTarget) {
+  const names={dry:"DRY",yagni:"YAGNI","dead-code":"Dead code",patterns:"Patterns",security:"Security",architecture:"Architecture"};
+  const name=tag=>Object.hasOwn(names,tag)?names[tag]:tag[0].toUpperCase()+tag.slice(1).replaceAll("-"," ");
+  const when=event=>new Date(event.recorded_at*1000).toLocaleString();
+  const labels={reported:"Reported",reopened:"Reopened",failed:"Check failed",reassessed:"Reassessed",fixed:"Verified fix",dismissed:"Dismissed",exception:"Exception"};
+  const control=(label,id,fn,cls)=>{
+    const b=button(label,fn,cls);
+    b.dataset.control=id;
+    return b;
+  };
+  const chart=element("section","","ledger");
+  const heading=element("div","","heading");
+  const checked=report.checked || report.open || report.trend.length;
+  const filter=element("details","","monitorFilters");
+  filter.dataset.subject="@filters";
+  const active=Object.entries(query).filter(([key,v])=>v && !["topic","at","after"].includes(key));
+  const summary=element("summary",active.length?"Filters · "+active.map(([k,v])=>k==="status"?reviewLabel(v):v).join(" · "):"Filters");
+  summary.dataset.control="filters";
+  filter.append(summary);
+  const form=element("form","");
+  for(const [key,text,options] of [
+    ["impact","Impact",["high","medium","low"]],
+    ["confidence","Confidence",["reproduced","supported","limited"]],
+    ["status","Status",["awaiting_decision","in_review","needs_reassessment","awaiting_verification","failed","deferred"]],
+    ["search","Search reports"],["agent","Reviewer ID"],["subject","Component or connection ID"]
+  ]) {
+    if(key==="status" && query.at) continue;
+    const field=element(options?"select":"input","");
+    field.name=key;
+    field.dataset.control=key;
+    if(options) {
+      field.add(new Option("Any",""));
+      for(const value of options) field.add(new Option(key==="status"?reviewLabel(value):value,value));
+    } else {
+      field.maxLength=128;
+      if(key!=="search") field.pattern="[a-z0-9]+([._\\-][a-z0-9]+)*";
+    }
+    field.value=query[key] || "";
+    const label=element("label",text);
+    label.append(field);
+    form.append(label);
+  }
+  form.onsubmit=event=>{
+    event.preventDefault();
+    const next={at:query.at,topic:query.topic};
+    for(const [key,value] of new FormData(form)) if(value.trim()) next[key]=value.trim();
+    read(next);
+  };
+  const submit=element("button","Apply filters","action");
+  submit.dataset.control="apply";
+  const clear=control("Reset","reset",()=>read({at:query.at}));
+  clear.type="button";
+  form.append(submit,clear);
+  filter.append(form);
+  panel.append(filter);
+  const total=element("strong",checked?String(report.open):"—","openCount");
+  heading.setAttribute("role","status");
+  heading.setAttribute("aria-atomic","true");
+  const title=element("h2",report.open===1?"Open finding":"Open findings");
+  if(query.topic) title.append(element("small",name(query.topic)));
+  heading.append(total,title);
+  chart.append(heading);
+  if(report.partial) chart.append(element("p","Partial coverage · some subjects or sources are unavailable.","warn"));
+  if(report.gap) chart.append(element("small","Earlier changes are unavailable for this scope."));
+  const points=report.trend;
+  if(points.length){
+    const max=Math.max(1,...points.map(point=>point.open));
+    const first=points[0],last=points.at(-1),span=last.recorded_at-first.recorded_at;
+    const plot=element("div","","historyPlot");
+    const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
+    svg.setAttribute("viewBox","0 0 640 160");
+    svg.setAttribute("preserveAspectRatio","none");
+    svg.setAttribute("aria-hidden","true");
+    const path=document.createElementNS(svg.namespaceURI,"path");
+    let line="";
+    const table=element("table","");
+    table.append(element("caption","Open findings after each recorded change"));
+    const header=table.createTHead().insertRow();
+    for(const text of ["Revision","Recorded","Change","Open"]) header.append(element("th",text));
+    const rows=table.createTBody();
+    const label=point=>(labels[point.change] || "Retained baseline");
+    const choose=point=>read({...query,after:undefined,at:point.revision});
+    const byTime=span>0 && points.every((p,i)=>!i || (p.recorded_at-points[i-1].recorded_at)/span>=.1);
+    plot.append(svg,element("span",max,"peak"),element("span","0","base"));
+    for(const [index,point] of points.entries()) {
+      // Commits in the same second have a known order but no finer timestamp.
+      const x=byTime?(point.recorded_at-first.recorded_at)/span:points.length===1 ? .5 : index/(points.length-1);
+      const y=1-point.open/max;
+      line+=(index?" H"+640*x+" V":"M"+640*x+" ")+160*y;
+      const row=rows.insertRow();
+      const pick=control("r"+point.revision,"revision-"+point.revision,()=>choose(point),"choice");
+      pick.setAttribute("aria-pressed",String(query.at===point.revision));
+      row.insertCell().append(pick);
+      for(const value of [when(point),label(point),point.open]) row.insertCell().textContent=value;
+      if(points.length<=12 || point===last || point.revision===query.at) {
+        const dot=control("","point-"+point.revision,()=>choose(point),"point");
+        dot.title=label(point)+" · "+when(point)+" · "+point.open+" open";
+        dot.setAttribute("aria-label",dot.title+" · r"+point.revision);
+        dot.setAttribute("aria-pressed",String(query.at===point.revision));
+        dot.style.left=x*100+"%";
+        dot.style.top=y*100+"%";
+        plot.append(dot);
+      }
+    }
+    path.setAttribute("d",line);
+    svg.append(path);
+    const axis=element("div","","plotAxis");
+    for(const point of first===last?[first]:[first,last]) {
+      const tick=element("span",first===last?when(point):byTime?new Date(point.recorded_at*1000).toLocaleString():"r"+point.revision);
+      tick.title=when(point);
+      if(first===last) axis.style.justifyContent="center";
+      axis.append(tick);
+    }
+    chart.append(plot,axis,element("small",first===last?"One recorded observation":byTime?"Time of change":"Review order · closely spaced changes"));
+    const changes=element("details","","changeTable");
+    changes.dataset.subject="@history";
+    const summary=element("summary","Change table");
+    summary.dataset.control="table";
+    changes.append(summary,table);
+    chart.append(changes);
+  } else chart.append(element("p",query.status?"Clear the live status filter to see history.":active.length?"No comparable changes match these filters.":checked?"No comparable changes in this scope.":"No classified assessments yet. Ask an agent to check a component or connection at its next review.","emptyTrend"));
+  const health=element("section","","ledger");
+  health.append(element("h2","Health checks"));
+  const tags=[...new Set([...Object.keys(names),...Object.keys(report.topics)])];
+  const coverage=element("details","","changeTable");
+  coverage.dataset.subject="@coverage";
+  const legend=element("summary","Check details");
+  legend.dataset.control="coverage";
+  const data=element("table","");
+  data.append(element("caption","Coverage of this checkout"+(report.at?" at r"+report.at:"")+(report.partial?" · partial":"")));
+  const head=data.createTHead().insertRow();
+  for(const t of ["Topic","Open","Checks","Impact","Confidence","Last check"]) head.append(element("th",t));
+  const entries=data.createTBody();
+  const counts=map=>Object.entries(map).map(([label,n])=>n+" "+label).join(", ") || "—";
+  coverage.append(legend,data);
+  const high=Math.max(1,...Object.values(report.topics).map(row=>row.open));
+  for(const tag of tags) {
+    const row=Object.hasOwn(report.topics,tag)?report.topics[tag]:null;
+    const pick=()=>read({...query,after:undefined,topic:query.topic===tag?undefined:tag});
+    const b=control("","tag-"+tag,pick,"topicBar");
+    b.disabled=!row;
+    b.setAttribute("aria-pressed",String(query.topic===tag));
+    b.append(element("span",name(tag)));
+    const track=element("span","","track");
+    if(row) {
+      const bar=element("span","");
+      bar.style.width=row.open/high*100+"%";
+      track.append(bar);
+      b.title=[row.checked+" assessed",row.pending && row.pending+" pending",row.failed && row.failed+" failed",row.stale && row.stale+" stale",row.unclassified && row.unclassified+" unclassified",counts(row.impact),new Date(row.latest*1000).toLocaleString()].filter(Boolean).join(" · ");
+    }
+    const status=!row?(report.partial?"Partial":active.length?"No match":"Unchecked"):!row.checked?"Unclassified":row.stale?"Stale":row.failed?"Failed":row.pending?"Pending":report.partial?"Partial":"";
+    const count=row?.checked && (row.open || !status)?String(row.open):"";
+    b.append(track,element("span",[count,status].filter(Boolean).join(" · ")));
+    const entry=entries.insertRow();
+    const jump=control(name(tag),"breakdown-"+tag,pick,"choice");
+    jump.setAttribute("aria-pressed",b.getAttribute("aria-pressed"));
+    jump.disabled=b.disabled;
+    entry.insertCell().append(jump);
+    const checks=row?[row.checked+" assessed",row.pending+" pending",row.failed+" failed",row.stale+" stale",row.unclassified+" unclassified"].join(", "):status;
+    for(const v of [count || "—",checks,counts(row?.impact || {}),counts(row?.confidence || {}),row?new Date(row.latest*1000).toLocaleString():"—"]) entry.insertCell().textContent=v;
+    health.append(b);
+  }
+  health.append(element("small","Counts cover assessed subjects. Topics can overlap."));
+  health.append(coverage);
+  if(query.topic && !Object.hasOwn(report.topics,query.topic)) health.append(control("All topics","clear",()=>read({...query,topic:undefined,after:undefined})));
+  const list=element("section","","ledger opportunities");
+  list.append(element("h2","Opportunities"));
+  if(report.unclassified) list.append(element("small",report.unclassified+" older reports have no classification."));
+  if(!report.opportunities.length) list.append(element("p",active.length?"No findings match these filters.":checked?"No open findings in this scope.":"An agent’s findings will appear here with evidence and trade-offs."));
+  for(const row of report.opportunities) {
+    const {assessment:a}=row;
+    const item=element("details","");
+    item.dataset.subject=row.subject;
+    const summary=element("summary","");
+    summary.dataset.control="finding-"+row.subject;
+    summary.append(element("strong",row.title),element("span",a.finding),
+      element("small",[a.outcome.impact+" impact",row.state?reviewLabel(row.state):"Historical",...a.tags.map(name)].join(" · ")));
+    item.append(summary,element("p",a.recommendation),element("p",a.alternatives),element("small",row.agent+" · "+when(row)+" · "+a.outcome.confidence));
+    if(!report.at) item.append(control("Show in architecture","show-"+row.subject,()=>showTarget(row)));
+    list.append(item);
+  }
+  if(query.after) list.append(control("First findings","first",()=>read({...query,after:undefined})));
+  if(report.next_after) list.append(control("More findings","more",()=>read({...query,after:report.next_after})));
+  panel.append(chart,health,list);
+}

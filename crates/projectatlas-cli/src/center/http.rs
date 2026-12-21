@@ -258,6 +258,14 @@ fn handle(
                     include_str!("center.js"),
                 );
             }
+            (Some("GET"), Some("/monitor.js")) => {
+                return reply(
+                    stream,
+                    "200 OK",
+                    "text/javascript",
+                    include_str!("monitor.js"),
+                );
+            }
             (Some("GET"), Some("/workspace.js")) => {
                 return reply(
                     stream,
@@ -414,7 +422,13 @@ fn handle(
         && matches!(
             fields.get("op").and_then(serde_json::Value::as_str),
             Some(
-                "tokens" | "handoff" | "review" | "reviewPage" | "reviewOutline" | "reviewHistory"
+                "tokens"
+                    | "handoff"
+                    | "review"
+                    | "reviewPage"
+                    | "reviewOutline"
+                    | "reviewHistory"
+                    | "monitor"
             )
         )
     {

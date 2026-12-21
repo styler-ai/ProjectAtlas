@@ -2,7 +2,8 @@
 if (token || embedded) {
   const nav = document.querySelector("nav"), picker = byId("worktrees");
   const surface = byId("surface"), details = byId("details"), tools = byId("tools");
-  const pages = ["Overview","Architecture","Code & Docs Graph","Token Savings"];
+  const pages = ["Overview","Architecture","Code & Docs Graph","Token Savings","Architecture Monitor"];
+  let monitorQuery={},findingReturn,monitorPosition;
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
   let following=false, previousCamera, expiry, pollController, detailController, stack = [], viewId, viewKey;
   let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
@@ -99,6 +100,8 @@ if (token || embedded) {
     level=undefined;
     levelOffset=0;
     selectedComponent=restoreCard=null;
+    monitorQuery={};
+    findingReturn=monitorPosition=null;
     slot = next;
     picker.selectedIndex = slot;
     viewId = agent = pendingAgent = focus = viewKey = null;
@@ -111,6 +114,8 @@ if (token || embedded) {
     if(changingPage || !refresh) restoreCard=null;
     else if(page===1 && surface.contains(document.activeElement))
       restoreCard=document.activeElement.dataset.key;
+    if(next!==1 && next!==4) findingReturn=null;
+    toggle.hidden=next===4;
     page = next;
     // Pause on a source hint. The existing grant can resume only for the same
     // model and selection within its visibility lease. Never renew while paused.
@@ -163,6 +168,7 @@ if (token || embedded) {
       else reconcileGraph();
     }
     if (page===3) tokens(false);
+    if (page===4) monitor();
   }
   // Continuations are valid on one exact publication. Keep the anchor and
   // filters, never replay a cursor against a newer publication.
@@ -194,7 +200,7 @@ if (token || embedded) {
     pages.forEach((name,i)=>{
       const b=button("",()=>show(i),"tab");
       b.setAttribute("aria-label",name);
-      b.append(element("span",name,"full"),element("span",["Overview","Architecture","Graph","Tokens"][i],"short"));
+      b.append(element("span",name,"full"),element("span",["Overview","Architecture","Graph","Tokens","Monitor"][i],"short"));
       nav.append(b);
     });
     nav.append(outline,rail);
@@ -237,7 +243,7 @@ if (token || embedded) {
         expired=true;
       }
     }
-    if (expired) {health(); reconcileGraph(); if (page<2) show(page,true);}
+    if (expired) {health(); reconcileGraph(); if (page===4) monitor(); else if(page<2) show(page,true);}
   }
   // Stage oversized deltas by checkout. Never attach a partial agent list
   // to a current diagram, even if a different tab advances the assignment.
@@ -299,10 +305,11 @@ if (token || embedded) {
             invalidated=true;
           }
         }
-        if(invalidated) {health();reconcileGraph();if(page<2) show(page,true);}
+        if(invalidated) {health();reconcileGraph();if(page===4) monitor(); else if(page<2) show(page,true);}
         await completeWorkspace(result,control);
         if(generation!==change) return;
       }
+      const prior=here();
       let redraw = false;
       scopes = result.checkouts.map((data,i)=>{
         const old = scopes[i] || {};
@@ -334,6 +341,7 @@ if (token || embedded) {
       else if(pending) delay=55;
       if (!initialized) setup();
       else if (redraw && page<2) show(page,true);
+      else if(page===4 && (here().model!==prior?.model || here().status!==prior?.status)) monitor();
       else if (page<2) updateActivityTimes();
       health();
       reconcileGraph();
@@ -717,6 +725,56 @@ if (token || embedded) {
     }
     details.append(watch.node);
     refresh();
+  }
+  // Activity heartbeats never trigger an assessment or a Monitor read.
+  function monitor(next=monitorQuery) {
+    const {model,status}=here();
+    // A save can produce several pending frames. Only a rendered report owns reading position.
+    if(surface.querySelector(".monitor .ledger")) {
+      monitorPosition={
+        selected:surface.contains(document.activeElement)?document.activeElement.dataset.control:null,
+        expanded:new Set([...surface.querySelectorAll("details[open]")].map(node=>node.dataset.subject)),
+        draft:next===monitorQuery?new FormData(surface.querySelector(".monitorFilters form")):null,
+        top:window.scrollY
+      };
+    }
+    const {selected,expanded=new Set(),top=0,draft}=monitorPosition || {};
+    findingReturn=null;
+    tools.replaceChildren();
+    if(!live()) {
+      detailController?.abort();
+      ticket++;
+      surface.replaceChildren(element("p",status+" · waiting for verified evidence","notice"));
+      return;
+    }
+    monitorQuery=next;
+    if(next.at) tools.append(element("strong","History · r"+next.at),button("Return to Live",()=>monitor({...next,at:undefined,after:undefined})));
+    const panel=element("div","","monitor");
+    surface.replaceChildren(panel);
+    detail({op:"monitor",model,query:next},panel,report=>{
+      if(!live() || here().model!==model) return;
+      renderMonitor(panel,report,next,monitor,reviewLabel,row=>{
+        findingReturn=row.subject;
+        monitorPosition={expanded:new Set([row.subject]),selected:"show-"+row.subject,top:window.scrollY};
+        dependency=null;
+        focus=(row.relationship?"@":"")+row.subject;
+        viewId="review:model";
+        selectedComponent=null;
+        level=null;
+        levelOffset=0;
+        stack=[];
+        following=false;
+        if(here().catalog?.hasProposals) here().extra={trail:[null]};
+        show(1);
+      });
+      for(const row of panel.querySelectorAll("details")) row.open=expanded.has(row.dataset.subject);
+      if(draft) for(const field of panel.querySelectorAll(".monitorFilters [name]")) {
+        if(draft.has(field.name)) field.value=draft.get(field.name);
+      }
+      if(selected && document.activeElement===document.body)
+        panel.querySelector('[data-control="'+CSS.escape(selected)+'"]')?.focus({preventScroll:true});
+      if(selected || expanded.size) window.scrollTo(0,top);
+    },true);
   }
   function tokens(repository,range="7d") {
     clearTimeout(tokenTimer);
@@ -1686,7 +1744,7 @@ if (token || embedded) {
   }
   function reviewLabel(state) {
     return {
-      missing_evidence:"Evidence missing",pending:"Pending review",in_review:"In review",
+      missing_evidence:"Evidence missing",pending:"Pending review",in_review:"In review",observed:"Observed",
       needs_reassessment:"Needs reassessment",awaiting_decision:"Awaiting decision",
       awaiting_verification:"Awaiting checks",verified:"Verified",failed:"Checks failed",
       exception:"Accepted exception",deferred:"Deferred",dismissed:"Dismissed"
@@ -1718,6 +1776,8 @@ if (token || embedded) {
         panel.append(element("small",last.reviewer.target.agent_instance+" · "+when(last)));
         put(panel,"Recommendation",assessment.recommendation);
         put(panel,"Alternatives",assessment.alternatives);
+        if(assessment.outcome?.kind==="finding")
+          put(panel,"Impact and confidence",assessment.outcome.impact+" · "+assessment.outcome.confidence);
         if(assessment.tags.length) panel.append(element("small",assessment.tags.join(" · ")));
       }
       for(const event of events) {
@@ -2061,6 +2121,7 @@ if (token || embedded) {
     changes();
   }
   function architecture() {
+    if(findingReturn) tools.append(button("Back to finding",()=>show(4)));
     if(!embedded) agentList();
     if(dependency) {sourceMap();return;}
     const s=here(), catalog=s.extra?s.extra.catalog:s.catalog, model=catalog?.model;

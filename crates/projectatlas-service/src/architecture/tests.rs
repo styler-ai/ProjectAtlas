@@ -611,6 +611,272 @@ fn assessment() -> Value {
 }
 
 #[test]
+fn monitor_revisits_observations_and_filters_before_paging() -> Result<(), Box<dyn Error>> {
+    use super::monitor::{FindingChange, MonitorQuery, read_monitor};
+    use projectatlas_core::architecture::{FindingConfidence, FindingImpact};
+    let fixture = tempfile::tempdir()?;
+    let db = fixture.path().join("shop.db");
+    let mut store = AtlasStore::open_for_project(&db, fixture.path())?;
+    publish(&mut store, "empty-allowed")?;
+    let reviewer = assignment(&store, None)?;
+    let agent = ReviewAuthority::Agent(&reviewer);
+    let relation = model(&store, &reviewer)?;
+    let mut good = assessment();
+    good["assessment"]["outcome"] = json!({"kind":"observation"});
+    let mut bad = assessment();
+    bad["assessment"]["outcome"] =
+        json!({"kind":"finding","impact":"high","confidence":"reproduced"});
+    for (name, report) in [
+        ("orders", good.clone()),
+        ("payments", good.clone()),
+        ("inventory", assessment()),
+        ("reference", bad.clone()),
+    ] {
+        let subject = MemoryKey::try_from(name.to_owned())?;
+        change(
+            &store,
+            &subject,
+            agent,
+            &format!("start-{name}"),
+            json!({"action":"claim"}),
+        )?;
+        change(&store, &subject, agent, &format!("assess-{name}"), report)?;
+    }
+    change(
+        &store,
+        &relation,
+        ReviewAuthority::Verifier,
+        "failed",
+        json!({"action":"verify","tests":["orders_test.rs","payments_test.rs"],"passed":false,"summary":"Reproduced"}),
+    )?;
+    let orders = MemoryKey::try_from("orders".to_owned())?;
+    change(&store, &orders, agent, "revisit", json!({"action":"claim"}))?;
+    bad["assessment"]["outcome"]["confidence"] = json!("limited");
+    change(&store, &orders, agent, "problem", bad)?;
+    drop(store);
+    let store = AtlasStore::open_read_only_for_project(&db, fixture.path())?;
+    let all = read_monitor(&store, 12, &MonitorQuery::default())?;
+    let dry = MemoryKey::try_from("dry".to_owned())?;
+    let bar = all.topics.get(&dry).ok_or("missing DRY")?;
+    require(
+        all.open == 2
+            && all.checked == 3
+            && bar.unclassified == 1
+            && bar.pending == 1
+            && bar.failed == 1
+            && bar.checked == 3
+            && bar.impact.get(&FindingImpact::High) == Some(&2)
+            && bar.confidence.get(&FindingConfidence::Limited) == Some(&1)
+            && all
+                .trend
+                .last()
+                .is_some_and(|p| p.change == Some(FindingChange::Reported)),
+        "reassessment and category totals disagree",
+    )?;
+    let mut query: MonitorQuery = serde_json::from_value(
+        json!({"impact":"high","topic":"dry","confidence":"reproduced","search":"CONTRACT"}),
+    )?;
+    let filtered = read_monitor(&store, 12, &query)?;
+    require(
+        filtered.open == 1
+            && filtered.trend.len() == 2
+            && filtered
+                .opportunities
+                .first()
+                .is_some_and(|it| it.subject == relation),
+        "filtered series and evidence disagree",
+    )?;
+    query.status = Some(ReviewState::Failed);
+    query.after = Some(relation);
+    let end = read_monitor(&store, 12, &query)?;
+    require(
+        end.open == 1 && end.opportunities.is_empty() && end.trend.is_empty(),
+        "cursor changed totals or live failure was applied to history",
+    )?;
+    query.at = Some(all.head);
+    require(
+        read_monitor(&store, 12, &query).is_err(),
+        "past reports borrowed a current status",
+    )?;
+    Ok(())
+}
+
+#[test]
+fn monitor_replays_explicit_findings_and_never_treats_a_retry_or_exception_as_a_fix()
+-> Result<(), Box<dyn Error>> {
+    use super::monitor::{FindingChange, MonitorQuery, read_monitor};
+    let fixture = tempfile::tempdir()?;
+    let db = fixture.path().join("shop.db");
+    let mut store = AtlasStore::open_for_project(&db, fixture.path())?;
+    publish(&mut store, "empty-allowed")?;
+    let reviewer = assignment(&store, None)?;
+    let agent = ReviewAuthority::Agent(&reviewer);
+    let architect = ReviewAuthority::Architect;
+    let verifier = ReviewAuthority::Verifier;
+    let key = model(&store, &reviewer)?;
+    let claim = json!({"action":"claim"});
+    let inventory = MemoryKey::try_from("inventory".to_owned())?;
+    change(&store, &inventory, agent, "legacy-claim", claim.clone())?;
+    change(&store, &inventory, agent, "legacy", assessment())?;
+    let mut positive = assessment();
+    positive["assessment"]["outcome"] = json!({"kind":"observation"});
+    let orders = MemoryKey::try_from("orders".to_owned())?;
+    change(&store, &orders, agent, "observe-claim", claim.clone())?;
+    let observed = change(&store, &orders, agent, "observe", positive.clone())?;
+    let first = read_monitor(&store, 10, &MonitorQuery::default())?;
+    require(
+        observed.state == ReviewState::Observed
+            && first.open == 0
+            && first.unclassified == 1
+            && first.trend.is_empty(),
+        "a proposal, unclassified note or observation became a finding",
+    )?;
+    let mut issue = assessment();
+    issue["assessment"]["outcome"] =
+        json!({"kind":"finding","impact":"high","confidence":"reproduced"});
+    let active = change(&store, &key, agent, "first-claim", claim.clone())?;
+    let report = request(&active, "report", issue.clone())?;
+    apply_review(&store, &report, agent, 10)?;
+    apply_review(&store, &report, agent, 10)?;
+    let identified = read_monitor(&store, 10, &MonitorQuery::default())?;
+    require(
+        identified.open == 1
+            && identified.opportunities.len() == 1
+            && identified.trend.len() == 1
+            && identified
+                .topics
+                .values()
+                .filter(|bar| bar.open == 1)
+                .count()
+                == 2,
+        "duplicate or missing issue",
+    )?;
+    let tests = json!(["orders_test.rs", "payments_test.rs"]);
+    change(
+        &store,
+        &key,
+        verifier,
+        "failed",
+        json!({"action":"verify","tests":tests,"passed":false,"summary":"Reproduced"}),
+    )?;
+    change(&store, &key, agent, "claim-retry", claim.clone())?;
+    require(
+        change(&store, &key, agent, "erase", positive).is_err(),
+        "an observation silently closed the finding",
+    )?;
+    change(&store, &key, agent, "retry", issue.clone())?;
+    change(
+        &store,
+        &key,
+        architect,
+        "accept",
+        json!({"action":"decide","disposition":"accept","reason":"Check both endpoints"}),
+    )?;
+    change(
+        &store,
+        &key,
+        verifier,
+        "pass",
+        json!({"action":"verify","tests":tests,"passed":true,"summary":"Both passed"}),
+    )?;
+    let fixed = read_monitor(&store, 10, &MonitorQuery::default())?;
+    require(
+        fixed.open == 0
+            && fixed.trend.len() == 3
+            && fixed
+                .trend
+                .last()
+                .is_some_and(|p| p.change == Some(FindingChange::Fixed)),
+        "failed or repeated checks shifted the total",
+    )?;
+    publish(&mut store, "regression")?;
+    change(&store, &key, agent, "claim-regression", claim.clone())?;
+    change(&store, &key, agent, "regression", issue.clone())?;
+    change(
+        &store,
+        &key,
+        architect,
+        "defer",
+        json!({"action":"decide","disposition":"defer","reason":"Wait for next release"}),
+    )?;
+    require(
+        read_monitor(&store, 10, &MonitorQuery::default())?.open == 1,
+        "deferred concern omitted",
+    )?;
+    publish(&mut store, "new-rule")?;
+    change(&store, &key, agent, "claim-exception", claim)?;
+    change(&store, &key, agent, "confirm", issue)?;
+    change(
+        &store,
+        &key,
+        architect,
+        "except",
+        json!({"action":"decide","disposition":"exception","reason":"Compatibility"}),
+    )?;
+    drop(store);
+    let db = AtlasStore::open_read_only_for_project(&db, fixture.path())?;
+    let topic = MemoryKey::try_from("contracts".to_owned())?;
+    let result = read_monitor(
+        &db,
+        20,
+        &MonitorQuery {
+            topic: Some(topic),
+            ..MonitorQuery::default()
+        },
+    )?;
+    let expected = [
+        (FindingChange::Reported, 1),
+        (FindingChange::Failed, 1),
+        (FindingChange::Fixed, 0),
+        (FindingChange::Reopened, 1),
+        (FindingChange::Exception, 0),
+    ];
+    require(
+        result.open == 0
+            && result
+                .trend
+                .iter()
+                .map(|row| (row.change, row.open))
+                .eq(expected.map(|(kind, total)| (Some(kind), total))),
+        "history did not survive restart",
+    )?;
+    let past = read_monitor(
+        &db,
+        20,
+        &MonitorQuery {
+            at: Some(identified.head),
+            ..MonitorQuery::default()
+        },
+    )?;
+    require(
+        past.open == 1
+            && past
+                .trend
+                .last()
+                .is_some_and(|point| point.revision == identified.head && point.open == past.open)
+            && past
+                .opportunities
+                .first()
+                .is_some_and(|row| row.state.is_none()),
+        "past report used today's status",
+    )?;
+    let absent = MemoryKey::try_from("unrelated".to_owned())?;
+    let empty = read_monitor(
+        &db,
+        20,
+        &MonitorQuery {
+            topic: Some(absent),
+            ..MonitorQuery::default()
+        },
+    )?;
+    require(
+        empty.open == 0 && empty.trend.is_empty(),
+        "unrelated events leaked into a topic",
+    )?;
+    Ok(())
+}
+
+#[test]
 fn worktree_comparison_preserves_control_exceptions_and_refuses_mixed_publications()
 -> Result<(), Box<dyn Error>> {
     use crate::{FederatedInputWork, FederatedStore, pending_worktree_reviews};

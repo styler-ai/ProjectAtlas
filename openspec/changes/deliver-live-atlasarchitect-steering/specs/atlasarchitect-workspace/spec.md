@@ -95,6 +95,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader opens Architecture Monitor from Architecture or Graph
 - **THEN** show an open findings trend and labeled horizontal bars for Security, DRY, YAGNI, Patterns, Dead code and Architecture above Opportunities. Include impact, coverage and last check. Distinguish unchecked, partial, pending and stale results from zero. Selecting a bar or time point reveals the corresponding authorized findings and evidence. Provide the same values and actions by keyboard and in a labeled semantic table. With charts shown or hidden, screen readers can identify scope, topic or period, count, impact, coverage, last check and selection. Announce the filtered result count without moving focus.
 
+#### Scenario: A reviewer revisits an intentional design
+
+- **WHEN** a reviewer claims a previously observed boundary and finds a supported problem in unchanged code
+- **THEN** admit a current claim and count its first explicit finding once. Refuse an observation that would silently remove an open finding. Keep unclassified notes out of the verified totals. Compute all category counts before paging. Never project a current status filter onto history.
+
 #### Scenario: Candidate with no visible callers
 
 - **WHEN** an unused helper, a public export and a dynamically registered handler have no visible callers

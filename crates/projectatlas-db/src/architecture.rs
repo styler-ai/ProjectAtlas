@@ -223,6 +223,23 @@ impl AtlasStore {
         Ok(keys)
     }
 
+    /// Select reviewed subjects only. Unassessed proposals cannot crowd out findings.
+    ///
+    /// # Errors
+    /// Fails on an invalid identity or unreadable checkout index.
+    pub fn assessed_subjects(&self, limit: u8) -> DbResult<Vec<MemoryKey>> {
+        let mut statement = self.connection.prepare_cached(
+            "SELECT subject FROM architecture_reviews WHERE current=1 AND slot=3
+             ORDER BY subject LIMIT ?1",
+        )?;
+        let mut rows = statement.query([limit])?;
+        let mut keys = Vec::new();
+        while let Some(row) = rows.next()? {
+            keys.push(MemoryKey::try_from(row.get::<_, String>(0)?)?);
+        }
+        Ok(keys)
+    }
+
     /// Fetch current proposals in one seek, independent of assessment and decision history.
     ///
     /// # Errors

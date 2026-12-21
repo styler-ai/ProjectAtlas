@@ -73,10 +73,52 @@ pub struct ReviewScope {
     pub evidence: Vec<Evidence>,
 }
 
+/// The implications of one assessed concern, reported by the reviewer.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingImpact {
+    /// Local maintenance cost.
+    Low,
+    /// Affects several callers or a shared workflow.
+    Medium,
+    /// Material impact to behavior or users.
+    High,
+}
+
+/// How strongly the inspected evidence supports the assessment.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingConfidence {
+    /// Evidence remains incomplete.
+    Limited,
+    /// Supported by inspected evidence.
+    Supported,
+    /// Reproduced by the reviewer.
+    Reproduced,
+}
+
+/// The reviewer's explicit classification. Never infer a problem from tags or prose.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum AssessmentOutcome {
+    /// Evidence of an appropriate design or an intentional distinction.
+    Observation,
+    /// One actionable concern across the subject's evidence.
+    Finding {
+        /// Consequence if the problem is left in place.
+        impact: FindingImpact,
+        /// Evidence strength, independent of severity.
+        confidence: FindingConfidence,
+    },
+}
+
 /// An agent's interpretation of one evidence revision.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Assessment {
+    /// Older reports remain unclassified until explicitly reassessed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<AssessmentOutcome>,
     /// What the selected evidence supports and what remains uncertain.
     pub finding: MemoryText,
     /// Proposed action or reason to keep the current design.

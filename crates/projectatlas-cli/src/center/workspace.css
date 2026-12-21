@@ -101,6 +101,48 @@ nav .brand{margin:0 6px 22px}
 #details details>small{display:block;color:var(--sub)}
 .metric strong.negative{color:var(--gold)}
 #desk:has(.savings){max-width:1090px;margin-inline:auto;padding-inline:16px}
+#desk:has(.monitor){max-width:1180px;margin-inline:auto;padding-inline:16px}
+#surface:has(.monitor){border:none;background:none;container-type:inline-size}
+.monitor{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;font-variant-numeric:tabular-nums}
+.monitor h2{margin-bottom:14px}
+.monitorFilters{grid-column:1/-1;overflow-wrap:anywhere}
+.monitor summary{cursor:pointer}
+.monitorFilters form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;padding:12px 0}
+.monitorFilters label{display:grid;gap:4px;flex:1 1 144px;min-width:0;font-size:13px;color:var(--sub)}
+.monitorFilters :is(input,select){width:100%;min-width:0}
+.monitorFilters button{width:auto;margin:0}
+.monitor table td{vertical-align:top}
+.monitor table .choice{min-width:64px;overflow-wrap:anywhere}
+.monitor small{display:block;color:var(--sub);font-weight:400;font-size:13px}
+.openCount{font-size:42px;letter-spacing:-.04em;color:var(--ink)}
+.emptyTrend{margin:40px 0;color:var(--sub);max-width:36ch;line-height:1.55}
+.historyPlot{position:relative;margin:26px 12px 0 32px;height:176px;color:var(--mint);border-block:1px solid var(--line);background:linear-gradient(transparent 49.8%,var(--line) 50%,transparent 50.2%)}
+.historyPlot svg{width:100%;height:100%;overflow:visible}
+.historyPlot path{stroke:currentColor;fill:none;stroke-width:2.5;vector-effect:non-scaling-stroke}
+.historyPlot .point{position:absolute;transform:translate(-50%,-50%);width:24px;height:24px;min-height:0;background:none;border:0;padding:0}
+.historyPlot .point:after{display:block;content:"";margin:auto;background:var(--mint);width:10px;height:10px;border-radius:50%;box-shadow:0 0 0 2px var(--panel)}
+.historyPlot .point:is(:hover,[aria-pressed=true]):after{box-shadow:0 0 0 2px var(--panel),0 0 0 4px var(--mint)}
+.historyPlot span{position:absolute;right:calc(100% + 13px);color:var(--sub);font-size:13px}
+.historyPlot .peak{top:-10px}
+.historyPlot .base{bottom:-10px}
+.plotAxis{display:flex;justify-content:space-between;margin:13px 0 8px;gap:6px;color:var(--sub);font-size:12px}
+.plotAxis span+span{text-align:right}
+.changeTable{margin-top:16px;overflow:auto;max-height:300px}
+.monitor table{width:100%;font-size:13px;text-align:left;border-spacing:4px}
+.monitor caption{padding-block:8px}
+.topicBar{width:100%;display:grid;align-items:center;gap:12px;grid-template-columns:minmax(65px,1fr) 1.2fr minmax(70px,auto);font-size:14px;text-align:left;overflow-wrap:anywhere;padding:10px 6px}
+.topicBar:not([aria-pressed=true],:hover){background:none;border-color:transparent}
+.topicBar:disabled{opacity:1;color:var(--sub);cursor:default}
+.topicBar span:last-child{text-align:right;font-size:13px}
+.topicBar .track{height:8px;border-radius:4px;background:var(--base);overflow:hidden}
+.topicBar .track span{display:block;height:100%;background:var(--mint);border-radius:4px}
+.monitor .ledger>small{margin-top:12px}
+.opportunities{grid-column:1/-1}
+.opportunities details{border-top:1px solid var(--line);padding-block:12px;overflow-wrap:anywhere}
+.opportunities summary span{margin-left:10px}
+.opportunities summary small{margin:5px 0 0 19px}
+.opportunities .action{width:auto;margin:12px 6px 0 0}
+@container(max-width:760px){.monitor{grid-template-columns:minmax(0,1fr)}.opportunities summary span{display:block;margin-left:19px}}
 #surface:has(.savings){border:0;background:none;overflow:visible}
 .savings{--sky:#98d8ff;--orange:#ffb66c;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;font-size:14px;font-variant-numeric:tabular-nums;container-type:inline-size}
 .savings>*{grid-column:1/-1}
@@ -285,7 +327,7 @@ dialog.finder{width:min(700px,94vw);padding:20px}
 
 /* Keep the diagram and camera controls within reach beside a chat. */
 @media(max-width:600px){
-  .center nav{display:grid;grid-template-columns:repeat(4,auto);gap:2px;padding:6px 10px}
+  .center nav{display:grid;grid-template-columns:repeat(5,auto);gap:2px;padding:6px 10px}
   nav .brand,nav details[open]{grid-column:1/-1}
   nav details{grid-column:span 2}
   .brand{font-size:16px}

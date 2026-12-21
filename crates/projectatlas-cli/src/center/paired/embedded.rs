@@ -30,6 +30,7 @@ const NAVIGATE: &str = "atlas_center_navigate";
 /// Load the existing application from the package, without network assets.
 fn html() -> String {
     let mut page = include_str!("../index.html")
+        .replace(r#"<script src="/monitor.js" defer></script>"#, "")
         .replace("<html lang=\"en\">", "<html lang=\"en\" data-embedded>");
     for (name, css) in [
         ("center", include_str!("../center.css")),

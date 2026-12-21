@@ -926,6 +926,14 @@ pub(super) fn detail(
                 diagram_detail(checkout, &store, input, control)?
             } else {
                 store.with_navigation_read_control(control, || -> Result<Value, CliError> {
+                    if input["op"]=="monitor" {
+                        let model=input["model"].as_str().ok_or_else(wrong_checkout)?;
+                        verified_model(checkout,&store,model)?;
+                        let query=serde_json::from_value(input["query"].clone())?;
+                        return Ok(serde_json::to_value(projectatlas_service::architecture::monitor::read_monitor(
+                            &store,crate::architecture::now()?,&query
+                        )?)?);
+                    }
                     if input["op"]=="reviewHistory" {
                         use projectatlas_service::architecture::timeline::{review_model_at, review_timeline};
                         let model=input["model"].as_str().ok_or_else(wrong_checkout)?;

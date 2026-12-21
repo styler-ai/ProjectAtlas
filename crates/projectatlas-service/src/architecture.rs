@@ -6,8 +6,8 @@ use crate::{
     with_index_read_snapshot,
 };
 use projectatlas_core::architecture::{
-    Boundary, Disposition, EvidenceRole, ReviewAction, ReviewEvent, ReviewRequest, ReviewScope,
-    Reviewer,
+    AssessmentOutcome, Boundary, Disposition, EvidenceRole, ReviewAction, ReviewEvent,
+    ReviewRequest, ReviewScope, Reviewer,
 };
 use projectatlas_core::graph::ProjectInstanceId;
 use projectatlas_core::memory::{
@@ -21,6 +21,8 @@ use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 use thiserror::Error;
 
+/// Findings and observations over the same authored checkout state.
+pub mod monitor;
 /// Historical authored changes in the local operator workspace.
 pub mod timeline;
 
@@ -93,7 +95,7 @@ pub enum ReviewAuthority<'a> {
 }
 
 /// What needs attention now. Prior assessment, decision and verification stay individually readable.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, serde::Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReviewState {
     /// At least one reference no longer resolves.
@@ -104,6 +106,8 @@ pub enum ReviewState {
     NeedsReassessment,
     /// An admitted agent holds a live claim.
     InReview,
+    /// An agent explained the design without reporting a problem.
+    Observed,
     /// A current assessment awaits explicit judgment.
     AwaitingDecision,
     /// Accepted scope lacks passing verification.
@@ -125,7 +129,7 @@ impl ReviewState {
     fn outstanding(self) -> bool {
         !matches!(
             self,
-            Self::Verified | Self::Exception | Self::Deferred | Self::Dismissed
+            Self::Verified | Self::Exception | Self::Deferred | Self::Dismissed | Self::Observed
         )
     }
 
@@ -367,12 +371,14 @@ fn state(store: &AtlasStore, detail: &ReviewDetail, now: i64) -> ServiceResult<R
                     Err(error) => return Err(error.into()),
                 }
             }
-            ReviewAction::Assess { .. } => {
+            ReviewAction::Assess { assessment } => {
                 assessed = true;
-                latest = if fresh {
-                    ReviewState::AwaitingDecision
-                } else {
+                latest = if !fresh {
                     ReviewState::NeedsReassessment
+                } else if assessment.outcome == Some(AssessmentOutcome::Observation) {
+                    ReviewState::Observed
+                } else {
+                    ReviewState::AwaitingDecision
                 };
             }
             ReviewAction::Decide { disposition, .. } if fresh && latest.can_decide() => {
@@ -586,7 +592,10 @@ fn validate_transition(
         }
         ReviewAction::Claim => match detail.state {
             ReviewState::InReview => return Err(ReviewError::Claimed.into()),
-            ReviewState::Pending | ReviewState::NeedsReassessment | ReviewState::Failed => {}
+            ReviewState::Pending
+            | ReviewState::NeedsReassessment
+            | ReviewState::Failed
+            | ReviewState::Observed => {}
             _ => return Err(ReviewError::InvalidTransition.into()),
         },
         ReviewAction::Assess { assessment } => {
@@ -597,6 +606,12 @@ fn validate_transition(
                 })
             {
                 return Err(ReviewError::ClaimRequired.into());
+            }
+            // Reassessment cannot quietly close an unresolved concern.
+            if !matches!(assessment.outcome, Some(AssessmentOutcome::Finding { .. }))
+                && monitor::open_finding(&detail.events)
+            {
+                return Err(ReviewError::InvalidTransition.into());
             }
             if assessment.tags.len() > 12
                 || assessment

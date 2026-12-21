@@ -90,6 +90,16 @@ Open **History** in Architecture to see recorded proposals, revisions, reviews, 
 
 The recorded boundaries show the agent's model at that time. The index number identifies the source publication used for that change. Older records may say **Original index unknown**. A historical view does not reconstruct the old files or running services. Missing history is a gap. Host selection grants exclude the checkout's history.
 
+## Read Architecture Monitor
+
+Open **Architecture Monitor** to see findings for this checkout. Only a reviewer who explicitly reports a problem starts a finding. **Unchecked** means there is no classified assessment of that topic. Older reports without a classification stay visible as unclassified. Neither implies a clean bill of health.
+
+Choose a topic or open **Filters** to narrow the results. A single finding can affect several topics. The headline counts each subject once. **Check details** shows coverage, impact, confidence and when each topic was assessed. **Opportunities** lists the evidence behind the count. Expand a finding to compare the recommendation with alternatives. Use **Show in architecture** to inspect the component or connection and **Back to finding** to return.
+
+Each step on the line represents a recorded change. A failed check leaves the finding open. Only a successful verification after acceptance counts as a fix. Dismissals and exceptions have separate labels. Choose a point or its row in **Change table** for a read-only snapshot. **Return to Live** restores the latest results. A live status filter hides the trend because earlier reports cannot establish today's review status.
+
+The local view checks up to 64 assessed subjects, returns eight findings per page and reads the last 129 review changes. Earlier records or retirement can shorten the comparable period. Partial coverage hides the line and disables historical drill-down. An unavailable source never counts as a verified fix. A shared selection gives no access to the Monitor.
+
 ## Review a component or relationship
 
 The map can start from an agent proposal even when the checkout has no prepared catalog. For example, an agent can cite an Orders caller, a Payments handler, the request contract and both test files. The agent explains why those references describe a payment boundary. Rust checks the paths, assignment and evidence revision. A matching name alone cannot establish that the services communicate.

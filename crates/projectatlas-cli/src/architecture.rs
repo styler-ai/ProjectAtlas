@@ -46,6 +46,36 @@ pub(crate) enum ArchitectureCommand {
         #[arg(long)]
         after: Option<String>,
     },
+    /// Review finding counts, topic coverage and changes for this checkout.
+    Monitor {
+        /// Filter the open list and trend by one assessment tag.
+        #[arg(long)]
+        topic: Option<String>,
+        /// Filter by low, medium or high impact.
+        #[arg(long)]
+        impact: Option<String>,
+        /// Filter by limited, supported or reproduced evidence.
+        #[arg(long)]
+        confidence: Option<String>,
+        /// Current review state, e.g. failed or `awaiting_decision`.
+        #[arg(long, conflicts_with = "at")]
+        status: Option<String>,
+        /// One component or connection key.
+        #[arg(long)]
+        subject: Option<String>,
+        /// One reviewer instance.
+        #[arg(long)]
+        agent: Option<String>,
+        /// Search the finding and recommendation.
+        #[arg(long)]
+        search: Option<String>,
+        /// Read the findings open at this retained review revision.
+        #[arg(long)]
+        at: Option<String>,
+        /// Continue the list after the last returned subject.
+        #[arg(long)]
+        after: Option<String>,
+    },
     /// Recover outstanding work without triggering an agent or refreshing the index.
     Pending {
         /// Resume after the last subject from the previous page.
@@ -359,6 +389,30 @@ pub(crate) fn run(cli: &Cli, command: &ArchitectureCommand) -> Result<(), CliErr
             } else {
                 output(cli, &review_timeline(&store, before)?)
             }
+        }
+        ArchitectureCommand::Monitor {
+            topic,
+            impact,
+            confidence,
+            status,
+            subject,
+            agent,
+            search,
+            at,
+            after,
+        } => {
+            let query = serde_json::from_value(
+                serde_json::json!({ "topic":topic,"impact":impact,"confidence":confidence,
+                "status":status,"subject":subject,"agent":agent,"search":search,"at":at,"after":after }),
+            )?;
+            output(
+                cli,
+                &projectatlas_service::architecture::monitor::read_monitor(
+                    &read()?.store,
+                    now()?,
+                    &query,
+                )?,
+            )
         }
         ArchitectureCommand::Overview { after } => {
             let after = after.as_deref().map(key).transpose()?;
