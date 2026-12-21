@@ -295,7 +295,13 @@ if (token || embedded) {
       // Subtract only the server's measured wait, never transport or rendering time.
       const sampled=started+Math.min(result.heldMs||0,waitMs,performance.now()-started);
       if (generation!==change) return;
-      if (result.graphOnly) {repeat=false; document.removeEventListener("visibilitychange",visibility); load(find(),false); return;}
+      if (result.graphOnly) {
+        repeat=false;
+        document.removeEventListener("visibilitychange",visibility);
+        byId("graphShell").querySelector("header").append(byId("bar").querySelector(".appearanceTrigger"));
+        load(find(),false);
+        return;
+      }
       if(result.checkouts.some(row=>row.pages)) {
         let invalidated=false;
         for(const [i,row] of result.checkouts.entries()) {
@@ -2650,6 +2656,7 @@ if (token || embedded) {
       byId("desk").hidden=true;
     });
   } else {
+    setupAppearance(data=>api({op:"appearance",save:data},new AbortController()));
     document.addEventListener("visibilitychange",visibility);
     poll();
   }

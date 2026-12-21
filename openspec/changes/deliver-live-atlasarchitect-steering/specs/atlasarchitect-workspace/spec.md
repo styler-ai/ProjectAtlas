@@ -150,6 +150,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** the user imports Tokyo Night Sky, selects it and reopens the app
 - **THEN** persist a selectable gallery entry with preview, edit, export and Codex round trip. Reject unsafe input locally, preserve the prior choice and offer Classic reset and paste fallback.
 
+#### Scenario: Concurrent theme changes
+
+- **WHEN** another window saves a theme while this window is editing a draft
+- **THEN** preserve the draft, reject a stale write and leave the newer gallery intact. Never write import files or preferences to the checkout. Verify that a restarted listener can load the same gallery on a different port.
+
 #### Scenario: Desktop lifecycle
 
 - **WHEN** the app starts cold or a second launch finds a session

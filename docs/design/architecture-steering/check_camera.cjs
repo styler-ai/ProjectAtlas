@@ -33,7 +33,8 @@ async function settledBox(node) {
 async function check(gutters){
   const {executable:exe}=require("./native.cjs")();
   const cwd=checkout("atlas-camera-");
-  const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
+  const home=checkout("atlas-appearance-");
+  const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1",LOCALAPPDATA:home,HOME:home,XDG_CONFIG_HOME:home}};
   let server,browser;
   try {
     copyFileSync(join(__dirname,"../../../atlas.architecture.json"),join(cwd,"atlas.architecture.json"));
@@ -167,12 +168,14 @@ async function check(gutters){
     await page.locator(".diagram.flow").waitFor();
     await btn("← Back").click();
     assert.equal(await reader.getAttribute("aria-pressed"),"true");
+    if(!gutters) await require("./appearance.cjs")(exe,opts,browser,page,reader);
     assert.deepEqual(errors,[]);
     console.log("Five diagrams passed pointer zoom, pan, persistent selection, resize, keyboard, drill-down and Back");
   } finally {
     await browser?.close();
     await server?.close();
     rmSync(cwd,{recursive:true,force:true});
+    rmSync(home,{recursive:true,force:true});
   }
 }
 check(false).then(()=>check(true)).catch(error=>{console.error(error.message.slice(0,600));process.exitCode=1;});

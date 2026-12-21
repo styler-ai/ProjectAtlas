@@ -1,5 +1,6 @@
 //! Local browser session shared by the graph and architecture views.
 
+mod appearance;
 mod architecture;
 mod graph;
 mod host;
@@ -150,7 +151,8 @@ pub(super) fn serve(
         drop(child.store()?);
         checkouts.push(child);
     }
+    let initial = appearance::initial_theme(control.initial_schema_version()?);
     drop(control);
-    http::serve(&checkouts, graph_only, host_stdin)
+    http::serve(&checkouts, graph_only, host_stdin, initial)
         .map_err(|source| CliError::Io { path: root, source })
 }

@@ -75,6 +75,8 @@ const ARCHITECTURE_REVIEW_SCHEMA_VERSION: i64 = 25;
 const ARCHITECTURE_TIMELINE_SCHEMA_VERSION: i64 = 26;
 /// Metadata key for the durable schema version.
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
+/// Version at first initialization. Never backfill an unknown origin during an upgrade.
+const INITIAL_SCHEMA_KEY: &str = "initial_schema_version";
 /// Metadata key for the owning project root.
 pub(crate) const PROJECT_ROOT_KEY: &str = "project_root";
 /// Metadata key for the current derived-index publication state.
@@ -2560,6 +2562,7 @@ fn create_fresh(
 ) -> DbResult<()> {
     create_timeline_predecessor_schema(connection)?;
     crate::architecture::add_timeline(connection)?;
+    set_metadata(connection, INITIAL_SCHEMA_KEY, &SCHEMA_VERSION.to_string())?;
     set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
     set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
     crate::telemetry::initialize_empty_storage(connection)?;
@@ -4066,15 +4069,32 @@ fn read_metadata(connection: &Connection, key: &str) -> DbResult<Option<String>>
 
 /// Parse the durable schema version from validated metadata.
 fn stored_schema_version(connection: &Connection) -> DbResult<i64> {
-    let stored =
-        read_metadata(connection, SCHEMA_VERSION_KEY)?.ok_or(DbError::SchemaVersionMissing)?;
-    stored
-        .parse::<i64>()
-        .map_err(|source| DbError::InvalidInteger {
-            field: SCHEMA_VERSION_KEY,
-            value: stored,
-            source,
+    version_metadata(connection, SCHEMA_VERSION_KEY)?.ok_or(DbError::SchemaVersionMissing)
+}
+
+/// Decode one version without inferring the original version from today's schema.
+fn version_metadata(connection: &Connection, key: &'static str) -> DbResult<Option<i64>> {
+    read_metadata(connection, key)?
+        .map(|value| {
+            value
+                .parse::<i64>()
+                .map_err(|source| DbError::InvalidInteger {
+                    field: key,
+                    value,
+                    source,
+                })
         })
+        .transpose()
+}
+
+impl crate::AtlasStore {
+    /// Return the original schema epoch if this workspace recorded it during initialization.
+    ///
+    /// # Errors
+    /// Returns storage errors or invalid version metadata.
+    pub fn initial_schema_version(&self) -> DbResult<Option<i64>> {
+        version_metadata(&self.connection, INITIAL_SCHEMA_KEY)
+    }
 }
 
 /// Upsert one metadata value inside the caller-owned transaction.
@@ -4425,6 +4445,14 @@ mod tests {
         index.complete()?;
         let (input, first) = crate::architecture::tests::proposal(&store)?;
         let revision = store.commit_review(input, &first, None, 100)?;
+        if store.initial_schema_version()? != Some(SCHEMA_VERSION) {
+            return Err(io::Error::other("fresh store lost its initialization version").into());
+        }
+        // The released predecessor did not record its creation version.
+        store.connection.execute(
+            "DELETE FROM metadata WHERE key=?1",
+            [super::INITIAL_SCHEMA_KEY],
+        )?;
         drop_review_timeline(&store.connection)?;
         set_metadata(
             &store.connection,
@@ -4452,7 +4480,8 @@ mod tests {
         drop(connection);
         let ready = AtlasStore::open_current_for_memory(&database, root)?;
         let history = ready.review_at(&first.subject, revision)?;
-        if history.len() != 1
+        if ready.initial_schema_version()?.is_some()
+            || history.len() != 1
             || !history
                 .first()
                 .is_some_and(|event| event.origin.is_none() && event.request == first)

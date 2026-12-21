@@ -23,6 +23,16 @@ A visible window keeps updating even when you type in another window. A hidden t
 
 The checkout’s SQLite database owns the code graph, reviewed purposes, Memory Atlas assignments and token accounting. The renderer resolves a versioned catalog against the same publication, sharing a bounded in-memory projection across tabs. Unconfirmed data becomes historical within two seconds. The observer checks for other writers with a connection-local SQLite change counter between regular verification passes. It holds no read transaction between checks. Only the normal publisher repairs the index.
 
+## Import and customize a theme
+
+New workspaces start with Dark. Existing workspaces keep Classic until you save a choice. Choose **Appearance** in the local Center header. Select **Dark**, **Light**, **ProjectAtlas Classic** or a saved palette to preview it in this window. **Cancel** or Escape restores your previous choice. **Apply** saves the choice across projects and restarts. Other tabs on the same listener can refresh without losing their current selection.
+
+Use **Import theme** to choose or drop a local text or JSON file up to 16 KiB, or paste a `codex-theme-v1:` string and choose **Preview theme**. The gallery accepts the [Tokyo Night example](https://github.com/shaw-baobao/codex-themes/blob/90d78d56fba5253849cb0cf9839c14a367a80601/themes/tokyo-night/import.txt). Check the palette, give it a unique name and choose **Apply**. Use **Duplicate** to customize a built-in. To rename a saved entry, change its name and apply it. **Reset to Classic** selects Classic for preview. Your other saved palettes remain available.
+
+**Copy theme** produces the prefixed Codex string. **Export file** saves the compatible JSON object. The display name belongs to the local gallery. The browser uses available fonts and keeps opaque windows. Source is plain text. The export retains requested fonts, colors, opacity and code theme ID even when the preview needs a fallback. Review any unsupported fields before saving.
+
+The file is parsed in the browser. The authenticated loopback service stores only normalized settings for this user, outside the project. It checks the prior revision before replacing the gallery. If another window saved first, reopen Appearance to see its changes. A damaged gallery is left untouched. Embedded conversations use their host's theme and have no access to the local gallery.
+
 ## Navigate a diagram
 
 **Architecture** opens the agent's proposed components when available. The map shows the responsibilities and connections the agent named. A proposal can cover a single workflow. **Current** means the checkout is current. The scope and evidence in Details tell you what the model covers. Use **Diagram type** to switch between Components and the diagrams in the repository catalog. A small screen or a long list uses a dropdown. System, Flow, Sequence, Types and Platform appear when the project supplies those views. Each title identifies the scope. For instance, a sequence diagram may describe just one operation.

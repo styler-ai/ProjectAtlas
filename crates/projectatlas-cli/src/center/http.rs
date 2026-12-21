@@ -19,6 +19,8 @@ const BODY: usize = 256 * 1024;
 
 /// Origin and credentials belong to this listener only.
 struct Session {
+    /// Fallback for an unconfigured user on the control workspace.
+    initial_theme: &'static str,
     /// Per-parent issue reads shared across this listener's worktrees and tabs.
     subscriptions: Mutex<super::tracker::Subscriptions>,
     /// Bound IPv4 address and ephemeral port.
@@ -87,7 +89,12 @@ impl Listener {
 }
 
 /// A fixed pair of workers shares a listener. No per-tab accept queue or detached worker.
-pub(super) fn serve(checkouts: &[Checkout], graph_only: bool, host_stdin: bool) -> io::Result<()> {
+pub(super) fn serve(
+    checkouts: &[Checkout],
+    graph_only: bool,
+    host_stdin: bool,
+    initial_theme: &'static str,
+) -> io::Result<()> {
     let listener = Listener::bind()?;
     let host = listener.socket.local_addr()?.to_string();
     let listener = Mutex::new(listener);
@@ -101,6 +108,7 @@ pub(super) fn serve(checkouts: &[Checkout], graph_only: bool, host_stdin: bool) 
     getrandom::fill(&mut handoff_key)
         .map_err(|_error| io::Error::other("Session randomness unavailable"))?;
     let session = Session {
+        initial_theme,
         subscriptions: Mutex::default(),
         handoff_key,
         steering: blake3::Hash::from_bytes(random).to_hex().to_string(),
@@ -258,6 +266,14 @@ fn handle(
                     include_str!("center.js"),
                 );
             }
+            (Some("GET"), Some("/appearance.js")) => {
+                return reply(
+                    stream,
+                    "200 OK",
+                    "text/javascript",
+                    include_str!("appearance.js"),
+                );
+            }
             (Some("GET"), Some("/monitor.js")) => {
                 return reply(
                     stream,
@@ -325,6 +341,20 @@ fn handle(
     let Some(fields) = input.as_object_mut() else {
         return Ok(());
     };
+    if actor.is_none() && fields.get("op").is_some_and(|op| op == "appearance") {
+        return match super::appearance::preferences(fields.remove("save"), session.initial_theme) {
+            Ok(data) => reply(stream, "200 OK", "application/json", &data),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                reply(stream, "409 Conflict", "text/plain", "Appearance changed")
+            }
+            Err(_) => reply(
+                stream,
+                "400 Bad Request",
+                "text/plain",
+                "Appearance unavailable",
+            ),
+        };
+    }
     let slot = fields.get("slot").map_or(Some(0), |n| {
         n.as_u64().and_then(|n| usize::try_from(n).ok())
     });
@@ -590,6 +620,7 @@ mod tests {
     #[test]
     fn expired_session_refuses_previously_valid_request() -> Result<(), Box<dyn Error>> {
         let mut session = super::Session {
+            initial_theme: super::super::appearance::initial_theme(None),
             subscriptions: std::sync::Mutex::default(),
             handoff_key: [0; 32],
             host: "127.0.0.1:8080".into(),
