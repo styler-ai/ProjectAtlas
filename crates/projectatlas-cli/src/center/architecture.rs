@@ -304,7 +304,7 @@ fn authored(store: &AtlasStore) -> Result<(Option<Catalog>, &'static str), CliEr
 }
 
 /// Project explicit boundaries only. Code proximity and labels never create links.
-fn proposed_view(subjects: &[ReviewSummary]) -> View {
+fn proposed_view<'a>(subjects: impl IntoIterator<Item = &'a ReviewSummary>) -> View {
     let mut view = View {
         id: "review:model".into(),
         kind: "system".into(),
@@ -349,10 +349,9 @@ fn proposed_view(subjects: &[ReviewSummary]) -> View {
     view
 }
 
-/// The embedded view receives exactly the shared proposal. Its endpoints
-/// are names from that boundary, never additional reviews or source selectors.
-pub(super) fn shared_view(selection: &ReviewSummary) -> Value {
-    let mut view = proposed_view(std::slice::from_ref(selection));
+/// Only the shared proposal and an explicitly approved connection carry sources.
+pub(super) fn shared_view(selection: &ReviewSummary, connection: Option<&ReviewSummary>) -> Value {
+    let mut view = proposed_view(std::iter::once(selection).chain(connection));
     view.title = "Shared selection".into();
     for element in &mut view.elements {
         element.binding = json!({"status":"Shared reference"});
@@ -360,6 +359,9 @@ pub(super) fn shared_view(selection: &ReviewSummary) -> Value {
     for edge in &mut view.edges {
         edge.binding = json!({"status":"Shared reference"});
         for endpoint in [&edge.from, &edge.to] {
+            if view.elements.iter().any(|element| &element.id == endpoint) {
+                continue;
+            }
             view.elements.push(Element {
                 id: endpoint.clone(),
                 label: endpoint.clone(),

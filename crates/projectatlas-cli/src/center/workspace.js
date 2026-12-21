@@ -155,9 +155,13 @@ if (token || embedded) {
     nav.hidden = byId("bar").hidden = false;
     pages.forEach((name,i)=>{const b=button(name,()=>show(i),"tab");b.setAttribute("aria-label",name);nav.append(b);});
     nav.append(rail);
-    scopes.forEach(s=>picker.append(element("option",s.alias)));
+    scopes.forEach(s=>picker.append(new Option(scopeLabel(s),s.alias)));
     picker.onchange = () => {changeScope(picker.selectedIndex); show(page);};
     show(0);
+  }
+  function scopeLabel(s) {
+    if(scopes.length===1) return s.checkout || "Local checkout";
+    return s.checkout && s.checkout!==s.alias ? s.alias+" · "+s.checkout : s.alias;
   }
   // Preserve the text node across unchanged heartbeats, especially for live regions.
   function updateLabel(field,text) {
@@ -207,7 +211,7 @@ if (token || embedded) {
           }
         }
       } catch {
-        result.checkouts[i]={alias:row.alias,status:"Reconciling"};
+        result.checkouts[i]={alias:row.alias,checkout:row.checkout,status:"Reconciling"};
       }
     }
     // A later checkout may have delayed a fully staged earlier one. Require
@@ -218,7 +222,7 @@ if (token || embedded) {
       if(row.status!=="Current") continue;
       const verified=latest.checkouts[i];
       if(verified?.status!=="Current" || verified.id!==row.id || verified.activityId!==row.activityId) {
-        result.checkouts[i]={alias:row.alias,status:"Reconciling"};
+        result.checkouts[i]={alias:row.alias,checkout:row.checkout,status:"Reconciling"};
       }
     }
   }
@@ -259,6 +263,7 @@ if (token || embedded) {
            data.revision && old.revision && data.revision!==old.revision)
           fastUntil=performance.now()+300;
         const s = {...old,...data,diagram:data.diagram,until:sampled+2000-(data.age||0)};
+        if(initialized && s.checkout!==old.checkout) updateLabel(picker.options[i],scopeLabel(s));
         if (data.catalog) {
           s.catalogId = data.model;
           if(data.catalog.hasProposals && !old.catalog?.hasProposals && !old.extra) s.extra={trail:[null]};
@@ -1126,7 +1131,7 @@ if (token || embedded) {
   }
   // A grant belongs to this dialog alone. Keep a refused draft editable and
   // never forward its contents until the operator explicitly confirms it.
-  function shareReview({record,can_decide},s,title,guide=false) {
+  function shareReview({record,can_decide},s,title,guide) {
     sharedSelection?.stop();
     const index=slot, {subject,revision,project_instance,evidence_revision}=record;
     const modal=element("dialog","","direction");
@@ -1161,22 +1166,41 @@ if (token || embedded) {
       updateLabel(confirm,sameDraft()?"Retry decision":"Confirm decision");
     };
     const target=focus, diagram=viewKey;
+    let highlightKey=target;
     let highlighted=false;
     const consent=element("label","");
     const allow=element("input","");
     allow.type="checkbox";
     consent.append(allow,"Allow one highlight in this window");
+    const connections=guide?.edges.filter(edge=>edge.review && (edge.from===subject || edge.to===subject)) || [];
+    const pathLabel=element("label","Highlight target");
+    pathLabel.hidden=true;
+    const path=element("select","");
+    if(connections.length) {
+      const name=id=>guide.elements.find(row=>row.id===id).label;
+      path.add(new Option(title,""));
+      for(const edge of connections) {
+        path.add(new Option(name(edge.from)+" → "+name(edge.to)+" · "+edge.label,edge.review.subject));
+      }
+      pathLabel.append(path,element("small","Choosing a connection also shares its endpoints, status and first source path."));
+      allow.onchange=()=>{pathLabel.hidden=!allow.checked;};
+    }
     const connect=button(guide?"Share selection now":"Share this review",async()=>{
       if(!valid()){state.textContent="The model changed. Reopen the current review.";return;}
       connect.disabled=true;
       try{
-        binding=await send("share",{model:s.model,subject,revision,highlight_allowed:guide?allow.checked:undefined});
+        const edge=allow.checked && connections.find(row=>row.review.subject===path.value)?.review;
+        highlightKey=edge?"@"+edge.subject:target;
+        allow.disabled=path.disabled=true;
+        binding=await send("share",{model:s.model,subject,revision,highlight_allowed:guide?allow.checked:undefined,
+          connection:edge?{subject:edge.subject,revision:edge.revision}:undefined});
         if(!modal.open){revoke();return;}
         connect.hidden=true;
         consent.hidden=true;
+        pathLabel.hidden=true;
         close.textContent="Stop sharing";
         await check();
-      }catch{connect.disabled=false;state.textContent="Could not share. Check the connection and current revision.";}
+      }catch{connect.disabled=allow.disabled=path.disabled=false;state.textContent="Could not share. Check the connection and current revision.";}
     });
     function revoke(){
       clearTimeout(timer);
@@ -1195,15 +1219,15 @@ if (token || embedded) {
       if(!guide) return;
       if(document.hidden || page!==1 || focus!==target || viewKey!==diagram || !sameReview()) {stop();return;}
       // A new activity frame rebuilds the cards without changing this grant.
-      if(highlighted && valid()) selectedNode()?.classList.add("guided");
+      if(highlighted && valid()) highlightNode()?.classList.add("guided");
     }
-    const selectedNode=()=>surface.querySelector('[aria-pressed="true"][data-key]');
+    const highlightNode=()=>surface.querySelector('[data-key="'+CSS.escape(highlightKey)+'"]');
     const close=button("Close",stop);
     // Acknowledge the original element only after it has painted in the visible viewport.
     async function paint(id) {
-      const node=selectedNode();
+      const node=highlightNode();
       const current=()=>modal.open && valid() && !document.hidden && page===1 && focus===target &&
-        node?.isConnected && node.dataset.key===target;
+        node?.isConnected && node.dataset.key===highlightKey;
       if(!current()) return;
       node.classList.add("guided");
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
@@ -1305,7 +1329,7 @@ if (token || embedded) {
     form.hidden=true;
     form.append(action,text,notice,confirm);
     modal.append(element("h2",title),element("p",s.alias+" · "+subject+" · r"+revision),state);
-    if(guide) modal.append(consent);
+    if(guide) modal.append(consent,pathLabel);
     modal.append(connect,form,close);
     modal.onclose=()=>{
       if(modal.returnValue==="dock") {
@@ -1334,7 +1358,7 @@ if (token || embedded) {
   }
   // Reuse only the open inspector. Activity-only redraws do not reread evidence.
   let inspected;
-  function showReview(link,s) {
+  function showReview(link,s,view) {
     const panel=element("div","");
     panel.setAttribute("role","region");
     panel.setAttribute("aria-label","Architecture review");
@@ -1347,7 +1371,7 @@ if (token || embedded) {
       const events=record.events;
       const proposal=events.find(e=>e.request.change.action==="propose");
       const scope=proposal.request.change.scope;
-      if(pairing) panel.append(button("Share selection",()=>shareReview(data,s,scope.title,true)),
+      if(pairing) panel.append(button("Share selection",()=>shareReview(data,s,scope.title,view)),
         button("Review with host",()=>shareReview(data,s,scope.title)));
       else panel.append(element("small","No host connected · local review only"));
       const when=event=>new Date(event.recorded_at*1000).toLocaleString();
@@ -1522,7 +1546,7 @@ if (token || embedded) {
         details.append(element("p","An agent proposed these boundaries from saved evidence. Select a component or connection to review its sources and decisions."));
         for(const row of [...view.elements,...view.edges]) {
           const key=row.id || "@"+row.review.subject;
-          details.append(button(row.label+" · "+reviewLabel(row.review.state),()=>select(row,key)));
+          details.append(button(row.label,()=>select(row,key)));
         }
       } else details.append(element("p","Select a component or relationship to inspect evidence."));
       put(details,"Catalog revision",short(catalog.digest));
@@ -1552,7 +1576,7 @@ if (token || embedded) {
       if(row.review) {
         const label=reviewLabel(row.review.state)+" · r"+row.review.revision;
         details.append(element("strong",live()?label:"Last known · "+label));
-        if(live() && !embedded) showReview(row.review,s);
+        if(live() && !embedded) showReview(row.review,s,view);
       }
       put(details,"Evidence",live()?row.binding.status:"Historical · pending verification");
       if (row.source) put(details,"Selector",row.source.path+((row.source.symbol||row.source.resource)?" · "+(row.source.symbol||row.source.resource):""));
@@ -1620,8 +1644,8 @@ if (token || embedded) {
       const cx=10+pitch/2+pitch*(line%2?columns-col-1:col), cy=sequence?65:91+158*line;
       const b=button("",()=>select(row,row.id),"entity "+(row.kind==="decision"?"decision":""));
       b.dataset.key=row.id;
-      b.append(element("small",row.review ? reviewLabel(row.review.state) : row.binding.namespace || row.kind || (row.source?.symbol?"Declaration":row.source?"File":"Authored")),
-        element("strong",row.label+(row.opens_view?" ↗":"")));
+      if(!row.review) b.append(element("small",row.binding.namespace || row.kind || (row.source?.symbol?"Declaration":row.source?"File":"Authored")));
+      b.append(element("strong",row.label+(row.opens_view?" ↗":"")));
       for(const member of [...row.fields,...row.methods]) b.append(element("span",member));
       b.style.left=cx+"px"; b.style.top=cy+"px";
       if(row.source&&!row.binding.line) b.classList.add("unresolved");
@@ -1652,7 +1676,6 @@ if (token || embedded) {
       const link=button(label,()=>select(row,key),row.review?"connector proposal":"connector");
       link.dataset.key=key;
       link.title=a.row.label+" → "+b.row.label+" · "+label;
-      if(row.review) link.title+=" · "+reviewLabel(row.review.state);
       link.setAttribute("aria-label",link.title);
       link.style.left="0px";
       link.style.top="0px";
@@ -1741,6 +1764,7 @@ if (token || embedded) {
   }
   if(embedded) {
     document.body.classList.add("center");
+    byId("bar").prepend(nav.querySelector(".brand"));
     byId("graphShell").hidden=picker.parentElement.hidden=true;
     byId("bar").hidden=false;
     byId("health").textContent="Checking sharing…";

@@ -90,7 +90,7 @@ fn tools() -> Vec<Tool> {
         .with_meta(ui(json!({"visibility":["app"]}))),
         Tool::new(
             NAVIGATE,
-            "Highlight the approved selection in the paired window. Wait for rendering.",
+            "Highlight the approved connection if present, otherwise the selection. Wait for rendering.",
             nav,
         )
         .with_annotations(

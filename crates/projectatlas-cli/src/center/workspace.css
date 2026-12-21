@@ -1,8 +1,10 @@
 [hidden]{display:none!important}
 .center{padding-left:222px;background:#122122;min-height:100vh}
 .center nav{position:fixed;inset:0 auto 0 0;width:222px;padding:26px 14px;background:#152727;border-right:1px solid var(--line)}
-nav strong{font-size:20px;display:block;margin:0 10px 38px;letter-spacing:-.7px}
-nav strong:before{content:"◫";color:var(--mint);margin-right:9px}
+.brand{display:flex;align-items:center;gap:9px;letter-spacing:-.6px;font-size:19px;color:var(--ink)}
+.brand img{border-radius:9px;outline:1px solid #8884}
+nav .brand{margin:0 4px 32px}
+#worktrees{max-width:min(38vw,26rem);text-overflow:ellipsis}
 .tab,.choice{display:block;width:100%;text-align:left;background:transparent;color:var(--sub);border-color:transparent;margin:5px 0;font-weight:600;min-height:44px}
 .tab:before{display:inline-block;width:25px;content:"▤";color:var(--mint)}
 .tab:nth-of-type(2):before{content:"◩"}
@@ -41,7 +43,7 @@ nav strong:before{content:"◫";color:var(--mint);margin-right:9px}
 .entity.decision{border-radius:28px}
 .connector{border-radius:20px;min-height:25px;min-width:25px;max-width:118px;background:#152a2a;font-size:12px;padding:3px 7px}
 .sequence .connector{max-width:205px}
-@media(max-width:1180px){.center{padding:0}.center nav{display:flex;position:static;width:auto;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 12px}.tab{width:auto;font-size:14px;margin:0}.center nav strong{margin:0 auto 0 0}}
+@media(max-width:1180px){.center{padding:0}.center nav{display:flex;position:static;width:auto;gap:6px;align-items:center;flex-wrap:wrap;padding:6px 12px}.tab{width:auto;font-size:14px;margin:0}.center nav .brand{margin:0 auto 0 0}}
 @media(max-width:930px){#details,#surface{min-height:0}.center main{margin:15px}.center header{padding:10px 15px}.agentRow{font-size:13px;padding:10px}.switcher{margin:0}}
 #surface footer .action,#tools>.action{width:auto;margin-block:0;text-align:center}
 #surface footer{flex-wrap:nowrap}
@@ -68,6 +70,8 @@ dialog.paired[open] [role=status]{margin:0;font-size:14px}
 dialog.paired[open] .action,#bar>.action{width:auto;margin:0}
 dialog.paired h2,dialog.paired p:not([role]){display:none}
 .direction input[type=checkbox]{width:auto;margin-right:8px;accent-color:var(--mint)}
+.direction label:has(select){display:grid;gap:6px;margin-block:12px}
+.direction label select{width:100%;min-width:0;text-overflow:ellipsis}
 .direction textarea,.direction input{font:inherit;width:100%;margin:12px 0;padding:10px;border:1px solid #61827b;border-radius:6px;color:var(--ink);background:#142828}
 .direction textarea{min-height:120px;resize:vertical}
 .direction [role=status]{color:var(--mint);margin:8px 0 16px}
@@ -129,15 +133,18 @@ dialog.finder{width:min(700px,94vw);padding:20px}
 /* Keep the diagram and camera controls within reach beside a chat. */
 @media(max-width:600px){
   .center nav{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:6px 10px}
-  .center nav strong,.lanes{grid-column:1/-1}
-  .center nav strong{font-size:16px}
+  nav .brand,.lanes{grid-column:1/-1}
+  .brand{font-size:16px}
+  .brand img{display:none}
   .center .tab{font-size:13px;min-height:34px;padding:4px 6px}
   .tab:before{width:20px}
   .lanes:not(:has(.lane)){display:none}
   .lanes{max-height:120px}
-  .center #bar{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr) auto;align-items:center;padding:5px 10px;gap:6px}
-  #bar label span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  #worktrees{width:100%;padding-inline:6px}
+  .center #bar{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:5px 10px;gap:6px}
+  #bar label span,#bar .brand{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  html:not([data-embedded]) #health{grid-row:2;grid-column:1/-1;text-align:left}
+  #bar .paired{grid-column:1/-1}
+  #worktrees{width:100%;max-width:none;padding-inline:6px}
   #health{margin:0;text-align:center;overflow-wrap:anywhere;font-size:13px}
   .center #desk{margin:10px}
   #desk:has(#viewport) #pageTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}

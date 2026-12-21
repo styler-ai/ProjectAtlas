@@ -89,6 +89,16 @@ impl Checkout {
             .as_ref()
             .map_or("main", Registration::alias)
     }
+
+    /// A local display label only. Never expose the parent path or infer a Git branch.
+    fn name(&self) -> Option<&str> {
+        self.root.file_name()?.to_str().filter(|name| {
+            !name.trim().is_empty()
+                && !name.chars().any(|c| {
+                    c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                })
+        })
+    }
 }
 
 /// Admit only the current checkout and explicitly selected registered siblings.

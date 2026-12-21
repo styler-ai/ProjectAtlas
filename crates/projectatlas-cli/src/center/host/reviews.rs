@@ -4,11 +4,13 @@
 use super::{ACTIVITY_LIFETIME, Checkout, CliError, Lane, http, random, wrong_checkout};
 use crate::{architecture::PreparedReview, center::live::verified_model};
 use projectatlas_core::{
-    architecture::{ReviewAction, ReviewRequest, Reviewer},
+    architecture::{Boundary, ReviewAction, ReviewRequest, Reviewer},
     graph::ProjectInstanceId,
     memory::{MemoryKey, MemoryRevision},
 };
-use projectatlas_service::architecture::{ReviewAdmission, ReviewAuthority, prepare_review};
+use projectatlas_service::architecture::{
+    ReviewAdmission, ReviewAuthority, ReviewState, inspect_review, prepare_review,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -30,7 +32,7 @@ enum Grant {
     Guide {
         /// Public lane ID, separate from the recipient credential.
         session: String,
-        /// Allow a single request to highlight the shared subject.
+        /// Allow one highlight on the approved subject or its chosen connection.
         navigate: bool,
     },
     /// An admitted recipient may claim or assess the shared question.
@@ -44,11 +46,24 @@ enum Grant {
     Verifier,
 }
 
+/// One additional relationship explicitly chosen in the sharing dialog.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Connection {
+    /// Stable relationship selected by the reader.
+    subject: MemoryKey,
+    /// Revision visible at consent.
+    revision: MemoryRevision,
+}
+
 /// Safe to return to the supervisor only after the window opts in.
 #[derive(Serialize)]
 struct Context {
     /// None selects review consent. A selection grant can only add the chosen highlight.
     highlight_allowed: Option<bool>,
+    /// Replaces the highlight target, never the reader's selection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    connection: Option<Connection>,
     /// Random display identifier for this exact review request.
     window: String,
     /// Graph and model revision observed by the window.
@@ -130,6 +145,8 @@ enum Action {
     Share {
         /// Explicit selection sharing, separate from a review grant.
         highlight_allowed: Option<bool>,
+        /// Optional adjacent relationship, only for a highlight grant.
+        connection: Option<Connection>,
         /// Exact model displayed by the reader.
         model: String,
         /// Selected component or relationship.
@@ -262,18 +279,17 @@ impl Windows {
         match action {
             Action::Share {
                 highlight_allowed,
+                connection,
                 model,
                 subject,
                 revision,
             } if actor.is_none() && windows.len() < 16 => {
+                if connection.is_some() && highlight_allowed != Some(true) {
+                    return Err(wrong_checkout());
+                }
                 let store = checkout.store()?;
                 verified_model(checkout, &store, &model)?;
-                let detail = projectatlas_service::architecture::inspect_review(
-                    &store,
-                    &subject,
-                    None,
-                    crate::architecture::now()?,
-                )?;
+                let detail = inspect_review(&store, &subject, None, crate::architecture::now()?)?;
                 store.finish_index_read_snapshot()?;
                 if detail.revision != revision {
                     return Err(wrong_checkout());
@@ -287,6 +303,7 @@ impl Windows {
                     highlight: None,
                     context: Context {
                         highlight_allowed,
+                        connection,
                         window,
                         model,
                         subject,
@@ -324,22 +341,46 @@ impl Windows {
                     };
                     store.require_active_assignment(&agent.target, agent.assignment_revision)?;
                     if let Grant::Guide { navigate, .. } = &grant {
-                        let detail = projectatlas_service::architecture::inspect_review(
-                            &store,
-                            &row.context.subject,
-                            None,
-                            crate::architecture::now()?,
-                        )?;
+                        let now = crate::architecture::now()?;
+                        let detail = inspect_review(&store, &row.context.subject, None, now)?;
                         if detail.revision != row.context.revision {
                             return Err(wrong_checkout());
                         }
                         let generation = detail.generation;
                         let selection = detail.shared_summary(&store, &agent)?;
-                        let diagram = crate::center::architecture::shared_view(&selection);
-                        row.selection =
-                            Some(json!({"window":window,"project_instance":checkout.project,
+                        let connection = if let Some(target) = &row.context.connection {
+                            let edge = inspect_review(&store, &target.subject, None, now)?
+                                .shared_summary(&store, &agent)?;
+                            if !navigate
+                                || edge.revision != target.revision
+                                || !matches!(selection.boundary, Boundary::Component { .. })
+                                || !matches!(&edge.boundary, Boundary::Relationship { from, to }
+                                    if from == &selection.subject || to == &selection.subject)
+                                || [selection.state, edge.state].iter().any(|state| {
+                                    matches!(
+                                        state,
+                                        ReviewState::MissingEvidence
+                                            | ReviewState::NeedsReassessment
+                                    )
+                                })
+                            {
+                                return Err(wrong_checkout());
+                            }
+                            Some(edge)
+                        } else {
+                            None
+                        };
+                        let diagram = crate::center::architecture::shared_view(
+                            &selection,
+                            connection.as_ref(),
+                        );
+                        let mut data = json!({"window":window,"project_instance":checkout.project,
                             "generation":generation,"model":row.context.model,"selection":selection,
-                            "navigate":navigate,"diagram":diagram}));
+                            "navigate":navigate,"diagram":diagram});
+                        if let Some(edge) = connection {
+                            data["connection"] = json!(edge);
+                        }
+                        row.selection = Some(data);
                     }
                 }
                 store.finish_index_read_snapshot()?;
@@ -366,9 +407,16 @@ impl Windows {
                 }
                 row.guide(checkout, Some(bearer), navigation.is_some())?;
                 if let Some(nav) = navigation {
+                    let (subject, revision) = row
+                        .context
+                        .connection
+                        .as_ref()
+                        .map_or((&row.context.subject, row.context.revision), |edge| {
+                            (&edge.subject, edge.revision)
+                        });
                     if nav.model != row.context.model
-                        || nav.subject != row.context.subject
-                        || nav.revision != row.context.revision
+                        || &nav.subject != subject
+                        || nav.revision != revision
                     {
                         return Err(wrong_checkout());
                     }

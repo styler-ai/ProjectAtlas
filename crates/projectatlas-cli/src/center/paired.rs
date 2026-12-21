@@ -39,7 +39,7 @@ pub(crate) enum CenterCommand {
         #[arg(long)]
         session: String,
     },
-    /// Highlight the shared selection and wait for the originating window to render it.
+    /// Highlight the approved selection or connection and wait for its window to render it.
     Navigate {
         /// Public ID of the explicitly shared window.
         #[arg(long)]

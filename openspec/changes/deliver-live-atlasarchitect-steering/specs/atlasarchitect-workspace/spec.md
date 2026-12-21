@@ -29,6 +29,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** an agent publishes an evidence-backed model and the reader corrects a mapping in the host conversation
 - **THEN** show the model immediately and update the authorized mapping in both windows without moving the reader. Keep provenance and review state in the inspector. Do not put review labels on every card, require routine approvals or count proposals as findings in Architecture Monitor. Preserve a conflicting reviewed decision until an authorized change is confirmed.
 
+#### Scenario: Point to a connection without changing the selection
+
+- **WHEN** a reader selects a component and explicitly allows one connected relationship as the highlight target
+- **THEN** check both revisions, evidence and assignment before sharing. Only the named relationship can be highlighted. Confirm it after rendering in the authorized window and keep the selection and cameras unchanged. Reject unrelated, expired or changed targets. Apply the same restrictions to the local CLI and embedded renderer.
+
 #### Scenario: Agent activity
 
 - **WHEN** a lead and workers share Orders across worktrees and one moves or expires
@@ -95,10 +100,20 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** the user changes date range or worktree coverage
 - **THEN** reconcile accessible charts, table and inspector against Rust overview and gross trend with signed estimates, missing origins and sync time.
 
+#### Scenario: Focused workspace
+
+- **WHEN** the reader opens any view on a desktop or in a narrow window
+- **THEN** give the main content priority. Keep navigation, the selected scope and actionable warnings visible. Reveal evidence, revisions, agent lists and secondary actions on demand. Preserve keyboard access, focus, selection and reading position across a live update.
+
 #### Scenario: Center identity
 
 - **WHEN** the local or embedded header appears in a light or dark theme
 - **THEN** show Ani in the original README colors beside AtlasArchitect when space permits. Expose one accessible product name. Preserve navigation and project controls in narrow windows and when artwork is unavailable.
+
+#### Scenario: Real project scope
+
+- **WHEN** a reader switches checkouts, opens a plain directory without Git or loses access to a worktree
+- **THEN** the header and diagram resolve the same permitted scope. Show the real project name or safe directory label. Omit unknown branch or project type information. Never substitute example project names, categories, counts or architecture from the mockup.
 
 #### Scenario: Portable themes
 

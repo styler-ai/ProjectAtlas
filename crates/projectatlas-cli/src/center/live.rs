@@ -466,7 +466,10 @@ fn summary(checkout: &Checkout, known: &Value, selected: bool) -> Value {
     }
     let frame = live.latest.lock().ok().and_then(|f| f.clone());
     let failure = live.failure.lock().ok().and_then(|state| *state);
-    let mut output = json!({"alias":checkout.alias(),"status":failure.unwrap_or("Reconciling")});
+    let mut output = json!({
+        "alias":checkout.alias(), "checkout":checkout.name(),
+        "status":failure.unwrap_or("Reconciling")
+    });
     if let Some(frame) = frame.filter(|f| {
         failure.is_none()
             && f.confirmed.elapsed() < Duration::from_secs(2)

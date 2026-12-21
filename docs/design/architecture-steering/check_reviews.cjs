@@ -4,8 +4,8 @@ const checkout=require("./checkout.cjs");
 const { chromium }=require("playwright");
 const { startCenter,recipient }=require("../../../plugins/projectatlas/scripts/center-host.cjs");
 const {execFileSync,spawnSync}=require("node:child_process");
-const {writeFileSync,rmSync}=require("node:fs");
-const {join}=require("node:path");
+const {readFileSync,writeFileSync,rmSync}=require("node:fs");
+const {basename,join}=require("node:path");
 const assert=require("node:assert/strict");
 
 async function check(){
@@ -40,6 +40,12 @@ async function check(){
       await button(page,"Architecture").click();
       await page.locator('[data-key="@reference"]').click();
       await button(page,"Review with host").waitFor();
+      const picker=page.getByRole("combobox",{name:"Worktree"});
+      assert.equal(await picker.inputValue(),"main");
+      assert.equal(await picker.locator("option:checked").textContent(),basename(cwd));
+      assert.equal(await page.locator("nav .brand img").evaluate(img=>img.naturalWidth),96);
+      assert.equal(await page.locator(".entity small").count(),0);
+      assert.doesNotMatch(await page.locator(".connector").getAttribute("aria-label"),/Pending review|In review/);
       assert.equal(await page.locator(".entity").count(),3);
       assert.equal(await page.locator(".connector").count(),1);
       const link=await page.locator('[data-key="@reference"]').boundingBox();
@@ -51,20 +57,29 @@ async function check(){
     }
   };
   const visible=async label=>Promise.all(tabs.map(page=>inspector(page).getByText(label,{exact:true}).first().waitFor()));
-  async function checkGuidance(lane,detail) {
+  const camera=tab=>tab.locator(".diagram").first().evaluate(el=>el.style.transform);
+  function guidance(lane) {
     const {binding}=lane;
     let sequence=0;
-    const [page,other]=tabs;
-    const pair=async navigate=>{
-      await lane.observe({sequence:++sequence,status:"active",file:"orders.cjs",current:"Compare contract",open:[]});
+    const [page]=tabs;
+    const observe=(file="orders.cjs",current="Compare contract")=>lane.observe({sequence:++sequence,status:"active",file,current,open:[]});
+    const requestGrant=async(navigate,connection)=>{
+      await observe();
       await button(page,"Share selection").click();
       if(navigate) await page.getByLabel("Allow one highlight in this window").check();
+      if(connection) await page.getByRole("combobox",{name:/Highlight target/}).selectOption(connection);
       await button(page,"Share selection now").click();
       await page.getByText(/Waiting for host approval/).waitFor();
       const [context]=await server.reviews();
-      const grant={role:"guide",session:binding.session,navigate};
       assert.equal(context.highlight_allowed,navigate);
+      assert.equal(context.connection?.subject,connection);
+      return context;
+    };
+    const pair=async(navigate,connection)=>{
+      const context=await requestGrant(navigate,connection);
+      const grant={role:"guide",session:binding.session,navigate};
       await assert.rejects(server.grant(context.window,{role:"architect"}));
+      if(connection) await assert.rejects(server.grant(context.window,{...grant,navigate:false}));
       if(!navigate)await assert.rejects(server.grant(context.window,{...grant,navigate:true}));
       await server.grant(context.window,grant);
       await page.getByText(navigate?/Selection and highlight/:/Selection only/).waitFor();
@@ -82,6 +97,61 @@ async function check(){
       assert.equal(stdout,"");
       return null;
     };
+    return {requestGrant,pair,command,observe};
+  }
+  async function checkConnection(lane) {
+    const {pair,command}=guidance(lane);
+    const [page,other]=tabs;
+    const orders=page.locator('.entity[data-key="orders"]');
+    await orders.click();
+    const window=await pair(true,"reference");
+    const context=command(window);
+    const {model,selection,connection}=context;
+    assert.equal(selection.subject,"orders");
+    assert.equal(selection.revision,inspect("orders").revision);
+    assert.equal(connection.subject,"reference");
+    assert.deepEqual(connection.boundary,{kind:"relationship",from:"orders",to:"payments"});
+    assert.equal(connection.evidence_revision,inspect().evidence_revision);
+    const navigation={request_id:"show-path",model,subject:connection.subject,revision:connection.revision};
+    assert.equal(command(window,{...navigation,revision:"0"}),null);
+    assert.equal(command(window,{...navigation,subject:selection.subject,revision:selection.revision}),null);
+    assert.equal(command(window,{...navigation,subject:"inventory"}),null);
+    const before=await Promise.all(tabs.map(camera));
+    const receipt=command(window,navigation);
+    assert.deepEqual(receipt,{window,navigation,rendered:true});
+    assert.equal(await orders.getAttribute("aria-pressed"),"true");
+    assert.equal(await page.locator('[data-key="@reference"].guided').count(),1);
+    assert.equal(await other.locator(".guided").count(),0);
+    assert.deepEqual(await Promise.all(tabs.map(camera)),before);
+    await require("./embedded.cjs")({browser,exe,cwd,binding:lane.binding,window,expected:context,receipt,
+      revoke:()=>server.revoke(window)});
+    await page.locator("dialog.paired").waitFor({state:"detached"});
+    assert.equal(command(window),null);
+    await page.locator('[data-key="@reference"]').click();
+    console.log("Verified CLI and embedded connection grant while Orders stays selected");
+  }
+  async function checkGuidance(lane,detail) {
+    const {binding}=lane;
+    const {requestGrant,pair,command,observe}=guidance(lane);
+    const [page,other]=tabs;
+    const refusePath=async state=>{
+      assert.equal(inspect().state,state);
+      await page.locator('.entity[data-key="orders"]').click();
+      const stale=await requestGrant(true,"reference");
+      await assert.rejects(server.grant(stale.window,{role:"guide",session:binding.session,navigate:true}));
+      assert.equal(command(stale.window),null);
+      assert.equal(command(stale.window,{...stale.connection,model:stale.model,request_id:"not-granted"}),null);
+      await button(page,"Stop sharing").click();
+      await page.locator('[data-key="@reference"]').click();
+    };
+    const contract=join(cwd,"payment-api.md"), originalContract=readFileSync(contract);
+    rmSync(contract);
+    await visible("Evidence missing · r"+detail.revision);
+    await refusePath("missing_evidence");
+    writeFileSync(contract,originalContract);
+    await visible("Needs reassessment · r"+detail.revision);
+    await refusePath("needs_reassessment");
+    detail=inspect();
     const selection=await pair(false);
     const {window,model,selection:summary,project_instance,generation,navigate}=command(selection);
     assert.equal(window,selection);
@@ -107,8 +177,7 @@ async function check(){
     await page.unroute("**/api",checking);
     await page.locator("#health").filter({hasText:"Current"}).waitFor();
     assert.ok(await button(page,"Stop sharing").isVisible(),"A recheck of the same model revoked the selection");
-    await lane.observe({sequence:++sequence,status:"active",file:"orders.cjs",current:"Compare contract",open:[]});
-    const camera=tab=>tab.locator(".diagram").first().evaluate(el=>el.style.transform);
+    await observe();
     const before=await Promise.all(tabs.map(camera));
     assert.equal(command(guide,undefined,{...binding,key:"0".repeat(64)}),null);
     assert.equal(command(guide,{...nav,subject:"inventory"}),null);
@@ -124,7 +193,7 @@ async function check(){
     assert.equal(await other.locator(".guided").count(),0);
     assert.deepEqual(await Promise.all(tabs.map(camera)),before);
     const original=await page.locator('[data-key="@reference"]').elementHandle();
-    await lane.observe({sequence:++sequence,status:"active",file:"payments.cjs",current:"Compare responder",open:[]});
+    await observe("payments.cjs","Compare responder");
     await page.waitForFunction(old=>!old.isConnected,original);
     await original.dispose();
     assert.equal(await page.locator('[data-key="@reference"].guided').count(),1);
@@ -172,7 +241,10 @@ async function check(){
     await button(page,"Review with host").click();
     await button(page,"Share this review").click();
     const modal=page.getByRole("dialog",{name:"Share review"});
-    await modal.getByText(/Waiting for host approval/).waitFor();
+    await modal.getByText(/Waiting for host approval/).waitFor().catch(async error=>{
+      console.error("Review status",await modal.locator("[role=status]").textContent({timeout:500}));
+      throw error;
+    });
     const rows=await server.reviews();
     assert.equal(rows.length,1);
     const [context]=rows;
@@ -277,7 +349,12 @@ async function check(){
     const inventory=inspect("inventory"),payments=inspect("payments");
     assert.deepEqual(pending("--after-path",first.next_after_path).unassigned.map(row=>row.path),extra.slice(24));
     update(inspect(),"claim-first",{action:"claim"});
+    // Read the same model before any listener, browser or embedded server exists.
+    const headless=cli(["architecture","overview"]);
+    assert.equal(headless.project_instance,project_instance);
+    assert.equal(headless.subjects.find(row=>row.subject==="orders").revision,inspect("orders").revision);
     await launch();
+    await checkConnection(await server.admit(target,assigned.revision));
     await visible("In review · r5");
     const graph=await tabs[0].locator("#health").innerText();
     update(inspect(),"assess-first",report("Both services reject blank input"));

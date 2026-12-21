@@ -59,7 +59,13 @@ module.exports=async function checkEmbedded({browser,exe,cwd,binding,window,expe
     await frame.locator('[data-key="@reference"]').waitFor();
     assert.equal(await frame.locator(".entity").count(),2);
     assert.equal(await frame.locator(".connector").count(),1);
+    if(expected.connection) {
+      assert.equal(await frame.locator('[data-key="orders"][aria-pressed=true]').count(),1);
+      assert.equal(await frame.locator('[data-key="payments"]').count(),1);
+    }
     assert.equal(await frame.locator("nav:visible").count(),0);
+    assert.equal(await frame.locator("#bar .brand img").evaluate(img=>img.naturalWidth),96);
+    assert.ok(!resource.text.includes(require("node:path").basename(cwd)));
     assert.ok(!(await frame.locator("body").innerText()).includes("Inventory"));
     await frame.getByRole("button",{name:"Full screen"}).click();
     await frame.getByRole("button",{name:"Return to chat"}).waitFor();

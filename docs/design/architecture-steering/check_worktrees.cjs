@@ -433,6 +433,7 @@ async function check(){
     await rows.nth(1).waitFor();
     await rows.filter({hasText:"feature"}).click();
     const picker=page.getByRole("combobox",{name:"Worktree"});
+    assert.deepEqual(await picker.locator("option").allTextContents(),["main · control","feature"]);
     assert.equal(await picker.inputValue(),"feature");
     await page.getByRole("button",{name:"Architecture",exact:true}).click();
     const owner=page.locator(".entity[data-key=owner]");

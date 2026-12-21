@@ -121,7 +121,7 @@ fn project(
             })?;
             let rows = render_classified_ranked_file_rows(&matches[..matches.len().min(12)]);
             Ok(serde_json::to_string(&json!({
-                "checkout": checkout.root.file_name().and_then(|n| n.to_str()),
+                "checkout": checkout.name(),
                 "project_path": checkout.root.to_str().ok_or_else(||invalid("non_utf8_root"))?,
                 "project":checkout.project, "snapshot":id, "files":rows, "truncated":matches.len()>12,
             }))?)
@@ -185,7 +185,7 @@ fn project(
                         control.check(IndexWorkStage::ScanFinalization)?;
                         Ok(serde_json::to_string(
                             &json!({"snapshot":id,"analysis":report,
-                                "checkout":checkout.root.file_name().and_then(|n|n.to_str()),
+                                "checkout":checkout.name(),
                                 "project":checkout.project,
                                 "project_path":checkout.root.to_str().ok_or_else(||invalid("non_utf8_root"))?,
                             }),
@@ -205,7 +205,7 @@ fn project(
                     Ok(serde_json::to_string(
                         &json!({"snapshot":id, "graph":page,
                             "focus":eligibility.get(..=page.rows.len()),
-                            "checkout":checkout.root.file_name().and_then(|n|n.to_str()),
+                            "checkout":checkout.name(),
                             "project":checkout.project,
                             "project_path":checkout.root.to_str().ok_or_else(||invalid("non_utf8_root"))?,
                         }),
