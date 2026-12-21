@@ -108,7 +108,7 @@ GitHub access is optional. A parent can supply `readIssue: adapter.githubIssues(
 
 ## Repeat the browser checks
 
-Use a native candidate, Node and a checkout containing the matching catalog and plugin. Install the locked Playwright dependency and Chromium shell in the test directory. Export `PROJECTATLAS_NATIVE` with the absolute path of the installed `projectatlas` or `projectatlas.exe` file. The checks use this runtime directly and never select an executable from the command line. The density, graph, recovery and fanout checks accept an optional `--screenshot` output path. Use a directory for density. Run these checks from the repository root in Bash.
+Use a native candidate, Node and a checkout containing the matching catalog and plugin. Install the locked Playwright dependency and Chromium shell in the test directory. Export `PROJECTATLAS_NATIVE` with the absolute path of the installed `projectatlas` or `projectatlas.exe` file. Use the physical path to the runtime. Each check launches the fixed filename in that directory only if the expected path matches. The density, graph, recovery and fanout checks accept an optional `--screenshot` output path. Use a directory for density. Run these checks from the repository root in Bash.
 
 ```bash
 set -e
@@ -118,11 +118,15 @@ set -e
   npm run install-browser
   node check_process.cjs
 )
-for check in browser_exit camera density workspace reviews worktrees recovery platform graph heartbeat handoff
-do
-  node "docs/design/architecture-steering/check_$check.cjs"
-done
-node docs/design/architecture-steering/check_fanout.cjs --graph-only
+(
+  suite="$PWD/docs/design/architecture-steering"
+  cd -P -- "$(dirname "${PROJECTATLAS_NATIVE:?select an installed runtime}")"
+  for check in browser_exit camera density workspace reviews worktrees recovery platform graph heartbeat handoff
+  do
+    node "$suite/check_$check.cjs"
+  done
+  node "$suite/check_fanout.cjs" --graph-only
+)
 ```
 
 To test the installer path after that setup, run `PROJECTATLAS_TEST_CENTER_BROWSER=1 cargo test --locked -p projectatlas-cli plugin_installer_writes_real_harness_configs --test e2e_delivery`. The test selects the native executable from the generated host configuration and runs the same browser checks. Release rehearsal runs those checks from the packaged CLI contract against the digest-verified executable on each platform. The installer process supervisor gives each check three minutes and retires its process group or Windows job on exit. The staged npm check also exercises the local server with the materialized executable. These checks cover automated fixture actors. Verify live host delivery separately with a real parent and child.

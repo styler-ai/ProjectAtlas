@@ -24170,7 +24170,10 @@ fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> 
             .to_path_buf(),
         None => workspace_root()?,
     };
-    let suite = workspace_root.join("docs/design/architecture-steering");
+    // Node's entry point loader rejects extended Windows drive paths.
+    let suite = std::path::absolute(workspace_root.join("docs/design/architecture-steering"))?;
+    let installed = executable.canonicalize()?;
+    let runtime_dir = installed.parent().ok_or("runtime has no parent")?;
     for script in [
         "check_browser_exit.cjs",
         "check_graph.cjs",
@@ -24188,11 +24191,11 @@ fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> 
         let mut command = StdCommand::new("node");
         command
             .arg(suite.join(script))
-            .env("PROJECTATLAS_NATIVE", executable);
+            .env("PROJECTATLAS_NATIVE", &installed);
         if script == "check_fanout.cjs" {
             command.arg("--graph-only");
         }
-        command.current_dir(&workspace_root).stdin(Stdio::null());
+        command.current_dir(runtime_dir).stdin(Stdio::null());
         // Use the installer process group or Windows job on every return path,
         // including an early parent exit while the local server is still alive.
         let output = wait_for_plugin_installer_output(

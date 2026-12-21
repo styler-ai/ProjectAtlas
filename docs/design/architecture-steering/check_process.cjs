@@ -38,7 +38,8 @@ function checkRuntimeSelection(){
   try {
     delete process.env.PROJECTATLAS_NATIVE;
     assert.throws(()=>browserCheck(),/PROJECTATLAS_NATIVE/);
-    for(const invalid of ["projectatlas",process.execPath]){
+    const other=require("node:path").join(__dirname,"elsewhere",process.platform==="win32"?"projectatlas.exe":"projectatlas");
+    for(const invalid of ["projectatlas",process.execPath,other]){
       process.env.PROJECTATLAS_NATIVE=invalid;
       assert.throws(()=>browserCheck(),/PROJECTATLAS_NATIVE/);
     }
