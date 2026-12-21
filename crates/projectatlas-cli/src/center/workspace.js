@@ -60,7 +60,7 @@ if (token || embedded) {
   for(const container of [surface,canvas,rail]) container.addEventListener("click",event=>{
     // Resizing the diagram between the two clicks would move the branch
     // out from under the pointer. The inspector remains available on demand.
-    if(event.detail && event.target.closest("button")?.ondblclick) return;
+    if(container===rail && page===2 || event.detail && event.target.closest("button")?.ondblclick) return;
     if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric,.networkFile,.networkEdge)"))
       expandDetails(true);
   },true);
@@ -170,6 +170,8 @@ if (token || embedded) {
     if (drag && (!refresh || viewKey!==drag.key || !byId("viewport"))) stopDrag();
     sharedSelection?.reconcile();
     if (page===2) {
+      graphPeople=agentList();
+      updateActivityTimes();
       if (live()) await load(currentRequest(),false);
       else reconcileGraph();
     }
@@ -184,7 +186,7 @@ if (token || embedded) {
     if (!graphView(current) || !live() || current.snapshot===here().revision) return current;
     return {...current,snapshot:here().revision,cursor:undefined};
   }
-  function reconcileGraph() {
+  function reconcileGraph(redraw=false) {
     const revision = here().revision;
     if (byId("source").open && (!live() || sourceRevision!==revision)) byId("source").close();
     if (pendingRead && (!live() || pendingRead.revision!==revision)) {
@@ -195,6 +197,8 @@ if (token || embedded) {
       cancelRead();
     }
     if (page!==2) return;
+    if(redraw || !live()) graphPeople=agentList();
+    updateActivityTimes();
     if (!live()) {
       if(document.hidden || here().status!=="Reconciling") graphRetry=null;
       suspendGraph("Historical · waiting for checkout verification");
@@ -206,12 +210,20 @@ if (token || embedded) {
       }
       trail.length = 0;
       load(currentRequest(),false,true);
-    }
+    } else if(redraw) graphActivity();
   }
   function setup() {
     initialized = true;
     openMap = mapSource;
     graphContext = () => live() ? here().revision : null;
+    graphActivity=markGraph;
+    pauseGraph=()=>{if(page===2 && following)stopFollowing();};
+    byId("refresh").after(graphFollow);
+    canvas.addEventListener("pointerdown",e=>{if(!e.target.closest("button,path"))pauseGraph();});
+    canvas.addEventListener("wheel",e=>{if(!e.ctrlKey && !e.metaKey)pauseGraph();},{passive:true});
+    canvas.addEventListener("keydown",e=>{
+      if([" ","PageUp","PageDown","Home","End","ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key))pauseGraph();
+    });
     document.body.classList.add("center");
     nav.hidden = byId("bar").hidden = false;
     pages.forEach((name,i)=>{
@@ -373,7 +385,7 @@ if (token || embedded) {
          here().compacted!==prior?.compacted || here().model!==prior?.model))
         timeline.refresh();
       health();
-      reconcileGraph();
+      reconcileGraph(redraw);
       clearTimeout(expiry);
       const until = Math.min(...scopes.filter(s=>s.status==="Current").map(s=>s.until));
       if (Number.isFinite(until)) expiry=setTimeout(expire,Math.max(1,Math.ceil(until-performance.now())));
@@ -450,6 +462,7 @@ if (token || embedded) {
       item.classList.remove("followed");
       item.removeAttribute("aria-description");
     }
+    if(page===2){savedGraph=null;markGraph();return;}
     const follow=tools.querySelector(".followAgent");
     if(follow) {
       follow.textContent="Follow agent";
@@ -483,7 +496,7 @@ if (token || embedded) {
       show(page);
       if(page===0 && next.root) expandDetails(true);
       byId("desk").querySelector(".rosterControls select")?.focus({preventScroll:true});
-      if(page===1) rail.querySelector(".rosterControls select")?.focus({preventScroll:true});
+      if(page===1 || page===2) rail.querySelector(".rosterControls select")?.focus({preventScroll:true});
     }
     return rosterControls(model,apply,group=>{byWorktree=group;apply(null);});
   }
@@ -1251,6 +1264,78 @@ if (token || embedded) {
     modal.showModal();
     note.focus();
   }
+  let graphPeople=[],savedGraph;
+  const graphFollow=button("Follow agent",()=>{
+    if(following){
+      const prior=savedGraph;
+      stopFollowing();
+      if(prior?.camera && prior.camera===drawing?.camera && !prior.camera.list){
+        Object.assign(prior.camera,{x:prior.x,y:prior.y});
+        drawing.paint();
+      } else if(prior?.view===current && prior.layout===current?.view?.layout && !canvas.querySelector(".networkPlot"))
+        canvas.scrollTo(prior.x,prior.y);
+      return;
+    }
+    if(!live())return;
+    if(!wide.matches)rail.open=false;
+    following=true;
+    markGraph();
+  },"followAgent");
+  graphFollow.hidden=true;
+
+  // Join only the current, visible roster to exact indexed file identities.
+  // A symbol needs the same verified declaration as the architecture overlay.
+  function markGraph(){
+    if(page!==2)return;
+    const verified=live() && renderedRevision===here().revision && !canvas.inert && here().activityId!==undefined;
+    const selected=graphPeople.find(item=>item.key===agent);
+    if(verified && (!selected || selected.status==="idle"))following=false;
+    const workers=new Map();
+    if(verified)for(const item of graphPeople){
+      const event=item.a?.event;
+      if(item.status!=="active" || !event?.file || event.symbol && !activityTargets(item)?.length)continue;
+      if(!workers.has(event.file))workers.set(event.file,[]);
+      workers.get(event.file).push(item);
+    }
+    let marker;
+    for(const node of canvas.querySelectorAll("[data-graph-file]")){
+      const {graphFile,graphSymbol}=node.dataset;
+      const active=node.hidden?[]:(workers.get(graphFile)||[]).filter(item=>!graphSymbol || item.a.event.symbol===graphSymbol);
+      const tracked=active.includes(selected);
+      if(tracked)marker??=node;
+      node.classList.toggle("activity",active.length>0);
+      node.classList.toggle("followed",following && tracked);
+      if(active.length){
+        node.dataset.workers=active.length;
+        node.setAttribute("aria-description",(following && tracked?"Following "+selected.row.target.agent_instance+" · ":"")+"Active · "+active.map(item=>item.row.target.agent_instance).join(", "));
+      } else {
+        delete node.dataset.workers;
+        node.removeAttribute("aria-description");
+      }
+    }
+    const lane=rail.querySelector('.lane[aria-pressed=true]');
+    lane?.classList.toggle("followed",following && !!marker);
+    graphFollow.hidden=!selected || !current || !graphView(current);
+    graphFollow.disabled=!marker && !following;
+    graphFollow.setAttribute("aria-pressed",String(following));
+    updateLabel(graphFollow,following?(marker?"Following":"Follow paused"):"Follow agent");
+    graphFollow.title=selected?selected.row.target.agent_instance:"";
+    graphFollow.setAttribute("aria-description",graphFollow.title);
+    if(!following){savedGraph=null;return;}
+    if(!marker)return;
+    const camera=marker.closest(".networkPlot") && drawing?.camera;
+    if(camera){
+      if(savedGraph?.camera!==camera)savedGraph={camera,x:camera.x,y:camera.y};
+      drawing.center();
+    } else {
+      const layout=current.view?.layout;
+      if(savedGraph?.view!==current || savedGraph.layout!==layout)
+        savedGraph={view:current,layout,x:canvas.scrollLeft,y:canvas.scrollTop};
+      const frame=canvas.getBoundingClientRect(),box=marker.getBoundingClientRect();
+      canvas.scrollBy(box.left-frame.left+(box.width-canvas.clientWidth)/2,box.top-frame.top+(box.height-canvas.clientHeight)/2);
+    }
+  }
+
   function agentList() {
     const model=rosterModel();
     const rows=model.visible;
@@ -1266,7 +1351,16 @@ if (token || embedded) {
       const {row,key,i,a,status}=item;
       const scope=scopes[i];
       const b=button("",()=>{
+        const same=i===slot;
         changeScope(i);
+        if(page===2){
+          agent=key;
+          following=false;
+          savedGraph=null;
+          if(!same)show(2);
+          else {graphPeople=agentList();markGraph();updateActivityTimes();}
+          return;
+        }
         clearProjection();
         // Before the first proposal page loads the lane still points into the authored diagram.
         if(!here().diagram && locate(item)) here().extra=null;
@@ -1277,9 +1371,12 @@ if (token || embedded) {
       },"lane");
       b.dataset.lane=key;
       b.setAttribute("aria-pressed",String(key===agent));
-      const target=locate(item);
-      const location=scope.status!=="Current"?"Historical":target?.view ||
-        (a?.targets?.[0]?.view || (a?.ambiguous?"Ambiguous":a?.event.file?"Unmapped":"No focus"));
+      const target=locate(item) ?? a?.targets?.[0];
+      const model=scope.extra?.catalog?.model || scope.catalog?.model;
+      const view=target && model?.views?.find(v=>v.id===target.view);
+      const label=view?.elements.find(el=>el.id===target.node)?.label;
+      const location=scope.status!=="Current"?"Historical":page===2?(a?.event.file || "No focus"):
+        label || (target?"Mapped":a?.ambiguous?"Ambiguous":a?.event.file?"Unmapped":"No focus");
       b.append(element("b",row.target.agent_instance),element("span",a?.event.current || "No task reported"),
         element("small",scope.alias+" · "+scope.status+" · "+location));
       const activity=element("small",status+" ");

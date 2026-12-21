@@ -126,7 +126,7 @@ Architecture explains intent. Graph shows actual relationships. Expose disagreem
 
 Frame the selected node and a connected result together before the first paint. For distinct one-hop neighbors with a shared relation, show the type and resolved count once. Preserve each reference, unresolved status and individual evidence control. Read only the selected page.
 
-Switch views without losing selection, filters, Follow or navigation history. Offer **Arrows** (Auto, Always, Off). Auto reveals direction on hover, keyboard focus or selection in Network and Focus and shows all directed edges in Dependencies. Keep direction in evidence.
+Switch views without losing selection, filters, Follow or navigation history. The graph reuses the visible roster and exact assignment session. File reports match the complete indexed path in this checkout. Symbol reports need a unique verified catalog declaration before marking that declaration or its containing file. On a missing match, preserve the current view and pause camera motion. Group filters never expand to find an agent. Offer **Arrows** (Auto, Always, Off). Auto reveals direction on hover, keyboard focus or selection in Network and Focus and shows all directed edges in Dependencies. Keep direction in evidence.
 
 **Required in RC2** · Offer interactive 3D with orbit, picking, zoom, reset and equivalent 2D fallback. Save named presets for filters, layout, arrows and styling across restarts. Let users size or color nodes by cluster, degree centrality or PageRank as appropriate. Show metric scope and coverage. Flag unresolved links, orphans and dead ends only with supporting evidence.
 

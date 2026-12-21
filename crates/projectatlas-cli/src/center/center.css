@@ -100,7 +100,12 @@ footer button+button{margin-left:0}
 .networkFile span{display:none;pointer-events:none;position:absolute;top:calc(50% + var(--rise));left:calc(50% + var(--shift));transform:translateX(-50%);max-width:145px;width:max-content;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;background:var(--theme-graph,#152a2a);border-radius:3px;padding:0 3px;color:var(--ink)}
 .networkFile:is(.named,:hover,:focus-visible,[aria-pressed=true]) span{display:block}
 .networkFile:is(:hover,:focus-visible,[aria-pressed=true]){z-index:100!important}
-.networkPlot.highlight .networkFile:not(.near){opacity:.42}
+.networkPlot.highlight .networkFile:not(.near,.activity){opacity:.42}
+#canvas .activity::after{content:attr(data-workers);position:absolute;top:-6px;right:-5px;border-radius:20px;min-width:16px;padding:1px 3px;background:var(--mint);color:var(--theme-graph,#152a2a);font-size:11px;text-align:center}
+#canvas .activity:not(.networkFile){position:relative}
+#canvas .followed{outline:2px solid var(--theme-follow,#85e2ff);outline-offset:3px}
+#canvas .networkFile.followed{z-index:101!important}
+#canvas .networkFile.followed span{display:block}
 .networkEdge{color:var(--mint)}
 @media(max-width:580px){.networkPlot{height:53vh}#networkTools select{max-width:47%;flex:1 1 105px}}
 

@@ -6,7 +6,7 @@ const token = embedded?"":location.hash.slice(1);
 if(!embedded)history.replaceState(null, "", "/");
 const trail = [];
 let slot = 0, renderedRevision, sourceRevision;
-let openGraphPresets, openMap, graphContext, graphRetry, pendingRead, networkCamera;
+let openGraphPresets, openMap, graphContext, graphRetry, pendingRead, networkCamera, graphActivity, pauseGraph;
 
 // View settings stay local. Apply them to a fresh read of the active checkout.
 function graphPresets(){
@@ -76,6 +76,7 @@ function suspendGraph(reason) {
   byId("networkTools").inert=true;
   byId("presets").hidden=true;
   byId("network").hidden=true;
+  graphActivity?.();
   state(reason,true);
 }
 function cancelRead() {
@@ -85,6 +86,7 @@ function cancelRead() {
 function reset() {
   for (const item of [canvas,inspector,byId("options"),byId("more"),byId("list")]) item.inert = false;
   drawing?.disconnect();
+  drawing=null;
   const bar=byId("networkTools");
   bar.inert=false;
   bar.replaceChildren();
@@ -231,6 +233,7 @@ async function load(request, remember = true, automatic = false) {
     if (controller === active) {
       pendingRead = null;
       byId("back").disabled = canvas.inert || !trail.length;
+      graphActivity?.();
     }
   }
 }
@@ -298,6 +301,8 @@ function nodeCard(node, focus) {
   const card = button(label(anchor), () => inspect(node),
     "node"+(node.classification === "documentation" ? " doc" : "")+(focus ? " focus" : ""));
   card.title = anchor.file;
+  card.dataset.graphFile=anchor.file;
+  if(anchor.name)card.dataset.graphSymbol=anchor.name;
   focusAction(card,anchor);
   card.prepend(element("small",node.classification+" · "+(anchor.symbol_kind || anchor.kind)));
   return card;
@@ -389,9 +394,11 @@ function graph(page) {
   const asList=!!view.list && page.rows.length>0;
   function redraw(){
     drawing?.disconnect();
+    drawing=null;
     canvas.replaceChildren();
     byId("preview").textContent="";
     graph(page);
+    graphActivity?.();
     canvas.focus({preventScroll:true});
   }
   toolbar.replaceChildren();

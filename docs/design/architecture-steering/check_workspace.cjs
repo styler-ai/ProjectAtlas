@@ -39,6 +39,8 @@ async function check() {
     write("spec.md","# Local specification\n");
     write("reader.ts",initial);
     write("next.ts","export function next() {}\n");
+    // Make the file list taller than the viewport to exercise scroll restoration.
+    for(let i=0;i<20;i++)write("sibling"+i+".ts","export const item = "+i+";\n");
     catalog();
     cli(["init"]);
     const state=cli(["memory","status"]);
@@ -326,7 +328,7 @@ async function check() {
       assert.equal(await page.locator(".entity.activity").count(),1);
       assert.equal(await page.locator("#details h2").textContent(),label);
       await page.locator("#details").getByText("reader.ts · read",{exact:true}).waitFor();
-      await lane.filter({hasText:"storage-worker"}).filter({hasText:"main · Current"}).waitFor();
+      await lane.filter({hasText:"storage-worker"}).filter({hasText:"main · Current · "+label}).waitFor();
     };
     await checkBoundary("reader","Reader");
     const systemCamera=await camera();
@@ -593,6 +595,105 @@ async function check() {
     await send(fresh.recipient,activity(fresh,1,"New assignment"));
     await send(fresh.recipient,{...claim,session:fresh.session,id:queued.id},403);
     await tabs[1].locator(".lane").filter({hasText:"New assignment"}).waitFor();
+    // Select the new session explicitly. Follow across views without changing
+    // the reader's evidence, reopening hidden filters or stealing another tab.
+    await button("Architecture").click();
+    const lanes=page.locator(".lanes");
+    if(!await lanes.evaluate(node=>node.open))await lanes.locator("summary").click();
+    await lanes.locator(".lane").filter({hasText:"New assignment"}).click();
+    await button("Follow agent").click();
+    await button("Code & Docs Graph").click();
+    await button("Network").click();
+    const point=file=>page.locator('.networkFile[title="'+file+'"]');
+    const trackedFile=file=>page.locator('#canvas .followed[data-graph-file="'+file+'"]');
+    const centered=async file=>{
+      const mark=trackedFile(file);
+      await mark.waitFor();
+      assert.match(await mark.getAttribute("aria-description"),/Following storage-worker/);
+      await page.waitForFunction(path=>{
+        const node=document.querySelector(".networkPlot .followed");
+        if(node?.dataset.graphFile!==path)return false;
+        const frame=node.parentElement.getBoundingClientRect(),box=node.getBoundingClientRect();
+        return Math.abs(box.left+box.width/2-frame.left-frame.width/2)<2 &&
+          Math.abs(box.top+box.height/2-frame.top-frame.height/2)<2;
+      },file);
+    };
+    const restoreCamera=async file=>{
+      await centered(file);
+      await button("Following").click();
+      const marker=point(file);
+      const position=()=>marker.evaluate(node=>[node.style.left,node.style.top]);
+      await marker.press("ArrowRight");
+      const manual=await position();
+      await button("Follow agent").click();
+      await centered(file);
+      assert.notDeepEqual(await position(),manual);
+      await button("Following").click();
+      assert.deepEqual(await position(),manual);
+      await button("Follow agent").click();
+      await centered(file);
+    };
+    await restoreCamera("reader.ts");
+    const entry=point("reader.ts");
+    await entry.click();
+    await button("Show details").click();
+    const evidence=page.locator("#inspector h2").first();
+    const selectedFile=await evidence.innerText();
+    assert.match(selectedFile,/reader.ts/);
+    const report=(sequence,file,symbol)=>send(fresh.recipient,{op:"activity",session:fresh.session,
+      event:{sequence,status:"active",file,symbol,current:"Check "+file,open:[]}});
+    await report(2,"next.ts");
+    await centered("next.ts");
+    assert.equal(await evidence.innerText(),selectedFile);
+    assert.equal(await point("reader.ts").getAttribute("aria-pressed"),"true");
+    assert.equal(await tracking.locator(".networkPlot:visible").count(),0);
+    await button("3D").click();
+    await centered("next.ts");
+    await page.getByRole("combobox",{name:"Content",exact:true}).selectOption("documentation");
+    await button("Follow paused").waitFor();
+    assert.equal(await page.locator("#canvas .activity").count(),0);
+    await page.getByRole("combobox",{name:"Content",exact:true}).selectOption("both");
+    await centered("next.ts");
+    await button("List view").click();
+    await trackedFile("next.ts").waitFor();
+    await button("Following").click();
+    const results=page.locator("#canvas");
+    const bottom=await results.evaluate(node=>{node.scrollTop=node.scrollHeight;return node.scrollTop;});
+    assert.ok(bottom>0);
+    await button("Follow agent").click();
+    await trackedFile("next.ts").waitFor();
+    assert.ok(await results.evaluate(node=>node.scrollTop)<bottom);
+    await button("Following").click();
+    assert.equal(await results.evaluate(node=>node.scrollTop),bottom);
+    await button("Follow agent").click();
+    await button("Graph view").click();
+    await report(3,"next.ts","unknown");
+    await button("Follow paused").waitFor();
+    assert.equal(await page.locator("#canvas .activity").count(),0);
+    await report(4,"reader.ts","read");
+    await centered("reader.ts");
+    await point("reader.ts").press("ArrowRight");
+    await button("Follow agent").waitFor();
+    assert.equal(await page.locator("#canvas .followed").count(),0);
+    await report(5,"next.ts");
+    await page.locator('.networkFile.activity[title="next.ts"]').waitFor();
+    assert.equal(await page.locator("#canvas .followed").count(),0);
+    await visibility(page,true);
+    assert.equal(await page.locator("#canvas .activity").count(),0);
+    await visibility(page,false);
+    await page.locator('.networkFile.activity[title="next.ts"]').waitFor();
+    await button("Follow agent").click();
+    await centered("next.ts");
+    await point("reader.ts").press("Shift+Enter");
+    await page.locator(".focusPlot").waitFor();
+    await restoreCamera("next.ts");
+    await page.getByLabel("Layout",{exact:true}).selectOption("dependencies");
+    await trackedFile("next.ts").waitFor();
+    await button("List view").click();
+    await trackedFile("next.ts").first().waitFor();
+    await send(fresh.recipient,{op:"activity",session:fresh.session,event:{sequence:6,status:"disconnected",open:[]}});
+    await button("Follow paused").waitFor();
+    assert.equal(await page.locator("#canvas .activity").count(),0);
     // POSIX permits namespace replacement even with an open SQLite handle.
     if(process.platform!=="win32") {
       renameSync(backup,database);

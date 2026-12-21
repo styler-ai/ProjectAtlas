@@ -76,8 +76,8 @@ function addArrow(svg){
 }
 
 function plotControls(stage,camera,paint){
-  const fit=button("Fit",()=>{Object.assign(camera,home);paint();},"");
-  function zoom(factor){camera.zoom=Math.max(.35,Math.min(8,camera.zoom*factor));paint();}
+  const fit=button("Fit",()=>{pauseGraph?.();Object.assign(camera,home);paint();},"");
+  function zoom(factor){pauseGraph?.();camera.zoom=Math.max(.35,Math.min(8,camera.zoom*factor));paint();}
   const minus=button("−",()=>zoom(1/1.3),""),plus=button("+",()=>zoom(1.3),"");
   minus.setAttribute("aria-label","Zoom out");plus.setAttribute("aria-label","Zoom in");
   stage.onwheel=event=>{
@@ -134,6 +134,24 @@ function linkPath(a,b,offset){
   return "M"+a.cx+" "+a.cy+" Q"+qx+" "+qy+" "+x+" "+y;
 }
 
+// Tracking translates the existing projection. It never picks an object, loads
+// another graph or changes the reader's zoom, orientation or selection.
+function observePlot(stage,camera,paint){
+  function center(){
+    const marker=stage.querySelector(".followed");
+    if(!marker || !stage.clientWidth)return;
+    const dx=stage.clientWidth/2-parseFloat(marker.style.left);
+    const dy=stage.clientHeight/2-parseFloat(marker.style.top);
+    if(Math.abs(dx)>.5 || Math.abs(dy)>.5){
+      camera.x+=dx; camera.y+=dy;
+      paint();
+    }
+  }
+  const observer=new ResizeObserver(()=>{paint();center();});
+  observer.observe(stage);
+  return {camera,center,paint,disconnect:()=>observer.disconnect()};
+}
+
 function drawNetwork({files,links,truncated},camera,actions) {
   const toolbar=byId("networkTools"),summary=byId("summary"),preview=byId("preview");
   const groups=[...new Set(files.flatMap(f=>f.group==null?[]:[f.group]))];
@@ -162,18 +180,18 @@ function drawNetwork({files,links,truncated},camera,actions) {
   if(files.some(file=>file.group==null)) groupOptions.push(["-","Unconnected in view"]);
   if(!groupOptions.some(([key])=>key===camera.group)) camera.group="";
   const group=chooser("Group",groupOptions,camera.group,value=>{
-    camera.group=value;camera.path=null;Object.assign(camera,home);render();describe();
+    camera.group=value;camera.path=null;Object.assign(camera,home);render();describe();graphActivity?.();
   });
   const metric=chooser("Size by",[["degree","Neighbors"],["rank","PageRank"]],camera.metric||"degree",value=>{
-    camera.metric=value;paint();
+    camera.metric=value;paint();graphActivity?.();
   });
   const arrows=arrowChooser(highlight);
-  const mode=button("3D",()=>{camera.orbit=!camera.orbit;render();},"");
+  const mode=button("3D",()=>{camera.orbit=!camera.orbit;render();graphActivity?.();},"");
   const [minus,plus,fit]=plotControls(stage,camera,paint);
   toolbar.append(group,metric,arrows,mode,minus,plus,fit);
   const swap=byId("list");
   swap.hidden=false;
-  swap.onclick=()=>{camera.list=!camera.list;render();};
+  swap.onclick=()=>{camera.list=!camera.list;render();graphActivity?.();};
   let hovered,selectedEdge,visible,shown;
   const active=i=>!camera.group || (files[i].group==null?"-":files[files[i].group].path)===camera.group;
   function describe(){
@@ -218,6 +236,7 @@ function drawNetwork({files,links,truncated},camera,actions) {
   const nodes=files.map((file,i)=>{
     const node=button("",()=>select(i),"networkFile");
     node.title=file.path;
+    node.dataset.graphFile=file.path;
     node.setAttribute("aria-label",file.path);
     node.append(element("span",fileLabel(i)));
     node.style.setProperty("--group",file.group==null?"var(--sub)":colors[groups.indexOf(file.group)%colors.length]);
@@ -344,7 +363,11 @@ function drawNetwork({files,links,truncated},camera,actions) {
       return;
     }
     if(camera.list){
-      for(const i of visible)canvas.append(button(files[i].path,()=>select(i),"result networkFileRow"));
+      for(const i of visible){
+        const row=button(files[i].path,()=>select(i),"result networkFileRow");
+        row.dataset.graphFile=files[i].path;
+        canvas.append(row);
+      }
       for(const n of shown)canvas.append(button(title(links[n]),()=>inspectLink(links[n]),"result networkEdge"));
       return;
     }
@@ -354,9 +377,7 @@ function drawNetwork({files,links,truncated},camera,actions) {
     paint();
   }
   render();describe();
-  const observer=new ResizeObserver(paint);
-  observer.observe(stage);
-  return observer;
+  return observePlot(stage,camera,paint);
 }
 
 // Preserve the inspected objects and edge controls when switching layouts.
@@ -458,7 +479,5 @@ function drawFocus(members,links,camera,toolbar){
   toolbar.append(arrowChooser(()=>highlight(picked)),...plotControls(stage,camera,paint));
   canvas.append(stage);
   paint();highlight(picked);
-  const observer=new ResizeObserver(paint);
-  observer.observe(stage);
-  return observer;
+  return observePlot(stage,camera,paint);
 }

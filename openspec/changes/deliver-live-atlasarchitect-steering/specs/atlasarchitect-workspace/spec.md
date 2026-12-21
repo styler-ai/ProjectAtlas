@@ -59,6 +59,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a current agent reports a file inside a closed branch on a different outline page
 - **THEN** resolve the file across the verified model. Mark the nearest visible ancestor and the matching outline entry without opening the branch. Withhold an ambiguous, stale or incomplete match. Keep the inspector and other windows independent. A manual pan, scrollbar, keyboard scroll or zoom pauses Follow. Stopping Follow offers a return to the previous camera.
 
+#### Scenario: Follow in Code and Docs Graph
+
+- **WHEN** a reader switches from Architecture to the file network, a local graph or its list with a selected agent
+- **THEN** preserve the selected assignment and Follow choice in this window. Match an active report only to visible, indexed identities in the same checkout and snapshot. Require a verified declaration for a symbol report. Keep file markers live with Follow off. Pause on hidden, stale or filtered targets. A manual camera gesture stops motion. Never change the reader's inspector, content filters or another window.
+
 #### Scenario: Context and memory
 
 - **WHEN** an authorized host reads a selection or an agent resumes

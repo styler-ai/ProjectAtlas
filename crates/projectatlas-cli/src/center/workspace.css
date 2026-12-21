@@ -121,7 +121,7 @@ nav .brand{margin:0 6px 22px}
 .diagram .entity.followed .workerCount,.followAgent[aria-pressed=true],.lane.followed b{color:var(--theme-follow,#85e2ff)}
 .entity.followed .workerCount:before{content:"Following · "}
 .outline .followed,.lanes .lane.followed{box-shadow:inset 3px 0 var(--theme-follow,#6edfff);background:var(--theme-trace,#1a3b4a)}
-.agentTask{background:none;border-color:transparent;text-align:left;max-width:min(100%,20rem);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agentTask{flex:1 1 11rem;min-width:0;background:none;border-color:transparent;text-align:left;max-width:min(100%,20rem);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .agentTask small{overflow:hidden;text-overflow:ellipsis}
 .agentRow[aria-pressed=true]{background:var(--theme-select,#2c4945);box-shadow:inset 4px 0 var(--mint)}
 #details summary{cursor:pointer;padding:8px 6px;border-radius:4px}
