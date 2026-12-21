@@ -10,7 +10,10 @@ use projectatlas_core::architecture::{
     Reviewer,
 };
 use projectatlas_core::graph::ProjectInstanceId;
-use projectatlas_core::memory::{MemoryContractError, MemoryKey, MemoryReference, MemoryRevision};
+use projectatlas_core::memory::{
+    MemoryAssignmentProjection, MemoryAssignmentSelector, MemoryContractError, MemoryKey,
+    MemoryReference, MemoryRevision,
+};
 use projectatlas_core::{IndexGeneration, IndexWorkControl, NodeKind, Purpose, PurposeStatus};
 use projectatlas_db::architecture::{ChangedPath, ReviewImpact, ReviewPublication};
 use projectatlas_db::{AtlasStore, DbError, RepositoryGraphReadBudget};
@@ -780,17 +783,118 @@ pub struct OutlineEntry {
     pub boundary: Boundary,
     /// First proposed path for search, never a source-read capability.
     pub source: projectatlas_core::memory::MemorySourcePath,
+    /// File-level activity can match this component in the current publication.
+    #[serde(skip)]
+    indexed_file: bool,
 }
 
 /// Keyset continuation within a caller-verified publication.
 #[derive(Debug, Serialize)]
 pub struct ReviewOutline {
+    /// Bound both the visible directory and the in-memory activity index.
+    pub outline_limit: usize,
     /// Maximum primary subjects that can be bound together on the canvas.
     pub diagram_limit: u8,
     /// Current proposals only, without private assessment text.
     pub entries: Vec<OutlineEntry>,
     /// Resume after this subject when present.
     pub next_after: Option<MemoryKey>,
+}
+
+/// Only the operator's shared assignment projections may join a live session.
+#[derive(Serialize)]
+pub struct ActiveAssignments {
+    /// Only the active, explicitly shared projections.
+    pub rows: Vec<MemoryAssignmentProjection>,
+    /// Some assignments do not fit this response.
+    pub truncated: bool,
+}
+
+/// Activity explicitly reported by an admitted host or recipient.
+#[derive(Clone, Copy, serde::Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ActivityStatus {
+    /// Working on a named task.
+    Active,
+    /// Connected without a current task.
+    Idle,
+    /// No longer available for handoffs.
+    Disconnected,
+    /// Only the receiving controller can expire an observation.
+    #[serde(skip_deserializing, rename = "Stale")]
+    Stale,
+}
+
+impl ActiveAssignments {
+    /// Match both identity and assignment revision before exposing any host data.
+    #[must_use]
+    pub fn position(
+        &self,
+        target: &MemoryAssignmentSelector,
+        revision: MemoryRevision,
+    ) -> Option<usize> {
+        self.rows
+            .iter()
+            .position(|row| row.target == *target && row.revision == revision)
+    }
+}
+
+impl ActivityStatus {
+    /// A host cannot keep its focus alive beyond the receiver's lease.
+    #[must_use]
+    pub const fn observed(self, expired: bool) -> Self {
+        if expired { Self::Stale } else { self }
+    }
+}
+
+/// Maximum number of subjects indexed for interactive navigation.
+const OUTLINE_LIMIT: usize = 512;
+
+/// Verified primary file bindings for one proposal publication. Never use a
+/// visible subset to establish uniqueness across collapsed components.
+#[derive(Default)]
+pub struct ComponentLocations {
+    /// A duplicate path has no unique subject.
+    files: BTreeMap<String, Option<MemoryKey>>,
+    /// The cursor of the next contiguous page.
+    next: Option<MemoryKey>,
+    /// A later page could still invalidate any partial result.
+    complete: bool,
+    /// Count all subjects, including relationships and missing files.
+    entries: usize,
+}
+
+impl ComponentLocations {
+    /// Append each contiguous page once, even when several windows read it.
+    pub fn extend(&mut self, after: Option<&MemoryKey>, page: &ReviewOutline) {
+        if self.complete
+            || self.next.as_ref() != after
+            || self.entries + page.entries.len() > OUTLINE_LIMIT
+        {
+            return;
+        }
+        self.entries += page.entries.len();
+        for row in page.entries.iter().filter(|row| row.indexed_file) {
+            self.files
+                .entry(row.source.path().as_str().to_owned())
+                .and_modify(|subject| *subject = None)
+                .or_insert_with(|| Some(row.subject.clone()));
+        }
+        self.next.clone_from(&page.next_after);
+        self.complete = self.next.is_none();
+    }
+
+    /// Return the only confirmed component, or whether the file was ambiguous.
+    #[must_use]
+    pub fn locate(&self, file: &str) -> (Option<&MemoryKey>, bool) {
+        if self.complete
+            && let Some(subject) = self.files.get(file)
+        {
+            (subject.as_ref(), subject.is_none())
+        } else {
+            (None, false)
+        }
+    }
 }
 
 /// Read a compact page without loading decisions, claims, or inspecting every file.
@@ -816,6 +920,7 @@ pub fn review_outline(
                 return Err(DbError::ReviewInvalid.into());
             };
             entries.push(OutlineEntry {
+                indexed_file: false,
                 subject: event.request.subject,
                 title: scope.title,
                 boundary: scope.boundary,
@@ -831,7 +936,25 @@ pub fn review_outline(
             .last()
             .filter(|_| more)
             .map(|row| row.subject.clone());
+        // The visible canvas may contain only an ancestor. Resolve the file identity
+        // once per outline page, never from a label or on an activity heartbeat.
+        let paths = entries
+            .iter()
+            .filter(|row| matches!(row.boundary, Boundary::Component { .. }))
+            .map(|row| row.source.path().as_str().to_owned())
+            .collect::<Vec<_>>();
+        let current = store
+            .load_nodes_by_paths(&paths)?
+            .into_iter()
+            .filter(|node| node.node.kind == NodeKind::File && node.node.content_hash.is_some())
+            .map(|node| node.node.path)
+            .collect::<BTreeSet<_>>();
+        for row in &mut entries {
+            row.indexed_file = matches!(row.boundary, Boundary::Component { .. })
+                && current.contains(row.source.path().as_str());
+        }
         Ok(ReviewOutline {
+            outline_limit: OUTLINE_LIMIT,
             diagram_limit: DIAGRAM_LIMIT,
             entries,
             next_after,

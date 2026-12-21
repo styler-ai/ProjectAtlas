@@ -16,6 +16,10 @@
 
 Use the [acceptance cases and commands](design.md#acceptance-criteria) with [#797 CLI tasks](../migrate-local-atlas-workflows-to-cli/tasks.md), [#823 host tasks](../connect-atlasarchitect-to-desktop-and-embedded-hosts/tasks.md) and [#857 installed checks](../verify-installed-rc2-architecture-workflows/tasks.md).
 
+## Diagram and activity verification
+
+Use the [diagram picker, camera and collapsed focus cases](design.md#acceptance-criteria) with tasks 2.4 and 2.5. Run the workspace, reviews, camera and density checks against the same executable. For 2.7 compare the savings chart, table and inspector with the Rust report in both a single checkout and a registered worktree.
+
 ## Architecture Monitor verification
 
 Use the [Monitor design](design.md#4-architecture-monitor) and [acceptance scenarios](specs/atlasarchitect-workspace/spec.md#scenario-opportunities-in-architecture-monitor) with the existing tasks.

@@ -478,7 +478,8 @@ async function check(){
     update(inspect(remote,edge),"propose-transfer",{action:"propose",scope:edge});
     const section={...stock,title:"Warehouse"};
     update(inspect("z-section",section),"propose-section",{action:"propose",scope:section});
-    const bin={...stock,title:"Bin",boundary:{kind:"component",parent:"z-section"}};
+    const bin={...stock,title:"Bin",boundary:{kind:"component",parent:"z-section"},
+      evidence:[{path:extra[0],role:"implementation"}]};
     update(inspect("a-item",bin),"propose-bin",{action:"propose",scope:bin});
     // The parent and child sort onto different pages. A keyset boundary is never a root.
     await button(page,"Expand Warehouse").waitFor();
@@ -491,6 +492,14 @@ async function check(){
     assert.equal(await tabs[1].locator('.entity[data-key="a-item"]').count(),0);
     await button(page,"← Back").click();
     await page.locator('.entity[data-key="z-section"][aria-pressed=true]').waitFor();
+    // Resolve the hidden child across pages. A file shared by many proposals is ambiguous.
+    await lane.observe({sequence:3,status:"active",file:extra[0],current:"Review shelf",open:[]});
+    await page.locator('.entity.activity[data-key="z-section"]').waitFor();
+    await page.locator('.leaf[data-subject="z-section"] .workerCount').waitFor();
+    await lane.observe({sequence:4,status:"active",file:"inventory.cjs",current:"Review inventory",open:[]});
+    await page.locator(".lane").filter({hasText:"Ambiguous"}).waitFor({state:"attached"});
+    assert.equal(await page.locator(".entity.activity").count(),0);
+    await lane.observe({sequence:5,status:"idle",open:[]});
     await button(page,"Previous subjects").click();
     await page.locator('[data-key="@reference"]').waitFor();
     await search.fill("Bin");
@@ -559,18 +568,26 @@ async function check(){
     // Publishing 64 new source files together can exceed the observer's incremental limit.
     cli(["scan","."]);
     const options=button(page,"More view options");
-    await page.locator(".viewOptions").getByText("Authored diagrams").waitFor({state:"attached"});
+    const types=page.getByRole("group",{name:"Diagram type"});
+    await types.getByRole("button",{name:"Authored a"}).waitFor();
+    assert.equal(await button(page,"Components").getAttribute("aria-pressed"),"true");
     await options.press("Enter");
-    await button(page,"Authored diagrams").waitFor();
+    await button(page,"About this view").waitFor();
     await page.keyboard.press("Escape");
     assert.ok(await options.evaluate(node=>node===document.activeElement));
-    await options.click();
-    await button(page,"Authored diagrams").click();
+    // An unchanged heartbeat replaces the selected checkout without redrawing the picker.
+    await page.waitForResponse(r=>r.url().endsWith("/api") &&
+      r.request().postDataJSON().op==="workspace" && r.ok());
+    await button(page,"Authored a").click();
     await page.locator('[data-key="a49"]').waitFor();
     await button(page,"Authored b").click();
     await page.locator('[data-key="b49"]').waitFor();
-    await options.click();
-    await button(page,"Agent proposals").click();
+    await button(page,"← Back").click();
+    await page.locator('[data-key="a49"]').waitFor();
+    await button(page,"← Back").click();
+    await page.locator('[data-key="@reference"]').waitFor();
+    await button(page,"Authored b").click();
+    await button(page,"Components").click();
     await page.locator('[data-key="@reference"]').waitFor();
     await server.close();
     assert.equal(inspect().state,"verified");

@@ -450,9 +450,9 @@ async function check(){
     const follow=page.getByRole("button",{name:"Follow agent",exact:true});
     await follow.click();
     await reportSibling(2,"Confirm alternate",alternate);
-    await page.locator(".entity.activity[data-key=alternate][aria-pressed=true]").waitFor();
+    await page.locator(".entity.activity.followed[data-key=alternate][aria-pressed=false]").waitFor();
     await reportSibling(3,"Check sibling");
-    await page.locator(".entity.activity[data-key=owner][aria-pressed=true]").waitFor();
+    await page.locator(".entity.activity.followed[data-key=owner][aria-pressed=true]").waitFor();
     // Hold a real focus report across the switch. Watch every lane update
     // so a transient replay cannot be hidden by the next successful poll.
     await page.evaluate(()=>{

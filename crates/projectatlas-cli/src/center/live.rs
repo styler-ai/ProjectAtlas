@@ -6,6 +6,7 @@ use crate::{
     runtime::{IndexRefreshReason, VerifiedReadStamp, standalone_index_work_control},
 };
 use projectatlas_core::memory::MemoryRevision;
+use projectatlas_service::architecture::{ActiveAssignments, ComponentLocations};
 use serde_json::{Value, json};
 use std::{
     io,
@@ -35,7 +36,9 @@ struct Frame {
     /// Includes changes to claims by assignees outside the visible assignment list.
     memory: MemoryRevision,
     /// Only shared assignment projections.
-    assignments: Value,
+    assignments: ActiveAssignments,
+    /// Collect bindings from the outline already being read, scoped to this model.
+    locations: Arc<Mutex<ComponentLocations>>,
     /// Change token for the graph and shared assignments.
     id: String,
 }
@@ -148,7 +151,7 @@ fn refresh(
             let limit =
                 std::num::NonZeroU32::new(super::ASSIGNMENT_LIMIT).ok_or_else(wrong_checkout)?;
             let (rows, truncated) = store.memory_assignment_projections(0, limit)?;
-            let assignments = json!({"rows":rows,"truncated":truncated});
+            let assignments = ActiveAssignments { rows, truncated };
             let id = blake3::hash(&serde_json::to_vec(&(&model, &assignments))?)
                 .to_hex()
                 .to_string();
@@ -171,6 +174,10 @@ fn refresh(
         burst_until: None,
         revision,
         catalog,
+        locations: previous
+            .filter(|old| old.model == model)
+            .map(|old| Arc::clone(&old.locations))
+            .unwrap_or_default(),
         model,
         memory,
         assignments,
@@ -445,14 +452,32 @@ impl<'a> Observer<'a> {
 }
 
 /// Resolve against the confirmed map even if this window has never opened it.
-fn project_focus(catalog: &Value, item: &mut Value) {
+fn project_focus(catalog: &Value, item: &mut Value, locations: Option<&ComponentLocations>) {
     let event = &item["event"];
     if item["stale"] == false
         && event["status"] == "active"
         && let Some(file) = event["file"].as_str()
         && let Some(views) = catalog["model"]["views"].as_array()
     {
-        let (targets, ambiguous) = architecture::locate(views, file, event["symbol"].as_str());
+        let symbol = event["symbol"].as_str();
+        let (targets, ambiguous) = if let Some(locations) = locations {
+            // Proposal selectors identify files only. A symbol report requires a declaration.
+            if symbol.is_some() {
+                return;
+            }
+            let (subject, ambiguous) = locations.locate(file);
+            let targets = subject
+                .into_iter()
+                .map(|key| architecture::Target {
+                    view: "review:model",
+                    node: key.as_str(),
+                    specification: None,
+                })
+                .collect();
+            (targets, ambiguous)
+        } else {
+            architecture::locate(views, file, symbol)
+        };
         item["targets"] = json!(targets);
         item["ambiguous"] = json!(ambiguous);
     }
@@ -489,14 +514,18 @@ fn summary(checkout: &Checkout, known: &Value, selected: bool) -> Value {
         output["activityId"] = json!(version);
         if known["activityId"] != version || known["id"] != frame.id {
             if let Some(items) = activity.as_array_mut() {
-                for item in items {
-                    project_focus(&diagram.as_ref().unwrap_or(&frame.catalog).value, item);
+                let mapping = diagram.as_ref().unwrap_or(&frame.catalog);
+                let locations = mapping.partial.then(|| frame.locations.lock());
+                if let Ok(index) = locations.transpose() {
+                    for item in items {
+                        project_focus(&mapping.value, item, index.as_deref());
+                    }
                 }
             }
             output["activity"] = activity;
         }
         if known["id"] != frame.id {
-            output["assignments"] = frame.assignments.clone();
+            output["assignments"] = json!(&frame.assignments);
         }
         if selected && known["catalog"] != frame.model {
             output["catalog"] = frame.catalog.value.clone();
@@ -834,6 +863,11 @@ fn diagram_detail(
         let outline = store.with_navigation_read_control(control, || {
             projectatlas_service::architecture::review_outline(store, after.as_ref())
         })?;
+        frame
+            .locations
+            .lock()
+            .map_err(|_error| wrong_checkout())?
+            .extend(after.as_ref(), &outline);
         return Ok(serde_json::to_value(outline)?);
     }
     let subjects: Option<Vec<_>> = serde_json::from_value(input["subjects"].clone())?;
@@ -1087,7 +1121,7 @@ mod tests {
         ]}});
         let mut item =
             json!({"stale":false,"event":{"status":"active","file":"pay.ts","symbol":"charge"}});
-        super::project_focus(&catalog, &mut item);
+        super::project_focus(&catalog, &mut item, None);
         assert_eq!(item["ambiguous"], true);
         assert_eq!(
             item["targets"],
@@ -1098,7 +1132,7 @@ mod tests {
             json!({"stale":false,"event":{"status":"active","file":"pay.ts"}}),
             json!({"stale":false,"event":{"status":"idle","file":"pay.ts","symbol":"charge"}}),
         ] {
-            super::project_focus(&catalog, &mut absent);
+            super::project_focus(&catalog, &mut absent, None);
             assert!(absent["targets"].as_array().is_none_or(Vec::is_empty));
         }
     }

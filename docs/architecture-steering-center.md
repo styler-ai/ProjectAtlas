@@ -25,7 +25,7 @@ The checkout’s SQLite database owns the code graph, reviewed purposes, Memory 
 
 ## Navigate a diagram
 
-**Architecture** opens the agent's proposed components when available. The map shows the responsibilities and connections the agent named. A proposal can cover a single workflow. **Current** means the checkout is current. The scope and evidence in Details tell you what the model covers. **Authored diagrams** opens the optional repository catalog.
+**Architecture** opens the agent's proposed components when available. The map shows the responsibilities and connections the agent named. A proposal can cover a single workflow. **Current** means the checkout is current. The scope and evidence in Details tell you what the model covers. Use **Diagram type** to switch between Components and the diagrams in the repository catalog. A small screen or a long list uses a dropdown. System, Flow, Sequence, Types and Platform appear when the project supplies those views. Each title identifies the scope. For instance, a sequence diagram may describe just one operation.
 
 Use **Outline** to search a component name, parent path or source path, including closed branches. Select a name to locate it on the canvas. For a component with children, double-click or choose **Open** in Details. Enter selects the focused component. Press Enter again to open its children. **Back** returns to the parent level. **All levels** includes the other components in the proposal. Opening source is a separate action.
 
@@ -33,7 +33,9 @@ The Center reads up to 512 proposal titles and boundaries for the outline. Large
 
 Roll the mouse wheel over a component to zoom around it. Drag the background to pan. Use **Fit** to see the entire diagram. In a narrow tab, a wide diagram opens at a readable scale and may extend beyond the pane. Widening the tab adjusts the scale automatically. After you pan or zoom, choose **Fit** to resume automatic fitting. Use **Find in diagram** to search components, file paths or connections. Press Enter to focus the first match and pause Follow. With the diagram focused, use + and − to zoom, the arrow keys to scroll and 0 to fit. Browser zoom shortcuts remain available.
 
-Hover or focus a component to trace its connections. Select it to keep its name in the path and its mint outline on the diagram. Gold marks active agents. Double-click a component marked ↗ to open its linked diagram, or use the corresponding button in Details. Back restores the prior selection and camera. Use **Hide details** to give the diagram more room. **Show details** restores the inspector without resetting a manual zoom or pan. A single click on a component that opens another level keeps the canvas still for the second click. Use **Show details** to inspect it. Live updates leave a collapsed panel closed.
+Hover or focus a component to trace its connections. Select it to keep its name in the path and its mint outline on the diagram. A count shows how many agents have a confirmed location there. A collapsed parent includes work in its children. Double-click a component marked ↗ to open its linked diagram, or use the corresponding button in Details. Back restores the prior selection and camera. Use **Hide details** to give the diagram more room. **Show details** restores the inspector without resetting a manual zoom or pan. A single click on a component that opens another level keeps the canvas still for the second click. Use **Show details** to inspect it. Live updates leave a collapsed panel closed.
+
+Select an agent and choose **Follow agent**. A blue ring tracks its location while the inspector stays on your selection. Choose **Following** to return to the previous camera position. Pan, scroll, zoom or select a component to take control from the current position. Follow pauses on stale activity. A file report must match exactly one component’s primary source in the complete outline. The map withholds the marker when the match is ambiguous or coverage is incomplete.
 
 The repository file supplies the design intent for the current branch. ProjectAtlas indexes it like other saved text. A new graph or purpose revision triggers a check of the catalog bytes against the indexed hash. Tabs reuse the resolved catalog until that revision changes. Moving an agent does not rewrite the catalog.
 
@@ -193,23 +195,22 @@ The app renders versioned structured views on its own interactive canvas. Mermai
 The current checkout verifies the agent proposal and any optional authored views. The Center overlays admitted activity, even when Follow is off. A file edit can make a review stale. Only an explicit checkpoint asks the agent for a new assessment. Task progress and token accounting have their own sources and revision checks.
 
 ```mermaid
-flowchart LR
-    Code["Files and contracts"] --> Index["Checkout index"]
+flowchart TD
+    Files["Saved files"] --> Index["Checkout index"]
     Index --> Graph["Code and Docs Graph"]
-    Index --> Bind["Verify references"]
-    Catalog["Optional view catalog"] --> Bind
-    Reviews["Proposals and reviews"] --> Bind
-    Bind --> Canvas["Architecture"]
-    Host["Host reports"] --> Activity["Agent activity"]
-    Memory["Active assignments"] --> Activity
-    Activity --> Canvas
-    Activity --> Overview["Overview"]
-    Memory --> Tasks["Task progress"]
-    Local["OpenSpec checklist"] --> Tasks
-    Remote["Authorized issue read"] --> Tasks
-    Tasks --> Overview
-    Usage["Worktree usage"] --> Sync["Synchronize changes"]
-    Sync --> Savings["Token Savings"]
+    Index --> Bind["Verify source references"]
+    Catalog["Repository diagrams"] --> Bind
+    Store["Proposals and reviews"] --> Bind
+    Bind --> Map["Available diagrams and outline"]
+    Host["Host reports"] --> Match["Match assignment and revision"]
+    Memory["Active assignments"] --> Match
+    Match --> Focus["Unique current focus"]
+    Bind --> Focus
+    Focus --> Map
+    Map --> View["Window selection and camera"]
+    Match --> Overview["Overview"]
+    Tasks["OpenSpec and authorized GitHub reads"] --> Overview
+    Usage["Worktree token ledger"] --> Savings["Token Savings"]
 ```
 
 See the [review lifecycle](../openspec/changes/share-rust-review-and-freshness-services/design.md#architecture-diagrams) for publication, assessment, decisions and verification.
@@ -344,7 +345,7 @@ classDiagram
 | Verify focus on the pinned checkout, hold a later source response and focus event, switch checkouts, then release both | The browser discards the old results. The historical item stays labeled and affected highlighting, Follow and steering stay unavailable until a matching assignment and verified source binding arrive. |
 | Use the keyboard to select the same path from the canvas or its list | Both routes reach the same view and source. Focus stays on the selected item when the inspector opens. |
 | Give a child agent the file summary assignment and report focus on the type | The system view marks **Local MCP reader** and the type view marks `FileSummaryReport`. The inspector shows the assignment revision and reported focus. A watcher edit in that checkout retains its own provenance. |
-| Switch System, Flow, Sequence, UML and Platform | The selected checkout and agent carry across diagrams. Each view retains zoom and highlights only a verified linked target. |
+| Switch System, Flow, Sequence, Types and Platform | The selected checkout and agent carry across diagrams. Each view retains zoom and highlights only a verified linked target. |
 | Open Platform from the system overview | Terraform modules and Kubernetes declarations open their exact sources. Declared and observed state carry separate evidence. An unresolved template or absent runtime feed stays visible. |
 | Switch between the parent and child while the diagram is zoomed | The assignment and checkpoint change. The viewport stays fixed with Follow agent off. |
 | Leave the viewer open in Follow agent while a real agent advances through multiple tasks and verified architecture locations | The current task, pending tasks, activity status and highlight update without clicks or a page reload. Turn Follow off and confirm data still advances while the camera stays put. Check source, documentation and token updates in their scoped views as evidence arrives. |

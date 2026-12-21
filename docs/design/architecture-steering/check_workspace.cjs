@@ -134,7 +134,6 @@ async function check() {
         await page.getByText(/Shared checkpoint/).waitFor();
       }
       await button("Show in architecture ↗").click();
-      await button("Follow agent").click();
       await page.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
       await page.getByText("Verified declaration",{exact:true}).waitFor();
       const scale=()=>page.locator(".diagram").evaluate(node=>Number(node.style.zoom));
@@ -144,6 +143,9 @@ async function check() {
       await button("−").click();
       assert.ok(Math.abs(await scale()-initialScale)<.001);
       await button("+").click();
+      await button("Follow agent").click();
+      await page.locator('.entity.followed[data-key=reader]').waitFor();
+      assert.equal(await page.locator(".lane.followed").count(),1);
     }
     // A heartbeat must not rewrite unchanged status or age text on either tab.
     await Promise.all(tabs.map(async page=>{
@@ -165,7 +167,7 @@ async function check() {
       }),[]);
     }));
     const waitFor=async text=>Promise.all(tabs.map(page=>page.getByText(text,{exact:true}).waitFor()));
-    // Two views of the same agent. Only the opted-in view changes selection.
+    // Follow may move only the opted-in camera. Both reader selections stay put.
     await tabs[0].getByRole("button",{name:"Following",exact:true}).click();
     // Playwright keeps ordinary test tabs foregrounded. Drive the visibility
     // events explicitly and leave the other tab subscribed to the same host.
@@ -209,7 +211,12 @@ async function check() {
       await tab.locator(".entity.activity[data-key=next]").filter({hasText:"storage-worker"}).waitFor();
       await tab.locator(".entity.activity[data-key=reader]").filter({hasText:"1 active"}).waitFor();
     }
-    await tabs[1].locator('.entity[data-key=next][aria-pressed=true]').waitFor();
+    await paused.locator('.entity.followed[data-key=next][aria-pressed=false]').waitFor();
+    assert.equal(await paused.locator('.entity[data-key=reader]').getAttribute("aria-pressed"),"true");
+    assert.equal(await paused.locator("#details h2").textContent(),"Reader");
+    assert.equal(await tabs[0].locator(".entity.followed").count(),0);
+    assert.equal(await paused.locator(".entity.followed").count(),1);
+    assert.match(await paused.locator(".entity.followed").getAttribute("aria-description"),/Following storage-worker/);
     assert.equal(await tabs[0].locator(".entity[data-key=reader]").getAttribute("aria-pressed"),"true");
     async function holdSource(page){
       await page.evaluate(()=>{
@@ -226,7 +233,37 @@ async function check() {
       await page.getByText(/^Inspect source/).click();
       await page.waitForFunction(()=>typeof window.releaseSlice==="function");
     }
-    // When Follow moves to another target, the old result must stay closed.
+    // A camera move must not invalidate a deliberate read on the same publication.
+    await paused.locator(".entity[data-key=next]").click();
+    await paused.getByRole("button",{name:"Follow agent",exact:true}).waitFor();
+    assert.equal(await paused.locator(".followed").count(),0);
+    await paused.getByRole("button",{name:"Follow agent",exact:true}).click();
+    const follow=paused.getByRole("button",{name:"Follow agent",exact:true});
+    const viewport=paused.locator("#viewport");
+    for(const width of [420,1280,1080]) {
+      await paused.setViewportSize({width,height:900});
+      await paused.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+      assert.ok(await paused.locator(".entity.followed").evaluate(node=>{
+        const pane=node.closest("#viewport"),box=node.getBoundingClientRect(),frame=pane.getBoundingClientRect();
+        return frame.left<=box.left && box.right<=frame.left+pane.clientWidth+1 &&
+          frame.top<=box.top && box.bottom<=frame.top+pane.clientHeight+1;
+      }),"Follow lost on resize to "+width);
+    }
+    await viewport.press("Space");
+    await follow.waitFor();
+    await viewport.press("Home");
+    await viewport.press("Equal");
+    await follow.click();
+    await paused.locator(".entity.followed").waitFor();
+    // A native scrollbar can move without a pointer event on the map.
+    await viewport.evaluate(pane=>pane.scrollBy(pane.scrollLeft>20?-20:20,0));
+    await follow.waitFor();
+    const beforeScroll=await viewport.evaluate(pane=>pane.scrollLeft);
+    await paused.waitForResponse(r=>r.url().endsWith("/api") &&
+      r.request().postDataJSON().op==="workspace" && r.ok());
+    assert.equal(await viewport.evaluate(pane=>pane.scrollLeft),beforeScroll);
+    assert.equal(await paused.locator(".followed").count(),0);
+    await follow.click();
     await holdSource(tabs[1]);
     await tabs[0].getByRole("button",{name:"Find in diagram"}).click();
     const search=tabs[0].getByLabel("Search diagram");
@@ -234,13 +271,17 @@ async function check() {
     await send(worker.recipient,activity(worker,3,"Check the updated task"));
     await Promise.all(tabs.map(page=>page.locator("#tools").filter({hasText:"Check the updated task"}).waitFor()));
     for(const tab of tabs) await tab.locator(".entity.activity[data-key=reader]").filter({hasText:"2 active"}).waitFor();
-    await tabs[1].locator('.entity[data-key=reader][aria-pressed=true]').waitFor();
+    await paused.locator('.entity.followed[data-key=reader][aria-pressed=false]').waitFor();
+    assert.equal(await paused.locator('.entity[data-key=next]').getAttribute("aria-pressed"),"true");
     await tabs[1].evaluate(async()=>{
       window.releaseSlice();
       delete window.releaseSlice;
       await new Promise(requestAnimationFrame);
     });
-    assert.equal(await tabs[1].locator("#source[open]").count(),0,"old slice followed the agent");
+    await paused.locator("#source[open]").getByText(/function next/).waitFor();
+    await paused.keyboard.press("Escape");
+    await paused.locator(".entity[data-key=reader]").click();
+    await paused.getByRole("button",{name:"Follow agent",exact:true}).click();
     assert.equal(await search.inputValue(),"reader.ts");
     await search.press("Escape");
     await search.waitFor({state:"hidden"});
@@ -278,7 +319,7 @@ async function check() {
     assert.ok(Number(flowCamera[2])>Number(fitted[2]));
     await button("Sequence").click();
     await checkBoundary("receiver","Receive read");
-    await button("UML").click();
+    await button("Types").click();
     await checkBoundary("type","Reader");
     await button("Platform").click();
     await page.locator("#details h2").filter({hasText:"Deployment"}).waitFor();
@@ -297,6 +338,7 @@ async function check() {
     await button("Open specification ↗").click();
     await page.getByRole("dialog").getByText(/Local specification/).waitFor();
     await page.keyboard.press("Escape");
+    await page.locator(".entity[data-key=reader]").click();
     await button("Follow agent").click();
     const permission=await send(admin,{op:"steering"});
     await button("Preview direction").click();
@@ -361,6 +403,7 @@ async function check() {
     write("reader.ts",initial.replace("read()","renamed()"));
     await waitFor("Unresolved symbol");
     await waitFor("Follow paused");
+    for(const tab of tabs) assert.equal(await tab.locator(".followed").count(),0);
     assert.equal(await tabs[0].locator(".entity.activity").count(),0);
     write("reader.ts",initial);
     await waitFor("Verified declaration");

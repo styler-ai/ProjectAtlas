@@ -52,7 +52,7 @@ async function check(gutters){
     const btn=name=>page.getByRole("button",{name,exact:true});
     await btn("Architecture").click();
     const pane=page.locator("#viewport"), node=page.locator(".entity").first();
-    for(const name of ["System","Flow","Sequence","UML","Platform"]) {
+    for(const name of ["System","Flow","Sequence","Types","Platform"]) {
       await btn(name).click();
       if(name==="Sequence"){
         const selfCall=await pane.locator("path").evaluateAll(paths=>paths.find(path=>{
@@ -65,6 +65,8 @@ async function check(gutters){
       await page.setViewportSize({width:420,height:800});
       await page.waitForFunction(()=>parseInt(document.querySelector(".magnification").textContent,10)>=65 && document.documentElement.scrollWidth<=innerWidth);
       await page.evaluate(()=>window.scrollTo(0,0));
+      const menu=page.getByRole("combobox",{name:"Diagram type"});
+      assert.equal(await menu.locator("option:checked").textContent(),name);
       const picker=await page.getByRole("combobox",{name:"Worktree",exact:true}).boundingBox();
       const disclosure=await page.locator("#toggleDetails").boundingBox();
       assert.ok(Math.abs(picker.y-disclosure.y)<2 && picker.width>50,name+" worktree and inspector split rows");
@@ -156,7 +158,10 @@ async function check(gutters){
       await page.locator("#viewport.manual").waitFor();
       await btn("Fit").click();
     }
-    await btn("System").click();
+    await page.setViewportSize({width:420,height:800});
+    await page.getByRole("combobox",{name:"Diagram type"}).selectOption({label:"System"});
+    await page.locator(".diagram.system").waitFor();
+    await page.setViewportSize({width:1280,height:800});
     const reader=pane.locator(".entity").filter({hasText:"MCP stdio adapter"});
     await reader.dblclick();
     await page.locator(".diagram.flow").waitFor();

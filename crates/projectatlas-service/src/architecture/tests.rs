@@ -529,11 +529,24 @@ fn outline_keeps_stable_parents_across_pages_and_hydrates_only_selected_subjects
     drop(store);
     let store = AtlasStore::open_current_for_memory(&db, dir.path())?;
     let mut all = BTreeMap::new();
+    let mut locations = super::ComponentLocations::default();
     let mut after = None;
     loop {
         let page = review_outline(&store, after.as_ref())?;
         require(page.entries.len() <= 32, "oversized outline page")?;
+        locations.extend(after.as_ref(), &page);
+        locations.extend(after.as_ref(), &page);
+        if page.next_after.is_some() {
+            require(
+                locations.locate("inventory.rs") == (None, false),
+                "partial match",
+            )?;
+        }
         for row in page.entries {
+            require(
+                row.indexed_file == matches!(&row.boundary, Boundary::Component { .. }),
+                "outline file binding",
+            )?;
             require(
                 all.insert(row.subject.clone(), row).is_none(),
                 "duplicate after move",
@@ -547,6 +560,18 @@ fn outline_keeps_stable_parents_across_pages_and_hydrates_only_selected_subjects
         after = Some(next);
     }
     require(all.len() == 409, "missing outline subjects")?;
+    require(
+        locations.locate("inventory.rs") == (None, true),
+        "ambiguous component",
+    )?;
+    require(
+        locations.locate("orders.rs").0.map(MemoryKey::as_str) == Some("orders"),
+        "missing component",
+    )?;
+    require(
+        locations.locate("contract.rs") == (None, false),
+        "inferred component from contract",
+    )?;
     let early = super::timeline::review_model_at(&store, 4_i64.try_into()?, None)?;
     require(
         early.entries.len() == 4

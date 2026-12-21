@@ -9,6 +9,16 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader opens Storefront by double-click or keyboard and continues to Checkout
 - **THEN** advance exactly one component layer, restore each parent and camera on Back, and reserve wheel zoom for the current layer. Open source only on explicit request.
 
+#### Scenario: Choose a diagram at the current scope
+
+- **WHEN** a checkout contains proposed components and a repository catalog, and the reader changes diagrams after a live refresh
+- **THEN** offer the published views directly in Architecture. Use a labeled selector for narrow windows or long lists. Identify the actual scope of each diagram and distinguish repeated types by title. Transfer selection only through a unique verified match. Back restores the previous view and camera. Omit unsupported views.
+
+#### Scenario: Fit a diagram without losing the reader
+
+- **WHEN** the reader opens the inspector, resizes the window, or switches between a dense diagram and a small one
+- **THEN** fit the available space automatically while preserving legible labels and a visible target. Keep a manual camera until the reader chooses Fit. Preserve keyboard access, explicit full-map overview and browser zoom. Never interpret browser scroll adjustment during resize as a manual pan.
+
 #### Scenario: Large outline
 
 - **WHEN** a reader searches a collapsed 408-item hierarchy and a branch moves
@@ -39,6 +49,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a lead and workers share Orders across worktrees and one moves or expires
 - **THEN** aggregate counts at ancestors, show individual and all-agent scopes, highlight the followed target clearly, expire stale activity and preserve independent reader focus.
 
+#### Scenario: Follow a collapsed component
+
+- **WHEN** a current agent reports a file inside a closed branch on a different outline page
+- **THEN** resolve the file across the verified model. Mark the nearest visible ancestor and the matching outline entry without opening the branch. Withhold an ambiguous, stale or incomplete match. Keep the inspector and other windows independent. A manual pan, scrollbar, keyboard scroll or zoom pauses Follow. Stopping Follow offers a return to the previous camera.
+
 #### Scenario: Context and memory
 
 - **WHEN** an authorized host reads a selection or an agent resumes
@@ -59,6 +74,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 
 - **WHEN** a reader switches Network, Dependencies, Focus and List, then uses 3D and returns to 2D
 - **THEN** preserve selection, history, filters, presets and direction. Support Auto, Always and Off arrows, bounded expansion, exact source, analytics, partial coverage and accessible fallback.
+
+#### Scenario: Retire a component or relationship
+
+- **WHEN** an operator explicitly confirms retirement against the current revision
+- **THEN** remove the subject from the live hierarchy and preserve its earlier revisions and decision history. Reject unauthorized or stale requests, unresolved dependents and active claims. Deleting a source file alone never retires a proposal.
 
 #### Scenario: History and diagrams
 
@@ -99,6 +119,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 
 - **WHEN** the user changes date range or worktree coverage
 - **THEN** reconcile accessible charts, table and inspector against Rust overview and gross trend with signed estimates, missing origins and sync time.
+
+#### Scenario: Inspect daily token savings
+
+- **WHEN** the reader chooses seven or thirty days and changes between Saved, Rate, Calls and the table
+- **THEN** use the same Rust estimate for each retained UTC day and its details. Distinguish observed compression from modeled narrowing. Leave missing days unknown and show the effect of a new lookup across windows without resetting focus.
 
 #### Scenario: Focused workspace
 

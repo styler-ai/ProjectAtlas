@@ -19,6 +19,9 @@ nav .brand{margin:0 6px 22px}
 #tools,.switcher,.metric,.agentRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #tools{margin:0 0 12px;min-height:38px}
 #tools:empty{display:none}
+#tools .diagramMenu{width:auto;max-width:100%;margin-left:auto}
+@media(min-width:931px){#tools .switcher+.diagramMenu{display:none}}
+@media(max-width:930px){#tools .switcher{display:none}}
 .switcher{margin-left:auto;border:1px solid var(--line);border-radius:7px;padding:3px;gap:2px}
 .choice{width:auto;min-height:31px;font-size:13px;font-weight:500;margin:0;padding:4px 10px}
 #surface,#details{min-width:0}
@@ -81,8 +84,16 @@ nav .brand{margin:0 6px 22px}
 .sequence .connector{border:0;background:#172b2b;border-radius:4px;padding:2px 6px;font-size:13px;line-height:1.35}
 .sequence .connector:hover,.sequence .connector:focus-visible{background:#365052}
 .diagram:not(.sequence) .connector{font-size:13px;max-width:75px}
-.entity.activity{border-color:var(--gold);box-shadow:0 0 0 3px #efc58624}
-.entity.activity small:last-child{color:var(--gold)}
+.workerCount{color:var(--mint);font-size:12px}
+.leaf .workerCount{float:right;margin-left:6px;white-space:nowrap}
+.diagram .entity .workerCount{color:var(--mint)}
+.diagram .entity.followed{border-color:#6edfff;box-shadow:0 0 0 2px var(--base),0 0 0 5px #6edfff}
+.diagram .entity.followed[aria-pressed=true]{outline-offset:7px}
+.diagram .entity.followed .workerCount,.followAgent[aria-pressed=true],.lane.followed b{color:#85e2ff}
+.entity.followed .workerCount:before{content:"Following · "}
+.outline .followed,.lanes .lane.followed{box-shadow:inset 3px 0 #6edfff;background:#1a3b4a}
+.agentTask{max-width:min(100%,20rem);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.agentTask small{overflow:hidden;text-overflow:ellipsis}
 .agentRow[aria-pressed=true]{background:#2c4945;box-shadow:inset 4px 0 var(--mint)}
 #details summary{cursor:pointer;padding:8px 6px;border-radius:4px}
 #details summary:focus-visible{outline-offset:0}
@@ -227,7 +238,6 @@ nav summary{cursor:pointer;padding:7px 8px;color:var(--sub);font-size:14px;font-
 .diagram button[aria-pressed=true]{outline-color:var(--mint);background:#28544e}
 .diagram button.guided,.extraLinks button.guided{outline:3px solid #65daf7;outline-offset:4px}
 .diagram .connector.proposal{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
-.diagram .entity.activity{border-color:var(--gold)}
 .route b{color:var(--ink)}
 .location{color:var(--mint)}
 footer .location{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

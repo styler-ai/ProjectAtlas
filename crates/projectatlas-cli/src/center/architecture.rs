@@ -429,6 +429,8 @@ pub(super) fn shared_view(selection: &ReviewSummary, connection: Option<&ReviewS
 
 /// Cached map with an independent review publication and a bounded claim lifetime.
 pub(super) struct Mapping {
+    /// A subset of the proposal model cannot establish unique focus on its own.
+    pub(super) partial: bool,
     /// Catalog selectors and linked specifications that need rebinding on edits.
     pub(super) paths: Vec<String>,
     /// Payload sent only on a real model change.
@@ -482,6 +484,7 @@ pub(super) fn resolve_with_declarations(
         paths,
         value,
         reviews,
+        partial: false,
         lease: None,
     })
 }
@@ -522,6 +525,7 @@ pub(super) fn resolve_page(
         paths,
         value,
         reviews: page.revision,
+        partial: subjects.is_some() || after.is_some() || page.next_after.is_some(),
         lease,
     })
 }

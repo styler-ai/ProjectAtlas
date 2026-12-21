@@ -4,7 +4,7 @@ if (token || embedded) {
   const surface = byId("surface"), details = byId("details"), tools = byId("tools");
   const pages = ["Overview","Architecture","Code & Docs Graph","Token Savings"];
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
-  let following=false, expiry, pollController, detailController, stack = [], viewId, viewKey;
+  let following=false, previousCamera, expiry, pollController, detailController, stack = [], viewId, viewKey;
   let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
   let sharedSelection;
   const rail=element("details","","lanes"), roster=element("summary","Agents");
@@ -12,7 +12,10 @@ if (token || embedded) {
   const outline=element("details","","outline");
   const wide=matchMedia("(min-width:1181px)");
   outline.open=wide.matches;
-  wide.onchange=()=>{outline.open=wide.matches;};
+  wide.onchange=()=>{
+    outline.open=wide.matches;
+    if(!wide.matches) rail.open=false;
+  };
   const filterTree=element("input","");
   filterTree.type="search";
   filterTree.placeholder="Filter by name or path";
@@ -373,7 +376,7 @@ if (token || embedded) {
       const activity=new Map(s.activity?.map(a=>[a.row,a]));
       for(const [index,row] of (s.assignments?.rows || []).entries()) {
         const a=activity.get(index);
-        const status=s.status!=="Current"?"Historical":!a?"Unavailable":a.stale?"Stale":a.event.status;
+        const status=s.status!=="Current"?"Historical":a?.state??"Unavailable";
         rows.push({row,i,a,status,key:JSON.stringify([i,row.target,row.revision,a?.session])});
       }
     });
@@ -381,11 +384,42 @@ if (token || embedded) {
   }
   function activityTargets(item) {
     const s=here();
-    if(item?.i===slot && live() && s.catalogId===s.model && s.activityId!==undefined &&
+    if(item?.i===slot && item.status==="active" && live() && s.catalogId===s.model && s.activityId!==undefined &&
         s.diagram===s.extra?.catalog?.digest) return item.a?.targets;
   }
-  function matches(item,node) {
-    return activityTargets(item)?.some(t=>t.view===viewId && t.node===node.id);
+  // Project confirmed targets onto this view. Ancestor counts are display-only,
+  // never evidence that a worker edited a parent or a similarly named checkout.
+  function activityMap(people,view,hierarchy) {
+    const visible=new Set(view.elements.map(row=>row.id));
+    const groups=new Map(), locations=new Map();
+    for(const person of people) {
+      const match=activityTargets(person)?.find(t=>t.view===view.id);
+      if(!match) continue;
+      const seen=new Set();
+      for(let id=match.node;id && !seen.has(id);id=hierarchy?.items.get(id)?.review?.parent) {
+        seen.add(id);
+        if(!groups.has(id)) groups.set(id,[]);
+        groups.get(id).push(person);
+        if(visible.has(id) && !locations.has(person)) locations.set(person,id);
+      }
+    }
+    return {groups,locations};
+  }
+  // Manual exploration stops camera motion without invalidating the reader's inspector.
+  function stopFollowing() {
+    if(!following) return;
+    following=false;
+    for(const item of document.querySelectorAll(".followed")) {
+      item.classList.remove("followed");
+      item.removeAttribute("aria-description");
+    }
+    const follow=tools.querySelector(".followAgent");
+    if(follow) {
+      follow.textContent="Follow agent";
+      follow.removeAttribute("title");
+      follow.setAttribute("aria-pressed","false");
+      follow.disabled=!surface.querySelector(".entity.tracked");
+    }
   }
   function locate(item) {
     const targets=activityTargets(item);
@@ -1122,9 +1156,9 @@ if (token || embedded) {
         clearProjection();
         // Before the first proposal page loads the lane still points into the authored diagram.
         if(!here().diagram && locate(item)) here().extra=null;
-        agent=pendingAgent=key;
+        agent=key;
+        pendingAgent=focus?null:key;
         following=false;
-        focus=null;
         show(1);
       },"lane");
       b.dataset.lane=key;
@@ -1267,8 +1301,8 @@ if (token || embedded) {
   }
   // Keep the canvas point under the cursor fixed. Extra space around a
   // manually positioned diagram lets even its outer nodes reach the center.
-  function camera(pane,map,footer,width,height,saved,entryX) {
-    let restingLeft=0;
+  function camera(pane,map,footer,width,height,saved,entryX,marker) {
+    let restingLeft,restingTop,frameWidth,frameHeight;
     const percent=element("span","","magnification");
     const scale=()=>Number(map.style.zoom || 1);
     const center=()=>[pane.clientWidth/2,pane.clientHeight/2];
@@ -1276,22 +1310,30 @@ if (token || embedded) {
       map.style.zoom=z;
       percent.textContent=Math.round(z*100)+"%";
     }
-    function fit() {
-      pane.classList.remove("manual","overview");
+    // Browser scroll events are asynchronous, including those from scrollTo.
+    function move(x,y) {
+      pane.scrollTo(x,y);
+      restingLeft=pane.scrollLeft;
+      restingTop=pane.scrollTop;
+      frameWidth=pane.clientWidth;
+      frameHeight=pane.clientHeight;
+    }
+    function fit(all=false) {
+      pane.classList.remove("manual");
+      pane.classList.toggle("overview",all);
       map.style.margin="";
       const z=Math.min(1,(pane.clientWidth-4)/width,(pane.clientHeight-4)/height);
-      if(z<.65){
-        // Keep tall or wide maps readable. Re-evaluate on resize.
-        const readable=Math.max(.85,Math.min(1,(pane.clientWidth-4)/width));
-        setScale(readable);
-        // Keep the entry point of a directed map visible without shrinking its labels.
-        pane.scrollTo(entryX*readable-pane.clientWidth/2,0);
-        restingLeft=pane.scrollLeft;
-        return;
-      }
-      setScale(z);
-      restingLeft=0;
-      pane.scrollTo(0,0);
+      // Only an explicit overview trades readable labels for the entire extent.
+      const readable=!all && z<.8;
+      setScale(readable?Math.max(.85,Math.min(1,(pane.clientWidth-4)/width)):z);
+      move(readable?entryX*scale()-pane.clientWidth/2:0,0);
+    }
+    function reveal(node) {
+      if(!node) return;
+      const frame=pane.getBoundingClientRect(),box=node.getBoundingClientRect();
+      const x=box.left-frame.left, y=box.top-frame.top;
+      if(x<0 || x+box.width>pane.clientWidth || y<0 || y+box.height>pane.clientHeight)
+        move(pane.scrollLeft+x+(box.width-pane.clientWidth)/2,pane.scrollTop+y+(box.height-pane.clientHeight)/2);
     }
     function place(z,x,y,margin) {
       // Use the same dimensions as zoom's anchor calculation. Switching to
@@ -1301,7 +1343,7 @@ if (token || embedded) {
       pane.classList.add("manual");
       setScale(z);
       map.style.margin=margin ?? (cy/z+"px "+cx/z+"px");
-      pane.scrollTo(x,y);
+      move(x,y);
     }
     function zoom(value,point=center()) {
       const [cx,cy]=center(), [x,y]=point;
@@ -1310,15 +1352,9 @@ if (token || embedded) {
       const ratio=z/scale();
       place(z,cx+(frame.left+x-box.left)*ratio-x,cy+(frame.top+y-box.top)*ratio-y);
     }
-    function overview(){
-      const z=Math.min(1,(pane.clientWidth-4)/width,(pane.clientHeight-4)/height);
-      pane.classList.remove("manual");
-      pane.classList.add("overview");
-      restingLeft=0;
-      map.style.margin="";
-      setScale(z);
-      pane.scrollTo(0,0);
-    }
+    const overview=()=>fit(true);
+    footer.addEventListener("click",stopFollowing,true);
+    pane.addEventListener("click",stopFollowing,true);
     footer.append(percent,button("−",()=>zoom(scale()/1.2)),button("+",()=>zoom(scale()*1.2)),button("Fit",overview));
     pane.setAttribute("aria-label","Diagram. Wheel to zoom, drag background to pan. Plus, minus, arrows and zero to fit.");
     pane.addEventListener("wheel",e=>{
@@ -1326,12 +1362,14 @@ if (token || embedded) {
       const card=e.target.closest(".entity");
       if(card && card.scrollHeight>card.clientHeight) return;
       e.preventDefault();
+      stopFollowing();
       const rect=pane.getBoundingClientRect();
       const delta=e.deltaY*(e.deltaMode===1?16:e.deltaMode===2?pane.clientHeight:1);
       zoom(scale()*Math.exp(-Math.max(-.4,Math.min(.4,delta*.002))),[e.clientX-rect.left,e.clientY-rect.top]);
     },{passive:false});
     pane.onkeydown=e=>{
       if(e.ctrlKey || e.altKey || e.metaKey) return;
+      if(e.key.startsWith("Arrow") || [" ","PageUp","PageDown","Home","End","0","+","=","-"].includes(e.key)) stopFollowing();
       if(e.key==="0") overview();
       else if(["+","=","-"].includes(e.key)) zoom(scale()*(e.key==="-"?1/1.2:1.2));
       else return;
@@ -1339,10 +1377,15 @@ if (token || embedded) {
     };
     // A native scrollbar, touch pan or keyboard scroll is also a user position.
     pane.onscroll=()=>{
-      if(!pane.classList.contains("manual") && (pane.scrollLeft!==restingLeft || pane.scrollTop)) zoom(scale());
+      // Resizing can clamp scroll offsets before ResizeObserver runs.
+      if(!pane.isConnected || pane.clientWidth!==frameWidth || pane.clientHeight!==frameHeight ||
+         (pane.scrollLeft===restingLeft && pane.scrollTop===restingTop)) return;
+      stopFollowing();
+      if(!pane.classList.contains("manual")) zoom(scale());
     };
     if(drag) pane.classList.add("dragging");
     pane.onpointerdown=e=>{
+      if(e.isPrimary && !e.target.closest("button")) stopFollowing();
       if(!e.isPrimary || e.button!==0 || e.target.closest("button") || e.pointerType==="touch") return;
       surface.setPointerCapture(e.pointerId);
       drag={x:e.clientX,y:e.clientY,id:e.pointerId,key:viewKey};
@@ -1355,14 +1398,18 @@ if (token || embedded) {
       drag.x=e.clientX;
       drag.y=e.clientY;
     };
-    if(saved==="overview") overview();
+    function layout() {
+      if(!pane.clientWidth || !pane.clientHeight) return;
+      const manual=pane.classList.contains("manual");
+      if(!manual) fit(pane.classList.contains("overview"));
+      else move(pane.scrollLeft,pane.scrollTop);
+      if(following) reveal(marker);
+      else if(!manual) reveal(map.querySelector('[aria-pressed=true]'));
+    }
+    if(saved==="overview") pane.classList.add("overview");
     else if(saved) place(saved.scale,saved.left,saved.top,saved.margin);
-    else fit();
-    const observer=new ResizeObserver(()=>{
-      if(!pane.clientWidth || !pane.clientHeight || pane.classList.contains("manual")) return;
-      if(pane.classList.contains("overview")) overview();
-      else fit();
-    });
+    layout();
+    const observer=new ResizeObserver(layout);
     observer.observe(pane);
     return observer;
   }
@@ -1696,6 +1743,14 @@ if (token || embedded) {
     if(inspected?.model===s.model && inspected.data.record.subject===subject && inspected.data.record.state===link.state) render(inspected.data);
     else detail({op:"review",subject,revision,model:s.model},panel,render,true);
   }
+  function refreshTargets() {
+    // A pending heartbeat describes the previous page. Ask for its replacement immediately.
+    here().activityId=undefined;
+    change++;
+    clearTimeout(pollTimer);
+    if(pollController) pollController.abort();
+    else poll();
+  }
   // Only the active page lives in a window. An intervening publication invalidates its links.
   function browseProposals(trail) {
     here().extra=trail.length?{trail}:null;
@@ -1717,17 +1772,17 @@ if (token || embedded) {
       detail({op:"reviewOutline",model:s.model,id:s.id,after},panel,result=>{
         if(!live() || here().model!==s.model || here().id!==s.id) return;
         entries.push(...result.entries);
-        if(result.next_after && entries.length<512) {read(result.next_after);return;}
+        if(result.next_after && entries.length<result.outline_limit) {read(result.next_after);return;}
         here().directory={model:s.model,entries,limit:result.diagram_limit,partial:!!result.next_after};
         show(1,true);
       },true);
     }
     read(null);
   }
-  function pageControls(s,catalog,hierarchy,viewActions=tools) {
+  function pageControls(s,catalog,hierarchy) {
     const trail=s.extra?.trail || [];
-    if(s.catalog?.hasProposals) {
-      viewActions.append(trail.length?button("Authored diagrams",()=>browseProposals([])):
+    if(!hierarchy && !catalog?.model && s.catalog?.hasProposals) {
+      tools.append(trail.length?button("Authored diagrams",()=>browseProposals([])):
         button("Agent proposals",()=>browseProposals([null])));
     }
     if(hierarchy?.subjects) {
@@ -1811,7 +1866,7 @@ if (token || embedded) {
     if(!selection) expandDetails(false);
     show(1);
   }
-  function bindOutline(hierarchy,key,select) {
+  function bindOutline(hierarchy,key,select,groups,tracked) {
     if(!hierarchy) {outline.hidden=true;return;}
     if(outlineKey!==key) {
       openBranches.clear();
@@ -1856,7 +1911,7 @@ if (token || embedded) {
           }
           const pick=button(row.label,()=>{
             reveal(items.get(row.review?.parent));
-            following=false;
+            stopFollowing();
             filterTree.value="";
             if(!view.elements.includes(row)) changeLevel(row.review?.parent ?? (hierarchy.top===row?null:undefined),row.id);
             else {select(row,row.id);render();}
@@ -1866,7 +1921,16 @@ if (token || embedded) {
           },"leaf");
           pick.dataset.subject=row.id;
           pick.title=path(row);
-          pick.setAttribute("aria-label",pick.title);
+          const active=groups.get(row.id);
+          if(active) {
+            pick.append(element("span","● "+active.length,"workerCount"));
+            pick.title+=" · "+active.length+" active";
+          }
+          if(following && row.id===tracked) {
+            pick.classList.add("followed");
+            pick.setAttribute("aria-description","Following agent");
+          }
+          pick.setAttribute("aria-label",path(row));
           pick.setAttribute("aria-current",String(row.id===focus));
           item.append(pick);
           if(children.childElementCount) item.append(children);
@@ -2011,12 +2075,7 @@ if (token || embedded) {
       detail({op:"reviewPage",model:s.model,id:s.id,after:extra.trail.at(-1),subjects:extra.subjects},panel,result=>{
         if(!live() || here().extra!==extra || here().id!==s.id)return;
         extra.catalog=result;
-        here().activityId=undefined;
-        // A pending heartbeat describes the previous page. Ask for its replacement immediately.
-        change++;
-        clearTimeout(pollTimer);
-        if(pollController)pollController.abort();
-        else poll();
+        refreshTargets();
         show(1,true);
       },true);
       return;
@@ -2048,7 +2107,7 @@ if (token || embedded) {
     const people=assignments().filter(item=>item.i===slot);
     const selected=people.find(item=>item.key===agent);
     const target=locate(selected);
-    if(following && target || pendingAgent && pendingAgent===agent && live() && s.activityId!==undefined) {
+    if(pendingAgent && pendingAgent===agent && live() && s.activityId!==undefined) {
       if(target) {
         if(target.view!==viewId || target.node!==focus) cancelRead();
         viewId=target.view;
@@ -2057,10 +2116,6 @@ if (token || embedded) {
       pendingAgent=null;
     }
     const published=lookup(viewId || model.root_view);
-    if(following && target && published?.kind==="components") {
-      const row=published.elements.find(e=>e.id===target.node);
-      if(row) level=row.review?.parent || null;
-    }
     const components=!embedded && published?.kind==="components";
     const directory=s.directory?.model===s.model?s.directory:null;
     if(components && live() && !directory && (catalog.next_after || s.extra?.trail.at(-1))) {
@@ -2089,28 +2144,41 @@ if (token || embedded) {
     viewId=view.id;
     const key=JSON.stringify([slot,view.id]);
     viewKey=hierarchy ? JSON.stringify([key,level===null?null:hierarchy.owner?.id || "",hierarchy.offset || s.extra?.trail.at(-1)]) : key;
-    const names={components:"Components",system:"System",landscape:"Landscape",flow:"Flow",sequence:"Sequence",class:"UML",platform:"Platform"};
+    const names={components:"Components",system:"System",landscape:"Landscape",flow:"Flow",sequence:"Sequence",class:"Types",platform:"Platform"};
     function equivalents(row,other) {
       if(!live() || row?.binding.identity==null || !other) return [];
       return other.elements.filter(e=>e.binding.identity===row.binding.identity);
     }
-    function open(id,explicit){
-      if(id===view.id) return;
-      const linked=equivalents(view.elements.find(e=>e.id===focus),lookup(id));
-      stack=[...stack.slice(-11),{id:view.id,focus}];
+    // Keep the authored catalog and the live component page independently bound.
+    // Navigation stores identifiers, never an old page or an evidence grant.
+    function switchView(id,key) {
+      const proposed=id==="review:model";
+      // An unchanged heartbeat replaces the checkout object without redrawing controls.
+      const currentScope=here();
+      if(currentScope.catalog?.hasProposals && proposed!==!!currentScope.extra) {
+        currentScope.extra=proposed?{trail:[null]}:null;
+        refreshTargets();
+      }
       following=false;
       viewId=id;
-      focus=explicit ?? (linked.length===1 ? linked[0].id : null);
+      focus=key;
       show(1);
     }
-    if(stack.length) tools.append(button("← Back",()=>{
+    const diagrams=s.catalog?.model?.views || model.views;
+    function open(id,explicit){
+      if(id===view.id) return;
+      const linked=equivalents(view.elements.find(e=>e.id===focus),diagrams.find(v=>v.id===id));
+      stack=[...stack.slice(-11),{id:view.id,focus}];
+      switchView(id,explicit ?? (linked.length===1 ? linked[0].id : null));
+    }
+    if(stack.length && !(hierarchy?.owner && hierarchy.owner!==hierarchy.top)) tools.append(button("← Back",()=>{
       const previous=stack.pop();
-      following=false; viewId=previous.id; focus=previous.focus; show(1);
+      switchView(previous.id,previous.focus);
     }));
     const route=element("p","","route"), locationLabel=element("strong","","location");
-    const trailNames=stack.map(item=>lookup(item.id)?.title || "Historical");
+    const trailNames=stack.map(item=>item.id==="review:model"?"Components":diagrams.find(v=>v.id===item.id)?.title || "Historical");
     route.title=trailNames.concat(view.title).join(" / ");
-    if(stack.length) route.append((stack.length>1?"… / ":"")+trailNames.at(-1)+" / ");
+    // Diagram history is not containment. Only the current parent path is a breadcrumb.
     const viewActions=element("div","","viewOptions");
     const owner=hierarchy?.owner;
     route.append(element("b",owner?hierarchy.path(owner):view.title));
@@ -2121,14 +2189,29 @@ if (token || embedded) {
       viewActions.append(button(level===null?"Top level":"All levels",()=>changeLevel(level===null?undefined:null)));
     }
     tools.append(route);
-    pageControls(s,catalog,hierarchy,viewActions);
+    pageControls(s,catalog,hierarchy);
     const tabs=element("div","","switcher");
-    for(const v of model.views){
-      const b=button(model.views.filter(x=>x.kind===v.kind).length>1?v.title:names[v.kind],()=>open(v.id),"choice");
-      b.setAttribute("aria-pressed",String(view.id===v.id));
+    tabs.setAttribute("role","group");
+    tabs.setAttribute("aria-label","Diagram type");
+    const menu=element("select","","diagramMenu");
+    menu.setAttribute("aria-label","Diagram type");
+    menu.onchange=()=>open(menu.value);
+    function choice(id,label,title) {
+      menu.add(new Option(label,id,false,id===view.id));
+      const b=button(label,()=>open(id),"choice");
+      b.title=title;
+      b.setAttribute("aria-pressed",String(view.id===id));
       tabs.append(b);
     }
-    if(model.views.length>1 || view.kind!=="components") tools.append(tabs);
+    if(s.catalog?.hasProposals) choice("review:model","Components","Proposed components");
+    for(const v of diagrams) {
+      const repeated=diagrams.some(other=>other!==v && other.kind===v.kind);
+      choice(v.id,repeated?v.title:names[v.kind],v.title);
+    }
+    if(!embedded && (menu.length>1 || view.kind!=="components")) {
+      if(menu.length<=6 && [...menu.options].every(option=>option.text.length<=20)) tools.append(tabs);
+      tools.append(menu);
+    }
     function explain(clearSelection=true) {
       locationLabel.textContent=locationLabel.title="";
       for(const entry of tree.querySelectorAll(".leaf")) entry.setAttribute("aria-current","false");
@@ -2159,11 +2242,42 @@ if (token || embedded) {
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
     }
     if(!embedded) viewActions.append(button("About this view",()=>{expandDetails(true);explain();sharedSelection?.reconcile();}));
-    if(selected){
-      const follow=button(following?(target?"Following":"Follow paused"):"Follow agent",()=>{following=!following;show(1);});
-      follow.disabled=!target&&!following;
+    const {groups,locations}=activityMap(people,view,hierarchy);
+    const tracked=locations.get(selected);
+    if(!selected || selected.status==="idle") following=false;
+    if(selected) {
+      const name=selected.row.target.agent_instance;
+      const follow=button(following?(tracked?"Following":"Follow paused"):"Follow agent",()=>{
+        if(following) {
+          stopFollowing();
+          if(previousCamera?.key===viewKey) {
+            positions.set(viewKey,previousCamera.saved);
+            viewKey=null;
+            show(1,true);
+            tools.querySelector(".followAgent")?.focus({preventScroll:true});
+          }
+          return;
+        }
+        remember();
+        previousCamera={key:viewKey,saved:positions.get(viewKey)};
+        if(!wide.matches) rail.open=false;
+        following=true;
+        show(1,true);
+        tools.querySelector(".followAgent")?.focus({preventScroll:true});
+      },"action followAgent");
+      if(following) follow.title="Stop following and return to the previous view";
+      follow.disabled=!tracked&&!following;
       follow.setAttribute("aria-pressed",String(following));
-      tools.append(element("p",selected.row.target.agent_instance+" · "+selected.status+" · "+(selected.a?.event.current || "No task reported")),follow);
+      const task=element("p",name+" · "+(selected.a?.event.current || "No task reported"),"agentTask");
+      task.title=task.textContent;
+      if(selected.a) task.append(taskOrigin(selected));
+      else task.append(element("small",selected.status));
+      tools.append(task,follow);
+      if(following && tracked) {
+        const lane=rail.querySelector('.lane[aria-pressed=true]');
+        lane?.classList.add("followed");
+        lane?.setAttribute("aria-description","Following "+name);
+      }
     }
     const viewport=element("div",""), map=element("div","","diagram "+view.kind);
     viewport.id="viewport";
@@ -2172,7 +2286,7 @@ if (token || embedded) {
     surface.append(viewport);
 
     const cards=new Map(), links=[];
-    bindOutline(directory?.partial?null:hierarchy,key,select);
+    bindOutline(directory?.partial?null:hierarchy,key,select,groups,tracked);
     function select(row,key) {
       focus=key;
       selectedComponent=hierarchy && !row.from ? {id:key,parent:row.review.parent} : null;
@@ -2225,11 +2339,11 @@ if (token || embedded) {
       if(row.opens_view) details.append(button("Open "+lookup(row.opens_view).title+" ↗",()=>open(row.opens_view)));
       if(row.from) put(details,"Relationship",cards.get(row.from).row.label+" → "+cards.get(row.to).row.label);
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
-      const group=people.filter(item=>matches(item,row));
+      const group=groups.get(row.id) || [];
       if(group.length) details.append(element("h3","Agent focus · "+group.length));
       for(const item of group){
         details.append(button(item.row.target.agent_instance+" · "+item.a.event.current,()=>{agent=item.key;following=false;show(0);}));
-        details.append(element("small",item.a.event.observed?"Host observation · active":"Self-report · active"));
+        details.append(taskOrigin(item));
       }
       if (live() && selected?.a && !selected.a.stale && row.id && row.binding.line) {
         details.append(button("Preview direction",()=>direction(selected,s,view,row)));
@@ -2295,10 +2409,20 @@ if (token || embedded) {
       for(const member of [...row.fields,...row.methods]) b.append(element("span",member));
       b.style.left=cx+"px"; b.style.top=cy+"px";
       if(row.source&&!row.binding.line) b.classList.add("unresolved");
-      const group=people.filter(item=>matches(item,row));
-      if(group.length){
+      const group=groups.get(row.id);
+      if(group?.length && group.some(item=>locations.get(item)===row.id)){
         b.classList.add("activity");
-        b.append(element("small","● "+group.length+" active"+(group.includes(selected)?" · "+selected.row.target.agent_instance:"")));
+        const trackedHere=row.id===tracked;
+        const name=trackedHere?selected.row.target.agent_instance:"";
+        const mark=element("small","● "+group.length+" active"+(trackedHere?" · "+name:""),"workerCount");
+        if(trackedHere) {
+          b.classList.add("tracked");
+          if(following) {
+            b.classList.add("followed");
+            b.setAttribute("aria-description","Following "+name+" · "+(target.node===row.id?"reported location":"inside this component"));
+          }
+        }
+        b.append(mark);
       }
       cards.set(row.id,{row,b,cx,cy});
       map.append(b);
@@ -2342,7 +2466,8 @@ if (token || embedded) {
       for(const [id,{b}] of cards) b.classList.toggle("traced",neighbors.has(id) || id===key);
     }
     for(const {b} of [...cards.values(),...links]){
-      b.onpointerenter=b.onfocus=()=>trace(b.dataset.key);
+      // Reframing under a stationary pointer must not override a keyboard selection.
+      b.onpointermove=b.onfocus=()=>trace(b.dataset.key);
       b.onpointerleave=b.onblur=()=>trace(focus);
     }
     for(const {row,b} of cards.values()) if(row.opens_view) b.ondblclick=()=>open(row.opens_view);
@@ -2399,13 +2524,10 @@ if (token || embedded) {
     if(hierarchy) footer.append(locationLabel);
     if(!live()) footer.append(element("span","Historical · "+s.status));
     surface.append(footer);
-    cameraObserver=camera(viewport,map,footer,width,height,positions.get(viewKey),
-      directed && rows[0].length===1 ? width/2 : 0);
     const chosen=cards.get(focus) || links.find(l=>l.b.dataset.key===focus);
-    if(chosen){
-      select(chosen.row,focus);
-      if(following && target) chosen.b.scrollIntoView({block:"nearest",inline:"nearest"});
-    }
+    cameraObserver=camera(viewport,map,footer,width,height,positions.get(viewKey),
+      directed && rows[0].length===1 ? width/2 : 0,cards.get(tracked)?.b);
+    if(chosen) select(chosen.row,focus);
     else {
       const missing=focus;
       // Preserve the missing ID through passive redraws until the reader navigates.

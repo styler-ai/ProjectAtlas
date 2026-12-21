@@ -6,6 +6,7 @@ pub(super) mod reviews;
 use super::{Checkout, http, wrong_checkout};
 use crate::CliError;
 use projectatlas_core::memory::{MemoryAssignmentSelector, MemoryRevision};
+use projectatlas_service::architecture::{ActiveAssignments, ActivityStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -49,7 +50,7 @@ struct Activity {
     /// Per-admission monotonic event order.
     sequence: u32,
     /// Verified host status or recipient self-report.
-    status: String,
+    status: ActivityStatus,
     /// Active task if and only if running.
     current: Option<String>,
     /// Pending task titles, without private transcripts.
@@ -157,8 +158,7 @@ impl Agents {
                         .event
                         .as_ref()
                         .is_some_and(|(_, old)| old.sequence >= event.sequence)
-                    || !matches!(event.status.as_str(), "active" | "idle" | "disconnected")
-                    || (event.status == "active") != event.current.is_some()
+                    || (event.status == ActivityStatus::Active) != event.current.is_some()
                     || event.current.as_ref().is_some_and(|v| v.trim().is_empty())
                     || (event.symbol.is_some() && event.file.is_none())
                     || event.open.len() > 12
@@ -175,7 +175,7 @@ impl Agents {
     }
 
     /// Join only the exact current lane. Monotonic receipt time is local to this service.
-    pub(super) fn project(&self, assignments: Option<&Value>) -> (String, Value) {
+    pub(super) fn project(&self, assignments: Option<&ActiveAssignments>) -> (String, Value) {
         let mut items = Vec::new();
         let mut version = blake3::Hasher::new();
         if let Ok(lanes) = self.lanes.lock() {
@@ -186,22 +186,18 @@ impl Agents {
                 let age = received.elapsed();
                 version.update(lane.session.as_bytes());
                 version.update(&event.sequence.to_be_bytes());
-                version.update(&[u8::from(age >= ACTIVITY_LIFETIME)]);
+                let stale = age >= ACTIVITY_LIFETIME;
+                version.update(&[u8::from(stale)]);
                 // A waiting tab only compares the opaque event token. The
                 // assignment join remains mandatory before returning any data.
                 let Some(assignments) = assignments else {
                     continue;
                 };
-                let target = json!(lane.target);
-                let revision = json!(lane.revision);
-                let Some(row) = assignments["rows"].as_array().and_then(|rows| {
-                    rows.iter()
-                        .position(|row| row["target"] == target && row["revision"] == revision)
-                }) else {
+                let Some(row) = assignments.position(&lane.target, lane.revision) else {
                     continue;
                 };
                 items.push(json!({"row":row,"session":lane.session,
-                    "event":event,"age":age.as_secs(),"stale":age>=ACTIVITY_LIFETIME}));
+                    "event":event,"age":age.as_secs(),"stale":stale,"state":event.status.observed(stale)}));
             }
         }
         (version.finalize().to_hex().to_string(), Value::Array(items))
@@ -311,7 +307,7 @@ impl Checkout {
             .find(|l| l.session == draft.session && recipient.is_none_or(|key| l.bearer == key))
             .ok_or_else(wrong_checkout)?;
         let (received, event) = lane.event.as_ref().ok_or_else(wrong_checkout)?;
-        if received.elapsed() >= ACTIVITY_LIFETIME || event.status == "disconnected" {
+        if received.elapsed() >= ACTIVITY_LIFETIME || event.status == ActivityStatus::Disconnected {
             return Err(wrong_checkout());
         }
         self.verify_route()?;

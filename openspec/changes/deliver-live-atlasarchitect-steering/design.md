@@ -71,6 +71,8 @@ Use **semantic zoom**. Open exactly one meaningful layer inside the chosen compo
 - Open a populated application without a prepared catalog or a filename. Start from entry points, package boundaries, reviewed purposes, decisions, indexed relations and existing diagrams. Show partial coverage and unknown groups honestly. Empty or unavailable indexes need a specific recovery action. A stale catalog must never masquerade as an absent one.
 - Click selects and shows purpose, **Open** and **Explain**. Details open on demand. Right-click, keyboard or **•••** offers relevant graph, source, pin and review actions. Double-click, **Open** (›), Enter or a deliberate wheel step toward a component opens that component’s next layer. Reverse over a component to go up one level and reselect the child. Keep the empty canvas stable on wheel input. Accumulate trackpad deltas and require a new gesture before crossing another level. Drag the background to pan. Offer Fit, +/−, arrow keys, searchable breadcrumbs and Back. Preserve browser zoom shortcuts.
 - A leaf stays in Architecture with its neighbors and evidence. **Open source** and **View contract** are explicit actions. Flow, Sequence, Types/UML and Platform are alternate views at the same scope. Never switch views just because a level has no children. For example, Rust may expose a module, struct, trait implementation, function or test. Only show a class when the source has one.
+- Show the available diagram types directly above the canvas. Use compact buttons when they fit and a labeled **Diagram type** dropdown for narrow windows and long lists. Include the proposed component map alongside repository diagrams. Keep a distinct title for repeated types. State the actual scope of a diagram before interpreting it. Never fabricate a missing view from a project name or a mockup.
+- Size the diagram from the available pane. Fit by default while labels remain readable. Preserve the entry point or selected target when the map needs panning. An explicit **Fit** can show the full extent. Respect manual zoom and return to automatic sizing on Fit. A browser adjustment after resize does not pause Follow.
 - Keep the selected object, nearby context, filters, inspector scroll and camera when switching views or returning. When an item disappears, keep the parent visible and explain what changed. Maintain readable labels on narrow screens by reducing detail before shrinking text. Support keyboard navigation, visible focus, reduced motion, non-color cues and a linear list.
 - **Example from #767.** Open Memory store → checkpoint write → compare revision. Trace success to the saved checkpoint and a stale revision to conflict handling. Switch to UML for the same storage responsibility, then open its implementation and tests. Sequence shows ordered messages. Platform separates declared deployment resources from confirmed runtime observations. Only transfer focus across verified matches.
 
@@ -265,16 +267,14 @@ For a one-time highlight, let the reader choose the selected component or one of
 
 ```mermaid
 flowchart TD
-    UI["Shared web UI"] -->|Local HTTP| C["Rust controllers"]
-    UI -->|Embedded bridge| MCP["Center MCP profile"]
-    MCP --> C
-    CLI["Short Atlas commands"] --> C
-    Host["Host"] -->|Admission and activity| C
-    C -->|Authorized queries and updates| M["Model · Rust services"]
-    M -->|Facts, history and outcomes| DB["AtlasStore · SQLite"]
-    M --> Inputs["OpenSpec and GitHub adapters"]
-    C -->|Scoped snapshots| UI
-    C -->|Ephemeral delivery| Inbox["Session inbox"]
+    Web["Shared view · diagrams, selection and camera"] -->|Local HTTP| C["Rust controllers"]
+    Web -->|Embedded| MCP["Restricted MCP bridge"] --> C
+    CLI["Atlas CLI"] --> C
+    Host["Host"] -->|Admission and reports| C
+    C -->|Check scope and revision| M["Shared Rust services"]
+    M --> DB["AtlasStore · SQLite"]
+    C -->|Scoped results| Web
+    C -->|Private delivery| Inbox["Session inbox"]
 ```
 
 - **Model** · Reuse `projectatlas-core`, `projectatlas-service` and `projectatlas-db` for graph analysis, history, task reconciliation, memory and persistence.
@@ -288,25 +288,26 @@ Require opt-in for window commands. Navigation never grants host access or chang
 
 #### Rust components and data ownership
 
-Tabs share a versioned publication per checkout.
+Tabs share a versioned publication per checkout. A report carries the exact session, assignment and revision. Resolve a proposed component only after verifying its primary file and the complete bounded outline. Ambiguous or partial matches cannot move a camera. Each window decides whether to follow the current target.
+
+Task progress combines permitted Memory Atlas references, OpenSpec checklists and authorized issue reads. Token Savings uses the shared Rust ledger. Architecture Monitor reads the review history. A diagram redraw does not trigger a new assessment.
 
 ```mermaid
 flowchart TD
-    Index["Existing Atlas index"] -->|Bounded reads| Evidence["Evidence resolver"]
-    Catalog["Catalog and reviewed decisions"] -->|Intended structure| Assemble["Architecture projection"]
-    Evidence -->|Verified or unresolved links| Assemble
-    Evidence -->|Exact occurrences| Graph["Code and Docs graph"]
-    Records["Mappings and findings"] -->|Versioned changes| Assemble
-    Assemble -->|Changed scope| History["AtlasStore snapshots and deltas"]
-    History -->|Committed IDs and coverage| Live["Checkout publication"]
-    History -->|Read-only revision| Client["Rust controller"]
-    Lanes["Admitted host activity"] -->|Assignment and focus| Live
-    Live -->|Scoped hierarchy and activity| Client
-    Graph -->|Matching snapshot| Client
-    Tasks["Memory Atlas, OpenSpec and GitHub"] -->|Scoped references| Join["Rust task reconciliation"]
-    Lanes -->|Live tasks| Join
-    Join -->|Progress and conflicts| Live
-    Report["Rust token report"] -->|Scoped estimates| Client
+    Index["Saved source and contracts"] --> Bind["Verify references"]
+    Catalog["Optional repository diagrams"] --> Bind
+    Store["SQLite review history"] -->|Proposed boundaries| Bind
+    Store -->|Decisions and checks| Monitor["Architecture Monitor"]
+    Index --> Graph["Code and Docs Graph"]
+    Bind --> Map["Verified checkout model"]
+    Host["Host reports"] --> Activity["Join session to assignment"]
+    Memory["Memory Atlas"] --> Activity
+    Activity --> Focus["Resolve unique focus"]
+    Map --> Focus
+    Focus --> Window["Scoped window"]
+    Map --> Window
+    Graph --> Window
+    Monitor --> Window
 ```
 
 - Extend [catalog resolution](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/architecture.rs) using index evidence if absent. Reuse [graph reads](https://github.com/styler-ai/ProjectAtlas/blob/main/crates/projectatlas-cli/src/center/graph.rs) by stable ID.
@@ -320,21 +321,19 @@ Extend the existing [observer](https://github.com/styler-ai/ProjectAtlas/blob/ma
 
 ```mermaid
 sequenceDiagram
-    participant Index as Atlas index
-    participant Obs as Checkout observer
-    participant Pub as Shared publication
+    participant DB as Checkout
+    participant Rust as Rust controller
     participant UI as Center window
-    UI->>Pub: Request workspace with known revisions
-    Obs->>Index: Verify route, identity and snapshot
-    alt Current evidence
-        Index-->>Obs: Return generation and scoped evidence
-        Obs->>Pub: Publish affected mappings and counts
-        Pub-->>UI: Return changed revision and activity IDs
-        UI->>Pub: Fetch needed pages for those IDs
-        Pub-->>UI: Return matching pages or stale status
-    else Index behind or identity changed
-        Obs->>Pub: Mark reconciling or invalidate route
-        Pub-->>UI: Show history or require fresh admission
+    UI->>Rust: Send known revisions and diagram
+    Rust->>DB: Verify identity and publication
+    alt Current
+        DB-->>Rust: Model and shared assignments
+        Rust-->>UI: Return changes and activity
+        UI->>Rust: Request outline and visible subjects
+        Rust-->>UI: Verified page and unique focus
+        UI->>UI: Mark visible ancestor, preserve selection
+    else Evidence changed
+        Rust-->>UI: Suspend markers until verified
     end
 ```
 
@@ -501,6 +500,8 @@ Use the installed candidate. Record the platform, host, checkout, revision, view
 | Rust MVC and reuse | Upgrade a populated RC1 copy without losing data. Compare UI, CLI and MCP tasks, activity, bindings and edges at equal scope and revision. Test controllers headlessly and verify removed JS rules against the reuse inventory. | 2.2 · Rust, reviews · #857 2.2, 2.3, 2.7 |
 | First use | On a populated project without a catalog, explain the main systems, a cross-boundary flow and an opportunity without entering a filename. Compare with the independent expectations. Repeat with the existing ProjectAtlas catalog and with unavailable or invalid input. | 2.3 · workspace · #857 2.6 |
 | Semantic zoom | Navigate Storefront → Checkout → Order submission → Orders client, then reverse one step at a time. Repeat through a Rust trait implementation and a standalone function. Verify single click, double-click, Enter, chevron and wheel over a component and empty space. No implicit source opening or automatic diagram switch. Preserve neighbors, selection and position. Verify object identity through a tool call. No inaccessible names, counts or evidence leak. | 2.5 · camera · #857 2.6 |
+| Diagram picker and camera | With proposals and a catalog open, wait for an unchanged heartbeat. Switch between Components and each available diagram, including two of the same kind. Use Back, then the narrow dropdown. Check automatic sizing and manual zoom with the inspector open and closed. | 2.5 · camera, reviews, density · #857 2.6 |
+| Collapsed focus | Report a unique file under a child on another outline page and then an ambiguous path. Resize between 420 and 1280 pixels while following. Check the nearest visible card and outline, manual scroll, explicit return, stale recovery and an independent second window. | 2.4, 2.5 · workspace, reviews · #857 2.8 |
 | Enterprise outline | Use at least 408 items, repeated names and a large sibling set. Start collapsed below the first layer. Expand one branch, find a closed descendant, pin it and reveal its path. Rename, move and delete it while another branch is being indexed. Verify stable scroll, ancestor counts, partial coverage, gap recovery and no surprise expansion. | 2.5 · density, camera · #857 2.6 |
 | API-only boundary | Use two deployable apps without a shared import. Verify a documented HTTP exchange and its direction against the caller and contract. Remove the evidence and ensure the relationship is no longer presented as verified. | 2.3 · reviews · #857 2.9 |
 | Tracking | Keep two workers in Orders, move one to Payments, then stop it. Verify counts, exact worktree and expiry on the highest level without interaction. Zoom to the remaining worker and back. Repeat with Follow enabled, a hidden tab, a disconnected host and two visible displays. | 2.4 · workspace, heartbeat · #857 2.8 |
@@ -514,13 +515,13 @@ Use the installed candidate. Record the platform, host, checkout, revision, view
 | Graph correctness | Compare the global summary, local graph, list and exact source in both directions. Include a cycle, shared dependency, isolated file, document backlink, external link and two distinct unresolved references. A real but unrelated declaration must fail call-path verification. | 2.5 · graph · #857 2.2 |
 | Dense graph | Repeat the RC1 reproduction with 1, 24 and 201 connections. The anchor and a connected result must be visible together at first paint. Test search, filtering, hover, keyboard focus, paging, Fit, drag, wheel, Back and refresh without fetching every page. | 2.5 · graph, density · #857 2.6 |
 | Graph views | Switch all four views and arrow modes on one selection. Follow a worker through 2D and 3D. Verify picking, fallback, depth, Back and preset restore after restart. Check PageRank, degree, clusters and diagnostic overlays against a known graph and partial coverage. | 2.5 · graph, camera · #857 2.6 |
-| Timeline | Replay moves, removed edges and decisions across restart, branch switch, reindex and pruning. Verify base recovery, gaps, isolation and return to Live. | 2.3 · Rust, recovery · #857 2.8 |
+| Timeline | Confirm retirement as the operator. Reject stale, dependent or unauthorized removals. Replay moves, removed edges and decisions across restart, branch switch, reindex and pruning. Verify base recovery, gaps, isolation and return to Live. | 2.3 · Rust, recovery · #857 2.8 |
 | Task continuity | Compact, disconnect, restart and reassign. Verify published handoff, remaining work, decisions and tracker status. Withdraw a handoff. No stale focus, private data, false completion or cross-worktree leakage. | 2.4 · handoff, worktrees · #857 2.11 |
 | Task sources | Two agents share an issue across worktrees. Check one OpenSpec task locally, leave its GitHub mirror open and fail a test. Verify attribution, deduplication, conflict, remaining work, offline recovery and no write-back. | 2.4 · workspace, worktrees · #857 2.11 |
 | Steering recovery | Crash before dispatch, after execution and before recording verification. Retry the same ID. Require at most one effect, explicit unknown outcomes, no automatic replay and no resolution without evidence. Reject changed payloads and reassignment. | 2.6 · recovery, reviews · #857 2.9 |
 | Visual and accessible behavior | Compare the seven workspace references at 1440 × 900 and five studies at 1672 × 941. Also check 420 × 800, high display scaling, reduced motion and keyboard-only use. Measure label size, clipping, overlap and contrast. Test Sequence separately. | 2.5 · density, camera · #857 2.6 |
 | Diagram meaning | Verify a directed HTTP call, a contract dependency, a contextual association, a Rust implementation, a synchronous request and return, an asynchronous message and an unresolved reference. Check direction, labels, arrowheads, legend, linear alternative and agreement with evidence at each zoom level. | 2.5 · platform, camera · #857 2.6 |
-| Savings | Compare the deduplicated headline with the Rust overview and gross daily rows with the Rust trend for the exact range and scope. Check chart, table, inspector, estimator, source composition, calls, rate and likely reads. Exercise negative and zero values, missing splits, partial coverage, retired worktrees and unavailable attribution. Reject any fabricated split or double counting. | 2.7 · workspace, CLI · #857 2.10 |
+| Savings | Check Saved, Rate, Calls and the equivalent table over seven and thirty UTC days. Verify retained daily estimates, gaps and immediate updates in two windows. Compare the deduplicated headline with the Rust overview and gross daily rows with the Rust trend for the exact range and scope. Check chart, table, inspector, estimator, source composition, calls, rate and likely reads. Exercise negative and zero values, missing splits, partial coverage, retired worktrees and unavailable attribution. Reject any fabricated split or double counting. | 2.7 · workspace, CLI · #857 2.10 |
 | Hosts | Use actual Codex CLI, Codex desktop, Claude Code and OpenCode sessions. Exercise reading, reporting, correction and cross-host readback. Repeat with CLI alone and the browser closed. Record live delivery and inbox fallback separately. | 2.7 · CLI, Hosts · #857 2.4, 2.5 |
 | Second monitor | With MCP off, select Orders on display two. From local ChatGPT Desktop on display one, read the paired selection and highlight the Payments path via `atlas`. Confirm the actual rendered state. Repeat from Codex CLI and through #823’s embedded bridge. Leave a second worktree untouched. | 2.7 · reviews, CLI, Hosts · #857 2.4, 2.5 |
 | Desktop | Start from the icon with no server running, then launch twice from the CLI. Check session reuse, expired links, wrong worktree, second monitor removal, restart, upgrade and rollback on Windows, Linux, Intel Mac and Apple silicon. No manual URL handling on the supported desktop path. | 2.7 · process, browser_exit, Hosts · #857 2.3, 2.4 |

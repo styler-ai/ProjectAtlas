@@ -197,7 +197,8 @@ fn reviewer(lanes: &[Lane], session: &str, bearer: Option<&str>) -> Result<Revie
             lane.session == session
                 && bearer.is_none_or(|value| lane.bearer == value)
                 && lane.event.as_ref().is_some_and(|(received, event)| {
-                    received.elapsed() < ACTIVITY_LIFETIME && event.status != "disconnected"
+                    received.elapsed() < ACTIVITY_LIFETIME
+                        && event.status != super::ActivityStatus::Disconnected
                 })
         })
         .ok_or_else(wrong_checkout)?;
