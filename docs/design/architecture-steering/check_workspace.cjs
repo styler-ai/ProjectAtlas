@@ -317,8 +317,29 @@ async function check() {
     await button("Copy handoff").click();
     await button("Copied").waitFor();
     assert.equal(await page.evaluate(()=>window.copied),handoff);
+    const actions=[];
+    page.on("request",request=>{
+      if(!request.url().endsWith("/api"))return;
+      const data=request.postDataJSON();
+      if(data.op==="direction" && data.action!=="status")actions.push(data.action);
+    });
+    const conflict=route=>route.request().postDataJSON().op==="direction"?
+      route.fulfill({status:409}):route.continue();
+    await page.route("**/api",conflict);
+    await button("Review draft").click();
+    await page.getByText(/Draft retained/).waitFor();
+    await page.unroute("**/api",conflict);
+    await visibility(page,true);
+    assert.ok(await button("Review draft").isDisabled(),"Historical draft could be reviewed");
+    await page.getByText("Waiting for current evidence.",{exact:true}).waitFor();
+    await visibility(page,false);
+    await page.locator("#healthText").filter({hasText:"Current"}).waitFor();
+    assert.equal(await page.getByLabel("Instruction").inputValue(),"Check this exact declaration");
+    assert.ok(await page.getByLabel("Steering key").inputValue()===permission.key,"Draft lost its steering key");
+    assert.deepEqual(actions,["preview"]);
     await button("Review draft").click();
     await page.getByText("Drafted",{exact:true}).waitFor();
+    assert.deepEqual(actions,["preview","preview"]);
     const receipt=page.waitForResponse(r=>r.url().endsWith("/api") &&
       r.request().postDataJSON().action==="status" && r.ok());
     await button("Check receipt").click();
@@ -357,8 +378,18 @@ async function check() {
     write("reader.ts",initial);
     await waitFor("Verified declaration");
     const zoom=await tabs[0].locator(".diagram").evaluate(node=>node.style.zoom);
+    await button("Preview direction").click();
+    await page.getByLabel("Instruction").fill("Recheck this declaration");
+    await page.getByLabel("Steering key").fill(permission.key);
+    await button("Review draft").click();
+    await page.getByText("Drafted",{exact:true}).waitFor();
     write("reader.ts",initial.replace("read()","renamed()"));
     await waitFor("Unresolved symbol");
+    await page.getByText("Target changed. Reopen the current assignment.",{exact:true}).waitFor();
+    assert.ok(await button("Send direction").isDisabled(),"Changed target could receive a draft");
+    assert.equal(await page.getByLabel("Instruction").inputValue(),"Recheck this declaration");
+    assert.deepEqual(actions,["preview","preview","send","preview"]);
+    await button("Close").click();
     await waitFor("Follow paused");
     assert.equal(await tabs[0].locator(".entity.activity").count(),0);
     write("reader.ts",initial);

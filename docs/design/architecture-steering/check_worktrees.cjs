@@ -415,7 +415,7 @@ async function check(){
     browser=await chromium.launch();
     await checkTasks(browser,server,local,[cwd,other],lanes,issue,fixture);
     const {url}=server;
-    let reportSibling;
+    let reportSibling,reportMain;
     for(const [slot,lane] of lanes.entries()){
       const {observe,binding}=await server.admit(lane.target,lane.revision,slot);
       const event={sequence:1,status:"active",file:"source.ts",symbol:"select",
@@ -424,7 +424,10 @@ async function check(){
         const peer=recipient(binding);
         reportSibling=(sequence,current,target={})=>peer.report({...event,sequence,current,...target});
         await reportSibling(1,event.current);
-      } else await observe(event);
+      } else {
+        await observe(event);
+        reportMain=()=>observe({...event,sequence:2,current:"Still working on main"});
+      }
     }
     const page=await browser.newPage();
     page.setDefaultTimeout(9000);
@@ -630,6 +633,10 @@ async function check(){
     assert.match(await tool("atlas_worktree_remove",{worktree:"feature"}),/status: retired/);
     assert.throws(compareFindings,error=>error.status===1 && !error.stdout.length);
     await page.locator("#health").filter({hasText:"Checkout changed"}).waitFor();
+    // A held refusal in one checkout must wake on activity in the other.
+    await reportMain();
+    await page.locator(".lane").filter({hasText:"Still working on main"}).waitFor();
+    assert.equal(await picker.inputValue(),"feature");
     write(other,"export function select(){}\n");
     await picker.selectOption("main");
     await choose();

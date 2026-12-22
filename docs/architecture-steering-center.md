@@ -194,6 +194,31 @@ flowchart LR
 
 See the [review lifecycle](../openspec/changes/share-rust-review-and-freshness-services/design.md#architecture-diagrams) for publication, assessment, decisions and verification.
 
+## Checkout verification and recovery
+
+Open the underlined checkout status for the reason and the next step. **Reconciling** means the Center is checking the current files. A historical view cannot authorize a decision. A missing reply says nothing about whether a diagram catalog exists.
+
+```mermaid
+flowchart TD
+    Event["File, policy or index notification"] --> Check["Check the checkout and saved evidence"]
+    Check -->|Verified| Frame["Current view and scoped actions"]
+    Check -->|Unverified| Pending["Keep previous view historical"]
+    Pending -->|Still checking| Wait["Wait for a change or bounded retry"]
+    Pending -->|Refresh required| Help["Explain the required refresh"]
+    Wait --> Retry["Recheck before enabling actions"]
+    Help -->|New publication| Retry
+```
+
+A parent folder notification can come from an unrelated write. The observer checks the parent binding before trusting the previous view again. An open request can wait for that check. This never renews evidence or approves an action. Source edits, root replacement and lost notifications still invalidate the previous observation.
+
+The server holds at most two waiting requests for up to 1.6 seconds each. It wakes them when the status, verified view or activity changes. Extra tabs back off when a host repeatedly answers immediately. Hiding a tab cancels its request. Returning requires a fresh confirmation.
+
+For **Refresh required**, run the suggested command in the affected checkout. `atlas watch --once` handles incremental changes. `atlas scan` performs a full refresh when the runtime requires one. For **Checkout changed**, reopen the intended checkout. Check `atlas root verify` and `atlas watch-status` if verification remains unavailable.
+
+If a checkout starts rechecking while **Architect direction** is open, the dialog keeps your draft and pauses **Review draft** and **Send direction**. Review again when the same target is current. If the assignment or evidence changed, copy the draft and reopen the correct assignment. A lost send response requires **Check receipt**. The Center never repeats a send automatically.
+
+In the standalone graph, a file search can retry once when verifying a newly published index takes the entire read deadline. If that also times out, select **Find current files** to try again. A new search cancels the previous one. Reads tied to a specific snapshot, source requests and decisions never use this retry.
+
 ## Following live work in Architecture
 
 Keep a compact list beside the diagram. Each agent row shows its task, checkout, last confirmed activity and map status. Two agents at the same component share a marker with a count that opens both names, tasks and verification times. The selected agent remains identifiable on the canvas. Select an agent in a different checkout to see that checkout’s map. Only Follow moves the camera automatically. A background refresh never changes the selected agent.

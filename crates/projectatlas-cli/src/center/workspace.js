@@ -5,8 +5,8 @@ if (token || embedded) {
   const pages = ["Overview","Architecture","Code & Docs Graph","Token Savings"];
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
   let following=false, expiry, pollController, detailController, stack = [], viewId, viewKey;
-  let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
-  let sharedSelection;
+  let backoff=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
+  let sharedSelection, refreshDirection;
   const rail=element("section","","lanes");
   const positions = new Map();
   const here = () => scopes[slot];
@@ -78,6 +78,7 @@ if (token || embedded) {
     byId("checkout").textContent = "";
     slot = next;
     picker.selectedIndex = slot;
+    health();
     viewId = agent = pendingAgent = focus = viewKey = null;
     following=false;
     stack = [];
@@ -171,10 +172,31 @@ if (token || embedded) {
         age<60 ? "≥"+Math.floor(age/15)*15+"s ago" : Math.floor(age/60)+"m ago");
     }
   }
+  function recoveryHint(s) {
+    switch(s.status) {
+      case "Refresh required": {
+        const cause={policy_drift:"Index rules changed.",paths_changed:"The file list changed.",
+          dependency_closure_limit:"The edit affects too many dependencies for a small update."};
+        return (cause[s.reason] || "Saved files changed.")+" Run "+
+          (s.scope==="full"?"atlas scan":"atlas watch --once")+" in this checkout.";
+      }
+      case "Checkout changed": return "Reopen the Center from the intended checkout.";
+      case "Verification unavailable": return "Check atlas root verify and atlas watch-status in this checkout.";
+      case "Disconnected": return "Reconnect to the local Center or run atlas center again.";
+      default: return "Checking the latest files. If this continues, run atlas watch-status in this checkout.";
+    }
+  }
   function health() {
-    const s = here();
-    updateLabel(byId("health"),s.status+" · "+short(s.revision)+(live()?"":s.revision?" · Historical":""));
-    byId("health").classList.toggle("warn",!live());
+    const s=here(), current=live(), message=s.status+" · "+short(s.revision)+(!current && s.revision?" · Historical":"");
+    const text=byId("healthText"), action=byId("recovery"), help=byId("recoveryHelp");
+    text.hidden=!current;
+    action.hidden=current;
+    updateLabel(text,current?message:"");
+    updateLabel(action,current?"":message);
+    if(!current) updateLabel(help,recoveryHint(s));
+    else if(help.matches(":popover-open")) help.hidePopover();
+    byId("health").classList.toggle("warn",!current);
+    refreshDirection?.();
   }
   function expire() {
     let expired = false;
@@ -222,16 +244,17 @@ if (token || embedded) {
       }
     }
   }
+  const nextBackoff=()=>Math.min(800,backoff?backoff*2:80);
   async function poll() {
     if(document.hidden || pollController) return;
     const started = performance.now(), generation = change, control = pollController = new AbortController();
     const timeout = setTimeout(()=>control.abort(),1850);
     let repeat = true, delay = 100;
     try {
-      const known = scopes.map(s=>({id:s.id,catalog:s.catalogId,activityId:s.activityId,diagram:s.extra?.catalog?.digest}));
+      const known = scopes.map(s=>({status:s.status,id:s.id,catalog:s.catalogId,activityId:s.activityId,diagram:s.extra?.catalog?.digest}));
       // Reserve time for the response and expire independently of the connection.
-      const waitMs=scopes.length && scopes.every(s=>s.status==="Current") ?
-        Math.max(0,Math.floor(Math.min(...scopes.map(s=>s.until))-started-300)) : 0;
+      const untilCurrent=scopes.filter(s=>s.status==="Current").map(s=>s.until-started-300);
+      const waitMs=scopes.length ? Math.max(0,Math.floor(Math.min(1600,...untilCurrent))) : 0;
       const result = await api({op:"workspace",known,waitMs},control);
       // Subtract only the server's measured wait, never transport or rendering time.
       const sampled=started+Math.min(result.heldMs||0,waitMs,performance.now()-started);
@@ -253,12 +276,7 @@ if (token || embedded) {
       let redraw = false;
       scopes = result.checkouts.map((data,i)=>{
         const old = scopes[i] || {};
-        // Avoid missing short-lived verified revisions during a save burst.
-        // Repeated pending replies cannot renew this window.
-        if(old.status==="Current" && data.status==="Reconciling" ||
-           data.revision && old.revision && data.revision!==old.revision)
-          fastUntil=performance.now()+300;
-        const s = {...old,...data,diagram:data.diagram,until:sampled+2000-(data.age||0)};
+        const s = {...old,...data,reason:data.reason,scope:data.scope,diagram:data.diagram,until:sampled+2000-(data.age||0)};
         if (data.catalog) {
           s.catalogId = data.model;
           if(data.catalog.hasProposals && !old.catalog?.hasProposals && !old.extra) s.extra={trail:[null]};
@@ -269,12 +287,19 @@ if (token || embedded) {
         }
         if(data.activity) for(const event of s.activity) event.at=sampled-event.age*1000;
         if (s.status==="Current" && s.until<=performance.now()) s.status="Disconnected";
-        if (s.status!==old.status || s.id!==old.id || s.activityId!==old.activityId || data.catalog) redraw=true;
+        if (s.status!==old.status || s.reason!==old.reason || s.scope!==old.scope ||
+            s.id!==old.id || s.activityId!==old.activityId || data.catalog) redraw=true;
         return s;
       });
-      const pending=scopes.some(s=>s.status==="Reconciling");
-      if(performance.now()<fastUntil) delay=pending?16:10;
-      else if(pending) delay=55;
+      // Two sockets can wait for a publication. Additional tabs or old hosts
+      // may reply immediately even when nothing has changed.
+      if(scopes.some(s=>s.status!=="Current")) {
+        backoff=redraw || result.heldMs>=80 ? 0 : nextBackoff();
+        delay=backoff || 20;
+      } else {
+        backoff=0;
+        if(redraw) delay=10;
+      }
       if (!initialized) setup();
       else if (redraw && page<2) show(page,true);
       else if (page<2) updateActivityTimes();
@@ -284,8 +309,10 @@ if (token || embedded) {
       const until = Math.min(...scopes.filter(s=>s.status==="Current").map(s=>s.until));
       if (Number.isFinite(until)) expiry=setTimeout(expire,Math.max(1,Math.ceil(until-performance.now())));
     } catch {
+      if(generation!==change) return;
+      delay=backoff=nextBackoff();
       if (!initialized) state("Waiting for the local Center. Reopen the session link if it expired.",true);
-      if (generation===change && initialized) {
+      if (initialized) {
         for (const s of scopes) {s.until=0; delete s.id; delete s.catalogId;}
         expire();
       }
@@ -772,8 +799,19 @@ if (token || embedded) {
     const state=element("p","Draft · session inbox · expires after five minutes");
     state.setAttribute("role","status");
     let id, draft, timer, pending=false;
-    const eligible=()=>live() && s.model===here().model && selected.i===slot &&
-      assignments().some(item=>item.key===selected.key && ["active","idle"].includes(item.status));
+    const notice=element("p","");
+    notice.setAttribute("role","status");
+    function refresh(){
+      const reason=review.hidden && send.hidden ? "" :
+        !live() ? "Waiting for current evidence." :
+        s.model!==here().model || selected.i!==slot ||
+        !assignments().some(item=>item.key===selected.key && ["active","idle"].includes(item.status)) ?
+          "Target changed. Reopen the current assignment." : "";
+      notice.hidden=!reason;
+      updateLabel(notice,reason);
+      review.disabled=send.disabled=pending || !!reason;
+      return !reason;
+    }
     const review=button("Review draft",()=>submit("preview"));
     const send=button("Send direction",()=>submit("send"));
     const check=button("Check receipt",()=>submit("status"));
@@ -785,15 +823,13 @@ if (token || embedded) {
     check.hidden=send.hidden=true;
     async function submit(action){
       if(pending || !modal.open) return;
-      if(action!=="status" && !eligible()){
-        state.textContent="Target changed. Copy the handoff or select the current assignment.";
-        return;
-      }
+      if(action!=="status" && !refresh())return;
       if(action==="preview"){
         if (!note.value.trim() || !permission.value){state.textContent="Enter an instruction and steering key, or copy a handoff.";return;}
         draft={session:selected.a.session,revision:s.model,view:view.id,element:row.id,text:note.value};
       }
       pending=true;
+      refresh();
       note.readOnly=true;
       const control=new AbortController();
       const timeout=setTimeout(()=>control.abort(),2000);
@@ -807,15 +843,19 @@ if (token || embedded) {
         state.textContent=response.state==="Claimed"?"Claimed · delivery unconfirmed":response.state;
         clearTimeout(timer);
         if(["Queued","Claimed","Delivered"].includes(response.state)) timer=setTimeout(()=>submit("status"),750);
-      } catch {
+      } catch(error) {
         if(action==="preview")note.readOnly=false;
         if(action==="send"){send.hidden=true;check.hidden=false;}
-        state.textContent=action==="preview"?"Draft retained. Check permission and current target.":"Delivery unknown. Check receipt before retrying.";
-      } finally {pending=false;clearTimeout(timeout);}
+        state.textContent=action!=="preview"?"Delivery unknown. Check receipt before retrying.":
+          error.status===409?"Draft retained. Verify the current target before reviewing again.":
+          "Draft retained. Check permission and current target.";
+      } finally {pending=false;clearTimeout(timeout);refresh();}
     }
-    modal.append(element("h2","Architect direction"),element("p",destination),note,permission,state,review,send,check,copy,
+    modal.append(element("h2","Architect direction"),element("p",destination),note,permission,state,notice,review,send,check,copy,
       button("Close",()=>modal.close()));
-    modal.onclose=()=>{clearTimeout(timer);permission.value="";modal.remove();};
+    refreshDirection=refresh;
+    refresh();
+    modal.onclose=()=>{refreshDirection=undefined;clearTimeout(timer);permission.value="";modal.remove();};
     document.body.append(modal);
     modal.showModal();
     note.focus();
@@ -1428,18 +1468,24 @@ if (token || embedded) {
     }
     if (!model || (live() && s.catalogId!==s.model)) {
       if(s.catalog?.hasProposals) pageControls(s);
-      surface.append(element("p",catalog?.status || s.status,"notice"));
-      if (live()) {
-        tools.append(element("p","Choose a starting point for a source-derived map"));
-        const list=element("section","");
-        surface.append(list);
-        detail({op:"find",query:"",selection:"source"},list,data=>{
-          if (!live() || here().revision!==data.snapshot) return;
-          for(const row of data.files) list.append(button(row.path,()=>mapSource({kind:"file",file:row.path}),"result"));
-          if(!data.files.length) list.append(element("p","No indexed source files found.","notice"));
-        });
+      if(!live() || s.catalogId!==s.model) {
+        surface.append(element("p",recoveryHint(s),"notice"));
+        return;
       }
-      details.append(element("h2","Start an architecture review"),element("p","Ask your agent to propose components and their connections from code, contracts and tests. You can also publish diagrams in atlas.architecture.json."),
+      surface.append(element("p",catalog?.status || s.status,"notice"));
+      if(catalog?.status!=="No indexed catalog") {
+        details.append(element("p","Check the format, size and references in atlas.architecture.json."));
+        return;
+      }
+      tools.append(element("p","Choose a starting point for a source-derived map"));
+      const list=element("section","");
+      surface.append(list);
+      detail({op:"find",query:"",selection:"source"},list,data=>{
+        if (!live() || here().revision!==data.snapshot) return;
+        for(const row of data.files) list.append(button(row.path,()=>mapSource({kind:"file",file:row.path}),"result"));
+        if(!data.files.length) list.append(element("p","No indexed source files found.","notice"));
+      });
+      details.append(element("h2","Start an architecture review"),element("p","Ask your agent to propose components from code, contracts and tests. If you already have atlas.architecture.json, check that it is indexed."),
         button("Browse code and docs ↗",()=>show(2)));
       return;
     }
@@ -1743,7 +1789,7 @@ if (token || embedded) {
     document.body.classList.add("center");
     byId("graphShell").hidden=picker.parentElement.hidden=true;
     byId("bar").hidden=false;
-    byId("health").textContent="Checking sharing…";
+    byId("healthText").textContent="Checking sharing…";
     connectSelection((data,diagram)=>{
       const {model,generation,selection}=data;
       const until=performance.now()+4900;

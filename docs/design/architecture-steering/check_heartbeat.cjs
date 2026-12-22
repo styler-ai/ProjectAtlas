@@ -138,6 +138,26 @@ async function check(){
     assert.deepEqual(latest.assignments.rows[0].target,target);
     assert.equal(latest.assignments.rows[0].revision,replacement.revision);
     assert.deepEqual(latest.activity,[]);
+    // A changed ignore policy must interrupt a live wait immediately. After
+    // acknowledgement the same refusal may wait, even without a verified frame.
+    writeFileSync(join(cwd,".gitignore"),"source.ts\n");
+    let refusal;
+    const stop=performance.now()+8000;
+    while(performance.now()<stop){
+      const {checkouts:[row]}=await snapshot();
+      if(row.status==="Refresh required"){refusal=row;break;}
+      await sleep(60);
+    }
+    assert.ok(refusal && !refusal.id && !refusal.catalog);
+    assert.equal(refusal.scope,"full");
+    assert.ok(["policy_drift","paths_changed"].includes(refusal.reason));
+    const waiting=await query({op:"workspace",waitMs:250,known:[{status:refusal.status}]});
+    assert.ok(waiting.heldMs>=230 && waiting.heldMs<1200);
+    assert.equal(waiting.checkouts[0].status,refusal.status);
+    assert.equal((await snapshot()).heldMs,0);
+    cli(["watch","--once"]);
+    const recovered=await ready(latest.revision);
+    assert.notEqual(recovered.revision,latest.revision);
     console.log("Verified bounded waits, saturation, legacy callers, disconnect, stale activity and reassignment",{activityMs,saveMs,replacementMs});
   } finally {
     await server?.close();
