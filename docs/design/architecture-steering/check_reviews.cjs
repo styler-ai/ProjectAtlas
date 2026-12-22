@@ -697,6 +697,7 @@ async function check(){
       evidence:[{path:"orders.cjs",role:"caller"},{path:extra[1],role:"handler"}]};
     update(inspect("shipping",shipping),"propose-shipping",{action:"propose",scope:shipping});
     update(inspect("delivery",delivery),"propose-delivery",{action:"propose",scope:delivery});
+    await monitor.locator('[data-key="@delivery"]').waitFor();
     await visiblePair(4);
     // The preview should leave adjacent links and their targets clickable.
     for(const target of [stockLink,monitor.locator('.entity[data-key="inventory"]')]){

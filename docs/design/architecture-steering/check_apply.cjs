@@ -102,7 +102,7 @@ async function check(){
     assert.equal(actions.length,1);
     // A real source change invalidates this preview. Reopen to review the new assessment.
     writeFileSync(file,"exports.accept = n => Number.isInteger(n) && n >= 0;\n");
-    cli(["watch","--once"]);
+    // The running Center owns this refresh. A second writer would race it.
     await checkPaused("Evidence changed. Reopen the proposal to review it.",initial);
     await button(modal,"Close").click();
     assess("revised","Zero still accepted");
