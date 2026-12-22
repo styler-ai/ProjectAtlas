@@ -522,10 +522,11 @@ fn run_git(
             reason: "VCS stdout has no remaining analysis byte budget".to_string(),
             peak_bytes: 0,
         })?;
-    let mut child = command.spawn().map_err(|error| GitCommandError {
-        reason: format!("git could not start: {error}"),
-        peak_bytes: 0,
-    })?;
+    let mut child = projectatlas_core::process_creation::with_inherited_handles(|| command.spawn())
+        .map_err(|error| GitCommandError {
+            reason: format!("git could not start: {error}"),
+            peak_bytes: 0,
+        })?;
     let Some(stdout) = child.stdout.take() else {
         let cleanup = terminate_and_reap_git(&mut child);
         return Err(GitCommandError {
