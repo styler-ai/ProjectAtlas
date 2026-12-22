@@ -658,16 +658,36 @@ async function check(){
     await button("Token Savings").click();
     const range=page.getByLabel("Time range");
     assert.equal(await range.inputValue(),"7d");
-    await verifyNumber(page.locator(".total .metric"),siblingReport.average_tokens_avoided);
+    const headline=page.locator(".total .metric");
+    await verifyNumber(headline,siblingReport.average_tokens_avoided);
+    assert.ok(await headline.locator("span").evaluate((split,report)=>
+      split.textContent.includes(report.measured_tokens_saved.toLocaleString()+" measured") &&
+      split.textContent.includes(report.average_modeled_tokens_avoided.toLocaleString()+" modeled"),siblingReport));
     await page.locator(".week button.day[aria-pressed=true]").click();
     await page.getByText("Categories and confidence").click();
     await page.locator(".dayInfo details[open] p").first().waitFor();
     await button("Rate").click();
     await page.locator(".daily .dot").first().waitFor();
+    // Two summaries of a tiny file cost more than the baseline. The rate
+    // must stay visible below zero, even when overhead exceeds 100%.
+    const dailyRates=await page.locator(".daily button.day").evaluateAll(days=>days.map(day=>({
+      period:day.dataset.period,label:day.querySelector("b").textContent,
+      position:parseFloat(day.querySelector(".dot").style.top)
+    })));
+    const trendDays=local(other,["token","--trend","day"]).periods;
+    assert.ok(dailyRates.length && dailyRates.every(day=>day.position>=0 && day.position<=100));
+    assert.ok(await page.locator(".daily .zero").evaluate(rule=>parseFloat(rule.style.top)<100));
     await button("Calls").click();
     await page.locator(".daily .bar").first().waitFor();
     await button("Table").click();
     assert.equal(await page.locator(".trend tbody tr").count(),7);
+    for(const {period,label} of dailyRates){
+      const row=page.locator(".trend tr").filter({has:page.locator('[data-period="'+period+'"]')});
+      const {savings_rate}=trendDays.find(day=>day.period===period);
+      assert.equal(label,await page.evaluate(rate=>
+        rate.toLocaleString(undefined,{style:"percent",maximumFractionDigits:1}),savings_rate));
+      assert.equal(await row.locator("td").nth(4).textContent(),label);
+    }
     await range.selectOption("30d");
     await page.waitForFunction(()=>document.querySelectorAll(".daily .day").length===30);
     await page.locator(".sourceBar").first().press("Enter");

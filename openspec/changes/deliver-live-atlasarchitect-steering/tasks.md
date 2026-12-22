@@ -18,7 +18,7 @@ Use the [acceptance cases and commands](design.md#acceptance-criteria) with [#79
 
 ## Diagram and activity verification
 
-Use the [diagram picker, camera and collapsed focus cases](design.md#acceptance-criteria) with tasks 2.4 and 2.5. Run the workspace, reviews, camera and density checks against the same executable. For 2.7 compare the savings chart, table and inspector with the Rust report in both a single checkout and a registered worktree.
+Use the [diagram picker, camera and collapsed focus cases](design.md#acceptance-criteria) with tasks 2.4 and 2.5. Run the workspace, reviews, camera and density checks against the same executable. For 2.7 compare the savings chart, table and inspector with the Rust report in both a single checkout and a registered worktree. Also test the rate scale with three controlled daily values. For a baseline of 100 tokens and costs of 0, 100 and 450, require 100%, 0% and −350% in the chart and table. The first point belongs at the top and the second on the zero line. Keep all three visible.
 
 ## Explain and steering verification
 
@@ -26,7 +26,7 @@ For **2.6**, run the [two-window review](../../../docs/design/architecture-steer
 
 For **2.6**, compare Learn with `atlas architecture monitor --status observed` in the same checkout. Check a current observation, a superseded assessment and a changed source. In the two-window review, return from Discuss to the open observation and teaching example, then confirm the previous filters. Verify that only explicit findings affect the trend.
 
-For **2.6**, run `cargo test --locked -p projectatlas-db --all-features --lib -- steering_ hydration_rebinds`. Check a failed upgrade and retry, lost responses, a canceled request, competing windows and a second checkout. Run the [installed Apply walkthrough](../../../docs/design/architecture-steering/check_apply.cjs) across a Center restart. Drop the browser’s revoke message after a decision. Confirm that verification uses the newly shared window even when the previous grant is listed first. Check each expected refusal by HTTP status. Verify the effect in the checkout, the outcome in both windows and the final Monitor count before closing the task.
+For **2.6**, run `cargo test --locked -p projectatlas-db --all-features --lib -- steering_ hydration_rebinds`. Check a failed upgrade and retry, lost responses, a canceled request, competing windows and a second checkout. Run the [installed Apply walkthrough](../../../docs/design/architecture-steering/check_apply.cjs) across a Center restart. Drop the browser’s revoke message after a decision. Confirm that verification uses the newly shared window even when the previous grant is listed first. Check each expected refusal by HTTP status. After an early verification is refused, require a fresh browser read confirming the same shared model before the verifier submits once. Verify the effect in the checkout, the outcome in both windows and the final Monitor count before closing the task.
 
 ## Architecture Monitor verification
 

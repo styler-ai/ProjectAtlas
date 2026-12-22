@@ -172,20 +172,29 @@ async function check(){
       assert.equal(candidates.length,1);
       const [context]=candidates;
       await server.grant(context.window,{role});
-      return context.window;
+      return context;
     };
-    const architect=await share("architect");
+    const {window:architect}=await share("architect");
     await resumed.getByLabel("Decision",{exact:true}).selectOption("accept");
     await resumed.getByLabel("Reason",{exact:true}).fill("Reject zero");
     await button(resumed,"Confirm decision").click();
     await resumed.getByText(/Decision recorded/).waitFor();
     await button(resumed.getByRole("dialog"),"Close").click();
     await resumed.getByText(/Awaiting checks · r/).waitFor();
-    const window=await share("verifier");
+    const {window,model}=await share("verifier");
     assert.notEqual(window,architect);
     assert.ok((await server.reviews()).some(row=>row.window===architect && row.grant?.role==="architect"));
     const accepted=inspect();
     await assert.rejects(server.verifyApply(approval,accepted.revision),{status:409});
+    // Even a refused mutation renews source observation. Wait for a new
+    // browser read confirming the shared model before the one verifier submit.
+    await resumed.waitForRequest(async request=>{
+      if(!request.url().endsWith("/api") || request.postDataJSON().op!=="workspace")return false;
+      const response=await request.response();
+      if(!response?.ok())return false;
+      const current=(await response.json()).checkouts[0];
+      return current.status==="Current" && current.model===model;
+    });
     const checked=await server.verify(window,review(accepted,"verified",
       {action:"verify",tests:[test],passed:true,summary:"Zero rejected"}));
     const result=await server.verifyApply(approval,checked.revision);

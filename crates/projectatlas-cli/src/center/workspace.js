@@ -1014,6 +1014,8 @@ if (token || embedded) {
         explainMetric(r,"Average tokens avoided","Uses the running baseline. Earlier calls can affect adjustments recorded in these days.");
       },"metric");
       headline.append(element("strong",r.calls?fmt(r.average_tokens_avoided):"—",r.average_tokens_avoided<0?"negative":""));
+      if(r.calls) headline.append(element("span",fmt(r.measured_tokens_saved)+" measured · "+
+        fmt(r.average_modeled_tokens_avoided)+" modeled"));
       total.append(headline);
       if(!r.calls) {
         total.append(element("p","No retained activity in this range. Try 30 days or All time to check earlier records."));
@@ -1043,15 +1045,16 @@ if (token || embedded) {
       }
       const plot=element("div","","plot"),info=element("div","","dayInfo");
       info.setAttribute("aria-live","polite");
-      trend.append(controls,element("small","Gross estimates can overlap. Gaps mean no retained data."),plot,info);
+      trend.append(controls,element("small","Daily estimates are gross. The total above adjusts for overlap. Gaps mean no retained data."),plot,info);
       const history=new Map(days.map(day=>[day.period,day]));
       const dates=[];
       for(let t=start;t<=through;t+=86400) dates.push(new Date(t*1000).toISOString().slice(0,10));
+      const gross=day=>"Gross estimate · "+fmt(Math.abs(day.saved))+(day.saved<0?" extra tokens":" tokens saved");
       function select(day) {
         selectedDay=day.period;
         for(const b of plot.querySelectorAll("button[data-period]"))
           b.setAttribute("aria-pressed",String(b.dataset.period===selectedDay));
-        const label=date(day.period)+" · "+fmt(Math.abs(day.saved))+(day.saved<0?" extra tokens":" tokens saved");
+        const label=date(day.period)+" · "+gross(day);
         info.replaceChildren(element("b",label,day.saved<0?"warn":""),
           element("p",fmt(day.baseline)+" baseline − "+fmt(day.emitted)+" emitted = "+fmt(day.saved)+" · "+pct(day.rate)+" · "+callCount(day.calls)),
           element("p",fmt(day.measured)+" measured · "+fmt(day.modeled)+" modeled"));
@@ -1065,7 +1068,7 @@ if (token || embedded) {
       function dayButton(day,text,cls) {
         const b=button(text,()=>select(day),cls);
         b.dataset.period=day.period;
-        b.title=day.period+" · "+fmt(day.saved)+" saved · "+pct(day.rate)+" · "+callCount(day.calls);
+        b.title=day.period+" · "+gross(day)+" · "+pct(day.rate)+" · "+callCount(day.calls);
         b.setAttribute("aria-label",b.title);
         return b;
       }
@@ -1132,8 +1135,8 @@ if (token || embedded) {
     }
     function drawChart(plot,dates,history,dayButton) {
       const rate=mode==="rate",week=dates.length===7;
-      const compact=n=>n.toLocaleString("en",{notation:"compact",maximumFractionDigits:1})+(rate?"%":"");
-      const value=day=>day?.[mode]==null?null:day[mode]*(rate?100:1);
+      const compact=n=>rate?pct(n):n.toLocaleString("en",{notation:"compact",maximumFractionDigits:1});
+      const value=day=>day?.[mode];
       const values=Array.from(history.values(),value).filter(n=>n!=null);
       if(!values.length) {
         plot.append(element("p","No rate is available without a baseline."));
@@ -1141,8 +1144,9 @@ if (token || embedded) {
       }
       const top=Math.max(0,...values),bottom=Math.min(0,...values);
       const step=Math.pow(10,Math.floor(Math.log10((top-bottom||1)/4)));
-      const tick=Math.max(rate?0:1,Math.ceil((top-bottom||1)/4/step)*step);
-      const high=Math.ceil(top/tick)||1,low=Math.floor(bottom/tick);
+      // A reduction stops at 100%. Overhead can exceed the entire baseline.
+      const tick=rate?Math.max(1,Math.ceil(-bottom))/4:Math.max(1,Math.ceil((top-bottom||1)/4/step)*step);
+      const high=rate?1/tick:Math.ceil(top/tick)||1,low=Math.floor(bottom/tick);
       const y=n=>100*(high-n/tick)/(high-low);
       const chart=element("div","","daily"+(week?" week":""));
       for(let mark=low;mark<=high;mark++) {

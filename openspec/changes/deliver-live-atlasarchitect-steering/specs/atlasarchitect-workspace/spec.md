@@ -208,7 +208,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Inspect daily token savings
 
 - **WHEN** the reader chooses seven or thirty days and changes between Saved, Rate, Calls and the table
-- **THEN** use the same Rust estimate for each retained UTC day and its details. Distinguish observed compression from modeled narrowing. Leave missing days unknown and show the effect of a new lookup across windows without resetting focus.
+- **THEN** use the same Rust estimate for each retained UTC day and its details. Show measured compression and modeled navigation beside the deduplicated estimate. Label gross daily values separately. Keep the rate scale at or below 100% and show negative rates in full. Leave missing days unknown and show the effect of a new lookup across windows without resetting focus.
 
 #### Scenario: Focused workspace
 
