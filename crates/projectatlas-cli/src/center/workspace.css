@@ -253,6 +253,11 @@ nav .brand{margin:0 6px 22px}
 
 #details time{color:var(--mint)}
 dialog.direction{width:min(490px,90vw);padding:22px}
+dialog.proposal{width:min(560px,94vw);overflow-wrap:anywhere;max-height:92dvh}
+.proposal details{margin-block:12px}
+.proposal summary{cursor:pointer;color:var(--mint)}
+.proposalActions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.proposalActions .action{width:auto;margin:0}
 dialog.paired[open]{position:static;display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:auto;margin:0;padding:0;border:0;background:transparent}
 dialog.paired[open] [role=status]{margin:0;font-size:14px}
 dialog.paired[open] .action,#bar>.action{width:auto;margin:0}

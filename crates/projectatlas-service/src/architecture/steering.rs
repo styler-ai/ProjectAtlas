@@ -56,6 +56,21 @@ impl Proposal {
     }
 }
 
+impl ReviewState {
+    /// A finding can be acted on before a decision or while waiting for verification.
+    pub(super) const fn permits_proposal(self) -> bool {
+        self.can_decide() || matches!(self, Self::AwaitingVerification)
+    }
+}
+
+impl super::ReviewDetail {
+    /// Only a live concern can offer a reviewed instruction.
+    #[must_use]
+    pub fn can_apply(&self) -> bool {
+        self.state.permits_proposal() && monitor::open_finding(&self.events)
+    }
+}
+
 /// A current explicit concern is required. Neither a navigation lead nor
 /// an observation grants authority to change code.
 fn validate_pending(store: &AtlasStore, approval: &Approval, now: i64) -> ServiceResult<()> {
@@ -66,9 +81,7 @@ fn validate_pending(store: &AtlasStore, approval: &Approval, now: i64) -> Servic
     {
         return Err(ReviewError::Stale.into());
     }
-    if !(detail.state.can_decide() || detail.state == ReviewState::AwaitingVerification)
-        || !monitor::open_finding(&detail.events)
-    {
+    if !detail.can_apply() {
         return Err(ReviewError::InvalidTransition.into());
     }
     let scope = proposed_scope(&detail.events).ok_or(ReviewError::InvalidScope)?;

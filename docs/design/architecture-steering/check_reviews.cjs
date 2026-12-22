@@ -486,6 +486,15 @@ async function check(){
     await button(monitor,"Back to finding").click();
     await button(monitor,"Show in architecture").waitFor();
     await monitor.getByText("Potential improvement",{exact:true}).waitFor();
+    await ctl("finding-reference").press("Shift+F10");
+    assert.ok(await ctl("review-reference").evaluate(b=>document.activeElement===b));
+    await ctl("review-reference").press("Enter");
+    const proposal=monitor.getByRole("dialog",{name:"Review proposal"});
+    await proposal.getByText("Both services reject blank input",{exact:true}).waitFor();
+    assert.equal(await proposal.getByLabel("Requested change").inputValue(),"Use the contract examples");
+    assert.equal(await button(proposal,"Apply").count(),0);
+    await button(proposal,"Close").click();
+    await button(monitor,"Back to finding").click();
     await button(monitor,"Discuss").click();
     await monitor.locator('[data-key="@reference"][aria-pressed=true]').waitFor();
     assert.match(await monitor.getByLabel("Question",{exact:true}).inputValue(),/Discuss the assessment.*POST/);

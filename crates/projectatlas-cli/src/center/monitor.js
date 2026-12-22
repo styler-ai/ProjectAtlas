@@ -32,7 +32,18 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
       item.append(summary,element("strong",learn?"Why it fits":"Potential improvement"),element("p",a.recommendation),
         element("strong","Trade-offs"),element("p",a.alternatives),element("small",[row.agent,when(row),a.outcome.confidence].filter(Boolean).join(" · ")));
       if(!report.at) item.append(control("Show in architecture","show-"+row.subject,()=>showTarget(row)),
-        control("Discuss","discuss-"+row.subject,()=>showTarget(row,true)));
+        control("Discuss","discuss-"+row.subject,()=>showTarget(row,"discuss")));
+      if(row.can_apply){
+        const review=control("Review proposal","review-"+row.subject,()=>showTarget(row,"review"));
+        item.append(review);
+        const actions=event=>{
+          event.preventDefault();
+          item.open=true;
+          review.focus();
+        };
+        summary.oncontextmenu=actions;
+        summary.onkeydown=e=>{if(e.key==="ContextMenu" || e.key==="F10" && e.shiftKey)actions(e);};
+      }
       list.append(item);
     }
     const label=learn?"observations":"findings";

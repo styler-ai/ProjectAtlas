@@ -493,29 +493,30 @@ sequenceDiagram
     participant UI as Center
     participant Atlas as ProjectAtlas
     participant Agent as Assigned agent
-    User->>UI: Discuss finding and review proposal
-    UI-->>User: Show evidence, intended change and recipient
-    User->>UI: Confirm Apply for the named worktree
-    UI->>Atlas: Submit approved ID and expected revision
-    Atlas->>Atlas: Validate and reserve ID atomically if authorized
-    alt Duplicate approved ID and payload
-        Atlas-->>UI: Return recorded status without dispatch
-    else Scope changed or recipient unavailable
-        Atlas-->>UI: Explain why and preserve draft
-    else Valid delivery
-        Atlas->>Atlas: Dispatch only from a new committed reservation
-        Atlas->>Agent: Send with stable request ID
-        Agent-->>Atlas: Confirm receipt
-        Atlas-->>UI: Delivered
-        Agent-->>Atlas: Acknowledge and recheck evidence
-        Atlas-->>UI: Acknowledged
-        Agent->>Agent: Deduplicate before execution and test
-        Agent->>Atlas: Report outcome and source revision
-        Atlas->>Atlas: Persist outcome and check evidence
-        alt Current evidence and checks agree
-            Atlas-->>UI: Update affected map and resolve finding
-        else Failed or stale verification
-            Atlas-->>UI: Keep finding open with reason
+    User->>UI: Review evidence, change, checks and recipient
+    User->>UI: Confirm Apply for this checkout
+    UI->>Atlas: Reviewed ID, revision and proposal
+    alt Same ID and content
+        Atlas-->>UI: Recorded status only
+    else Changed scope or authority
+        Atlas-->>UI: Refuse and retain draft
+    else New approval
+        Atlas->>Atlas: Reserve ID in SQLite
+        Agent->>Atlas: Claim with active assignment
+        Atlas-->>Agent: Deliver reviewed instruction
+        Agent->>Atlas: Confirm receipt, then acknowledge
+        Agent->>Atlas: Request start for this ID and digest
+        Atlas->>Atlas: Commit one start
+        Atlas-->>Agent: Permit once
+        alt Outcome unknown
+            Atlas-->>UI: Reconcile with host without replay
+        else Agent reports completion
+            Agent->>Atlas: Report for this ID and digest
+            Atlas->>Atlas: Bind report to current evidence
+            Atlas-->>UI: Await independent verification
+            User->>Atlas: Accept the reassessed change
+            Atlas->>Atlas: Match independent checks to report
+            Atlas-->>UI: Resolve only if checks pass on the same evidence
         end
     end
 ```

@@ -188,6 +188,8 @@ pub struct AssessmentRow {
     pub assessment: Assessment,
     /// Current review progress. Historical reports have no live status.
     pub state: Option<ReviewState>,
+    /// A current concern can be opened for review. No execution permission is implied.
+    pub can_apply: bool,
 }
 
 /// One signed change in the series, tied to the event that caused it.
@@ -343,6 +345,7 @@ fn collect(
         recorded_at: event.recorded_at,
         agent: agent.target.agent_instance.clone(),
         assessment: assessment.clone(),
+        can_apply: finding.open && state.is_some_and(ReviewState::permits_proposal),
         state,
     });
     Ok(())

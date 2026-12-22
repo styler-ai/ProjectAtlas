@@ -403,6 +403,33 @@ fn handle(
             deadline,
         );
     }
+    if !graph_only
+        && fields.get("op").is_some_and(|op| op == "apply")
+        && let Some(parent) = session.parent.as_deref()
+    {
+        use super::host::apply::{self, Actor};
+        let role = match actor.as_deref() {
+            Some(key) if key == parent => Actor::Verifier,
+            Some(key) => Actor::Recipient(key),
+            None if fields
+                .remove("key")
+                .is_some_and(|key| key == session.steering) =>
+            {
+                Actor::Operator
+            }
+            None => {
+                return reply(
+                    stream,
+                    "403 Forbidden",
+                    "text/plain",
+                    "Steering permission required",
+                );
+            }
+        };
+        fields.remove("slot");
+        fields.remove("op");
+        return apply::respond(stream, checkout, input, role, deadline);
+    }
     if let Some(bearer) = actor {
         fields.remove("slot");
         if session.parent.as_ref() == Some(&bearer)

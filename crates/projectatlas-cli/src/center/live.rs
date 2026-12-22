@@ -972,7 +972,9 @@ pub(super) fn detail(
                         if input["revision"]!=json!(review.revision) {
                             return Err(wrong_checkout());
                         }
-                        return Ok(json!({"record":review,"pairing":pairing, "can_decide":review.state.can_decide()}));
+                        let has_delivery=pairing && store.latest_steering(&review.subject)?.is_some();
+                        return Ok(json!({"record":review,"pairing":pairing, "can_decide":review.state.can_decide(),
+                            "can_apply":review.can_apply(),"has_delivery":has_delivery}));
                     }
                     let target = serde_json::from_value(input["target"].clone())?;
                     let assignment = serde_json::from_value(input["revision"].clone())?;

@@ -273,6 +273,8 @@ struct ReviewLink {
     revision: MemoryRevision,
     /// Current interpretation status, independent of file binding.
     state: ReviewState,
+    /// Offer review only for a current concern, never a generic diagram card.
+    can_apply: bool,
     /// Only an explicit component boundary can establish hierarchy.
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<MemoryKey>,
@@ -287,6 +289,7 @@ impl From<&ReviewSummary> for ReviewLink {
             subject: row.subject.as_str().to_owned(),
             revision: row.revision,
             state: row.state,
+            can_apply: row.can_apply,
             parent: match &row.boundary {
                 Boundary::Component { parent } => parent.clone(),
                 Boundary::Relationship { .. } => None,

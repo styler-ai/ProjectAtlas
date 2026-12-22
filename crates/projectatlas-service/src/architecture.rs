@@ -326,6 +326,7 @@ impl ReviewDetail {
             .clone();
         let claim_until = self.claim_until();
         Ok(ReviewSummary {
+            can_apply: self.can_apply(),
             subject: self.subject,
             title: scope.title.clone(),
             boundary: scope.boundary.clone(),
@@ -848,6 +849,8 @@ pub fn prepare_review<'a>(
 /// Compact architecture entry for an agent checkpoint or browser map.
 #[derive(Debug, Serialize)]
 pub struct ReviewSummary {
+    /// Current explicit concern. Permission and evidence are checked again on submission.
+    pub can_apply: bool,
     /// Stable subject for `inspect`.
     pub subject: MemoryKey,
     /// Scope label from the last proposal.

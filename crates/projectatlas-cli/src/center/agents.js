@@ -156,7 +156,7 @@ function renderAgentRows(surface,model,selected,select) {
 }
 
 // Keep the thumbnail local. The popover has no access to the request channel.
-function architecturePreview(surface,items,describe,open,key,restore) {
+function architecturePreview(surface,items,describe,open,key,restore,review) {
   const box=element("section","","architecturePreview");
   if(!("showPopover" in box))return;
   box.popover="auto";
@@ -173,6 +173,8 @@ function architecturePreview(surface,items,describe,open,key,restore) {
     const action=button("Explain",()=>{close();open(item);});
     action.setAttribute("aria-label","Explain "+title);
     box.replaceChildren(element("strong",title),element("p",context),action);
+    if((menu || touch) && item.row.review?.can_apply)
+      box.append(button("Review proposal",()=>{close();review(item);}));
     if(touch)box.append(button("Select",()=>item.b.click()));
     box.showPopover({source:item.b});
     const r=item.b.getBoundingClientRect();
@@ -250,15 +252,8 @@ function renderQuestion(panel,entry,{people,preferred,context,destination,source
   state.setAttribute("role","status");
   const content=element("div","");
   panel.append(content,state);
-  const choices=element("select","");
-  choices.setAttribute("aria-label","Recipient");
-  for(const item of people){
-    const who=item.row.target;
-    choices.add(new Option(who.agent_instance+" · "+who.assignment+" · r"+item.row.revision,item.a.session));
-  }
+  const choices=recipients(people,entry.session || preferred);
   choices.onchange=()=>{entry.session=choices.value;};
-  const picked=entry.session || preferred;
-  if(picked && people.some(p=>p.a.session===picked))choices.value=picked;
   if(entry.session && choices.value!==entry.session)
     choices.add(new Option("Previous recipient unavailable",entry.session,true,true));
   const note=element("textarea","");
@@ -266,12 +261,7 @@ function renderQuestion(panel,entry,{people,preferred,context,destination,source
   note.value=entry.text;
   note.maxLength=900;
   note.oninput=()=>{entry.text=note.value;};
-  const permission=entry.permission ??= element("input","");
-  permission.type="password";
-  permission.autocomplete="off";
-  permission.maxLength=64;
-  permission.setAttribute("aria-label","Steering key");
-  permission.placeholder="Steering key from your host";
+  const permission=entry.permission ??= steeringKey();
   const send=button("Send question",()=>submit("send"));
   const review=button("Review question",()=>submit("preview"));
   const cancel=button("Cancel question",()=>submit("cancel"));
@@ -379,4 +369,152 @@ function renderQuestion(panel,entry,{people,preferred,context,destination,source
   };
   if(entry.pending)entry.resume=start;
   else start();
+}
+
+// Host credentials live only in the open form.
+function steeringKey() {
+  const key=element("input","");
+  key.type="password";
+  key.autocomplete="off";
+  key.maxLength=64;
+  key.setAttribute("aria-label","Steering key");
+  key.placeholder="Steering key from your host";
+  return key;
+}
+
+function recipients(people,preferred) {
+  const choices=element("select","");
+  choices.setAttribute("aria-label","Recipient");
+  for(const item of people){
+    const who=item.row.target;
+    choices.add(new Option(who.agent_instance+" · "+who.assignment+" · r"+item.row.revision,item.a.session));
+  }
+  if(preferred && people.some(p=>p.a.session===preferred))choices.value=preferred;
+  return choices;
+}
+
+// The browser keeps an editable copy until close. Only the Rust service can issue a receipt.
+function reviewProposal({record,can_apply,pairing,has_delivery},{scope,assessment,destination,people,preferred,request,copy}) {
+  const {subject,revision,evidence_revision}=record;
+  const modal=element("dialog","","direction proposal");
+  const title=can_apply?"Review proposal":"Approved work";
+  modal.setAttribute("aria-label",title);
+  const label=element("label","Requested change");
+  const note=element("textarea","");
+  note.value=can_apply?assessment.recommendation:"";
+  note.maxLength=2048;
+  note.setAttribute("aria-label","Requested change");
+  label.append(note);
+  label.hidden=!can_apply;
+  const evidence=element("details","");
+  evidence.append(element("summary","Evidence and checks · "+scope.evidence.length));
+  const sources=scope.evidence.map(e=>e.role+" · "+e.path);
+  for(const source of sources)evidence.append(element("p",source));
+  if(!scope.evidence.some(e=>e.role==="test"))evidence.append(element("p","No test linked. Add scoped checks before verification."));
+  const choices=recipients(people,preferred);
+  const recipient=element("label","Recipient");
+  recipient.append(choices);
+  const key=steeringKey();
+  const status=element("p","");
+  status.setAttribute("role","status");
+  const history=element("details","");
+  const review=button("Review request",()=>submit("preview"));
+  const apply=button("Apply",()=>submit("confirm"));
+  const check=button("Check delivery",()=>submit("status"));
+  const withdraw=button("Cancel request",()=>submit("cancel"));
+  const failed=button("Report failed attempt",()=>{
+    if(confirm("Has the host confirmed this attempt failed? If the outcome is uncertain, leave the request open."))
+      submit("confirm_failure");
+  });
+  const handoff=button("Copy draft",()=>copy(handoff,[destination,scope.title,
+    assessment?.finding,note.value,assessment?.alternatives,...sources].join("\n"),modal));
+  const actions=element("div","","proposalActions");
+  actions.append(review,apply,withdraw,failed,check,handoff,button("Close",()=>modal.close()));
+  let busy=false,timer,approval,receipt,unknown=false;
+  function show() {
+    const step=receipt?.history.at(-1)?.progress.state;
+    const finished=["canceled","failed","verified"].includes(step);
+    const locked=unknown || receipt && !finished;
+    label.hidden=!can_apply || !!receipt && !approval && !finished;
+    choices.disabled=note.readOnly=!!(busy || locked);
+    key.disabled=busy;
+    recipient.hidden=!can_apply || !people.length || !!locked;
+    key.hidden=!pairing || !people.length && !has_delivery && !approval || !!key.value && !!(approval || receipt);
+    review.hidden=recipient.hidden || !!approval;
+    apply.hidden=!approval || !!receipt || unknown;
+    // A second window can approve without changing the map revision.
+    check.hidden=!pairing || key.hidden && !key.value || !!approval && !unknown && !receipt;
+    withdraw.hidden=!["approved","claimed","delivered","acknowledged"].includes(step);
+    failed.hidden=!["started","reported"].includes(step);
+    handoff.hidden=label.hidden || !!locked;
+    history.hidden=!receipt;
+    for(const action of [apply,check,review,withdraw,failed])action.disabled=busy;
+  }
+  function update(result) {
+    const {receipt:r,connected}=result;
+    if(!r){
+      status.textContent="No approved request recorded for this selection.";
+      approval=receipt=null;
+      unknown=false;
+      return;
+    }
+    receipt=r;
+    unknown=false;
+    const step=r.history.at(-1).progress;
+    const who=r.approval.recipient;
+    const target=who.target.agent_instance+" · "+who.target.assignment+" r"+who.assignment_revision;
+    const states={approved:"Approved · awaiting pickup",claimed:"Claimed · awaiting receipt",delivered:"Delivered",
+      acknowledged:"Acknowledged",started:"In progress",reported:"Reported complete · awaiting verification",
+      canceled:"Canceled",failed:"Attempt failed",verified:"Verified · r"+step.revision};
+    const interrupted=connected===false && ["approved","claimed","delivered","acknowledged","started"].includes(step.state);
+    const message=interrupted?(step.state==="started"?"Outcome unknown. Confirm with the host before taking further action.":
+      "Delivery interrupted. Check with the host or cancel this request."):states[step.state];
+    const summary=target+" — "+message;
+    if(status.textContent!==summary)status.textContent=summary;
+    const expanded=history.open;
+    history.replaceChildren(element("summary","Request history · r"+r.approval.revision),
+      element("small",r.approval.apply_id),...r.history.map(event=>element("p",states[event.progress.state]+" · "+
+      new Date(event.recorded_at*1000).toLocaleTimeString())));
+    history.open=expanded;
+    if(["verified","failed","canceled"].includes(step.state))approval=null;
+    else if(!interrupted)timer=setTimeout(()=>submit("status"),1200);
+  }
+  async function submit(action) {
+    if(busy || !modal.open)return;
+    clearTimeout(timer);
+    if(!key.value){status.textContent="Enter the steering key from the host.";key.focus();return;}
+    const sending=action==="confirm" || action==="preview";
+    if(sending && !note.value.trim()){status.textContent="Describe the requested change.";note.focus();return;}
+    const proposal={subject,revision,evidence_revision,instruction:note.value.trim()};
+    busy=true;show();
+    try {
+      const fields=action==="preview"?{proposal,session:choices.value}:action==="confirm"?{proposal,id:approval.apply_id}:
+        action==="status"?{subject,id:receipt?.approval.apply_id || (unknown?approval?.apply_id:undefined)}:{id:receipt.approval.apply_id};
+      const response=await request(action,key.value,fields);
+      if(!modal.open)return;
+      if(action==="preview"){
+        approval=response.approval;
+        receipt=null;
+        status.textContent="Review the change and recipient. Apply sends this request once. The host controls execution.";
+      } else update(response);
+    } catch {
+      if(!modal.open)return;
+      if(action==="confirm")unknown=true;
+      key.value="";
+      status.textContent=unknown?"Delivery unknown. Check delivery before retrying.":
+        "Could not confirm the current request. Check the key, agent and evidence.";
+    } finally {busy=false;show();}
+  }
+  choices.onchange=note.oninput=key.oninput=()=>{
+    if(!unknown && !note.readOnly){approval=receipt=null;status.textContent=people.length?"Draft · review before sending.":"Copy the draft into your host chat.";show();}
+  };
+  modal.append(element("h2",title),element("small",destination),element("h3",scope.title));
+  if(can_apply)modal.append(element("p",assessment.finding),label,element("small","Trade-offs · "+assessment.alternatives));
+  modal.append(evidence,recipient,key,status,history,actions);
+  status.textContent=can_apply&&!people.length?"No compatible agent. Copy the draft into your host chat.":
+    has_delivery?"Check the previous request before sending a new one.":"Only this request will be sent to the selected agent.";
+  modal.onclose=()=>{clearTimeout(timer);key.value="";modal.remove();};
+  show();
+  document.body.append(modal);
+  modal.showModal();
 }

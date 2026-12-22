@@ -24317,6 +24317,7 @@ fn run_installed_center_checks(executable: &Path) -> Result<(), Box<dyn Error>> 
         "check_recovery.cjs",
         "check_workspace.cjs",
         "check_reviews.cjs",
+        "check_apply.cjs",
         "check_worktrees.cjs",
         "check_handoff.cjs",
         "check_heartbeat.cjs",

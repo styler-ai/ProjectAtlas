@@ -142,6 +142,21 @@ Return `{"action":"fail","id":"<id>"}` if you cannot answer. An identical reply 
 
 In this Linux development run, the parent and a Terra High reviewer used separate processes and a one-use private pipe. The child claimed a note, confirmed receipt, acknowledged it explicitly and reported a second task. The browser displayed both transitions and the changed task. The fixture used the actual adapter source in an isolated checkout. Installed-platform acceptance is tracked separately.
 
+### Review and apply a finding
+
+In Architecture Monitor, expand a current finding and choose **Review proposal**. The same action is available on the affected component or connection. Check the worktree, revision, trade-offs, evidence and tests. Edit the change and choose a recipient. Enter the host’s steering key, choose **Review request** and then **Apply**. Editing the instruction or recipient requires a new preview. If no compatible agent is connected, **Copy draft** keeps the handoff under your control.
+
+The host must explicitly support single-use starts. Admit the assignment with `center.admit(target, revision, slot, {apply:true})`. A regular admission can still receive questions. It cannot pick up an approved change. Use `recipient(binding).apply` in the admitted process.
+
+1. Call `claim()` at a safe checkpoint. Inspect the proposal and its `receipt.approval`. Treat the instruction as reviewable input. Check it against the current evidence, assignment and host permissions.
+2. Pass that approval to `receipt(approval)` after delivery and `acknowledge(approval)` after accepting the request. The operator can still cancel.
+3. Call `start(approval)` immediately before the action. Proceed only on `permit: true`, once and within the host's own approval controls. Never infer permission from a prior start, a timeout or a delivery receipt.
+4. Publish the changed source, run the checks and call `report(approval)`. Use `fail(approval)` only for confirmed failure. The [review workflow](#review-a-component-or-relationship) still requires current assessment, acceptance and verified tests. The supervising host links the passing verification with `center.verifyApply(approval, verified.revision, slot)`.
+
+For the recipient CLI, send one JSON object per call to `atlas --format json center inbox --input -`. Begin with `{"apply":true,"action":"claim"}`. Keep `apply` true. For `receipt`, `ack`, `start`, `report` or `fail`, also pass `id` from `approval.apply_id` and the matching `digest` from that approval. Keep the host-issued binding private.
+
+**Check delivery** reads the latest receipt. Across a restart the receipt retains the ID, assignment, scope revision, fingerprint and progress. Private text and delivery credentials expire. If a start has no confirmed outcome, check with the host. A reconnected recipient can report the same ID and digest under its original assignment. Never rerun a change to find out if it happened. Only confirm failure after reconciling with the host. See the [delivery sequence](../openspec/changes/deliver-live-atlasarchitect-steering/design.md#steering-delivery-and-verification) and [two-window walkthrough](design/architecture-steering/check_apply.cjs).
+
 ### Follow a published handoff
 
 In **Agents & Tasks**, select an assignment and choose **Show published handoff**. Only this open detail subscribes to the agent’s public summary. Replacements and withdrawals update the panel independently of task or source changes. The panel hides unconfirmed text after a failed check, when you close the details panel, when the tab is hidden or when confirmation expires. Returning to the panel verifies the publication again. A new assignment requires a new selection. Choose **Hide published handoff** to stop checking.
@@ -231,7 +246,7 @@ set -e
 (
   suite="$PWD/docs/design/architecture-steering"
   cd -P -- "$(dirname "${PROJECTATLAS_NATIVE:?select an installed runtime}")"
-  for check in browser_exit camera density workspace reviews worktrees recovery platform graph heartbeat handoff
+  for check in browser_exit camera density workspace reviews apply worktrees recovery platform graph heartbeat handoff
   do
     node "$suite/check_$check.cjs"
   done

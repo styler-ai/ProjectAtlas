@@ -40,8 +40,18 @@ function client(port,key) {
 function recipient({port,slot,session,key}) {
   const post=client(port,key);
   const inbox=(action,id)=>post({op:"inbox",slot,session,action,id});
+  const apply=(action,{apply_id:id,digest}={})=>post({op:"apply",slot,session,action,id,digest});
   return {
     report:event=>post({op:"activity",slot,session,event}),
+    // Only a new start with permit === true can authorize one attempt.
+    apply:{
+      claim:()=>apply("claim"),
+      receipt:approval=>apply("receipt",approval),
+      acknowledge:approval=>apply("ack",approval),
+      start:approval=>apply("start",approval),
+      report:approval=>apply("report",approval),
+      fail:approval=>apply("fail",approval)
+    },
     claim:id=>inbox("claim",id),
     receipt:id=>inbox("receipt",id),
     acknowledge:id=>inbox("ack",id),
@@ -172,8 +182,9 @@ async function startCenter({executable,cwd,worktrees=[],readIssue}) {
       revoke:(window,slot=0)=>post({op:"reviews",slot,action:"revoke",window}),
       verify:(window,request,slot=0)=>post({op:"reviews",slot,action:"submit",window,request}),
       steering:async()=> (await post({op:"steering"})).key,
-      async admit(target,revision,slot=0) {
-        const {session,recipient:key}=await post({op:"admit",slot,target,revision});
+      verifyApply:({apply_id:id,digest},revision,slot=0)=>post({op:"apply",slot,id,digest,revision}),
+      async admit(target,revision,slot=0,{apply=false}={}) {
+        const {session,recipient:key}=await post({op:"admit",slot,target,revision,...(apply?{apply:true}:{})});
         return {
           binding:{port,slot,session,key},
           observe:event=>post({op:"activity",slot,session,event})

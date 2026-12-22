@@ -144,13 +144,20 @@ impl Binding {
             None => json!({"action":"claim"}),
         };
         let fields = body.as_object_mut().ok_or_else(unavailable)?;
-        if fields
-            .keys()
-            .any(|key| !matches!(key.as_str(), "action" | "id" | "answer"))
-        {
+        let apply = match fields.remove("apply") {
+            None => false,
+            Some(Value::Bool(true)) => true,
+            _ => return Err(unavailable()),
+        };
+        if fields.keys().any(|key| match key.as_str() {
+            "action" | "id" => false,
+            "answer" => apply,
+            "digest" => !apply,
+            _ => true,
+        }) {
             return Err(unavailable());
         }
-        body["op"] = json!("inbox");
+        body["op"] = json!(if apply { "apply" } else { "inbox" });
         body["slot"] = json!(self.slot);
         body["session"] = json!(self.session);
         body["project_instance"] = json!(project);

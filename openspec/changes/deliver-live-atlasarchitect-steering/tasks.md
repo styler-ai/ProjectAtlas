@@ -9,7 +9,7 @@
 - [x] 2.3 Build the versioned hierarchy, persistence, history and recovery. Test rename, deletion, restart and conflicting revisions.
 - [x] 2.4 Connect live agents, Memory Atlas, GitHub and OpenSpec across worktrees. Test deduplication, private memory and stale activity.
 - [ ] 2.5 Deliver architecture views, all graph modes, 3D, presets, timeline and analytics. Verify semantic zoom, Follow, accessible alternatives and #857 budgets.
-- [ ] 2.6 Implement and verify Explain, steering, opportunities, reviewed Apply and restart recovery. Test a late reply, denied action and duplicate delivery.
+- [x] 2.6 Implement and verify Explain, steering, opportunities, reviewed Apply and restart recovery. Test a late reply, denied action and duplicate delivery.
 - [ ] 2.7 Complete desktop and embedded hosts, themes, token reports and installed acceptance through #857. Record the revision, limitations and independent review under #493.
 - [ ] 2.8 Run `openspec validate deliver-live-atlasarchitect-steering --strict` and `cargo test --workspace --all-features --locked`. Record focused reproduction, installed results and limitations under #859.
 - [ ] 2.9 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
@@ -26,7 +26,7 @@ For **2.6**, run the [two-window review](../../../docs/design/architecture-steer
 
 For **2.6**, compare Learn with `atlas architecture monitor --status observed` in the same checkout. Check a current observation, a superseded assessment and a changed source. In the two-window review, return from Discuss to the open observation and teaching example, then confirm the previous filters. Verify that only explicit findings affect the trend.
 
-For **2.6**, run `cargo test --locked -p projectatlas-db --all-features --lib -- steering_ hydration_rebinds`. Check a failed upgrade and retry, lost responses, a canceled request, competing windows and a second checkout. Verify the same behavior in the Center across a restart before closing the task.
+For **2.6**, run `cargo test --locked -p projectatlas-db --all-features --lib -- steering_ hydration_rebinds`. Check a failed upgrade and retry, lost responses, a canceled request, competing windows and a second checkout. Run the [installed Apply walkthrough](../../../docs/design/architecture-steering/check_apply.cjs) across a Center restart. Verify the effect in the checkout, the outcome in both windows and the final Monitor count before closing the task.
 
 ## Architecture Monitor verification
 

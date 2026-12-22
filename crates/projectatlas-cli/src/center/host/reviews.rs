@@ -190,7 +190,11 @@ enum Action {
 type Actor<'a> = Option<(&'a str, bool)>;
 
 /// Check the private lane on the recipient path and its continued presence for a viewer.
-fn reviewer(lanes: &[Lane], session: &str, bearer: Option<&str>) -> Result<Reviewer, CliError> {
+pub(super) fn reviewer(
+    lanes: &[Lane],
+    session: &str,
+    bearer: Option<&str>,
+) -> Result<Reviewer, CliError> {
     let lane = lanes
         .iter()
         .find(|lane| {

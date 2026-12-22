@@ -3,7 +3,7 @@ if (token || embedded) {
   const nav = document.querySelector("nav"), picker = byId("worktrees");
   const surface = byId("surface"), details = byId("details"), tools = byId("tools");
   const pages = ["Overview","Architecture","Code & Docs Graph","Token Savings","Architecture Monitor"];
-  let monitorQuery={},findingReturn,monitorPosition,findings,usage;
+  let monitorQuery={},findingReturn,monitorPosition,findings,usage,requestedProposal;
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
   let following=false, previousCamera, expiry, pollController, detailController, stack = [], viewId, viewKey;
   let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
@@ -107,7 +107,7 @@ if (token || embedded) {
     levelOffset=0;
     selectedComponent=restoreCard=layerGesture=null;
     monitorQuery={};
-    findingReturn=monitorPosition=findings=usage=null;
+    requestedProposal=findingReturn=monitorPosition=findings=usage=null;
     slot = next;
     picker.selectedIndex = slot;
     questions.clear();
@@ -122,6 +122,7 @@ if (token || embedded) {
     if(changingPage || !refresh) restoreCard=null;
     else if(page===1 && surface.contains(document.activeElement))
       restoreCard=document.activeElement.dataset.key;
+    if(next!==1)requestedProposal=null;
     if(next!==1 && next!==4) findingReturn=null;
     toggle.hidden=next===4;
     page = next;
@@ -863,8 +864,9 @@ if (token || embedded) {
     surface.replaceChildren(panel);
     detail({op:"monitor",model,query:next},panel,report=>{
       if(!live() || here().model!==model) return;
-      renderMonitor(panel,report,next,monitor,reviewLabel,(row,discuss=false)=>{
-        findingReturn={model,subject:row.subject,discuss,revision:row.revision,context:row.assessment.finding,locate:true};
+      renderMonitor(panel,report,next,monitor,reviewLabel,(row,action)=>{
+        requestedProposal=action==="review"?{index:slot,subject:row.subject,model}:null;
+        findingReturn={model,subject:row.subject,discuss:action==="discuss",revision:row.revision,context:row.assessment.finding,locate:true};
         openQuestion=null;
         monitorPosition=rememberReport();
         dependency=null;
@@ -1254,11 +1256,7 @@ if (token || embedded) {
     note.maxLength=1000;
     note.setAttribute("aria-label","Instruction");
     note.placeholder="Write a review instruction…";
-    const permission=element("input","");
-    permission.setAttribute("aria-label","Steering key");
-    permission.type="password";
-    permission.autocomplete="off";
-    permission.placeholder="Steering key from your host";
+    const permission=steeringKey();
     const state=element("p","Draft · session inbox · expires after five minutes");
     state.setAttribute("role","status");
     let id, draft, timer, pending=false;
@@ -1963,6 +1961,18 @@ if (token || embedded) {
   }
   // Reuse only the open inspector. Activity-only redraws do not reread evidence.
   let inspected;
+  function openProposal(data,s,scope,assessment){
+    const index=slot,model=s.model;
+    const people=assignments().filter(p=>p.i===index && p.a?.apply && ["active","idle"].includes(p.status));
+    const request=(action,key,fields)=>{
+      if(slot!==index || (["preview","confirm"].includes(action) && (!live() || here().model!==model)))
+        throw Error("Scope unavailable");
+      return api({op:"apply",action,key,...fields,...(action==="preview"?{model}:{})},
+        {signal:AbortSignal.timeout(3000)},index);
+    };
+    reviewProposal(data,{scope,assessment,people,preferred:people.find(p=>p.key===agent)?.a.session,request,copy:copyHandoff,
+      destination:[scopeLabel(s),"r"+data.record.revision].filter(Boolean).join(" · ")});
+  }
   function showReview(link,s,view) {
     const panel=element("div","");
     panel.setAttribute("role","region");
@@ -1980,7 +1990,7 @@ if (token || embedded) {
         button("Review with host",()=>shareReview(data,s,scope.title)));
       else panel.append(element("small","No host connected · local review only"));
       const when=event=>new Date(event.recorded_at*1000).toLocaleString();
-      const last=events.find(e=>e.request.change.action==="assess");
+      const last=events.findLast(e=>e.request.change.action==="assess");
       if(last) {
         const {assessment}=last.request.change;
         put(panel,last.request.evidence_revision===record.evidence_revision?"Assessment":"Previous assessment",assessment.finding);
@@ -2010,6 +2020,14 @@ if (token || embedded) {
       }
       panel.append(sources,element("small","Proposed by "+proposal.reviewer.target.agent_instance+" · "+when(proposal)));
       if(record.missing) panel.append(element("p",record.missing+" references unavailable","warn"));
+      if(data.can_apply || data.has_delivery) {
+        const open=()=>openProposal(data,s,scope,last?.request.change.assessment);
+        panel.prepend(button(data.can_apply?"Review proposal":"Approved work",open));
+        if(requestedProposal?.subject===subject && requestedProposal.model===s.model && requestedProposal.index===slot){
+          requestedProposal=null;
+          open();
+        }
+      }
     }
     if(inspected?.model===s.model && inspected.data.record.subject===subject && inspected.data.record.state===link.state) render(inspected.data);
     else detail({op:"review",subject,revision,model:s.model},panel,render,true);
@@ -2790,6 +2808,8 @@ if (token || embedded) {
     const cards=new Map(), links=[];
     if(!embedded && !(components && directory?.partial)) bindOutline(view,hierarchy,key,select,groups,tracked);
     function select(row,key) {
+      if(requestedProposal && (requestedProposal.subject!==row.review?.subject ||
+        requestedProposal.model!==s.model || requestedProposal.index!==slot))requestedProposal=null;
       focus=key;
       selectedComponent=hierarchy && !row.from ? {id:key,parent:row.review.parent} : null;
       sharedSelection?.reconcile();
@@ -3058,7 +3078,11 @@ if (token || embedded) {
       openQuestion=null;
       select(row,b.dataset.key);
       details.querySelector(".ask")?.click();
-    },JSON.stringify([viewKey,s.model]),preview);
+    },JSON.stringify([viewKey,s.model]),preview,({row,b})=>{
+      requestedProposal={index:slot,model:s.model,subject:row.review.subject};
+      openQuestion=null;
+      select(row,b.dataset.key);
+    });
     if(chosen) select(chosen.row,focus);
     else {
       const missing=focus;

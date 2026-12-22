@@ -1,6 +1,7 @@
 //! An opt-in local host admits exact Memory Atlas lanes. Each admission returns
 //! a fresh recipient capability through the private host route only.
 
+pub(super) mod apply;
 pub(super) mod reviews;
 
 use super::{Checkout, http, wrong_checkout};
@@ -35,6 +36,8 @@ struct Lane {
     target: MemoryAssignmentSelector,
     /// Parent-owned admission revision.
     revision: MemoryRevision,
+    /// This host supports explicit, deduplicated execution permits.
+    apply: bool,
     /// Recipient-only authorization value.
     bearer: String,
     /// Public lifecycle identifier distinct from the credential.
@@ -93,6 +96,9 @@ enum Request {
         target: MemoryAssignmentSelector,
         /// Current parent revision.
         revision: MemoryRevision,
+        /// Earlier hosts cannot receive work that requires a start permit.
+        #[serde(default)]
+        apply: bool,
     },
     /// Retrieve a pending note or explicitly confirm receipt from the admitted actor.
     Inbox {
@@ -158,7 +164,11 @@ impl Agents {
         let store = checkout.store()?;
         let mut lanes = self.lanes.lock().map_err(|_error| wrong_checkout())?;
         match request {
-            Request::Admit { target, revision } if parent => {
+            Request::Admit {
+                target,
+                revision,
+                apply,
+            } if parent => {
                 store.require_active_assignment(&target, revision)?;
                 let key = random()?;
                 let session = random()?;
@@ -176,6 +186,7 @@ impl Agents {
                 lanes.push(Lane {
                     target,
                     revision,
+                    apply,
                     bearer: format!("Bearer {key}"),
                     session: session.clone(),
                     event: None,
@@ -231,7 +242,7 @@ impl Agents {
                 let Some(row) = assignments.position(&lane.target, lane.revision) else {
                     continue;
                 };
-                items.push(json!({"row":row,"session":lane.session,
+                items.push(json!({"row":row,"session":lane.session,"apply":lane.apply,
                     "event":event,"age":age.as_secs(),"stale":stale,"state":event.status.observed(stale)}));
             }
         }
@@ -270,7 +281,12 @@ pub(super) fn respond(
 /// Bounded session inbox. Retain the same request ID across retries and claims.
 /// Ending the service destroys both the messages and the admission credentials.
 #[derive(Default)]
-pub(super) struct Inbox(Mutex<Vec<Direction>>);
+pub(super) struct Inbox {
+    /// Ordinary directions and questions, including pre-Apply clients.
+    messages: Mutex<Vec<Direction>>,
+    /// Reviewed instructions are never delivered as ordinary messages.
+    approvals: Mutex<Vec<apply::Pending>>,
+}
 
 /// Only the admitted recipient can act on its own request.
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -537,7 +553,7 @@ impl Direction {
 impl Inbox {
     /// Never reuse an expired ID, even after the bounded queue drops its entry.
     fn operator(&self, checkout: &Checkout, input: Steering) -> Result<Value, CliError> {
-        let mut notes = self.0.lock().map_err(|_error| wrong_checkout())?;
+        let mut notes = self.messages.lock().map_err(|_error| wrong_checkout())?;
         notes.retain(|d| d.expires > Instant::now());
         let note = match input {
             Steering::Preview { draft } => {
@@ -613,7 +629,7 @@ impl Inbox {
         use Stage::{
             Acknowledged, Answered, Canceled, Claimed, Delivered, Drafted, Failed, Queued,
         };
-        let mut notes = self.0.lock().map_err(|_error| wrong_checkout())?;
+        let mut notes = self.messages.lock().map_err(|_error| wrong_checkout())?;
         notes.retain(|d| d.expires > Instant::now());
         // An obsolete unclaimed question must not starve newer requests.
         // Explicit receipts for existing directions survive the recipient's edits.

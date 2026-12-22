@@ -37,7 +37,7 @@ Use `atlas` in the selected checkout. It forwards to `projectatlas`. For scripts
 | `atlas memory compact` | Preview eligible cleanup. Apply explicitly with the preview's token while its state and policy are current. |
 | `atlas center` | Open the Center. Repeat `--worktree <alias>` for siblings. Use `--graph-only` for browsing or `--host-stdin` for live activity. Keep credentials and launch links private. |
 | `atlas center inbox` | At a safe checkpoint, claim a question or instruction for this checkout using the host-issued private recipient binding. |
-| `atlas center inbox --input -` | Confirm delivery, acknowledge or answer a claimed question. Check the returned scope and evidence before responding. Never interpret a receipt as approval to edit. |
+| `atlas center inbox --input -` | Confirm delivery, acknowledge or answer a claimed question. For an explicitly enabled Apply host, use `apply: true` with `claim`, then send the approved ID and digest with each step. Only a fresh `start` response with `permit: true` allows one attempt within host permissions. Never replay after a timeout. |
 | `atlas center context --session <window>` | Read the granted selection. Check project and revision. Never request secrets in chat. |
 | `atlas center navigate --session <window> --input -` | With permission, send `request_id`, `model`, `subject` and `revision` as JSON. Require `rendered: true`. Retry unchanged. |
 | `atlas center embed --session <window>` | Host only. Serve the granted selection over MCP Apps stdio. |
