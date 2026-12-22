@@ -6948,18 +6948,6 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;
         let completed = temp.path().join("partial-launch-child-completed");
-        let child = Command::new(std::env::current_exe()?)
-            .arg("--exact")
-            .arg("parser_supervisor::tests::blocked_process_spawn_child_fixture")
-            .arg("--nocapture")
-            .env(PROCESS_SPAWN_CHILD_ENV, "1")
-            .env(PROCESS_SPAWN_CHILD_COMPLETED_ENV, &completed)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?;
-
-        let mut child = fixture_child(child);
         let (frame_sender, frame_events) = mpsc::sync_channel(1);
         let (frame_entered_sender, frame_entered_receiver) = mpsc::sync_channel(1);
         let frame_handle = thread::spawn(move || {
@@ -6978,6 +6966,17 @@ mod tests {
         frame_entered_receiver.recv_timeout(Duration::from_secs(1))?;
         diagnostic_entered_receiver.recv_timeout(Duration::from_secs(1))?;
 
+        let child = Command::new(std::env::current_exe()?)
+            .arg("--exact")
+            .arg("parser_supervisor::tests::blocked_process_spawn_child_fixture")
+            .arg("--nocapture")
+            .env(PROCESS_SPAWN_CHILD_ENV, "1")
+            .env(PROCESS_SPAWN_CHILD_COMPLETED_ENV, &completed)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let mut child = fixture_child(child);
         cleanup_partial_launch(
             &mut child,
             vec![frame_handle],
