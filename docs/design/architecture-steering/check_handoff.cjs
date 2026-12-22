@@ -42,11 +42,14 @@ async function check(){
     page.on("pageerror",error=>errors.push(error.message));
     const handoff=req=>req.url().endsWith("/api") && req.postDataJSON().op==="handoff";
     const nextCheck=()=>page.waitForResponse(r=>handoff(r.request()) && r.ok());
-    let requests=0,delay=false,stall=false,hold,reconciling=false;
+    let requests=0,delay=false,stall=false,hold,reconciling=true,polls=0;
+    let refusal={status:"Reconciling"};
     await page.route("**/api",async route=>{
       const req=route.request();
-      if(reconciling && req.postDataJSON().op==="workspace")
-        return route.fulfill({json:{heldMs:0,graphOnly:false,checkouts:[{alias:"main",status:"Reconciling"}]}});
+      if(reconciling && req.postDataJSON().op==="workspace"){
+        polls++;
+        return route.fulfill({json:{heldMs:0,graphOnly:false,checkouts:[{alias:"main",...refusal}]}});
+      }
       if(!handoff(req))return route.continue();
       requests++;
       const response=await route.fetch().catch(()=>null);
@@ -68,6 +71,23 @@ async function check(){
       return route.fulfill({response}).catch(()=>{});
     });
     await page.goto(server.url);
+    // A saturated host can only return immediate replies. Bound client retries
+    // even then, and never turn pending verification into an empty catalog.
+    await page.getByRole("button",{name:"Architecture",exact:true}).click();
+    await page.waitForTimeout(1400);
+    assert.ok(polls>1 && polls<=6,"Immediate workspace requests: "+polls);
+    assert.doesNotMatch(await page.locator("body").innerText(),/publish diagrams|Start an architecture review/i);
+    await page.locator("#health button").click();
+    await page.locator("#recoveryHelp").filter({hasText:/atlas watch-status/}).waitFor();
+    await page.keyboard.press("Escape");
+    refusal={status:"Refresh required",reason:"source_changed",scope:"incremental"};
+    await page.locator("#surface").filter({hasText:"atlas watch --once"}).waitFor();
+    refusal={status:"Refresh required",reason:"policy_drift",scope:"full"};
+    await page.locator("#surface").filter({hasText:"atlas scan"}).waitFor();
+    refusal={status:"Reconciling"};
+    reconciling=false;
+    await page.locator("#health").filter({hasText:"Current"}).waitFor();
+    await page.getByRole("button",{name:"Overview",exact:true}).click();
     const select=name=>page.locator("button.agentRow").filter({hasText:name}).click();
     await select("storage");
     assert.equal(requests,0);

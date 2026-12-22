@@ -122,6 +122,37 @@ async function check(){
     await button("← Back").click();
     await page.locator(".result").first().waitFor();
     assert.ok(await button("← Back").isDisabled());
+    if(graphOnly) {
+      // The first query against an externally replaced generation may have
+      // to verify every source. Only an unpinned search can restart safely.
+      const refs=Array.from({length:201},(_,i)=>"[file "+i+"](file"+i+".ts)\n");
+      for(const size of [1,24,201]) write("guide-"+size+".md",refs.slice(0,size).join(""));
+      execFileSync(exe,["scan"],opts);
+      const search=page.getByLabel("File or purpose");
+      await search.fill("guide-1.md");
+      await button("Find").click();
+      await page.locator(".result").filter({hasText:"guide-1.md"}).first().waitFor();
+      write("guide-1.md","Changed again");
+      await button("Refresh").click();
+      await page.getByText(/Saved files changed/).waitFor();
+      assert.equal(await page.locator(".result").count(),0);
+      execFileSync(exe,["watch","--once"],opts);
+
+      let attempts=0,stalled=true;
+      await page.route("**/api",route=>{
+        if(route.request().postDataJSON().op!=="find")return route.continue();
+        attempts++;
+        return stalled || attempts===1 ? route.fulfill({status:408,body:"Read deadline reached"}) : route.continue();
+      });
+      await button("Find current files").click();
+      await page.locator("#status").filter({hasText:/verification.*try again/i}).waitFor();
+      assert.equal(attempts,2);
+      stalled=false;
+      attempts=0;
+      await button("Find current files").click();
+      await page.locator(".result").filter({hasText:"guide-1.md"}).first().waitFor();
+      assert.equal(attempts,2);
+    }
     assert.deepEqual(errors,[]);
     console.log("Verified second hop, keyboard emphasis and",seen.size,"distinct admitted links over",pages,"pages from 201 candidates");
   } finally {

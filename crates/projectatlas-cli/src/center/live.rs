@@ -3,7 +3,9 @@
 use super::{Checkout, architecture, graph, http, wrong_checkout};
 use crate::{
     CliError,
-    runtime::{IndexRefreshReason, VerifiedReadStamp, standalone_index_work_control},
+    runtime::{
+        IndexRefreshReason, IndexRefreshScope, VerifiedReadStamp, standalone_index_work_control,
+    },
 };
 use projectatlas_core::memory::MemoryRevision;
 use serde_json::{Value, json};
@@ -50,7 +52,32 @@ pub(super) struct Publication {
     /// Extra diagram pages requested by readers, shared by windows on the same publication.
     diagrams: Mutex<Vec<Diagram>>,
     /// Public reason for suspended updates.
-    failure: Mutex<Option<&'static str>>,
+    failure: Mutex<Option<Suspension>>,
+}
+
+/// Only safe recovery facts cross the browser boundary. Never send paths or raw errors.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Suspension {
+    /// The observer has not yet verified a frame.
+    Reconciling,
+    /// The runtime identified a change and the safe refresh scope.
+    Refresh(IndexRefreshReason, IndexRefreshScope),
+    /// The root no longer matches the admitted checkout.
+    Changed,
+    /// No reliable cause is available.
+    Unavailable,
+}
+
+impl Suspension {
+    /// Preserve the existing browser protocol.
+    fn label(self) -> &'static str {
+        match self {
+            Self::Reconciling => "Reconciling",
+            Self::Refresh(..) => "Refresh required",
+            Self::Changed => "Checkout changed",
+            Self::Unavailable => "Verification unavailable",
+        }
+    }
 }
 
 /// Keep only a few recent projections. A missed page can be requested again by key.
@@ -306,16 +333,17 @@ fn quiet_deadline(cadence: Instant, now: Instant) -> Instant {
 
 /// A save can race the publication fence. Recheck once after a successful
 /// frame. A second refusal has no previous frame and follows normal backoff.
-fn retry_delay(
-    previous: bool,
-    reason: Option<IndexRefreshReason>,
-    retries: &mut u32,
-) -> (&'static str, u64) {
-    if previous && reason == Some(IndexRefreshReason::SourceChanged) {
-        return ("Reconciling", 100);
+fn retry_delay(previous: bool, failure: Suspension, retries: &mut u32) -> (Suspension, u64) {
+    if previous
+        && matches!(
+            failure,
+            Suspension::Refresh(IndexRefreshReason::SourceChanged, _)
+        )
+    {
+        return (Suspension::Reconciling, 100);
     }
     *retries = (*retries + 1).min(5);
-    ("Refresh required", 750 << *retries)
+    (failure, 750 << *retries)
 }
 
 impl<'a> Observer<'a> {
@@ -416,19 +444,17 @@ impl<'a> Observer<'a> {
                 (None, 300)
             }
             Err(error) => {
-                let reason = match &error {
-                    CliError::RefreshRequired(report) => Some(report.reason),
-                    _ => None,
-                };
-                let (status, delay) =
-                    retry_delay(self.previous.take().is_some(), reason, &mut self.retries);
-                let message = match error {
-                    CliError::RefreshRequired(_) => status,
-                    CliError::InvalidInput(ref message) if message == "wrong_checkout" => {
-                        "Checkout changed"
+                let failure = match error {
+                    CliError::RefreshRequired(report) => {
+                        Suspension::Refresh(report.reason, report.scope)
                     }
-                    _ => "Verification unavailable",
+                    CliError::InvalidInput(ref message) if message == "wrong_checkout" => {
+                        Suspension::Changed
+                    }
+                    _ => Suspension::Unavailable,
                 };
+                let (message, delay) =
+                    retry_delay(self.previous.take().is_some(), failure, &mut self.retries);
                 (Some(message), delay)
             }
         };
@@ -458,45 +484,72 @@ fn project_focus(catalog: &Value, item: &mut Value) {
     }
 }
 
+/// Use the same freshness boundary for waiting, rendering and accepting a decision.
+/// Callers handling a decision must also match its exact evidence in the store.
+fn current_frame(checkout: &Checkout) -> Result<Arc<Frame>, Suspension> {
+    let frame = checkout
+        .live
+        .latest
+        .lock()
+        .map_err(|_poisoned| Suspension::Unavailable)?
+        .clone();
+    if let Some(reason) = *checkout
+        .live
+        .failure
+        .lock()
+        .map_err(|_poisoned| Suspension::Unavailable)?
+    {
+        return Err(reason);
+    }
+    frame
+        .filter(|f| {
+            f.confirmed.elapsed() < Duration::from_secs(2)
+                && checkout.observations.still_observed(&f.stamp)
+        })
+        .ok_or(Suspension::Reconciling)
+}
+
 /// A missed confirmation never leaves a live marker over historical evidence.
 fn summary(checkout: &Checkout, known: &Value, selected: bool) -> Value {
     let live = &checkout.live;
     if let Ok(mut lease) = live.lease.lock() {
         *lease = Some(Instant::now() + Duration::from_secs(3));
     }
-    let frame = live.latest.lock().ok().and_then(|f| f.clone());
-    let failure = live.failure.lock().ok().and_then(|state| *state);
-    let mut output = json!({"alias":checkout.alias(),"status":failure.unwrap_or("Reconciling")});
-    if let Some(frame) = frame.filter(|f| {
-        failure.is_none()
-            && f.confirmed.elapsed() < Duration::from_secs(2)
-            && checkout.observations.still_observed(&f.stamp)
-    }) {
-        output["status"] = json!("Current");
-        output["age"] = json!(frame.confirmed.elapsed().as_millis());
-        output["id"] = json!(frame.id);
-        output["revision"] = json!(frame.revision);
-        output["model"] = json!(frame.model);
-        let diagram = live.diagram(&frame, &known["diagram"]);
-        if let Some(page) = &diagram {
-            output["diagram"] = page.value["digest"].clone();
-        }
-        let (version, mut activity) = checkout.agents.project(Some(&frame.assignments));
-        output["activityId"] = json!(version);
-        if known["activityId"] != version || known["id"] != frame.id {
-            if let Some(items) = activity.as_array_mut() {
-                for item in items {
-                    project_focus(&diagram.as_ref().unwrap_or(&frame.catalog).value, item);
-                }
+    let frame = match current_frame(checkout) {
+        Ok(frame) => frame,
+        Err(reason) => {
+            let mut row = json!({"alias":checkout.alias(),"status":reason.label()});
+            if let Suspension::Refresh(reason, scope) = reason {
+                row["reason"] = json!(reason);
+                row["scope"] = json!(scope);
             }
-            output["activity"] = activity;
+            return row;
         }
-        if known["id"] != frame.id {
-            output["assignments"] = frame.assignments.clone();
+    };
+    let mut output = json!({"alias":checkout.alias(),"status":"Current"});
+    output["age"] = json!(frame.confirmed.elapsed().as_millis());
+    output["id"] = json!(frame.id);
+    output["revision"] = json!(frame.revision);
+    output["model"] = json!(frame.model);
+    let diagram = live.diagram(&frame, &known["diagram"]);
+    if let Some(page) = &diagram {
+        output["diagram"] = page.value["digest"].clone();
+    }
+    let (version, mut activity) = checkout.agents.project(Some(&frame.assignments));
+    output["activityId"] = json!(version);
+    if known["activityId"] != version || known["id"] != frame.id {
+        if let Some(items) = activity.as_array_mut() {
+            for item in items {
+                project_focus(&diagram.as_ref().unwrap_or(&frame.catalog).value, item);
+            }
         }
-        if selected && known["catalog"] != frame.model {
-            output["catalog"] = frame.catalog.value.clone();
-        }
+        output["activity"] = activity;
+    }
+    if known["id"] != frame.id {
+        output["assignments"] = frame.assignments.clone();
+    }
+    if selected && known["catalog"] != frame.model {
+        output["catalog"] = frame.catalog.value.clone();
     }
     output
 }
@@ -603,7 +656,7 @@ impl Heartbeat {
         }
     }
 
-    /// Keep initial, recovery and legacy reads immediate.
+    /// Initial and legacy reads without a requested wait remain immediate.
     pub(super) fn can_wait(&self) -> bool {
         self.input["waitMs"].as_u64().is_some_and(|ms| ms > 0)
     }
@@ -613,16 +666,20 @@ impl Heartbeat {
         let mut interval = Duration::from_millis(85);
         let unchanged = checkouts.iter().enumerate().all(|(index, c)| {
             let known = &self.input["known"][index];
-            let Some(frame) = c.live.latest.lock().ok().and_then(|f| f.clone()) else {
-                return false;
+            let frame = match current_frame(c) {
+                Ok(frame) => frame,
+                Err(Suspension::Reconciling) if known["status"] == "Current" => {
+                    return c.observations.checking_parent();
+                }
+                Err(reason) => return known["status"] == reason.label(),
             };
             interval = hint_interval(frame.burst_until, interval);
-            known["id"] == frame.id
+            known["status"]
+                .as_str()
+                .is_none_or(|status| status == "Current")
+                && known["id"] == frame.id
                 && (self.input["slot"].as_u64().unwrap_or_default() != index as u64
                     || known["catalog"] == frame.model)
-                && frame.confirmed.elapsed() < Duration::from_secs(2)
-                && c.live.failure.lock().is_ok_and(|failure| failure.is_none())
-                && c.observations.still_observed(&frame.stamp)
                 && known["activityId"] == c.agents.project(None).0
         });
         unchanged.then_some(interval)
@@ -912,21 +969,8 @@ fn verified_frame(
     store: &crate::AtlasStore,
     model: &str,
 ) -> Result<Arc<Frame>, CliError> {
-    let frame = checkout
-        .live
-        .latest
-        .lock()
-        .ok()
-        .and_then(|frame| frame.clone())
-        .ok_or_else(wrong_checkout)?;
+    let frame = current_frame(checkout).map_err(|_unverified| wrong_checkout())?;
     if frame.model != model
-        || frame.confirmed.elapsed() >= Duration::from_secs(2)
-        || !checkout
-            .live
-            .failure
-            .lock()
-            .is_ok_and(|failure| failure.is_none())
-        || !checkout.observations.still_observed(&frame.stamp)
         || graph::snapshot_id(store, checkout)? != frame.revision
         || !frame.catalog.current(store)?
     {
@@ -1003,8 +1047,8 @@ pub(super) fn declaration_end(
 #[cfg(test)]
 mod tests {
     use super::{
-        Checkout, CliError, Duration, IndexRefreshReason, Instant, Mutex, Observer, Value,
-        observer_budget, refresh, retry_delay, summary,
+        Checkout, CliError, Duration, IndexRefreshReason, Instant, Mutex, Observer, Suspension,
+        Value, observer_budget, refresh, retry_delay, summary,
     };
     use crate::runtime;
     use std::{error::Error, fs, io};
@@ -1100,22 +1144,23 @@ mod tests {
         use IndexRefreshReason::{
             DependencyClosureLimit, PathsChanged, PolicyDrift, SourceChanged,
         };
+        let refusal = |reason| Suspension::Refresh(reason, runtime::IndexRefreshScope::Full);
         let mut retries = 0;
         assert_eq!(
-            retry_delay(true, Some(SourceChanged), &mut retries),
-            ("Reconciling", 100)
+            retry_delay(true, refusal(SourceChanged), &mut retries),
+            (Suspension::Reconciling, 100)
         );
         assert_eq!(retries, 0);
         for delay in [1500, 3000, 6000, 12000, 24000, 24000] {
             assert_eq!(
-                retry_delay(false, Some(SourceChanged), &mut retries),
-                ("Refresh required", delay)
+                retry_delay(false, refusal(SourceChanged), &mut retries),
+                (refusal(SourceChanged), delay)
             );
         }
         for reason in [DependencyClosureLimit, PathsChanged, PolicyDrift] {
             assert_eq!(
-                retry_delay(true, Some(reason), &mut 0),
-                ("Refresh required", 1500)
+                retry_delay(true, refusal(reason), &mut 0),
+                (refusal(reason), 1500)
             );
         }
     }
@@ -1520,9 +1565,13 @@ mod tests {
             |_, _| refuse(IndexRefreshReason::PolicyDrift),
             1,
         );
+        let stopped = read();
         require(
-            read()["status"] == "Refresh required",
-            "policy drift retried",
+            stopped["status"] == "Refresh required"
+                && stopped["reason"] == "policy_drift"
+                && stopped["scope"] == "full"
+                && !stopped.to_string().contains("source.rs"),
+            "policy drift requires a safe, scoped recovery hint",
         )?;
         Ok(())
     }

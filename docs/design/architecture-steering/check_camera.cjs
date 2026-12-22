@@ -1,4 +1,5 @@
 const checkout=require("./checkout.cjs");
+const {startCenter}=require("../../../plugins/projectatlas/scripts/center-host.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise the packaged diagrams against ProjectAtlas's catalog in an isolated checkout.
 const {chromium}=require("playwright");
@@ -28,6 +29,53 @@ async function settledBox(node) {
     }
     throw Error("Diagram did not settle before wheel input");
   });
+}
+
+// Use a disposable Git repository so link metadata never enters the developer's checkout.
+async function populated(browser,exe){
+  const cwd=checkout("atlas-populated-"),servers=[],pages=[];
+  const opts={cwd,env:{...process.env,PROJECTATLAS_NO_TELEMETRY:"1"}};
+  try {
+    const source=execFileSync("git",["archive","HEAD"],{cwd:join(__dirname,"../../.."),maxBuffer:64*1024*1024});
+    execFileSync("tar",["-xf","-"],{cwd,input:source});
+    const git=(...args)=>execFileSync("git",args,{cwd});
+    git("init","-q");
+    git("add",".");
+    git("-c","user.name=Local fixture","-c","user.email=fixture@example.invalid","-c","commit.gpgsign=false",
+      "commit","-qm","Populated checkout");
+    for(let i=0;i<32;i++){
+      const folder=join(".worktrees","ignored-"+i);
+      git("worktree","add","-q","--detach","--no-checkout",folder,"HEAD");
+      git("-C",folder,"checkout","-q","HEAD","--","crates/projectatlas-cli/src/center");
+    }
+    execFileSync(exe,["init"],opts);
+    for(let i=0;i<2;i++){
+      servers.push(await startCenter({executable:exe,cwd}));
+      pages.push(await browser.newPage());
+    }
+    await Promise.all(pages.map(async(page,i)=>{
+      const pending=[];
+      page.on("response",res=>{
+        if(res.url().endsWith("/api") && res.request().postDataJSON().op==="workspace")pending.push(res);
+      });
+      const opened=Date.now();
+      await page.goto(servers[i].url);
+      await page.getByRole("button",{name:"Architecture",exact:true}).click();
+      await page.locator(".entity").first().waitFor();
+      await page.locator("#health").filter({hasText:"Current"}).waitFor();
+      const elapsed=Date.now()-opened;
+      const rows=await Promise.all(pending.map(res=>res.json()));
+      assert.ok(rows.some(row=>row.checkouts?.[0]?.status==="Current"),"No verified frame");
+      const immediate=rows.filter(row=>row.heldMs===0 && row.checkouts?.[0]?.status==="Reconciling").length;
+      console.log("Host",i,"Current after",elapsed,"ms with",immediate,"immediate pending replies of",rows.length);
+      assert.ok(immediate<=6,"Repeated pending replies: "+immediate);
+    }));
+    console.log("Verified two independent hosts on the populated project with 32 ignored linked worktrees");
+  } finally {
+    await Promise.all(pages.map(p=>p.close()));
+    await Promise.all(servers.map(s=>s.close()));
+    rmSync(cwd,{recursive:true,force:true});
+  }
 }
 
 async function check(gutters){
@@ -163,6 +211,7 @@ async function check(gutters){
     await btn("← Back").click();
     assert.equal(await reader.getAttribute("aria-pressed"),"true");
     assert.deepEqual(errors,[]);
+    if(!gutters && process.platform==="linux") await populated(browser,exe);
     console.log("Five diagrams passed pointer zoom, pan, persistent selection, resize, keyboard, drill-down and Back");
   } finally {
     await browser?.close();
