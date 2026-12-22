@@ -83,6 +83,39 @@ if (token || embedded) {
     following=false;
     stack = [];
   }
+  // A slice belongs to one inspector, even within the same graph snapshot.
+  let inspection, resumeInspection;
+  // Only deliberate input supersedes a paused reading position. Replacing
+  // the panel can itself fire scroll events.
+  for(const event of ["pointerdown","wheel","keydown"]) {
+    document.addEventListener(event,()=>{resumeInspection=null;},{capture:true,passive:true});
+  }
+  function changeInspection(key) {
+    if(inspection===key) return;
+    if(inspection) {
+      cancelRead();
+      byId("source").close();
+    }
+    inspection=key;
+    details.scrollTop=0;
+  }
+  function rememberInspection() {
+    if(!inspection || details.hidden) return;
+    const key=inspection, width=details.clientWidth, offset=details.scrollTop;
+    const field=details.contains(document.activeElement)?document.activeElement.cloneNode(true):null;
+    const bounds=details.getBoundingClientRect();
+    const readingPage=bounds.top<innerHeight && bounds.bottom>0 && details.scrollHeight===details.clientHeight;
+    return ()=>{
+      if(key!==inspection || details.hidden || details.clientWidth!==width) return;
+      if(field && document.activeElement===document.body) {
+        const matches=[...details.querySelectorAll("button,a,summary")].filter(el=>
+          field.value ? el.value===field.value : el.isEqualNode(field));
+        if(matches.length===1)matches[0].focus({preventScroll:true});
+      }
+      details.scrollTop=offset;
+      if(readingPage)window.scrollBy(0,details.getBoundingClientRect().top-bounds.top);
+    };
+  }
   async function show(next,refresh=false) {
     remember();
     const changingPage=page!==next;
@@ -112,12 +145,18 @@ if (token || embedded) {
     document.title = pages[page]+" · ProjectAtlas";
     byId("pageTitle").textContent = page ? pages[page] : "Agent overview";
     nav.querySelectorAll(".tab").forEach((b,i)=>b.setAttribute("aria-current",String(i===page)));
+    const restore=refresh && page===1 ? resumeInspection ?? rememberInspection() : null;
     surface.replaceChildren();
     details.replaceChildren();
     tools.replaceChildren();
     rail.hidden=page!==1;
     if (page===0) overview();
     if (page===1) architecture();
+    if(page!==1 || !byId("viewport"))changeInspection(null);
+    // A heartbeat can briefly report Reconciling between two identical
+    // publications. Keep only the reading position until verification returns.
+    resumeInspection=here()?.status==="Reconciling" && !document.hidden ? restore : null;
+    if(!resumeInspection)restore?.();
     if (page<2) updateActivityTimes();
     if (drag && (!refresh || viewKey!==drag.key || !byId("viewport"))) stopDrag();
     sharedSelection?.reconcile();
@@ -469,7 +508,8 @@ if (token || embedded) {
     details.append(panel);
     const checkout=slot;
     const watch=progress={agent,panel,stop};
-    let subscription,timer,control,known,expiry;
+    let subscription,timer,control,known,expiry,pausedGroups;
+    const expandedGroups=()=>new Set([...body.querySelectorAll("details[open]")].map(node=>node.dataset.change));
     const selected=()=>progress===watch && page===0 && slot===checkout && watch.agent===agent && panel.open && !details.hidden && !document.hidden && live();
     const send=(action,fields,ctrl=new AbortController())=>api({op:"tasks",action,...fields},ctrl,checkout);
     const revoke=ref=>send("revoke",{window:ref.window,key:ref.key}).catch(()=>{});
@@ -477,13 +517,14 @@ if (token || embedded) {
       clearTimeout(timer);timer=undefined;
       clearTimeout(expiry);
       control?.abort();
-      control=known=undefined;
+      control=known=pausedGroups=undefined;
       if(subscription) revoke(subscription);
       subscription=undefined;
       body.replaceChildren();
     }
     function render(data){
-      const expanded=new Set([...body.querySelectorAll("details[open]")].map(node=>node.dataset.change));
+      const expanded=pausedGroups ?? expandedGroups();
+      pausedGroups=undefined;
       body.replaceChildren();
       if(data.revoked)subscription=undefined;
       const count=group=>group.done+"/"+group.total;
@@ -559,7 +600,11 @@ if (token || embedded) {
         if(control!==request || !selected() || here().model!==model)return;
         if(data.stamp!==known){render(data);known=data.stamp;}
         clearTimeout(expiry);
-        expiry=setTimeout(()=>{known=undefined;body.textContent="Task sources unconfirmed.";},2000);
+        expiry=setTimeout(()=>{
+          known=undefined;
+          pausedGroups=expandedGroups();
+          body.textContent="Task sources unconfirmed.";
+        },2000);
       }catch{
         if(control===request && !known)body.textContent="Rechecking task sources…";
       }finally{
@@ -1542,7 +1587,9 @@ if (token || embedded) {
       tabs.append(b);
     }
     tools.append(tabs);
+    const inspect=key=>changeInspection(live()?JSON.stringify([viewKey,s.revision,s.model,catalog.digest,key]):null);
     function explain() {
+      inspect(null);
       locationLabel.textContent="";
       trace(null);
       focus=null;
@@ -1589,6 +1636,7 @@ if (token || embedded) {
 
     const cards=new Map(), links=[];
     function select(row,key) {
+      inspect(key);
       focus=key;
       sharedSelection?.reconcile();
       locationLabel.textContent=" / "+(row.from?cards.get(row.from).row.label+" → "+cards.get(row.to).row.label:row.label);
@@ -1635,7 +1683,9 @@ if (token || embedded) {
       const group=people.filter(item=>matches(item,row));
       if(group.length) details.append(element("h3","Agent focus · "+group.length));
       for(const item of group){
-        details.append(button(item.row.target.agent_instance+" · "+item.a.event.current,()=>{agent=item.key;following=false;show(0);}));
+        const action=button(item.row.target.agent_instance+" · "+item.a.event.current,()=>{agent=item.key;following=false;show(0);});
+        action.value=item.key;
+        details.append(action);
         details.append(element("small",item.a.event.observed?"Host observation · active":"Self-report · active"));
       }
       if (live() && selected?.a && !selected.a.stale && row.id && row.binding.line) {

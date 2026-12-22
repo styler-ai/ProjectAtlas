@@ -8,7 +8,7 @@ Do not freeze live activity or stale evidence.
 
 ## Decisions
 
-Key restoration to actual content and selection identity. Continue updating live evidence while retaining the reader’s place when the same section remains visible.
+Key restoration to actual content and selection identity. Continue updating live evidence while retaining the reader’s place when the same section remains visible. Match the checkout, published model, view and selection. Keep the position local to the window. Narrow layouts scroll the page instead of the inspector. Keep the open group identifiers with the existing task panel when its confirmation expires. Never retain visible stale rows. Closing the panel or changing assignments discards the identifiers. The shared task tree and Task Monitor remain under #878. Use the existing source request cancellation and response check so a late preview cannot appear over a new selection.
 
 Implementers may adapt internal boundaries, command spelling and test harnesses to repository evidence. Record the reason and verify equivalent behavior. Escalate changes to authority, privacy, user-visible scope or acceptance criteria for review.
 
@@ -46,4 +46,4 @@ The inspector measured 693 px tall inside 455 px. It reached scrollTop 238 and r
 
 ## Acceptance criteria
 
-Use pointer and keyboard to reach the final field. Keep it visible through at least five unchanged reports, then switch elements and verify the new content and focus. Cover About, selection, collapsed details and narrow layouts.
+Use pointer and keyboard to reach the final field. Keep it visible through at least five unchanged reports, then switch elements and verify the new content and focus. Cover About, selection, collapsed details and narrow layouts. In two windows, verify independent reading positions. Close an open preview when Follow changes the selection. In a view with independent camera tracking, keep it while only the marker moves. Hold an actual decoded preview across a change of component, About or checkout and verify it stays closed. An unrelated report must preserve a valid preview, both open and in flight.

@@ -6,7 +6,7 @@ With an active worker on the RC1 repository the bottom of About this view keeps 
 
 ## What Changes
 
-Preserve the scroll position and keyboard focus for the same inspector content when refreshing unrelated activity. Reset appropriately on an intentional selection change.
+Preserve the scroll position and keyboard focus for the same inspector content when refreshing unrelated activity. Reset on an intentional selection change. Keep an open or pending preview only while its verified selection still matches.
 
 ## Capabilities
 
@@ -14,9 +14,9 @@ Preserve the scroll position and keyboard focus for the same inspector content w
 
 ## Impact
 
-Live Architecture inspector and keyboard navigation.
+Live Architecture inspector, keyboard navigation and the existing task checklist in the agent inspector.
 
-Owner [#853](https://github.com/styler-ai/ProjectAtlas/issues/853) under #493. RC2 planning proposal. Ready for implementation after planning review and acceptance of the mapping. Implementation and installed verification remain open.
+Owner [#853](https://github.com/styler-ai/ProjectAtlas/issues/853) under #493. Repeat this check on the installed RC2 candidate under #857.
 
 ## Non-Goals
 

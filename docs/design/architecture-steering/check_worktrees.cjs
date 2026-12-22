@@ -1,6 +1,7 @@
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Use Git lifecycle authority, native MCP registration and browser selection together.
 const {chromium}=require("playwright");
+const {holdSource,releaseSource}=require("./reading.cjs");
 const {execFileSync}=require("node:child_process");
 const {join}=require("node:path");
 const {tmpdir}=require("node:os");
@@ -202,7 +203,21 @@ async function checkTasks(browser,server,local,roots,lanes,issue,fixture){
       await page.getByText("Task progress",{exact:true}).click();
       await page.getByText("Assigned 0/1 · Overall 1/2",{exact:true}).waitFor();
       await page.getByText("1 other task",{exact:true}).click();
-      await page.locator(".taskProgress details[open]").getByText(/1\.1 Model/).waitFor();
+      const otherTask=page.locator(".taskProgress details[open]").getByText(/1\.1 Model/);
+      await otherTask.waitFor();
+      if(slot===0){
+        // Lose only the checklist confirmation. Stale rows must disappear,
+        // but the same reader should not have to expand the group again.
+        const pause=route=>{
+          const input=route.request().postDataJSON();
+          return input.op==="tasks" && input.action==="read" ? route.abort() : route.continue();
+        };
+        await page.route("**/api",pause);
+        await page.locator(".taskProgress").filter({hasText:/unconfirmed|Rechecking/}).waitFor();
+        assert.equal(await page.locator(".taskProgress .checklist").count(),0);
+        await page.unroute("**/api",pause);
+        await otherTask.waitFor();
+      }
       await page.getByRole("button",{name:"Connect #41"}).click();
       await page.getByText("Awaiting host approval",{exact:true}).waitFor();
       assert.equal(fixture.calls,slot);
@@ -213,7 +228,7 @@ async function checkTasks(browser,server,local,roots,lanes,issue,fixture){
       await assert.rejects(server.tracker.grant(view.window,1-slot));
       await server.tracker.grant(view.window,slot);
       await page.getByText("Checklist matches OpenSpec",{exact:true}).waitFor();
-      await page.locator(".taskProgress details[open]").getByText(/1\.1 Model/).waitFor();
+      await otherTask.waitFor();
       assert.equal(fixture.calls,1);
     }
     const [main,sibling]=pages;
@@ -502,9 +517,12 @@ async function check(){
     await picker.selectOption("main");
     await choose();
     await verify("Verified declaration");
+    await holdSource(page);
     await picker.selectOption("feature");
     await choose();
     await verify("Unresolved symbol");
+    await releaseSource(page);
+    assert.equal(await page.locator("#source[open]").count(),0,"preview from the prior checkout reopened");
     // The same path resolves differently on each side. Switching from an
     // open graph must drop the previous source, search and Back history.
     await page.getByRole("button",{name:"Code & Docs Graph",exact:true}).click();
@@ -536,30 +554,14 @@ async function check(){
     }
     // Hold a real decoded slice past checkout selection. Even a completed
     // read that can no longer be stopped must not replace the new source.
-    await page.evaluate(()=>{
-      const read=Response.prototype.json;
-      Response.prototype.json=async function(){
-        const data=await read.call(this);
-        if(data.slice?.content){
-          Response.prototype.json=read;
-          await new Promise(resolve=>{window.releaseSlice=resolve;});
-        }
-        return data;
-      };
-    });
     const open=page.getByRole("button",{name:"Open file",exact:true});
-    await open.click();
-    await page.waitForFunction(()=>typeof window.releaseSlice==="function");
+    await holdSource(page,open);
     await picker.selectOption("main");
     await page.locator("#canvas .result").filter({hasText:"source.ts"}).click();
     await open.click();
     const currentSource=page.locator("#source[open] pre");
     assert.equal((await currentSource.innerText()).trim(),"export function select(){}");
-    await page.evaluate(async()=>{
-      window.releaseSlice();
-      delete window.releaseSlice;
-      await new Promise(requestAnimationFrame);
-    });
+    await releaseSource(page);
     assert.equal((await currentSource.innerText()).trim(),"export function select(){}");
     await page.keyboard.press("Escape");
     await picker.selectOption("feature");

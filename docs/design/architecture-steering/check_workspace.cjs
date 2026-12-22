@@ -1,4 +1,5 @@
 const checkout=require("./checkout.cjs");
+const {checkReading,holdSource,releaseSource}=require("./reading.cjs");
 const {startLocal}=require("../../../plugins/projectatlas/scripts/center-process.cjs");
 // Exercise live source, assignment privacy and lifecycle on an isolated native checkout.
 const { chromium } = require("playwright");
@@ -27,7 +28,7 @@ async function check() {
   const [reader,next]=model.views[0].elements;
   const unrelated={...next,id:"type",label:"Reader"};
   model.views.push(
-    {id:"sequence",title:"Reader sequence",kind:"sequence",elements:[
+    {id:"sequence",title:"Reader sequence",kind:"sequence",explanation:model.views[0].explanation,elements:[
       unrelated,{...reader,id:"receiver",label:"Receive read"}],edges:[]},
     {id:"types",title:"Reader types",kind:"class",elements:[
       {...next,id:"receiver"},{...reader,id:"type",label:"Reader"}],edges:[]},
@@ -77,8 +78,6 @@ async function check() {
     }
     const worker=await send(admin,{op:"admit",target,revision:assignment.revision});
     const manager=await send(admin,{op:"admit",target:lead,revision:parent.revision});
-    const idle=await send(admin,{op:"admit",target:planner,revision:plan.revision});
-    await send(admin,{op:"activity",session:idle.session,event:{sequence:1,status:"idle",open:[]}});
     const activity=(who,sequence,current)=>({op:"activity",session:who.session,event:{sequence,
       status:"active",current,open:["Review source","Publish results"],file:"reader.ts",symbol:"read"}});
     // Every live report and renewal goes through the same per-lane counter.
@@ -99,6 +98,9 @@ async function check() {
     await together("Check the reader");
     await send(worker.recipient,activity(worker,1,"Replay"),403);
     browser=await chromium.launch();
+    await checkReading(browser,url,together);
+    const idle=await send(admin,{op:"admit",target:planner,revision:plan.revision});
+    await send(admin,{op:"activity",session:idle.session,event:{sequence:1,status:"idle",open:[]}});
     let opened=false, errors=[];
     const tabs=[];
     for(const width of [1440,1080]) {
@@ -239,21 +241,6 @@ async function check() {
     }
     await tabs[1].locator('.entity[data-key=next][aria-pressed=true]').waitFor();
     assert.equal(await tabs[0].locator(".entity[data-key=reader]").getAttribute("aria-pressed"),"true");
-    async function holdSource(page){
-      await page.evaluate(()=>{
-        const read=Response.prototype.json;
-        Response.prototype.json=async function(){
-          const data=await read.call(this);
-          if(data.slice?.content){
-            Response.prototype.json=read;
-            await new Promise(resolve=>{window.releaseSlice=resolve;});
-          }
-          return data;
-        };
-      });
-      await page.getByText(/^Inspect source/).click();
-      await page.waitForFunction(()=>typeof window.releaseSlice==="function");
-    }
     // When Follow moves to another target, the old result must stay closed.
     await holdSource(tabs[1]);
     await tabs[0].getByRole("button",{name:"Find in diagram"}).click();
@@ -263,15 +250,18 @@ async function check() {
     await Promise.all(tabs.map(page=>page.locator("#tools").filter({hasText:"Check the updated task"}).waitFor()));
     for(const tab of tabs) await tab.locator(".entity.activity[data-key=reader]").filter({hasText:"2 active"}).waitFor();
     await tabs[1].locator('.entity[data-key=reader][aria-pressed=true]').waitFor();
-    await tabs[1].evaluate(async()=>{
-      window.releaseSlice();
-      delete window.releaseSlice;
-      await new Promise(requestAnimationFrame);
-    });
+    await releaseSource(tabs[1]);
     assert.equal(await tabs[1].locator("#source[open]").count(),0,"old slice followed the agent");
     assert.equal(await search.inputValue(),"reader.ts");
     await search.press("Escape");
     await search.waitFor({state:"hidden"});
+    await tabs[1].getByText(/^Inspect source/).click();
+    await tabs[1].locator("#source[open] pre").filter({hasText:"function read"}).waitFor();
+    await reportWorker("Read next file",{file:"next.ts",symbol:"next"});
+    await tabs[1].locator('.entity[data-key=next][aria-pressed=true]').waitFor();
+    await tabs[1].locator("#source[open]").waitFor({state:"detached"});
+    await together();
+    await tabs[1].locator('.entity[data-key=reader][aria-pressed=true]').waitFor();
     const page=tabs[0];
     const button=name=>page.getByRole("button",{name,exact:true});
     await button("Hide details").click();
@@ -340,10 +330,13 @@ async function check() {
     assert.deepEqual(await camera(),systemCamera,"Back moved the System viewport");
     // Leave the worker reporting while the lead stops. No timer can renew it.
     await together();
+    const reading=page.locator("#details").getByRole("button",{name:"Open code and docs ↗"});
+    await reading.focus();
     await waitAcrossExpiry(()=>reportWorker(currentTask));
     await page.locator(".lane").filter({hasText:"lead"}).filter({hasText:"Stale"}).waitFor();
     await page.locator(".entity.activity[aria-pressed=true][data-key=reader]")
       .filter({hasText:"1 active · storage-worker"}).waitFor();
+    assert.ok(await reading.evaluate(el=>el===document.activeElement),"lead expiry lost inspector focus");
     await reportWorker(currentTask);
     console.log("Verified delayed Reader navigation, Back and isolated lead expiry");
     await button("About this view").click();
@@ -462,7 +455,7 @@ async function check() {
     await holdSource(page);
     await reportLead("Check related work");
     await page.locator(".lane").filter({hasText:"Check related work"}).waitFor();
-    await page.evaluate(()=>{window.releaseSlice();delete window.releaseSlice;});
+    await releaseSource(page);
     await tabs[0].getByRole("dialog").getByText(/function read/).waitFor();
     await tabs[0].keyboard.press("Escape");
     await tabs[0].getByText("Open code and docs ↗").click();
