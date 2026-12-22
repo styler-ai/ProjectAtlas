@@ -279,8 +279,12 @@ async function check() {
     await page.locator("#details").getByText("reader.ts · read",{exact:true}).waitFor();
     assert.equal(await page.locator("#toggleDetails").getAttribute("aria-expanded"),"true");
     await button("Follow agent").click();
-    const camera=()=>page.locator("#viewport").evaluate(pane=>
-      [pane.scrollLeft,pane.scrollTop,pane.firstChild.style.zoom]);
+    // A report can replace the pane between locator resolution and the read.
+    // A detached pane keeps its zoom but reports both offsets as zero.
+    const camera=()=>page.evaluate(()=>{
+      const pane=document.getElementById("viewport");
+      return [pane.scrollLeft,pane.scrollTop,pane.firstChild.style.zoom];
+    });
     const lane=page.locator('.lane[aria-pressed=true]');
     const checkBoundary=async(key,label)=>{
       await page.locator('.entity.activity[aria-pressed=true][data-key="'+key+'"]')
@@ -299,7 +303,10 @@ async function check() {
     await button("+").click();
     const flowCamera=await camera();
     assert.ok(Number(flowCamera[2])>Number(fitted[2]));
-    await together();
+    assert.ok(flowCamera[0]>0 && flowCamera[1]>0,"Zoom did not move the Flow viewport");
+    await together("Review the flow");
+    await page.locator("#tools").filter({hasText:"Review the flow"}).waitFor();
+    assert.deepEqual(await camera(),flowCamera,"Activity moved the Flow viewport");
     await button("Sequence").click();
     await checkBoundary("receiver","Receive read");
     // Span the real 15 s lifetime. Only the participants in this phase report.
@@ -322,9 +329,9 @@ async function check() {
       await together();
       await button("← Back").click();
       await checkBoundary(key,label);
-      if(key==="call") assert.deepEqual(await camera(),flowCamera);
+      if(key==="call") assert.deepEqual(await camera(),flowCamera,"Back moved the Flow viewport");
     }
-    assert.deepEqual(await camera(),systemCamera);
+    assert.deepEqual(await camera(),systemCamera,"Back moved the System viewport");
     // Leave the worker reporting while the lead stops. No timer can renew it.
     await together();
     await waitAcrossExpiry(()=>reportWorker(currentTask));
