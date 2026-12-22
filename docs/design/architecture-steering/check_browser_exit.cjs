@@ -68,14 +68,17 @@ async function checkProfileRelease() {
 
 async function verify(stall=false) {
   const temp=mkdtempSync(join(tmpdir(),"atlas-browser-exit-"));
+  // A cold Windows runner took over 12 seconds to launch and create a page.
+  // Startup and the five-second post-kill exit check have separate clocks.
+  const readyMs=windows?25000:10000;
   const driver=spawn(process.execPath,["-e",stall?"setInterval(()=>{},1000)":`
     (async()=>{
       const phase=name=>console.error("Chromium startup",Math.round(performance.now())+"ms",name);
       phase("loading Playwright");
       const {chromium}=require("playwright");
       phase("launching");
-      const browser=await chromium.launch({timeout:8000});
-      setTimeout(()=>browser.close(),12000);
+      const browser=await chromium.launch({timeout:${windows?15000:8000}});
+      setTimeout(()=>browser.close(),Math.max(1,${readyMs+2000}-performance.now()));
       // Finish Chromium startup before killing the driver. On Windows the
       // browser can otherwise die while its network process is still suspended.
       phase("creating page");
@@ -91,12 +94,12 @@ async function verify(stall=false) {
     env:{...process.env,TMPDIR:temp,TEMP:temp,TMP:temp}});
   const exit=once(driver,"exit");
   // This guard is independent of the driver, including before launch returns.
-  const deadline=setTimeout(()=>driver.kill("SIGKILL"),stall?500:15000);
+  const deadline=setTimeout(()=>driver.kill("SIGKILL"),stall?500:readyMs+5000);
   const lines=createInterface({input:driver.stdout});
   let browser;
   try {
     const pid=Number(await Promise.race([
-      once(lines,"line",{signal:AbortSignal.timeout(stall?200:10000)}).then(([line])=>line),
+      once(lines,"line",{signal:AbortSignal.timeout(stall?200:readyMs)}).then(([line])=>line),
       exit.then(()=>NaN)
     ]));
     assert.ok(Number.isSafeInteger(pid)&&pid>1&&alive(pid),"missing Chromium process");
@@ -114,7 +117,7 @@ async function verify(stall=false) {
     }
     throw Error("Chromium survived loss of its Playwright driver");
   } catch(error) {
-    if(!stall && error.name==="AbortError")throw Error("Chromium did not report a ready process within 10 seconds",{cause:error});
+    if(!stall && error.name==="AbortError")throw Error("Chromium did not report a ready process within "+readyMs+" ms",{cause:error});
     throw error;
   } finally {
     lines.close();
