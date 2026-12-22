@@ -57,13 +57,6 @@ async function check(){
       await button(page,"Review with host").waitFor();
       return page;
     };
-    const currentModel=(tab,model)=>tab.waitForRequest(async request=>{
-      if(!request.url().endsWith("/api") || request.postDataJSON().op!=="workspace")return false;
-      const response=await request.response();
-      if(!response?.ok())return false;
-      const current=(await response.json()).checkouts[0];
-      return current.status==="Current" && current.model===model;
-    });
     const dialog=p=>p.getByRole("dialog",{name:"Review proposal"});
     const key=async(p,host=server)=>dialog(p).getByLabel("Steering key").fill(await host.steering());
     let seq=0;
@@ -154,7 +147,7 @@ async function check(){
     // Lose the workspace while the next preview is already in flight.
     await assert.rejects(first.agent.apply.claim(),{status:409});
     await first.pulse();
-    await currentModel(page,reviewed);
+    await checkout.currentModel(page,reviewed);
     const sent=actions.length;
     let interrupted=false;
     const disconnect=async route=>{
@@ -172,7 +165,7 @@ async function check(){
     await checkPaused(waiting,instruction);
     await page.unroute("**/api",disconnect);
     await first.pulse();
-    await currentModel(page,reviewed);
+    await checkout.currentModel(page,reviewed);
     await button(modal,"Review request").click();
     await button(modal,"Apply").click();
     await modal.getByRole("status").filter({hasText:"Approved"}).waitFor();
@@ -231,6 +224,7 @@ async function check(){
         row.subject===subject && !row.grant && label.includes(row.window.slice(0,10)));
       assert.equal(candidates.length,1);
       const [context]=candidates;
+      await checkout.currentModel(resumed,context.model);
       await server.grant(context.window,{role});
       return context;
     };
@@ -248,7 +242,7 @@ async function check(){
     await assert.rejects(server.verifyApply(approval,accepted.revision),{status:409});
     // Even a refused mutation renews source observation. Wait for a new
     // browser read confirming the shared model before the one verifier submit.
-    await currentModel(resumed,model);
+    await checkout.currentModel(resumed,model);
     const checked=await server.verify(window,review(accepted,"verified",
       {action:"verify",tests:[test],passed:true,summary:"Zero rejected"}));
     const result=await server.verifyApply(approval,checked.revision);

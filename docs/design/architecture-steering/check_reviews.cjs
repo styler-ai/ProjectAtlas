@@ -23,6 +23,16 @@ async function check(){
   }
   const button=(page,name)=>page.getByRole("button",{name,exact:true});
   const inspector=page=>page.locator("#details");
+  async function recheck(page,during) {
+    const checking=route=>route.request().postDataJSON().op==="workspace"
+      ? route.fulfill({json:{checkouts:[{alias:"main",status:"Reconciling"}]}})
+      : route.continue();
+    await page.route("**/api",checking);
+    await page.locator("#health").filter({hasText:"Reconciling"}).waitFor();
+    await during?.();
+    await page.unroute("**/api",checking);
+    await page.locator("#health").filter({hasText:"Current"}).waitFor();
+  }
   const errors=[],tabs=[];
   const launch=async()=>{
     server=await startCenter({executable:exe,cwd});
@@ -274,13 +284,7 @@ async function check(){
     assert.equal(command(selection),null);
     const guide=await pair(true);
     // An ordinary shell command can wake the observer even with unchanged evidence.
-    const checking=route=>route.request().postDataJSON().op==="workspace"
-      ? route.fulfill({json:{checkouts:[{alias:"main",status:"Reconciling"}]}})
-      : route.continue();
-    await page.route("**/api",checking);
-    await page.locator("#health").filter({hasText:"Reconciling"}).waitFor();
-    await page.unroute("**/api",checking);
-    await page.locator("#health").filter({hasText:"Current"}).waitFor();
+    await recheck(page);
     assert.ok(await button(page,"Stop sharing").isVisible(),"A recheck of the same model revoked the selection");
     await observe();
     const before=await Promise.all(tabs.map(camera));
@@ -357,7 +361,10 @@ async function check(){
     assert.equal(context.grant,null);
     assert.ok(!("key" in context));
     assert.ok((await modal.innerText()).includes(context.window.slice(0,10)));
-    if(grant) await server.grant(context.window,grant);
+    if(grant) {
+      await checkout.currentModel(page,context.model);
+      await server.grant(context.window,grant);
+    }
     assert.equal(await tabs[1].locator("dialog[open]").count(),0);
     return context;
   };
@@ -956,9 +963,23 @@ async function check(){
     assert.equal(await seek.inputValue(),"0");
     await seek.press("End");
     await history.locator(".recorded li").filter({hasText:moved.title}).waitFor();
-    await seek.press("ArrowLeft");
-    await seek.press("ArrowLeft");
-    await button(page,"Play page").click();
+    for(let i=0;i<3;i++)await seek.press("ArrowLeft");
+    const play=button(page,"Play page");
+    await play.click();
+    const warehouse=history.locator(".recorded [data-changed]").filter({hasText:"Warehouse"});
+    await warehouse.waitFor();
+    const stopped="Revision "+timeline.entries[2].revision;
+    assert.equal(await seek.getAttribute("aria-valuetext"),stopped);
+    assert.ok(await button(page,"Pause").isVisible());
+    await recheck(page,async()=>{
+      await history.getByText("Verifying checkout…",{exact:true}).waitFor();
+      assert.equal(await seek.isVisible(),false);
+    });
+    // Confirmation restores the same revision. Only a reader can resume playback.
+    await warehouse.waitFor();
+    assert.ok(await play.isVisible());
+    assert.equal(await seek.getAttribute("aria-valuetext"),stopped);
+    await play.click();
     await history.locator(".recorded li").filter({hasText:"In Warehouse"}).waitFor();
     await history.locator(".recorded li").filter({hasText:moved.title}).waitFor();
     await button(page,"Play page").waitFor();
