@@ -2,7 +2,7 @@
 
 ## Release goal
 
-Ship RC2 as one working release. Complete all 14 issues, integrate the changes and verify the same candidate from a fresh install and an upgrade. Follow a real change from code to AtlasArchitect, agent review, a scoped decision and a verified result across windows. Exercise Codex CLI, the Codex app, local and embedded ChatGPT, Claude Code and OpenCode. Review V3 usability, accessibility, hooks, plugin installation and recovery. Remove duplicate rules and unnecessary moving parts. Finish with independent checks of the published prerelease and installed behavior.
+Ship RC2 as one working release. Complete the original 14 issues and accepted additions, integrate the changes and verify the same candidate from a fresh install and an upgrade. Follow a real change from code to AtlasArchitect, agent review, a scoped decision and a verified result across windows. Exercise Codex CLI, the Codex app, local and embedded ChatGPT, Claude Code and OpenCode. Review V3 usability, accessibility, hooks, plugin installation and recovery. Remove duplicate rules and unnecessary moving parts. Finish with independent checks of the published prerelease and installed behavior.
 
 ## Current boundary
 
@@ -14,9 +14,11 @@ Ship RC2 as one working release. Complete all 14 issues, integrate the changes a
 
 ## Product decisions
 
+- [#878](../openspec/changes/measure-agent-task-progress-and-outcomes/design.md) is required for RC2. Keep the selected agent’s live, foldable task list beside Follow in Architecture. Keep the all-agent overview and separate Task Monitor in Agents & Tasks. Show task timing and model advice only when the evidence supports them. Code & Docs Graph and Architecture Monitor remain distinct.
+- [#880](../openspec/changes/localize-center-interface/design.md) requires a shared language registry. Ship English and German in RC2. The coding agent reviews every translation in the running interface and trims redundant copy. Keep project names and authored content intact.
 - An agent builds a proposal from code, documented contracts, decisions and tests even when the checkout has no prepared catalog. Rust verifies the references. Preserve uncertainty and the last confirmed map during reconciliation. Keep outstanding reviews recoverable with the Center closed.
 - Use the existing Rust services and each checkout’s SQLite store. Share one web UI and keep selection, camera, inspector and drafts local to each window. [#797](../openspec/changes/migrate-local-atlas-workflows-to-cli/tasks.md) covers local commands. [#823](../openspec/changes/connect-atlasarchitect-to-desktop-and-embedded-hosts/tasks.md) covers explicit pairing and the restricted embedded profile.
-- Use the [V3 mockup linked in #859](https://github.com/styler-ai/ProjectAtlas/issues/859) for interaction. Keep the map dominant. Show one activity count per component, details on demand and a clear distinction between selection and Follow. Track agents with Follow off. Use real events and evidence throughout. Preserve user-controlled themes and accessible keyboard navigation.
+- Use the [V3 mockup linked in #859](https://github.com/styler-ai/ProjectAtlas/issues/859) for interaction. Give the diagram most of the window. Show one activity count per component, details on demand and a clear distinction between selection and Follow. Track agents with Follow off. Use real events and evidence throughout. Preserve user-controlled themes and accessible keyboard navigation.
 - Keep startup and recovery hooks read-only. Check each host’s real startup, resume, compaction, subagent and handoff behavior. Reuse normal commands at checkpoints. A missed hook must leave a path to recovery. A save or timer must never start model work.
 
 ## Local verification and remaining work
