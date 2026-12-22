@@ -2913,18 +2913,20 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         call(5, "atlas_memory", json!({"project_path":primary})),
         call(6, "atlas_memory", json!({"project_path":sibling,"request":discover})),
         call(9, "atlas_session_brief", json!({"project_path":sibling,"compact":true,"recovery":discover})),
-        call(7, "atlas_memory_update", json!({"project_path":sibling,"request":write})),
         call(8, "atlas_memory_update", json!({
             "project_path":sibling, "request":{"scope":"bad","secret":"invalid-memory-input-canary"},
         })),
     ].map(|message| message.to_string());
-    let stdout = run_mcp_stdio_with_env(
-        &mcp_contract_executable(),
-        &primary,
-        &["mcp".to_owned()],
-        &messages,
-        &[("PROJECTATLAS_NO_TELEMETRY", Some("1"))],
-    )?;
+    let exchange = |messages: &[String]| {
+        run_mcp_stdio_with_env(
+            &mcp_contract_executable(),
+            &primary,
+            &["mcp".to_owned()],
+            messages,
+            &[("PROJECTATLAS_NO_TELEMETRY", Some("1"))],
+        )
+    };
+    let stdout = exchange(&messages)?;
     let replies = stdout
         .lines()
         .map(serde_json::from_str::<Value>)
@@ -2988,7 +2990,6 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         || !recovery_brief.contains(authored)
         || !recovery_brief.contains("omitted_for_recovery")
         || mcp_tool_text(&stdout, 6)?.contains(authored)
-        || !mcp_tool_text(&stdout, 7)?.contains("changed")
         || response(8)?["result"]["isError"] != true
         || mcp_tool_text(&stdout, 8)?.contains("invalid-memory-input-canary")
     {
@@ -2997,6 +2998,21 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         )
         .into());
     }
+    // Requests in one batch may run concurrently. Finish both empty sibling
+    // reads and the rejected input check before publishing the sibling fact.
+    let [initialize, initialized, ..] = messages;
+    let written = exchange(&[
+        initialize,
+        initialized,
+        call(
+            7,
+            "atlas_memory_update",
+            json!({"project_path":sibling,"request":write}),
+        )
+        .to_string(),
+    ])?;
+    let receipt: Value = toon_format::decode_default(&mcp_tool_text(&written, 7)?)?;
+    require_json_string(&receipt, &["status"], "changed")?;
     require_json_string(&json_memory(&sibling, &["status"])?, &["sequence"], "1")?;
 
     let original = fs::read(&catalog)?;
