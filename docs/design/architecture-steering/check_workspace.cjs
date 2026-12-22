@@ -322,13 +322,15 @@ async function check() {
     const camera=()=>page.locator("#viewport").evaluate(pane=>
       [pane.scrollLeft,pane.scrollTop,pane.firstChild.style.zoom]);
     const lane=page.locator('.lane[aria-pressed=true]');
+    const checkoutName=await page.locator("#worktrees option:checked").textContent();
+    assert.equal(checkoutName,require("node:path").basename(cwd));
     const checkBoundary=async(key,label)=>{
       await page.locator('.entity.activity[aria-pressed=true][data-key="'+key+'"]')
         .filter({hasText:"2 active · storage-worker"}).waitFor();
       assert.equal(await page.locator(".entity.activity").count(),1);
       assert.equal(await page.locator("#details h2").textContent(),label);
       await page.locator("#details").getByText("reader.ts · read",{exact:true}).waitFor();
-      await lane.filter({hasText:"storage-worker"}).filter({hasText:"main · Current · "+label}).waitFor();
+      await lane.filter({hasText:"storage-worker"}).filter({hasText:checkoutName+" · Current · "+label}).waitFor();
     };
     await checkBoundary("reader","Reader");
     const systemCamera=await camera();
@@ -397,6 +399,7 @@ async function check() {
     const fallback=page.locator("dialog.direction textarea").nth(1);
     const handoff=await fallback.inputValue();
     assert.ok(handoff.includes("storage-worker") && handoff.endsWith("Check this exact declaration"));
+    assert.ok(handoff.startsWith(checkoutName+" · "));
     assert.ok(!handoff.includes(permission.key));
     await page.evaluate(()=>{window.allowCopy=true;});
     await button("Copy handoff").click();

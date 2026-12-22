@@ -92,9 +92,9 @@ async function check(){
     await button("← Architecture").click();
     write("atlas.architecture.json","{broken");
     await page.getByText("Invalid catalog",{exact:true}).waitFor();
-    assert.equal(await page.getByText("No map yet",{exact:true}).count(),0);
+    assert.equal(await page.getByText("No architecture diagram yet",{exact:true}).count(),0);
     rmSync(join(cwd,"atlas.architecture.json"));
-    await page.getByText("No map yet",{exact:true}).waitFor();
+    await page.getByText("No architecture diagram yet",{exact:true}).waitFor();
     await entry.waitFor();
     await button("Code & Docs Graph").click();
     await page.locator(".networkPlot").waitFor();

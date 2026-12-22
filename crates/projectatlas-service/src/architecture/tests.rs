@@ -370,6 +370,13 @@ fn timeline_replays_only_recorded_boundaries_across_reindex_and_restart()
                 .any(|name| name.as_str() == "payments"),
         "snapshot missing its cross-service link",
     )?;
+    let actor = serde_json::to_value(&initial.event)?;
+    require(
+        actor["agent"] == reviewer.target.agent_instance.as_str()
+            && actor.get("reviewer").is_none()
+            && actor.get("assignment").is_none(),
+        "revision must identify its author without exposing an assignment",
+    )?;
     let old = inspect_review(&store, &link, None, 10)?;
     let remove = request(
         &old,
@@ -378,6 +385,13 @@ fn timeline_replays_only_recorded_boundaries_across_reindex_and_restart()
     )?;
     let removed = apply_review(&store, &remove, ReviewAuthority::Architect, 12)?;
     let original = review_timeline(&store, None)?;
+    require(
+        original
+            .entries
+            .first()
+            .is_some_and(|row| row.agent.is_none()),
+        "retirement incorrectly attributed to the proposing agent",
+    )?;
     require(
         original.entries.len() == 5 && !original.gap && original.next_before.is_none(),
         "incomplete initial timeline",
@@ -499,6 +513,8 @@ fn timeline_replays_only_recorded_boundaries_across_reindex_and_restart()
     require(
         !rendered.contains("orders.rs")
             && !rendered.contains("agent_instance")
+            && !rendered.contains("1-shop")
+            && !rendered.contains("assignment_revision")
             && !rendered.contains("request_id")
             && store.review_revision()? == head,
         "reading the timeline changed history or exposed private fields",

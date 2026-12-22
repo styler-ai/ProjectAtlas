@@ -28,12 +28,12 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Large outline
 
 - **WHEN** a reader searches a collapsed 408-item hierarchy and a branch moves
-- **THEN** reveal only the selected ancestry and immediate children, preserve stable selections and pins, and explain deleted or ambiguous nodes without flattening the tree. Use the same name across outline, breadcrumb, diagram, Architecture Monitor and agent context. Show the parent path for repeated names. Opening details preserves the surrounding layout.
+- **THEN** reveal only the selected ancestry and immediate children, preserve stable selections and pins, and explain deleted or ambiguous nodes without flattening the tree. Use the same name across outline, breadcrumb, diagram, Architecture Monitor and agent context. When a current subject has an older assessment, keep the assessment revision, author and time visible in the expanded finding. Use the same topic names as the inspector. Show the parent path for repeated names. Opening details preserves the surrounding layout.
 
 #### Scenario: First use without a prepared model
 
 - **WHEN** a reader opens Architecture before an agent publishes any components
-- **THEN** show sampled code and documentation with approved responsibilities and bounded connection counts. Open evidence without entering a filename. Offer a request that the reader can copy to an agent without sharing any files or starting a model. Refresh the sample after a publication and reject stale reads. Distinguish missing, invalid and unavailable input. Explain recovery for an empty index. Keep a valid proposal accessible while the catalog needs repair.
+- **THEN** show sampled code and documentation with approved responsibilities and bounded connection counts. Open evidence without entering a filename. Offer a request that the reader can copy to an agent without sharing any files or starting a model. Ask the agent to use the project’s vocabulary and cite the system boundaries, components and one flow down to the implementation. Explain that ProjectAtlas checks the files while the agent interprets their role. Refresh the sample after a publication and reject stale reads. Distinguish missing, invalid and unavailable input. Explain recovery for an empty index. Keep a valid proposal accessible while the catalog needs repair.
 
 #### Scenario: Independent applications
 
@@ -154,7 +154,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: History and diagrams
 
 - **WHEN** a reader replays a branch across reindexing and pruning
-- **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity. Show the previous name, parent or directed endpoints when a subject moves or is removed. Keep earlier decisions with the proposal they concerned. Offer keyboard scrubbing and pausable chronological playback of one page. Wait for each read. Do not advance through a gap or a lost checkout confirmation. Return to Live restores the selection and camera.
+- **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity. Show the previous name, parent or directed endpoints when a subject moves or is removed. Keep earlier decisions with the proposal they concerned. Identify the publishing agent on the selected revision without exposing its assignment. Distinguish architect decisions and verification from agent reports. Offer keyboard scrubbing and pausable chronological playback of one page. Wait for each read. Do not advance through a gap or a lost checkout confirmation. Return to Live restores the selection and camera.
 
 #### Scenario: Replay a review during a branch switch
 
@@ -240,7 +240,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Real project scope
 
 - **WHEN** a reader switches checkouts, opens a plain directory without Git or loses access to a worktree
-- **THEN** the header and diagram resolve the same permitted scope. Show the real project name or safe directory label. Omit unknown branch or project type information. Never substitute example project names, categories, counts or architecture from the mockup.
+- **THEN** the header and diagram resolve the same permitted scope. Show the real project name or safe directory label. Omit unknown branch or project type information. Use the same checkout label for the agent list, instructions and copied handoffs. Keep internal routing IDs stable. Never substitute example project names, categories, counts or architecture from the mockup.
 
 #### Scenario: Portable themes
 

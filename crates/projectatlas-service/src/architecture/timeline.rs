@@ -119,6 +119,9 @@ pub struct TimelineEntry {
     pub revision: MemoryRevision,
     /// Recorded Unix time.
     pub recorded_at: i64,
+    /// Publishing agent for a proposal, claim or assessment. Never includes the assignment.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<MemoryKey>,
     /// Stable model ID.
     pub subject: MemoryKey,
     /// Name then in use, including the last name before retirement.
@@ -181,6 +184,9 @@ fn entry(
     Ok(TimelineEntry {
         revision: event.revision,
         recorded_at: event.recorded_at,
+        agent: event
+            .reviewer
+            .map(|reviewer| reviewer.target.agent_instance),
         origin: event.origin,
         evidence,
         subject: request.subject,

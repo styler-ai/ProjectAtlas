@@ -174,7 +174,7 @@ pub(super) fn open_finding(events: &[ReviewEvent]) -> bool {
 pub struct AssessmentRow {
     /// Stable checkout-local identity.
     pub subject: MemoryKey,
-    /// Recorded title for this boundary.
+    /// Current subject title, even when the report concerns a previous revision.
     pub title: MemoryText,
     /// Relationship identities are distinct from component keys on the canvas.
     pub relationship: bool,

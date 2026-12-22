@@ -491,6 +491,7 @@ async function check(){
       await choice.waitFor();
       assert.ok(await choice.evaluate(b=>document.activeElement===b));
     };
+    const dryTopic=await ctl("breakdown-dry").textContent();
     const topic=await ctl("tag-dry").getAttribute("aria-label");
     assert.ok(topic.replace(",","").startsWith(await ctl("tag-dry").textContent()));
     assert.match(topic,/DRY, 1 open · Pending, 1 assessed, 1 pending, Impact 1 high, Confidence 1 reproduced, Last check .+/);
@@ -527,8 +528,11 @@ async function check(){
     await monitor.getByText("Filters · high",{exact:true}).waitFor();
     await ctl("filters").click();
     await ctl("finding-reference").click();
+    const reportDetails=ctl("finding-reference").locator("..");
+    assert.ok((await reportDetails.innerText()).includes("r"+assessed.revision+" · "+audit.opportunities[0].agent));
     await button(monitor,"Show in architecture").click();
     await inspector(monitor).getByText("Both services reject blank input",{exact:true}).first().waitFor();
+    assert.ok((await inspector(monitor).innerText()).includes(dryTopic));
     await button(monitor,"Back to finding").click();
     await button(monitor,"Show in architecture").waitFor();
     await monitor.getByText("Potential improvement",{exact:true}).waitFor();
@@ -887,6 +891,8 @@ async function check(){
     await checkLayer();
     const desktop=page.viewportSize();
     await page.setViewportSize({width:420,height:800});
+    const tasksTab=page.getByRole("button",{name:"Agents & Tasks",exact:true});
+    assert.equal(await tasksTab.innerText(),"Tasks");
     await page.locator(".outline:not([open]) summary").click();
     await search.fill("Bin");
     await button(page,"Warehouse / Bin").press("Enter");
@@ -922,6 +928,8 @@ async function check(){
     const timeline=cli(["architecture","history"]);
     const latestChange=timeline.entries[0];
     assert.equal(latestChange.title,moved.title);
+    assert.equal(latestChange.agent,target.agent_instance);
+    assert.ok(!JSON.stringify(timeline).includes(target.assignment));
     assert.ok(latestChange.origin.generation);
     assert.equal(latestChange.change.action,"revised");
     const past=cli(["architecture","history","--at",previous.revision]);
@@ -933,6 +941,7 @@ async function check(){
     const history=page.getByRole("dialog",{name:"Architecture history"});
     await history.locator(".recorded li").filter({hasText:moved.title}).waitFor();
     await history.getByText("Before · Bin · In Warehouse",{exact:true}).waitFor();
+    await history.getByText("Agent "+latestChange.agent+" · ").waitFor();
     await history.locator("[data-changed]").filter({hasText:"In Inventory"}).waitFor();
     const seek=history.getByRole("slider",{name:"Revision on this page"});
     await button(page,"Play page").click();
