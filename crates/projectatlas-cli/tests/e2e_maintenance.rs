@@ -3212,6 +3212,98 @@ fn generated_purpose_queue_avoids_generic_and_asset_noise() -> Result<(), Box<dy
     Ok(())
 }
 
+/// Compare the same flags across both CLI formats and the MCP adapter.
+fn check_untracked_lint(
+    executable: &Path,
+    repo: &Path,
+    database: &Path,
+    allowed: usize,
+    disallowed: &[&str],
+) -> Result<(), Box<dyn Error>> {
+    let before = mcp_database_snapshot(database)?;
+    let mut mcp = McpContractSession::spawn(executable, repo, database)?;
+    let result = (|| -> Result<(), Box<dyn Error>> {
+        for (report, strict) in [(false, false), (true, false), (false, true), (true, true)] {
+            let fails = strict && !disallowed.is_empty();
+            let mut args = vec!["lint", "--purpose-level", "low"];
+            if report {
+                args.push("--report-untracked");
+            }
+            if strict {
+                args.push("--strict-untracked");
+            }
+            let run = |format: &str| -> Result<Vec<u8>, Box<dyn Error>> {
+                let output = Command::new(executable)
+                    .current_dir(repo)
+                    .args(["--format", format, "--db"])
+                    .arg(database)
+                    .args(&args)
+                    .output()?;
+                if output.status.code() != Some(i32::from(fails)) || !output.stderr.is_empty() {
+                    return Err(io::Error::other(format!(
+                        "{format} {args:?} expected failure={fails}, got {}: {}",
+                        output.status,
+                        String::from_utf8_lossy(&output.stderr)
+                    ))
+                    .into());
+                }
+                Ok(output.stdout)
+            };
+            let json = run("json")?;
+            let toon = run("toon")?;
+            let value: Value = serde_json::from_slice(&json)?;
+            let decoded: Value = toon_format::decode_default(std::str::from_utf8(&toon)?)?;
+            let lint = json_at(&value, &["lint"])?;
+            require_json_bool(lint, &["ok"], !fails)?;
+            require_json_bool(lint, &["map", "ok"], !fails)?;
+            require_json_usize(lint, &["exit_code"], usize::from(fails))?;
+            let inventory = json_at(lint, &["map", "untracked"])?;
+            if report {
+                require_json_usize(inventory, &["total"], allowed + disallowed.len())?;
+                require_json_usize(inventory, &["allowed"], allowed)?;
+                require_json_bool(inventory, &["strict"], strict)?;
+                if json_at(inventory, &["disallowed"])? != &serde_json::json!(disallowed) {
+                    return Err(io::Error::other("unexpected disallowed lint paths").into());
+                }
+            } else {
+                if !inventory.is_null() || lint.to_string().contains("stray.bin") {
+                    return Err(
+                        io::Error::other("lint exposed an unrequested path inventory").into(),
+                    );
+                }
+                let message = json_at(lint, &["report"])?.as_str().unwrap_or_default();
+                if message.contains("Disallowed untracked files") != fails {
+                    return Err(io::Error::other("unexpected strict lint diagnostic").into());
+                }
+            }
+            let remote: Value = toon_format::decode_default(&mcp.call_tool(
+                "atlas_lint",
+                &serde_json::json!({
+                    "project_path": repo,
+                    "report_untracked": report,
+                    "strict_untracked": strict,
+                    "purpose_level": "low"
+                }),
+            )?)?;
+            if json == toon || decoded != value || json_at(&remote, &["lint"])? != lint {
+                return Err(io::Error::other(format!("lint reports diverged for {args:?}")).into());
+            }
+        }
+        Ok(())
+    })();
+    complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
+    let after = mcp_database_snapshot(database)?;
+    if after != before {
+        return Err(io::Error::other(format!(
+            "lint mutated SQLite state: authoritative={:?}, usage={:?}",
+            changed_snapshot_keys(&before.authoritative, &after.authoritative),
+            changed_snapshot_keys(&before.usage, &after.usage),
+        ))
+        .into());
+    }
+    Ok(())
+}
+
 #[test]
 fn lint_formats_share_typed_cli_and_mcp_report() -> Result<(), Box<dyn Error>> {
     let temp = tempfile::tempdir()?;
@@ -3224,78 +3316,46 @@ fn lint_formats_share_typed_cli_and_mcp_report() -> Result<(), Box<dyn Error>> {
     fs::create_dir(&source)?;
     fs::write(
         atlas.join("config.toml"),
-        "[project]\nroot = \".\"\n\n[scan]\nexclude_dir_names = [\".git\", \".projectatlas\", \"target\"]\n",
+        "[project]\nroot = \".\"\n\n[scan]\nexclude_dir_names = [\".git\", \".projectatlas\", \"target\"]\n\n[untracked]\nallowlist_files = [\"permitted.bin\"]\n",
     )?;
     fs::write(
         atlas.join("projectatlas-nonsource-files.toon"),
         "nonsource_files[]:\n",
     )?;
-    fs::write(repo.join(".gitignore"), ".projectatlas/\ntarget/\n")?;
     fs::write(source.join("lib.rs"), "pub fn lint_contract() {}\n")?;
-    fs::write(repo.join("stray.bin"), b"untracked")?;
-
-    Command::new(&executable)
-        .current_dir(&repo)
-        .arg("--db")
-        .arg(&database)
-        .args(["scan", "."])
-        .assert()
-        .success();
-    let store = AtlasStore::open(&database)?;
-    for node in store.load_nodes()? {
-        if node.node.path == "stray.bin" {
-            continue;
+    for (name, allowed, disallowed) in [
+        (None, 0, &[][..]),
+        (Some("permitted.bin"), 1, &[][..]),
+        (Some("stray.bin"), 1, &["stray.bin"][..]),
+    ] {
+        if let Some(name) = name {
+            fs::write(repo.join(name), b"untracked")?;
         }
-        store.set_purpose(
-            &node.node.path,
-            &format!(
-                "Agent-reviewed lint contract purpose for {}",
-                node.node.path
-            ),
-            PurposeSource::Agent,
-        )?;
+        Command::new(&executable)
+            .current_dir(&repo)
+            .arg("--db")
+            .arg(&database)
+            .args(["scan", "."])
+            .assert()
+            .success();
+        let store = AtlasStore::open(&database)?;
+        for node in store.load_nodes()? {
+            if matches!(node.node.path.as_str(), "permitted.bin" | "stray.bin") {
+                continue;
+            }
+            store.set_purpose(
+                &node.node.path,
+                &format!(
+                    "Agent-reviewed lint contract purpose for {}",
+                    node.node.path
+                ),
+                PurposeSource::Agent,
+            )?;
+        }
+        check_untracked_lint(&executable, &repo, &database, allowed, disallowed)?;
     }
+
     let before = mcp_database_snapshot(&database)?;
-
-    let clean_json = Command::new(&executable)
-        .current_dir(&repo)
-        .arg("--format")
-        .arg("json")
-        .arg("--db")
-        .arg(&database)
-        .args(["lint", "--purpose-level", "low"])
-        .output()?;
-    if !clean_json.status.success() || !clean_json.stderr.is_empty() {
-        return Err(io::Error::other(format!(
-            "clean JSON lint violated status or stream ownership: {}",
-            String::from_utf8_lossy(&clean_json.stderr)
-        ))
-        .into());
-    }
-    let clean_json_value: Value = serde_json::from_slice(&clean_json.stdout)?;
-    require_json_bool(&clean_json_value, &["lint", "ok"], true)?;
-    require_json_usize(&clean_json_value, &["lint", "exit_code"], 0)?;
-
-    let clean_toon = Command::new(&executable)
-        .current_dir(&repo)
-        .arg("--format")
-        .arg("toon")
-        .arg("--db")
-        .arg(&database)
-        .args(["lint", "--purpose-level", "low"])
-        .output()?;
-    if !clean_toon.status.success()
-        || !clean_toon.stderr.is_empty()
-        || clean_toon.stdout == clean_json.stdout
-    {
-        return Err(io::Error::other("clean TOON lint violated format or stream ownership").into());
-    }
-    let clean_toon_value: Value =
-        toon_format::decode_default(&String::from_utf8(clean_toon.stdout)?)?;
-    if clean_toon_value != clean_json_value {
-        return Err(io::Error::other("clean JSON and TOON lint facts diverged").into());
-    }
-
     let (rejected_reader, rejected_writer) = io::pipe()?;
     drop(rejected_reader);
     let rejected = StdCommand::new(&executable)
@@ -3313,99 +3373,9 @@ fn lint_formats_share_typed_cli_and_mcp_report() -> Result<(), Box<dyn Error>> {
         return Err(io::Error::other("lint did not propagate a rejected stdout write").into());
     }
 
-    let lint_arguments = [
-        "lint",
-        "--report-untracked",
-        "--strict-untracked",
-        "--purpose-level",
-        "low",
-    ];
-    let failing_json = Command::new(&executable)
-        .current_dir(&repo)
-        .arg("--format")
-        .arg("json")
-        .arg("--db")
-        .arg(&database)
-        .args(lint_arguments)
-        .output()?;
-    if failing_json.status.code() != Some(1) || !failing_json.stderr.is_empty() {
-        return Err(io::Error::other(format!(
-            "failing JSON lint violated status or stream ownership: {}",
-            String::from_utf8_lossy(&failing_json.stderr)
-        ))
-        .into());
+    if mcp_database_snapshot(&database)? != before {
+        return Err(io::Error::other("failed stdout write mutated SQLite state").into());
     }
-    let failing_json_value: Value = serde_json::from_slice(&failing_json.stdout)?;
-    require_json_bool(&failing_json_value, &["lint", "ok"], false)?;
-    require_json_usize(&failing_json_value, &["lint", "exit_code"], 1)?;
-    let disallowed = json_at(
-        &failing_json_value,
-        &["lint", "map", "untracked", "disallowed"],
-    )?
-    .as_array()
-    .ok_or_else(|| io::Error::other("typed disallowed lint paths were not an array"))?;
-    if !disallowed.iter().any(|path| path == "stray.bin") {
-        return Err(io::Error::other("typed lint report omitted stray.bin").into());
-    }
-
-    let failing_toon = Command::new(&executable)
-        .current_dir(&repo)
-        .arg("--format")
-        .arg("toon")
-        .arg("--db")
-        .arg(&database)
-        .args(lint_arguments)
-        .output()?;
-    if failing_toon.status.code() != Some(1)
-        || !failing_toon.stderr.is_empty()
-        || failing_toon.stdout == failing_json.stdout
-    {
-        return Err(
-            io::Error::other("failing TOON lint violated format or stream ownership").into(),
-        );
-    }
-    let failing_toon_value: Value =
-        toon_format::decode_default(&String::from_utf8(failing_toon.stdout)?)?;
-    if failing_toon_value != failing_json_value {
-        return Err(io::Error::other("failing JSON and TOON lint facts diverged").into());
-    }
-    let cli_after = mcp_database_snapshot(&database)?;
-    if cli_after != before {
-        return Err(io::Error::other(format!(
-            "CLI lint mutated SQLite state: authoritative={:?} usage={:?} generation={}=>{} purpose_revision={}=>{} publication={}=>{}",
-            changed_snapshot_keys(&before.authoritative, &cli_after.authoritative),
-            changed_snapshot_keys(&before.usage, &cli_after.usage),
-            before.generation,
-            cli_after.generation,
-            before.purpose_revision,
-            cli_after.purpose_revision,
-            before.publication_state,
-            cli_after.publication_state
-        ))
-        .into());
-    }
-
-    let mut mcp = McpContractSession::spawn(&executable, &repo, &database)?;
-    let mcp_before = mcp_database_snapshot(&database)?;
-    let result = (|| -> Result<(), Box<dyn Error>> {
-        let mcp_lint: Value = toon_format::decode_default(&mcp.call_tool(
-            "atlas_lint",
-            &serde_json::json!({
-                "project_path": repo.to_string_lossy(),
-                "report_untracked": true,
-                "strict_untracked": true,
-                "purpose_level": "low"
-            }),
-        )?)?;
-        if json_at(&mcp_lint, &["lint"])? != json_at(&failing_json_value, &["lint"])? {
-            return Err(io::Error::other("CLI and MCP typed lint reports diverged").into());
-        }
-        if mcp_database_snapshot(&database)? != mcp_before {
-            return Err(io::Error::other("MCP lint mutated SQLite state").into());
-        }
-        Ok(())
-    })();
-    complete_mcp_test_after_shutdown(result, || mcp.shutdown())?;
 
     let missing_root = temp.path().join(MISSING_INDEX_DIR_NAME);
     let missing_atlas = missing_root.join(ATLAS_DIR_NAME);
@@ -3420,24 +3390,6 @@ fn lint_formats_share_typed_cli_and_mcp_report() -> Result<(), Box<dyn Error>> {
         "nonsource_files[]:\n",
     )?;
     fs::write(missing_root.join(".gitignore"), ".projectatlas/\n")?;
-    let missing_cli = Command::new(&executable)
-        .current_dir(&missing_root)
-        .arg("--format")
-        .arg("json")
-        .arg("--db")
-        .arg(&missing_database)
-        .args(["lint", "--purpose-level", "low"])
-        .output()?;
-    if !missing_cli.status.success() || !missing_cli.stderr.is_empty() {
-        return Err(
-            io::Error::other("missing-index CLI lint did not return a clean report").into(),
-        );
-    }
-    let missing_cli: Value = serde_json::from_slice(&missing_cli.stdout)?;
-    if !json_at(&missing_cli, &["lint", "index"])?.is_null() || missing_database.exists() {
-        return Err(io::Error::other("missing-index CLI lint created or reported an index").into());
-    }
-
     Connection::open(&database)?.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?;
     let wrong_root = temp.path().join(WRONG_PROJECT_OWNER_DIR_NAME);
     let wrong_atlas = wrong_root.join(ATLAS_DIR_NAME);
@@ -3454,54 +3406,88 @@ fn lint_formats_share_typed_cli_and_mcp_report() -> Result<(), Box<dyn Error>> {
     fs::write(wrong_root.join(".gitignore"), ".projectatlas/\n")?;
     fs::copy(&database, &wrong_database)?;
     let wrong_before = mcp_database_snapshot(&wrong_database)?;
-    let wrong_cli = Command::new(&executable)
-        .current_dir(&wrong_root)
-        .arg("--format")
-        .arg("json")
-        .arg("--db")
-        .arg(&wrong_database)
-        .args(["lint", "--purpose-level", "low"])
-        .output()?;
-    if wrong_cli.status.success()
-        || !String::from_utf8_lossy(&wrong_cli.stderr).contains("project_mismatch")
-        || mcp_database_snapshot(&wrong_database)? != wrong_before
-    {
-        return Err(
-            io::Error::other("wrong-root CLI lint lost identity or no-mutation behavior").into(),
-        );
-    }
-
     let mut routing = McpContractSession::spawn(&executable, &repo, &database)?;
     let routing_result = (|| -> Result<(), Box<dyn Error>> {
-        let missing_mcp: Value = toon_format::decode_default(&routing.call_tool(
-            "atlas_lint",
-            &serde_json::json!({
-                "project_path": missing_root,
-                "purpose_level": "low"
-            }),
-        )?)?;
-        if json_at(&missing_mcp, &["lint"])? != json_at(&missing_cli, &["lint"])?
-            || missing_database.exists()
-        {
-            return Err(io::Error::other(
-                "missing-index CLI/MCP lint facts diverged or created an index",
-            )
-            .into());
-        }
-        let wrong_mcp = routing.call_tool_error(
-            "atlas_lint",
-            &serde_json::json!({
-                "project_path": wrong_root,
-                "purpose_level": "low"
-            }),
-        )?;
-        if !wrong_mcp.contains("project_mismatch")
-            || mcp_database_snapshot(&wrong_database)? != wrong_before
-        {
-            return Err(io::Error::other(
-                "wrong-root MCP lint lost identity or no-mutation behavior",
-            )
-            .into());
+        // A missing index cannot exempt a disallowed .gitignore from strict mode.
+        for strict in [false, true] {
+            let mut args = vec!["lint", "--purpose-level", "low"];
+            if strict {
+                args.push("--strict-untracked");
+            }
+            let missing_cli = Command::new(&executable)
+                .current_dir(&missing_root)
+                .arg("--format")
+                .arg("json")
+                .arg("--db")
+                .arg(&missing_database)
+                .args(&args)
+                .output()?;
+            if missing_cli.status.code() != Some(i32::from(strict))
+                || !missing_cli.stderr.is_empty()
+            {
+                return Err(io::Error::other("unexpected missing-index lint status").into());
+            }
+            let missing_cli: Value = serde_json::from_slice(&missing_cli.stdout)?;
+            require_json_bool(&missing_cli, &["lint", "ok"], !strict)?;
+            if !json_at(&missing_cli, &["lint", "index"])?.is_null() || missing_database.exists() {
+                return Err(io::Error::other(
+                    "missing-index CLI lint created or reported an index",
+                )
+                .into());
+            }
+
+            let wrong_cli = Command::new(&executable)
+                .current_dir(&wrong_root)
+                .arg("--format")
+                .arg("json")
+                .arg("--db")
+                .arg(&wrong_database)
+                .args(&args)
+                .output()?;
+            let error: Value = serde_json::from_slice(&wrong_cli.stderr)?;
+            if wrong_cli.status.success()
+                || !wrong_cli.stdout.is_empty()
+                || json_at(&error, &["error", "kind"])? != "project_mismatch"
+                || mcp_database_snapshot(&wrong_database)? != wrong_before
+            {
+                return Err(io::Error::other(
+                    "wrong-root CLI lint lost identity or no-mutation behavior",
+                )
+                .into());
+            }
+
+            let missing_mcp: Value = toon_format::decode_default(&routing.call_tool(
+                "atlas_lint",
+                &serde_json::json!({
+                    "project_path": missing_root,
+                    "purpose_level": "low",
+                    "strict_untracked": strict
+                }),
+            )?)?;
+            if json_at(&missing_mcp, &["lint"])? != json_at(&missing_cli, &["lint"])?
+                || missing_database.exists()
+            {
+                return Err(io::Error::other(
+                    "missing-index CLI/MCP lint facts diverged or created an index",
+                )
+                .into());
+            }
+            let wrong_mcp = routing.call_tool_error(
+                "atlas_lint",
+                &serde_json::json!({
+                    "project_path": wrong_root,
+                    "purpose_level": "low",
+                    "strict_untracked": strict
+                }),
+            )?;
+            if !wrong_mcp.contains("project_mismatch")
+                || mcp_database_snapshot(&wrong_database)? != wrong_before
+            {
+                return Err(io::Error::other(
+                    "wrong-root MCP lint lost identity or no-mutation behavior",
+                )
+                .into());
+            }
         }
         Ok(())
     })();

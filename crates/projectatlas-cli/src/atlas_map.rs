@@ -472,14 +472,14 @@ struct NonsourceEntries {
     errors: Vec<String>,
 }
 
-/// Lint options supplied by the CLI.
+/// Lint options shared by the CLI and MCP.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct LintOptions {
     /// Deprecated compatibility flag accepted by the CLI.
     pub(crate) strict_folders: bool,
-    /// Whether to print untracked-file report.
+    /// Whether to include the path inventory in the result.
     pub(crate) report_untracked: bool,
-    /// Whether untracked files fail lint.
+    /// Whether disallowed files fail lint, independently of reporting.
     pub(crate) strict_untracked: bool,
 }
 
@@ -488,7 +488,7 @@ pub(crate) struct LintOptions {
 pub(crate) struct MapLintReport {
     /// Whether every map-owned check passed.
     pub(crate) ok: bool,
-    /// Compatibility notices that do not fail lint.
+    /// User-facing notices without path details.
     pub(crate) notes: Vec<String>,
     /// Validation state for the non-source purpose registry.
     pub(crate) non_source: NonSourceLintReport,
@@ -546,7 +546,7 @@ impl MapLintReport {
         if self
             .untracked
             .as_ref()
-            .is_some_and(|untracked| untracked.strict && !untracked.disallowed.is_empty())
+            .is_some_and(UntrackedLintReport::blocks_lint)
         {
             report.push("Untracked files detected.".to_string());
         }
@@ -582,6 +582,11 @@ impl NonSourceLintReport {
 }
 
 impl UntrackedLintReport {
+    /// Reporting alone is advisory.
+    const fn blocks_lint(&self) -> bool {
+        self.strict && !self.disallowed.is_empty()
+    }
+
     /// Append compatibility text for the typed untracked-file inventory.
     fn append_text(&self, report: &mut Vec<String>) {
         report.push(format!(
@@ -1203,9 +1208,8 @@ pub(crate) fn lint_map(
     config: &AtlasMapConfig,
     options: LintOptions,
 ) -> AtlasMapResult<MapLintReport> {
-    let paths = collect_repo_paths(config)?;
     let nonsource = read_nonsource_file_entries(config)?;
-    let notes = if options.strict_folders {
+    let mut notes = if options.strict_folders {
         vec![
             "Note: --strict-folders is deprecated; database folder purpose linting uses --purpose-level."
                 .to_string(),
@@ -1218,19 +1222,22 @@ pub(crate) fn lint_map(
         missing: nonsource.missing,
         invalid: nonsource.invalid,
     };
-    let untracked = options
-        .report_untracked
-        .then(|| build_untracked_report(config, &paths, options))
+    let untracked = (options.report_untracked || options.strict_untracked)
+        .then(|| build_untracked_report(config, &nonsource.records, options.strict_untracked))
         .transpose()?;
-    let ok = non_source.is_empty()
-        && !untracked
-            .as_ref()
-            .is_some_and(|report| report.strict && !report.disallowed.is_empty());
+    let blocked = untracked
+        .as_ref()
+        .is_some_and(UntrackedLintReport::blocks_lint);
+    if blocked && !options.report_untracked {
+        notes.push(
+            "Disallowed untracked files found. Enable the untracked report for details.".to_owned(),
+        );
+    }
     Ok(MapLintReport {
-        ok,
+        ok: non_source.is_empty() && !blocked,
         notes,
         non_source,
-        untracked,
+        untracked: untracked.filter(|_| options.report_untracked),
     })
 }
 
@@ -2933,12 +2940,11 @@ fn record_json(record: &MapRecord) -> serde_json::Value {
 /// Build the typed untracked-file inventory.
 fn build_untracked_report(
     config: &AtlasMapConfig,
-    paths: &RepoPaths,
-    options: LintOptions,
+    records: &[MapRecord],
+    strict: bool,
 ) -> AtlasMapResult<UntrackedLintReport> {
-    let nonsource = read_nonsource_file_entries(config)?;
-    let nonsource_paths = nonsource
-        .records
+    let paths = collect_repo_paths(config)?;
+    let nonsource_paths = records
         .iter()
         .map(|record| record.path.as_str())
         .collect::<BTreeSet<_>>();
@@ -2969,7 +2975,7 @@ fn build_untracked_report(
         asset_roots_present: existing_asset_roots(config).len(),
         assets_outside_roots: asset_outside_roots,
         excluded_paths_present: paths.excluded_paths.len(),
-        strict: options.strict_untracked,
+        strict,
         disallowed,
     })
 }
