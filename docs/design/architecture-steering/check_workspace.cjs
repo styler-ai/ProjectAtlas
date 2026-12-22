@@ -197,12 +197,17 @@ async function check() {
       await page.evaluate(()=>{
         window.duplicateLabels=[];
         window.labelObserver=new MutationObserver(records=>{
-          for(const {target,removedNodes,addedNodes} of records) {
+          for(const {target,removedNodes,addedNodes,attributeName} of records) {
+            if(attributeName==="hidden") window.duplicateLabels.push(target.id);
             if(target.matches("#healthText,time[data-at]") && removedNodes.length===1 && addedNodes.length===1 &&
                 removedNodes[0].textContent===addedNodes[0].textContent) window.duplicateLabels.push(target.tagName);
           }
         });
         window.labelObserver.observe(document.body,{subtree:true,childList:true});
+        // Rewriting hidden can announce the entire status, even with identical text.
+        window.labelObserver.observe(document.querySelector("#health [role=status]"),{
+          subtree:true,attributeFilter:["hidden"]
+        });
       });
       for(let i=0;i<3;i++) await page.waitForResponse(r=>r.url().endsWith("/api") &&
         r.request().postDataJSON().op==="workspace" && r.ok());

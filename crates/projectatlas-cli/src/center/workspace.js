@@ -14,6 +14,11 @@ function reviewTerm(tag) {
 }
 
 if (token || embedded) {
+  // Update the live region once per change, including the switch to a recovery action.
+  const healthText=byId("healthText"), healthStatus=healthText.parentElement;
+  const recovery=byId("recovery");
+  recovery.remove();
+  recovery.hidden=false;
   const nav = document.querySelector("nav"), picker = byId("worktrees");
   const surface = byId("surface"), details = byId("details"), tools = byId("tools");
   const pages = [
@@ -335,11 +340,10 @@ if (token || embedded) {
       if(s.status==="Reconciling") timeline.suspend();
       else timeline.close();
     }
-    const text=byId("healthText"), action=byId("recovery"), help=byId("recoveryHelp");
-    text.hidden=!current;
-    action.hidden=current;
-    updateLabel(text,current?message:"");
-    updateLabel(action,current?"":message);
+    const label=current?healthText:recovery;
+    updateLabel(label,message);
+    if(label.parentElement!==healthStatus) healthStatus.replaceChildren(label);
+    const help=byId("recoveryHelp");
     if(!current) updateLabel(help,recoveryHint(s));
     else if(help.matches(":popover-open")) help.hidePopover();
     const health=byId("health");
