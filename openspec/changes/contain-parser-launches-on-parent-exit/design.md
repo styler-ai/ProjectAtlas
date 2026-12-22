@@ -42,3 +42,5 @@ None.
 ## Verification
 
 Run the focused supervisor tests and the unfiltered [adversarial harness](../../../crates/projectatlas-cli/tests/parser_supervisor_adversarial.rs) on Windows. Cover cancellation before launch, timeout before and after creation, a late return, successful transfer, cleanup failure and one healthy restart. Verify the prior index after an interrupted packaged worker. Repeat the Windows pre-push check and inspect the selected Windows, Linux and macOS results. Keep evidence of the original failing run separate from recovery.
+
+For the Windows navigation check, run `memory_atlas_cli_and_mcp_share_scoped_authored_state` with two Tokio workers and the default worker count. Read empty recovery and write to a different checkout in the same MCP session. Verify the empty checkout stays at sequence 0, the destination advances to 1 and neither read discloses authored memory or ignored guidance. Concurrent requests can complete in either order.
