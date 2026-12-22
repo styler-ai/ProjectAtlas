@@ -1,16 +1,16 @@
-# Make the Architecture Steering Center a live project map that coding agents can inspect and improve
+# Follow and steer coding agents in a live Architecture view
 
 ## Why
 
-An architect watching agents change an app or monorepo needs to compare intended design with observed behavior, understand the consequences and steer from the host conversation. Keep the map visible on monitor two.
+An architect watching agents change an app or monorepo needs to compare intended design with observed behavior, understand the consequences and steer from the host conversation. Keep Architecture visible on the second monitor.
 
 ## What Changes
 
 Keep the architecture hierarchy, observed graph, agent focus and reader selection distinct. Use stable IDs across navigation, filters and revisions. Deliver the shared Rust path in #860 before expanding the UI. Retain the host conversation for discussion. Use V3 for interaction and the written cases below for full RC2 scope.
 
-Keep the available diagrams within reach of the component map. Let each window fit its own canvas, follow verified activity and return to the reader’s position without changing the selected evidence.
+Keep the available diagrams within reach of the component diagram. Let each window fit its own canvas, follow verified activity and return to the reader’s position without changing the selected evidence.
 
-An agent proposes views and explains findings from the actual project. Atlas verifies the evidence and reuses its existing analyses. Open **Architecture Monitor** from the map or graph to see what needs attention, what changed and which fixes passed verification. Keep **Opportunities** as the list behind the charts.
+An agent proposes views and explains findings from the actual project. Atlas verifies the evidence and reuses its existing analyses. Open **Architecture Monitor** from Architecture or Code & Docs Graph to see what needs attention, what changed and which fixes passed verification. Keep **Opportunities** as the list behind the charts.
 
 ## Capabilities
 

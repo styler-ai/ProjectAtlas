@@ -862,6 +862,13 @@ async function check(){
       assert.equal(await nested.locator("small").innerText(),"In Inventory");
     }
     await checkLayer();
+    await button(page,"More view options").click();
+    await button(page,"All levels").click();
+    const routed=page.locator('.connector[data-key="@request"]');
+    await routed.waitFor();
+    assert.ok(await routed.evaluate(node=>node.scrollHeight<=node.clientHeight+1),"A short label above a row was clipped");
+    await button(page,"More view options").click();
+    await button(page,"Top level").click();
     // The relationship sorts past its components. Only one window changes pages.
     const stock=component("Inventory");
     for(let i=0;i<12;i++){

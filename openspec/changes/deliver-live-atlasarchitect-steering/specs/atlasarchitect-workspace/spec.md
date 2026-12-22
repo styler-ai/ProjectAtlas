@@ -1,6 +1,6 @@
 ## ADDED Requirements
 
-### Requirement: Make the Architecture Steering Center a live project map that coding agents can inspect and improve
+### Requirement: Follow and steer coding agents in a live Architecture view
 
 AtlasArchitect SHALL support evidence-backed architectural navigation, agent collaboration and reviewed steering using the V3 interaction model. Verify the [local commands](../../../migrate-local-atlas-workflows-to-cli/specs/atlas-cli-migration/spec.md), [host behavior](../../../connect-atlasarchitect-to-desktop-and-embedded-hosts/specs/atlasarchitect-hosts/spec.md) and [installed workflows](../../../verify-installed-rc2-architecture-workflows/specs/rc2-installed-evidence/spec.md) with the [acceptance cases](../../design.md#acceptance-criteria).
 
@@ -18,19 +18,19 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Choose a diagram at the current scope
 
 - **WHEN** a checkout contains proposed components and a repository catalog, and the reader changes diagrams after a live refresh
-- **THEN** offer the published views directly in Architecture. Use a labeled selector for narrow windows or long lists. Identify the actual scope of each diagram and distinguish repeated types by title. Transfer selection only through a unique verified match. Back restores the previous view and camera. Preserve keyboard focus on a surviving toolbar control during a live refresh of the same view. Escape closes the options menu and returns focus to its button. Omit unsupported views. In the local workspace, keep a searchable outline in each diagram. A flat diagram lists only its own objects. Keyboard selection identifies the same object on the map. When the outline closes on selection, transfer focus to the matching card even when another page must load. Reveal it without switching automatic sizing to manual or changing a manual zoom. A single isolated child shows its source reference and status without opening the inspector. At 420 px, keep the heading above the diagram controls. Show the entry and two complete siblings across at the initial readable zoom in a layered component flow. Preserve room for horizontal arrows in other diagrams.
+- **THEN** offer the published views directly in Architecture. Use a labeled selector for narrow windows or long lists. Identify the actual scope of each diagram and distinguish repeated types by title. Transfer selection only through a unique verified match. Back restores the previous view and camera. Preserve keyboard focus on a surviving toolbar control during a live refresh of the same view. Escape closes the options menu and returns focus to its button. Omit unsupported views. In the local workspace, keep a searchable outline in each diagram. A flat diagram lists only its own objects. Keyboard selection identifies the same object in the diagram. When the outline closes on selection, transfer focus to the matching card even when another page must load. Reveal it without switching automatic sizing to manual or changing a manual zoom. A single isolated child shows its source reference and status without opening the inspector. At 420 px, keep the heading above the diagram controls. Show the entry and two complete siblings across at the initial readable zoom in a layered component flow. Show short action labels in full on links between rows and above a row of cards. Keep arrows visible between adjacent cards.
 
 #### Scenario: Fit a diagram without losing the reader
 
 - **WHEN** the reader opens the inspector, resizes the window, or switches between a dense diagram and a small one
-- **THEN** fit the available space automatically while preserving legible labels and a visible target. Keep a manual camera until the reader chooses Fit. Preserve keyboard access, explicit full-map overview and browser zoom. Never interpret browser scroll adjustment during resize as a manual pan.
+- **THEN** fit the available space automatically while preserving legible labels and a visible target. Keep a manual camera until the reader chooses Fit. Preserve keyboard access, an explicit view of the entire diagram and browser zoom. Never interpret browser scroll adjustment during resize as a manual pan.
 
 #### Scenario: Large outline
 
 - **WHEN** a reader searches a collapsed 408-item hierarchy and a branch moves
-- **THEN** reveal only the selected ancestry and immediate children, preserve stable selections and pins, and explain deleted or ambiguous nodes without flattening the tree. Use the same name across outline, breadcrumb, map, Monitor and agent context. Show the parent path for repeated names. Opening details preserves the surrounding layout.
+- **THEN** reveal only the selected ancestry and immediate children, preserve stable selections and pins, and explain deleted or ambiguous nodes without flattening the tree. Use the same name across outline, breadcrumb, diagram, Architecture Monitor and agent context. Show the parent path for repeated names. Opening details preserves the surrounding layout.
 
-#### Scenario: First use without a prepared map
+#### Scenario: First use without a prepared model
 
 - **WHEN** a reader opens Architecture before an agent publishes any components
 - **THEN** show sampled code and documentation with approved responsibilities and bounded connection counts. Open evidence without entering a filename. Offer a request that the reader can copy to an agent without sharing any files or starting a model. Refresh the sample after a publication and reject stale reads. Distinguish missing, invalid and unavailable input. Explain recovery for an empty index. Keep a valid proposal accessible while the catalog needs repair.
@@ -45,7 +45,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** an API contract changes but the imports stay the same
 - **THEN** the assigned agent revisits the affected views and findings using source, decisions, contracts and tests. Distinguish intentional checks at both service boundaries from inconsistent behavior. Rust verifies references. With no agent show pending work and any last confirmed model without inventing a view or diagnosis.
 
-#### Scenario: Correct the map in conversation
+#### Scenario: Correct the model in conversation
 
 - **WHEN** an agent publishes an evidence-backed model and the reader corrects a mapping in the host conversation
 - **THEN** show the model immediately and update the authorized mapping in both windows without moving the reader. Keep provenance and review state in the inspector. Do not put review labels on every card, require routine approvals or count proposals as findings in Architecture Monitor. Preserve a conflicting reviewed decision until an authorized change is confirmed.
@@ -159,7 +159,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Replay a review during a branch switch
 
 - **WHEN** a reader keeps a revision selected as another review arrives or a cited file changes, disappears or returns
-- **THEN** preserve that revision and its recorded names. Compare its original evidence with the verified index, discard superseded replies and mark any observed change of checkout context. Allow projects without Git. Resume the live map at its prior selection and camera when still available.
+- **THEN** preserve that revision and its recorded names. Compare its original evidence with the verified index, discard superseded replies and mark any observed change of checkout context. Allow projects without Git. Resume the live diagram at its prior selection and camera when still available.
 
 #### Scenario: Limit optional history metadata
 

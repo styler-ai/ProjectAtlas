@@ -3045,8 +3045,8 @@ if (token || embedded) {
       const head=path(tip+arrow(1)+" "+tip+arrow(-1),"arrowhead");
       const label=sequence?(i+1)+". "+row.label:row.label||(dy===0?(dx>0?"→":"←"):dy>0?"↓":"↑");
       const link=button(label,()=>select(row,key),row.review?"connector proposal":"connector");
-      // Links between rows have room for a card-width label. Only horizontal gaps are narrow.
-      if(row.review && dy) link.style.maxWidth=a.b.offsetWidth+"px";
+      // Only links between adjacent cards share the narrow horizontal gap.
+      if(row.review && (dy || bypass)) link.style.maxWidth=a.b.offsetWidth+"px";
       link.dataset.key=key;
       link.title=a.row.label+" → "+b.row.label+" · "+label;
       link.setAttribute("aria-label",link.title);
