@@ -129,7 +129,7 @@ pulldown-cmark = "0.13"
 lopdf = { version = "=0.44.0", default-features = false }
 wasmi = { version = "=2.0.5", default-features = false, features = ["stable", "std", "validate", "portable-dispatch"] }
 # ResourceLimiter uses LimiterError without re-exporting it from wasmi.
-wasmi_core = { version = "=2.0.5", default-features = false, features = ["std"] }
+wasmi_core = { version = "=2.0.6", default-features = false, features = ["std"] }
 proc-macro2 = { version = "1.0", features = ["span-locations"] }
 quick-xml = { version = "=0.42.0", default-features = false }
 predicates = "3.1"
@@ -150,14 +150,14 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.11"
 syn = { version = "2.0", features = ["full", "visit"] }
-tar = "=0.4.46"
+tar = "=0.4.47"
 tempfile = "3.14"
 thiserror = "2.0"
 tiktoken = "4.1.2"
 tokio = { version = "1.48", features = ["io-std", "macros", "rt-multi-thread", "time"] }
 toml = "1.1"
 toml_edit = "0.25"
-zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "=9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 toon-format = { version = "0.5.0", default-features = false, features = ["json_stream"] }
 tree-sitter = "=0.26.13"
 tree-sitter-c = "=0.24.2"
