@@ -195,6 +195,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** the operator chooses Apply or corrects a mapping and the host disconnects mid-request
 - **THEN** require review against current evidence, preserve intent and drafts, deduplicate effects across restart and expose unknown outcomes. Verify behavior before recording resolution.
 
+#### Scenario: A proposal is open while the checkout refreshes
+
+- **WHEN** a reader prepares a request or a replacement for a canceled approval and the checkout stops being current
+- **THEN** keep the draft and steering key in the open dialog even if a pending preview fails during refresh. Announce the interruption politely. Pause review and Apply until the same model is current. Allow a status check and cancellation. Require reopening if the model changed. Never send or replay an action on reconnect.
+
 #### Scenario: An approved change survives a lost response
 
 - **WHEN** a second window or a restarted Center asks about the same approved change

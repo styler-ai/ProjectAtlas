@@ -57,6 +57,13 @@ async function check(){
       await button(page,"Review with host").waitFor();
       return page;
     };
+    const currentModel=(tab,model)=>tab.waitForRequest(async request=>{
+      if(!request.url().endsWith("/api") || request.postDataJSON().op!=="workspace")return false;
+      const response=await request.response();
+      if(!response?.ok())return false;
+      const current=(await response.json()).checkouts[0];
+      return current.status==="Current" && current.model===model;
+    });
     const dialog=p=>p.getByRole("dialog",{name:"Review proposal"});
     const key=async(p,host=server)=>dialog(p).getByLabel("Steering key").fill(await host.steering());
     let seq=0;
@@ -81,8 +88,40 @@ async function check(){
     await button(page.getByRole("region",{name:"Saved context"}),"Review proposal").click();
     await key(page);
     const modal=dialog(page);
+    const actions=[];
+    page.on("request",r=>{
+      if(!r.url().endsWith("/api"))return;
+      const body=r.postDataJSON();
+      if(body.op==="apply" && ["preview","confirm"].includes(body.action))actions.push({action:body.action,model:body.model});
+    });
+    const checkPaused=async(message,draft)=>{
+      const notice=modal.getByText(message,{exact:true});
+      await notice.waitFor();
+      for(const name of ["Review request","Apply"])assert.ok(await modal.getByText(name,{exact:true}).isDisabled());
+      assert.equal(await modal.getByLabel("Requested change").inputValue(),draft);
+      assert.ok(await modal.getByLabel("Steering key").inputValue()===await server.steering(),"Steering key lost");
+      assert.equal(await notice.getAttribute("aria-live"),"polite");
+    };
+    const waiting="Waiting for current evidence.";
+    const initial=await modal.getByLabel("Requested change").inputValue();
     await button(modal,"Review request").click();
     await button(modal,"Apply").waitFor();
+    assert.equal(actions.length,1);
+    // A real source change invalidates this preview. Reopen to review the new assessment.
+    writeFileSync(file,"exports.accept = n => Number.isInteger(n) && n >= 0;\n");
+    cli(["watch","--once"]);
+    await checkPaused("Evidence changed. Reopen the proposal to review it.",initial);
+    await button(modal,"Close").click();
+    assess("revised","Zero still accepted");
+    await page.getByText("Zero still accepted",{exact:true}).waitFor();
+    await first.pulse();
+    await button(page,"Review proposal").click();
+    await key(page);
+    await button(modal,"Review request").click();
+    await button(modal,"Apply").waitFor();
+    assert.deepEqual(actions.map(a=>a.action),["preview","preview"]);
+    const reviewed=actions.at(-1).model;
+    assert.notEqual(reviewed,actions[0].model);
     await assert.rejects(first.agent.apply.claim(),{status:409});
     const instruction="Reject zero. Check both cases.";
     await modal.getByLabel("Requested change").fill(instruction);
@@ -112,11 +151,32 @@ async function check(){
     await second.close();
     await peer.close();
     peer=null;
+    // Lose the workspace while the next preview is already in flight.
     await assert.rejects(first.agent.apply.claim(),{status:409});
     await first.pulse();
+    await currentModel(page,reviewed);
+    const sent=actions.length;
+    let interrupted=false;
+    const disconnect=async route=>{
+      const body=route.request().postDataJSON();
+      if(body.op==="apply" && body.action==="preview"){
+        interrupted=true;
+        await modal.getByText(waiting,{exact:true}).waitFor();
+        return route.abort("connectionreset");
+      }
+      return interrupted && body.op==="workspace"?route.abort("connectionreset"):route.continue();
+    };
+    await page.route("**/api",disconnect);
+    await button(modal,"Review request").click();
+    await modal.getByRole("status").filter({hasText:"Review interrupted"}).waitFor();
+    await checkPaused(waiting,instruction);
+    await page.unroute("**/api",disconnect);
+    await first.pulse();
+    await currentModel(page,reviewed);
     await button(modal,"Review request").click();
     await button(modal,"Apply").click();
     await modal.getByRole("status").filter({hasText:"Approved"}).waitFor();
+    assert.deepEqual(actions.slice(sent).map(a=>a.action),["preview","preview","confirm"]);
     const {receipt,proposal}=cli(["center","inbox","--input","-"],{apply:true,action:"claim"},first.binding);
     assert.equal(proposal.instruction,instruction);
     const {approval}=receipt;
@@ -188,13 +248,7 @@ async function check(){
     await assert.rejects(server.verifyApply(approval,accepted.revision),{status:409});
     // Even a refused mutation renews source observation. Wait for a new
     // browser read confirming the shared model before the one verifier submit.
-    await resumed.waitForRequest(async request=>{
-      if(!request.url().endsWith("/api") || request.postDataJSON().op!=="workspace")return false;
-      const response=await request.response();
-      if(!response?.ok())return false;
-      const current=(await response.json()).checkouts[0];
-      return current.status==="Current" && current.model===model;
-    });
+    await currentModel(resumed,model);
     const checked=await server.verify(window,review(accepted,"verified",
       {action:"verify",tests:[test],passed:true,summary:"Zero rejected"}));
     const result=await server.verifyApply(approval,checked.revision);

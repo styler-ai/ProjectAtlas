@@ -394,7 +394,7 @@ function recipients(people,preferred) {
 }
 
 // The browser keeps an editable copy until close. Only the Rust service can issue a receipt.
-function reviewProposal({record,can_apply,pairing,has_delivery},{scope,assessment,destination,people,preferred,request,copy}) {
+function reviewProposal({record,can_apply,pairing,has_delivery},{scope,assessment,destination,people,preferred,availability,request,copy}) {
   const {subject,revision,evidence_revision}=record;
   const modal=element("dialog","","direction proposal");
   const title=can_apply?"Review proposal":"Approved work";
@@ -431,6 +431,13 @@ function reviewProposal({record,can_apply,pairing,has_delivery},{scope,assessmen
   const actions=element("div","","proposalActions");
   actions.append(review,apply,withdraw,failed,check,handoff,button("Close",()=>modal.close()));
   let busy=false,timer,approval,receipt,unknown=false;
+  const waiting=element("span","");
+  waiting.setAttribute("aria-live","polite");
+  function refresh(){
+    const message=review.hidden && apply.hidden?"":availability();
+    if(waiting.textContent!==message)waiting.textContent=message;
+    review.disabled=apply.disabled=!!message || busy;
+  }
   function show() {
     const step=receipt?.history.at(-1)?.progress.state;
     const finished=["canceled","failed","verified"].includes(step);
@@ -448,7 +455,8 @@ function reviewProposal({record,can_apply,pairing,has_delivery},{scope,assessmen
     failed.hidden=!["started","reported"].includes(step);
     handoff.hidden=label.hidden || !!locked;
     history.hidden=!receipt;
-    for(const action of [apply,check,review,withdraw,failed])action.disabled=busy;
+    for(const action of [check,withdraw,failed])action.disabled=busy;
+    refresh();
   }
   function update(result) {
     const {receipt:r,connected}=result;
@@ -484,6 +492,7 @@ function reviewProposal({record,can_apply,pairing,has_delivery},{scope,assessmen
     clearTimeout(timer);
     if(!key.value){status.textContent="Enter the steering key from the host.";key.focus();return;}
     const sending=action==="confirm" || action==="preview";
+    if(sending && availability()){refresh();return;}
     if(sending && !note.value.trim()){status.textContent="Describe the requested change.";note.focus();return;}
     const proposal={subject,revision,evidence_revision,instruction:note.value.trim()};
     busy=true;show();
@@ -500,8 +509,10 @@ function reviewProposal({record,can_apply,pairing,has_delivery},{scope,assessmen
     } catch {
       if(!modal.open)return;
       if(action==="confirm")unknown=true;
-      key.value="";
+      const paused=availability();
+      if(!paused)key.value="";
       status.textContent=unknown?"Delivery unknown. Check delivery before retrying.":
+        paused && action==="preview"?"Review interrupted. Review again before sending.":
         "Could not confirm the current request. Check the key, agent and evidence.";
     } finally {busy=false;show();}
   }
@@ -510,11 +521,12 @@ function reviewProposal({record,can_apply,pairing,has_delivery},{scope,assessmen
   };
   modal.append(element("h2",title),element("small",destination),element("h3",scope.title));
   if(can_apply)modal.append(element("p",assessment.finding),label,element("small","Trade-offs · "+assessment.alternatives));
-  modal.append(evidence,recipient,key,status,history,actions);
+  modal.append(evidence,recipient,key,status,history,waiting,actions);
   status.textContent=can_apply&&!people.length?"No compatible agent. Copy the draft into your host chat.":
     has_delivery?"Check the previous request before sending a new one.":"Only this request will be sent to the selected agent.";
   modal.onclose=()=>{clearTimeout(timer);key.value="";modal.remove();};
   show();
   document.body.append(modal);
   modal.showModal();
+  return {modal,refresh};
 }

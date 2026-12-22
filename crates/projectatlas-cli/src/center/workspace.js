@@ -12,7 +12,7 @@ if (token || embedded) {
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
   let following=false, previousCamera, expiry, pollController, detailController, stack = [], viewId, viewKey;
   let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
-  let sharedSelection,openQuestion;
+  let sharedSelection,openQuestion,openApproval;
   const questions=new Map();
   const rail=element("details","","lanes"), roster=element("summary","Agents");
   rail.append(roster);
@@ -308,6 +308,7 @@ if (token || embedded) {
     updateLabel(byId("healthText"),s.status+(!live() && s.revision?" · Historical":""));
     if(health.title!==(s.revision || "")) health.title=s.revision || "";
     health.classList.toggle("warn",!live());
+    openApproval?.refresh();
   }
   function expire() {
     let expired = false;
@@ -1990,14 +1991,18 @@ if (token || embedded) {
   function openProposal(data,s,scope,assessment){
     const index=slot,model=s.model;
     const people=assignments().filter(p=>p.i===index && p.a?.apply && ["active","idle"].includes(p.status));
+    const availability=()=>slot!==index || (live() && here().model!==model)?
+      "Evidence changed. Reopen the proposal to review it.":live()?"":"Waiting for current evidence.";
     const request=(action,key,fields)=>{
-      if(slot!==index || (["preview","confirm"].includes(action) && (!live() || here().model!==model)))
+      if(slot!==index || (["preview","confirm"].includes(action) && availability()))
         throw Error("Scope unavailable");
       return api({op:"apply",action,key,...fields,...(action==="preview"?{model}:{})},
         {signal:AbortSignal.timeout(3000)},index);
     };
-    reviewProposal(data,{scope,assessment,people,preferred:people.find(p=>p.key===agent)?.a.session,request,copy:copyHandoff,
-      destination:[scopeLabel(s),"r"+data.record.revision].filter(Boolean).join(" · ")});
+    const opened=reviewProposal(data,{scope,assessment,people,preferred:people.find(p=>p.key===agent)?.a.session,
+      availability,request,copy:copyHandoff,destination:[scopeLabel(s),"r"+data.record.revision].filter(Boolean).join(" · ")});
+    openApproval=opened;
+    opened.modal.addEventListener("close",()=>{if(openApproval===opened)openApproval=undefined;},{once:true});
   }
   function showReview(link,s,view) {
     const panel=element("div","");
