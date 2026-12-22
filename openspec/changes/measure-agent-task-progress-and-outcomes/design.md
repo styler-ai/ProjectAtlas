@@ -8,6 +8,10 @@
 
 Preserve orientation while following an agent. Make team progress and model advice inspectable. Keep charts out of Architecture. Keep Architecture Monitor focused on findings. Reading or closing a task never authorizes a code change.
 
+## Dependencies / Cross-Issue Impact
+
+#859 owns Follow and the agent inspector. #823 supplies authorized host events. Architecture and Agents & Tasks share one task list. Its controls use the catalog from #880. #857 verifies the installed workflow before #493 can close.
+
 ## Decisions
 
 ### Two places for different questions
@@ -66,3 +70,7 @@ Use the database-owned migration and preserve authored state. Begin history only
 Use the [task checklist](tasks.md) and [observable scenarios](specs/agent-task-outcomes/spec.md) on the candidate used by #857. Record each real host’s supported signals separately. Compare the same snapshot with the CLI. Require an effective live path with and without hooks. Use synthetic data for repeatable timing and threshold cases, then real agent runs to verify integration. Do not fabricate missing work history to force a recommendation.
 
 Review the running UI with the Apple Design skill and V3 reference at 1440 × 900 and 420 × 800. Inspect light, dark and imported Tokyo Night themes, increased text size, keyboard and screen reader behavior, reduced motion, focus order and contrast. Test empty, sparse, dense, partial, offline, resumed and denied states. Reject clipped text, overlapping targets, unexplained gaps and charts appearing in Architecture. Capture the integrated build with Playwright, inspect it directly and keep private project contents out of public evidence.
+
+## Open Questions
+
+None.
