@@ -12,6 +12,8 @@ nav strong:before{content:"◫";color:var(--mint);margin-right:9px}
 .center header{padding:12px 28px}
 #health{margin-left:auto;color:var(--mint);font-size:14px}
 #health.warn{color:var(--gold)}
+#recovery{background:none;color:inherit;font:inherit;border:0;padding:4px;text-decoration:underline;text-underline-offset:3px}
+#recoveryHelp{max-width:min(28rem,90vw);border:1px solid var(--line);border-radius:12px;padding:20px;line-height:1.55;background:var(--panel);color:var(--ink)}
 .center main{width:auto;margin:22px 28px}
 .center #graphShell header{background:none;border:0;padding:16px 28px 0}
 .center #graphShell header>:nth-child(-n+2){display:none}

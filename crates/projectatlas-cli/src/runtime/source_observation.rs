@@ -596,6 +596,9 @@ pub(super) struct RuntimeEventIngress {
     binding: SourceBinding,
     /// One representative runtime notification remains queued until the controlled drain.
     pending: Arc<AtomicBool>,
+    /// Last admitted sequence other than an ordinary parent modification.
+    /// Used only to schedule waiting browsers, never to accept evidence.
+    last_direct: Arc<AtomicU64>,
 }
 
 impl RuntimeEventIngress {
@@ -604,7 +607,17 @@ impl RuntimeEventIngress {
         Self {
             binding,
             pending: Arc::new(AtomicBool::new(false)),
+            last_direct: Arc::new(AtomicU64::new(0)),
         }
+    }
+
+    /// Only a single, ordinary modification on the exact parent can be coalesced.
+    fn parent_hint(&self, event: &Event) -> bool {
+        matches!(
+            event.kind,
+            EventKind::Modify(notify::event::ModifyKind::Any)
+        ) && matches!(event.paths.as_slice(), [path] if Some(path.as_path()) == self.binding.root.parent())
+            && !event.need_rescan()
     }
 
     /// Preserve captured database events even when they are unrelated to policy filenames.
@@ -860,6 +873,12 @@ impl SourceObservationEntry {
             .receiver
             .lock()
             .map_err(|_poisoned| lock_error(&self.binding.root, "source observation receiver"))?;
+        self.runtime_ingress.last_direct.store(
+            self.ingress_sequence
+                .load(Ordering::Acquire)
+                .wrapping_add(1),
+            Ordering::Release,
+        );
         self.test_sender.try_send(event).map_err(|source| {
             CliError::InvalidInput(format!(
                 "deterministic source observer event injection failed: {source}"
@@ -1426,6 +1445,26 @@ impl SourceObservationRegistry {
         self.observe_with_retry(stamp, || {
             std::thread::yield_now();
             start.elapsed() < Duration::from_millis(1)
+        })
+    }
+
+    /// An existing long poll can wait for the drain to classify a parent hint.
+    /// The frame is still unverified until the drain confirms its bindings.
+    pub(crate) fn checking_parent(&self) -> bool {
+        let Ok(entries) = self.entries.try_lock() else {
+            return false;
+        };
+        let mut values = entries.values();
+        let (Some(entry), None) = (values.next(), values.next()) else {
+            return false;
+        };
+        entry.state.try_lock().is_ok_and(|state| {
+            state.verified.as_ref().is_some_and(|epoch| {
+                epoch.ingress_sequence < entry.ingress_sequence.load(Ordering::Acquire)
+                    && entry.runtime_ingress.last_direct.load(Ordering::Acquire)
+                        <= epoch.ingress_sequence
+                    && !entry.continuity_lost.load(Ordering::Acquire)
+            })
         })
     }
 
@@ -2355,6 +2394,16 @@ fn watcher_callback(
             match result {
                 Ok(event) => {
                     let needs_rescan = event.need_rescan();
+                    // The receiver fence serializes ingress. A Windows sibling write
+                    // can also report Modify(Any) on the checkout's parent.
+                    if let Some(runtime) = &runtime
+                        && !runtime.parent_hint(&event)
+                    {
+                        runtime.last_direct.store(
+                            ingress_sequence.load(Ordering::Acquire).wrapping_add(1),
+                            Ordering::Release,
+                        );
+                    }
                     match sender.try_send(event) {
                         Ok(()) if !needs_rescan => {}
                         Ok(()) | Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => {
@@ -5221,6 +5270,14 @@ mod tests {
         fs::create_dir(&root)?;
         let (database, _source) = indexed_project(&root)?;
         let registry = SourceObservationRegistry::default();
+        // Only the explicit callback below may determine the pending event class.
+        let binding = SourceBinding::new(&database, &root, None)?;
+        drop(
+            registry
+                .entry(binding, &test_control())?
+                .ok_or("missing observer")?,
+        );
+        detach_native_delivery(&registry, &database, &root)?;
         let first = registry.with_verified_read(
             &database,
             &root,
@@ -5245,9 +5302,12 @@ mod tests {
             .root
             .parent()
             .ok_or_else(|| std::io::Error::other("fixture root has no parent"))?;
-        callback(Ok(
-            Event::new(EventKind::Modify(ModifyKind::Any)).add_path(parent.to_path_buf())
-        ));
+        let hint = || Event::new(EventKind::Modify(ModifyKind::Any)).add_path(parent.to_path_buf());
+        callback(Ok(hint()));
+        require(
+            registry.checking_parent() && !registry.still_observed(&first.stamp),
+            "a queued parent hint must withhold authority until checked",
+        )?;
         require(
             !entry.changed_since_exact_verification(
                 &projectatlas_fs::ScanOptions::default(),
@@ -5270,9 +5330,18 @@ mod tests {
             warm.stamp == first.stamp,
             "parent metadata replaced the verified epoch",
         )?;
+        require(
+            !registry.checking_parent(),
+            "drained parent hint remained pending",
+        )?;
         callback(Ok(
             Event::new(EventKind::Modify(ModifyKind::Any)).add_path(entry.binding.root.clone())
         ));
+        callback(Ok(hint()));
+        require(
+            !registry.checking_parent(),
+            "a later parent hint masked the root event",
+        )?;
         require(
             entry.changed_since_exact_verification(
                 &projectatlas_fs::ScanOptions::default(),
