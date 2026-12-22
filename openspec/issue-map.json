@@ -444,7 +444,8 @@
             859,
             860,
             862,
-            865
+            865,
+            871
           ]
         },
         "563": {
@@ -502,6 +503,9 @@
           "blocked_by": []
         },
         "865": {
+          "blocked_by": []
+        },
+        "871": {
           "blocked_by": []
         },
         "797": {
@@ -1285,6 +1289,17 @@
       "owners": [
         {
           "issue": 862,
+          "first_task": "1.1",
+          "last_task": "2.5"
+        }
+      ]
+    },
+    "contain-parser-launches-on-parent-exit": {
+      "contract": "checklist-v1",
+      "primary_issue": 871,
+      "owners": [
+        {
+          "issue": 871,
           "first_task": "1.1",
           "last_task": "2.5"
         }
