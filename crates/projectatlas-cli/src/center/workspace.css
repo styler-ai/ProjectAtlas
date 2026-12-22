@@ -92,8 +92,9 @@ nav .brand{margin:0 6px 22px}
 #viewport{overflow:auto;height:clamp(470px,57vh,800px);background:radial-gradient(var(--theme-grid,#395455) 1px,transparent 1px) 0 0 / 22px 22px,var(--theme-graph,#172b2b);border-radius:10px}
 .diagram{position:relative;margin:0 auto}
 .diagram svg{position:absolute;width:100%;height:100%;inset:0;pointer-events:none}
-.diagram path{stroke:var(--theme-wire,#82ac9f);stroke-width:1.55;fill:none}
-.diagram .lifeline{stroke-dasharray:6 5}
+:is(.diagram,.diagramKey) path{stroke:var(--theme-wire,#82ac9f);stroke-width:1.55;fill:none}
+:is(.diagram,.diagramKey) :is(.lifeline,.dashed){stroke-dasharray:6 5}
+:is(.diagram,.diagramKey) .dotted{stroke-dasharray:1 5;stroke-linecap:round}
 .branchCard,.entity,.connector{position:absolute;transform:translate(-50%,-50%);overflow-wrap:anywhere}
 .entity{text-align:left;width:182px;display:grid;align-content:center;gap:3px;min-height:68px;max-height:154px;overflow:auto;background:var(--theme-field,#203b38)}
 .entity small,.entity span{font-size:12px;color:var(--sub)}
@@ -104,7 +105,7 @@ nav .brand{margin:0 6px 22px}
 .entity.singleChild strong{font-size:18px}
 .entity.singleChild code{font:13px/1.5 var(--code-font,ui-monospace),monospace;color:var(--sub)}
 .entity[aria-pressed=true],.connector[aria-pressed=true]{outline:2px solid var(--gold);outline-offset:3px}
-.entity.unresolved{border:1px dashed var(--gold)}
+:is(.entity,.connector).unresolved{border:1px dashed var(--gold)}
 .entity.decision{border-radius:28px}
 .connector{border-radius:20px;min-height:25px;min-width:25px;max-width:118px;background:var(--theme-graph,#152a2a);font-size:12px;padding:3px 7px}
 .sequence .connector{max-width:205px}
@@ -117,7 +118,13 @@ nav .brand{margin:0 6px 22px}
 .diagram{flex:none}
 .diagram.class .entity{width:254px}
 .diagram.class .entity span{font-size:13px;font-family:var(--code-font,ui-monospace),monospace}
-.diagram path.arrowhead{stroke:var(--mint);stroke-width:2.5}
+:is(.diagram,.diagramKey) path.arrowhead{stroke:var(--mint);stroke-width:2.5;stroke-linejoin:round}
+:is(.diagram,.diagramKey) [data-tip=filled]{fill:var(--mint)}
+:is(.diagram,.diagramKey) [data-tip=triangle]{fill:var(--panel)}
+.diagramKey{margin:0 0 12px}
+.diagramKey summary{cursor:pointer;color:var(--mint)}
+.diagramKey div{display:flex;align-items:center;gap:12px;padding:4px 0}
+.diagramKey svg{width:56px;height:18px}
 .sequence .connector{border:0;background:var(--theme-graph,#172b2b);border-radius:4px;padding:2px 6px;font-size:13px;line-height:1.35}
 .sequence .connector:hover,.sequence .connector:focus-visible{background:var(--theme-line,#365052)}
 .diagram:not(.sequence) .connector{font-size:13px;max-width:75px}
@@ -371,6 +378,8 @@ dialog.timeline{padding:20px;width:min(94vw,850px);color:var(--ink)}
 }
 dialog.finder{width:min(700px,94vw);padding:20px}
 .finderTools{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.finderTools input{flex:1 1 200px;min-width:0}
+.finderTools button{width:auto}
 .matches{overflow:auto;max-height:52vh}
 .matches button{width:100%;text-align:left;overflow-wrap:anywhere;margin:3px 0}
 .matches small{color:var(--sub)}

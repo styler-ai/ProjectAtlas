@@ -33,6 +33,10 @@ async function check(){
     page.on("pageerror",error=>errors.push(error.message));
     await page.goto(url);
     const button=name=>page.getByRole("button",{name,exact:true});
+    if(!graphOnly) {
+      await button("Code & Docs Graph").click();
+      await page.locator(".networkPlot").waitFor();
+    }
     const choose=async path=>{
       await page.getByLabel("File or purpose").fill(path);
       await button("Find").click();
@@ -109,23 +113,35 @@ async function check(){
     await button("← Back").click();
     await page.locator(".edge").first().waitFor();
     await button("Next page →").waitFor();
-    // External publication while viewing a non-initial page invalidates
-    // both the active cursor and the entire previous traversal.
-    write("fan.ts","export const anchor=2;\n");
-    execFileSync(exe,["watch","--once"],opts);
-    await button("Refresh").click();
-    await page.getByText(/Snapshot changed/).waitFor();
-    assert.ok(await button("← Back").isDisabled());
-    await button("Find current files").click();
-    await page.locator(".result").first().waitFor();
-    await button("Refresh").click();
-    await page.locator(".result").first().waitFor();
-    assert.ok(await button("← Back").isDisabled());
-    await page.locator(".result").filter({hasText:"fan.ts"}).first().click();
-    await page.locator("#options").waitFor();
-    await button("← Back").click();
-    await page.locator(".result").first().waitFor();
-    assert.ok(await button("← Back").isDisabled());
+    // Standalone Graph follows external publications. The Center owns its observer.
+    const save=()=>write("fan.ts","export const anchor=2;\n");
+    if(graphOnly) {
+      save();
+      execFileSync(exe,["watch","--once"],opts);
+      await button("Refresh").click();
+      await page.getByText(/Snapshot changed/).waitFor();
+      assert.ok(await button("← Back").isDisabled());
+      await button("Find current files").click();
+      await page.locator(".result").first().waitFor();
+      await button("Refresh").click();
+      await page.locator(".result").first().waitFor();
+      assert.ok(await button("← Back").isDisabled());
+      await page.locator(".result").filter({hasText:"fan.ts"}).first().click();
+      await page.locator("#options").waitFor();
+      await button("← Back").click();
+      await page.locator(".result").first().waitFor();
+      assert.ok(await button("← Back").isDisabled());
+    } else {
+      const previous=(await next.json()).snapshot;
+      const refreshed=page.waitForResponse(r=>r.url().endsWith("/api") && r.ok() &&
+        r.request().postDataJSON().op==="graph" && r.request().postDataJSON().snapshot!==previous);
+      save();
+      const response=await refreshed;
+      assert.notEqual((await response.json()).snapshot,previous);
+      assert.equal(response.request().postDataJSON().cursor,undefined);
+      await button("← Back").and(page.locator(":disabled")).waitFor();
+      await button("Next page →").waitFor();
+    }
     const overview=page.waitForResponse(response=>response.url().endsWith("/api") &&
       response.request().postDataJSON().op==="network");
     await button("Network").click();

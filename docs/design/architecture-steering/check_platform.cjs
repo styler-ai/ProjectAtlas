@@ -37,7 +37,30 @@ spec:
     write("deploy/service.yaml",service);
     catalog.views[1].elements.push({id:"service",label:"Reader Service",
       source:{path:"deploy/service.yaml",resource:"Service/architecture-demo/reader"}});
-    catalog.views[1].edges.push({from:"service",to:"deployment",kind:"selects"});
+    catalog.views[1].edges.push({from:"cluster",to:"class",kind:"dependency",label:"Platform link"},
+      {from:"service",to:"deployment",kind:"selects"});
+    const examples=[
+      ["flow","Flow",[
+        ["call","GET /items","Call","solid","filled"],
+        ["dependency","Item contract","Contract dependency","dashed","open"],
+        ["association","Shared context","Association","dotted","none"],
+        ["unfamiliar","async return","Directed link","solid","filled"]
+      ]],
+      ["sequence","Sequence",[
+        ["request","Fetch","Request","solid","filled"],
+        ["return","Reply","Return","dashed","open"],
+        ["async","Notify","Async message","solid","open"]
+      ]],
+      ["class","Types",[
+        ["implements","Reader trait","Implementation","dashed","triangle"],
+        ["generalization","Base reader","Generalization","solid","triangle"]
+      ]]
+    ];
+    for(const [kind,title,rows] of examples) catalog.views.push({
+      id:kind,title,kind,elements:rows.map((_,i)=>({id:"item"+i,label:"Item "+i})),
+      edges:rows.map(([kind,label],i)=>({from:"item"+i,to:"item"+((i+1)%rows.length),kind,label,
+        ...(kind==="dependency"?{source:{path:"missing.rs"}}:{})}))
+    });
     write("atlas.architecture.json",JSON.stringify(catalog));
     execFileSync(exe,["init"],options);
     server=startLocal(exe,["center"],options);
@@ -65,6 +88,9 @@ spec:
       assert.doesNotMatch(body,name.source.includes("Deployment")?/kind: PersistentVolumeClaim/:/kind: Deployment/);
       await page.keyboard.press("Escape");
     };
+    // A platform relationship is never reinterpreted as a contract dependency.
+    const extra=page.locator('[data-key="@2"]');
+    assert.match(await extra.getAttribute("aria-label"),/Platform link · Directed link/);
     await page.locator(".connector").first().click();
     await inspect(/kind: Deployment/,1,20);
     await page.locator(".connector").nth(1).click();
@@ -102,6 +128,42 @@ spec:
     await detail("External or unevaluated module");
     write("infra/main.tf",'module "cluster" {\n  source = <<SOURCE\n./local\nSOURCE\n}\n');
     await detail("Unsupported or over limit");
+    const button=name=>page.getByRole("button",{name,exact:true});
+    for(const [kind,title,rows] of examples){
+      await button(title).click();
+      const diagram=page.locator(".diagram."+kind);
+      await diagram.waitFor();
+      const heads=await diagram.locator(".arrowhead").evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().toJSON()));
+      for(const [i,[,label,meaning,line,tip]] of rows.entries()){
+        const stroke=diagram.locator("path.connection").nth(i);
+        const style=await stroke.evaluate(p=>{
+          const head=p.nextElementSibling;
+          return [getComputedStyle(p).strokeDasharray,head?.classList.contains("arrowhead")?head.dataset.tip:"none"];
+        });
+        assert.deepEqual(style,[{solid:"none",dashed:"6px, 5px",dotted:"1px, 5px"}[line],tip],label);
+        const link=page.locator('[data-key="@'+i+'"]');
+        const box=await link.boundingBox();
+        assert.ok(heads.every(head=>box.x+box.width+2<=head.x || head.right+2<=box.x ||
+          box.y+box.height+2<=head.y || head.bottom+2<=box.y),label+" obscures an arrow");
+        const text=await link.getAttribute("aria-label");
+        assert.ok(text.includes(meaning) && text.includes(label),text);
+        assert.equal(text.includes("→"),tip!=="none",text);
+      }
+      await button("Find in diagram").click();
+      const finder=page.getByRole("dialog",{name:"Find in diagram"});
+      await finder.getByText("Diagram key",{exact:true}).press("Enter");
+      await page.getByLabel("Diagram items").selectOption("Connections");
+      for(const [,,meaning] of rows){
+        await finder.locator("details").getByText(meaning,{exact:true}).waitFor();
+        await finder.locator(".matches button").filter({hasText:meaning}).first().waitFor();
+      }
+      if(kind==="flow"){
+        await finder.locator(".matches button").filter({hasText:"Missing file"}).press("Enter");
+        await detail("Contract dependency");
+        await detail("Missing file");
+        await detail("Item 1 → Item 2");
+      }else await button("Close").click();
+    }
     assert.deepEqual(errors,[]);
     console.log("Verified declared mount, storage, exact document spans, missing class, recovery and external module");
   } finally {

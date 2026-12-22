@@ -535,6 +535,8 @@ Give each view an accessible key. Keep labels readable and arrowheads clear of c
 | Platform | Group by declared infrastructure and deployment. Mark observed runtime connections and their provenance separately. |
 | Code & Docs Graph | Solid calls/data, dashed labeled document/structural references, explicit unresolved markers. Arrow visibility follows graph settings. Preserve direction and type in inspector and list. |
 
+Use the authored edge `kind` and diagram type. A dependency uses `dependency`, a contextual link uses `association`, and type views use `implements` or `generalization`. Sequence accepts `request`, `return` and `async`. Its unlabeled kind keeps the existing request convention. Plain directed links, including HTTP calls, keep the solid arrow. Preserve unknown kinds as generic directed links. Neither labels nor observed activity can change the notation. Use the existing **Find** list for keyboard access to every connection, its endpoints and evidence. Show the applicable diagram key there on demand.
+
 **Appearance test** · Load the same custom theme standalone, beside desktop chat and in the embedded view. Preserve explicit overrides when host colors change. If a host blocks file selection, offer paste. Never send theme contents to an agent or MCP server.
 
 On an uncataloged app and a large monorepo, have a maintainer separately identify boundaries, a path, an exception and a defect. Withhold these expectations. Trace Orders → Explain → Payments → mapping correction → finding → reviewed request → verification with a real host. Repeat after restart.

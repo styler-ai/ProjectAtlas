@@ -156,6 +156,12 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader replays a branch across reindexing and pruning
 - **THEN** mark gaps and reconstructible revisions, keep Live distinct and apply the documented relationship, sequence and type notation independently of activity. Show the previous name, parent or directed endpoints when a subject moves or is removed. Keep earlier decisions with the proposal they concerned. Identify the publishing agent on the selected revision without exposing its assignment. Distinguish architect decisions and verification from agent reports. Offer keyboard scrubbing and pausable chronological playback of one page. Wait for each read. Do not advance through a gap or a lost checkout confirmation. Return to Live restores the selection and camera.
 
+#### Scenario: Read declared relationships
+
+- **WHEN** a reader uses a diagram or searches its connection list
+- **THEN** use the declared relationship type and the same readable endpoints, meaning and evidence in both places. Offer a key for the visible notation without covering the diagram during ordinary use.
+- **AND** distinguish calls, contract dependencies, contextual associations, synchronous requests and returns, asynchronous messages, implementation and generalization. Show unresolved evidence separately. An unknown kind stays a generic directed link. Do not infer a type from text or agent activity.
+
 #### Scenario: Replay a review during a branch switch
 
 - **WHEN** a reader keeps a revision selected as another review arrives or a cited file changes, disappears or returns

@@ -88,7 +88,7 @@ async function check(){
     refusal={status:"Reconciling"};
     reconciling=false;
     await page.locator("#health").filter({hasText:"Current"}).waitFor();
-    await page.getByRole("button",{name:"Overview",exact:true}).click();
+    await page.getByRole("button",{name:"Agents & Tasks",exact:true}).click();
     const select=name=>page.locator("button.agentRow").filter({hasText:name}).click();
     await select("storage");
     assert.equal(requests,0);

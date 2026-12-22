@@ -1770,6 +1770,60 @@ if (token || embedded) {
   }
   // Keep the search draft across live updates. Resolve a choice against the
   // currently displayed catalog, never the buttons that opened the dialog.
+  // Styles describe the author's intent. Evidence, activity and selection have separate cues.
+  const linkStyles={
+    directed:{name:"Directed link",tip:"filled"},
+    call:{name:"Call",tip:"filled"},
+    dependency:{name:"Contract dependency",line:"dashed",tip:"open"},
+    association:{name:"Association",line:"dotted"},
+    request:{name:"Request",tip:"filled"},
+    return:{name:"Return",line:"dashed",tip:"open"},
+    async:{name:"Async message",tip:"open"},
+    implements:{name:"Implementation",line:"dashed",tip:"triangle"},
+    generalization:{name:"Generalization",tip:"triangle"}
+  };
+  function linkStyle(view,edge) {
+    const kind=edge.kind;
+    if(view.kind==="sequence") {
+      if(!kind || kind==="request") return linkStyles.request;
+      if(kind==="return" || kind==="async") return linkStyles[kind];
+    } else if(view.kind==="class" || ["system","flow","landscape"].includes(view.kind)) {
+      if(kind==="dependency" || kind==="association") return linkStyles[kind];
+      if(view.kind==="class" && (kind==="implements" || kind==="generalization")) return linkStyles[kind];
+      if(kind==="call") return linkStyles.call;
+    }
+    return linkStyles.directed;
+  }
+  function diagramPath(svg,d,cls) {
+    const p=document.createElementNS(svg.namespaceURI,"path");
+    p.setAttribute("d",d);
+    p.setAttribute("class",cls);
+    svg.append(p);
+    return p;
+  }
+  function drawConnection(svg,d,x,y,angle,style) {
+    const stroke=diagramPath(svg,d,"connection "+(style.line || "solid"));
+    if(!style.tip) return {stroke};
+    const wing=sign=>[x-11*Math.cos(angle+sign*.5),y-11*Math.sin(angle+sign*.5)].join(" ");
+    const shape="M"+wing(1)+" L"+x+" "+y+" L"+wing(-1)+(style.tip==="open"?"":" Z");
+    const head=diagramPath(svg,shape,"arrowhead");
+    head.dataset.tip=style.tip;
+    return {stroke,head};
+  }
+  function diagramKey(view) {
+    const key=element("details","","diagramKey");
+    key.append(element("summary","Diagram key"));
+    for(const style of new Set(view.edges.map(edge=>linkStyle(view,edge)))) {
+      const row=element("div","");
+      const sample=document.createElementNS("http://www.w3.org/2000/svg","svg");
+      sample.setAttribute("viewBox","0 0 56 18");
+      sample.setAttribute("aria-hidden","true");
+      drawConnection(sample,"M2 9 H52",52,9,0,style);
+      row.append(sample,element("span",style.name));
+      key.append(row);
+    }
+    return key;
+  }
   function findInDiagram(view,digest,entries) {
     const dialog=element("dialog","","finder");
     const query=element("input",""), filter=element("select",""), results=element("div","","matches");
@@ -1812,7 +1866,9 @@ if (token || embedded) {
     };
     const header=element("div","","finderTools");
     header.append(query,filter,button("Close",()=>dialog.close()));
-    dialog.append(element("h2","Find in "+view.title),header,results);
+    dialog.append(element("h2","Find in "+view.title),header);
+    if(view.edges.length) dialog.append(diagramKey(view));
+    dialog.append(results);
     dialog.onclose=()=>{if(finder===state) finder=null;dialog.remove();};
     search();
     document.body.append(dialog);
@@ -2764,14 +2820,18 @@ if (token || embedded) {
       if(menu.length<=6 && [...menu.options].every(option=>option.text.length<=20)) tools.append(tabs);
       tools.append(menu);
     }
+    function endpoints(row) {
+      const name=id=>cards.get(id)?.row.label || id;
+      return name(row.from)+(linkStyle(view,row).tip?" → ":" — ")+name(row.to);
+    }
     function savedContext(row) {
       if(!row)return {title:view.title,context:view.explanation?.responsibility ||
         view.explanation?.purpose || view.elements.length+" visible components · "+view.edges.length+" connections"};
       const name=id=>cards.get(id)?.row.label || id;
-      if(row.from)return {title:row.label || row.kind || "Connection",context:name(row.from)+" → "+name(row.to)};
+      if(row.from)return {title:row.label || linkStyle(view,row).name,context:endpoints(row)};
       const link=view.edges.find(edge=>edge.from===row.id || edge.to===row.id);
       const parent=row.review?.parent;
-      const context=link?[name(link.from)+" → "+name(link.to),link.label].filter(Boolean).join(" · "):
+      const context=link?[endpoints(link),link.label].filter(Boolean).join(" · "):
         parent?"Part of "+(hierarchy?.items.get(parent)?.label || name(parent)):
         row.source?.path || view.explanation?.responsibility || view.title;
       return {title:row.label,context};
@@ -2967,7 +3027,10 @@ if (token || embedded) {
       }
       if(hierarchy?.children(row)) details.append(button("Open "+row.label,()=>changeLevel(row.id)));
       if(row.opens_view) details.append(button("Open "+lookup(row.opens_view).title+" ↗",()=>open(row.opens_view)));
-      if(row.from) put(details,"Relationship",description.context);
+      if(row.from) {
+        put(details,"Relationship",description.context);
+        if(!row.review && row.label) put(details,"Notation",linkStyle(view,row).name);
+      }
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
       const group=groups.get(row.id) || [];
       if(group.length) details.append(element("h3","Agent focus · "+group.length));
@@ -3013,13 +3076,6 @@ if (token || embedded) {
     const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");
     svg.setAttribute("viewBox","0 0 "+width+" "+height);
     map.append(svg);
-    function path(d,cls=""){
-      const p=document.createElementNS(svg.namespaceURI,"path");
-      p.setAttribute("d",d);
-      p.setAttribute("class",cls);
-      svg.append(p);
-      return p;
-    }
     view.elements.forEach((row,i)=>{
       const siblings=layers.get(row.review?.layer);
       const line=directed?rows.indexOf(siblings):Math.floor(i/columns);
@@ -3076,28 +3132,32 @@ if (token || embedded) {
       }
       cards.set(row.id,{row,b,cx,cy});
       map.append(node);
-      if(sequence) path("M"+cx+" 100 V"+(height-24),"lifeline");
+      if(sequence) diagramPath(svg,"M"+cx+" 100 V"+(height-24),"lifeline");
     });
     view.edges.forEach((row,i)=>{
       const a=cards.get(row.from), b=cards.get(row.to), key="@"+(row.review?.subject ?? i);
       const sy=sequence?158+i*80:a.cy, ey=sequence?sy:b.cy;
       const dx=b.cx-a.cx, dy=ey-sy;
-      const bypass=!sequence && dy===0 && Math.abs(dx)>pitch;
+      // Route the reverse relationship above the pair so its stroke remains distinct.
+      const bypass=!sequence && dy===0 && (Math.abs(dx)>pitch ||
+        dx<0 && view.edges.some(edge=>edge.from===row.to && edge.to===row.from));
       const angle=a===b?Math.PI:bypass?Math.PI/2:Math.atan2(dy,dx);
       const scale=sequence?0:Math.min(b.b.offsetWidth/2/Math.abs(dx||.01),Math.max(36,b.b.offsetHeight/2)/Math.abs(dy||.01));
       const ex=bypass?b.cx:b.cx-dx*scale, end=bypass?ey-b.b.offsetHeight/2:ey-dy*scale;
-      const arrow=sign=>" l"+(-11*Math.cos(angle+sign*.5))+" "+(-11*Math.sin(angle+sign*.5));
+      const style=linkStyle(view,row);
       const line=bypass?"M"+a.cx+" "+sy+" V"+(sy-60)+" H"+ex+" V"+end:
         a===b?"M"+ex+" "+sy+" h45 v24 h-45":"M"+a.cx+" "+sy+" L"+ex+" "+end;
-      const stroke=path(line,row.kind==="return"?"lifeline":"");
-      const tip="M"+ex+" "+(end+(a===b?24:0));
-      const head=path(tip+arrow(1)+" "+tip+arrow(-1),"arrowhead");
-      const label=sequence?(i+1)+". "+row.label:row.label||(dy===0?(dx>0?"→":"←"):dy>0?"↓":"↑");
+      const {stroke,head}=drawConnection(svg,line,ex,end+(a===b?24:0),angle,style);
+      const label=sequence?(i+1)+". "+(row.label || style.name):row.label ||
+        (!style.tip?"—":dy===0?(dx>0?"→":"←"):dy>0?"↓":"↑");
       const link=button(label,()=>select(row,key),row.review?"connector proposal":"connector");
       // Only links between adjacent cards share the narrow horizontal gap.
       if(row.review && (dy || bypass)) link.style.maxWidth=a.b.offsetWidth+"px";
       link.dataset.key=key;
-      link.title=a.row.label+" → "+b.row.label+" · "+label;
+      const unresolved=(row.source && !row.binding.line) || row.binding.status==="Unresolved relationship";
+      link.title=[endpoints(row),sequence?label:row.label,row.review?"":style.name,
+        unresolved?row.binding.status:""].filter(Boolean).join(" · ");
+      if(unresolved) link.classList.add("unresolved");
       link.setAttribute("aria-label",link.title);
       link.style.left="0px";
       link.style.top="0px";
@@ -3106,13 +3166,14 @@ if (token || embedded) {
       // The final participant has room for a label on its left.
       const selfOffset=sequence?(ex+pitch<width?158:-115):137;
       links.push({row,stroke,head,b:link,cx:(a.cx+b.cx)/2+(a===b?selfOffset:0),
-        cy:(sy+ey)/2-(sequence?(a===b?12:26):bypass?60:0),dx,dy:sequence||bypass?0:dy});
+        cy:(sy+ey)/2-(sequence?(a===b?12:26):bypass?60:0),dx,dy:sequence||bypass?0:dy,
+        adjacent:!sequence && !bypass && !dy && dx!==0});
     });
     function trace(key) {
       const neighbors=new Set();
       for(const {row,b,stroke,head} of links){
         const hit=key===b.dataset.key || key===row.from || key===row.to;
-        for(const node of [stroke,head,b]) node.classList.toggle("traced",hit);
+        for(const node of [stroke,head,b]) node?.classList.toggle("traced",hit);
         if(hit) {neighbors.add(row.from);neighbors.add(row.to);}
       }
       for(const [id,{b}] of cards) b.classList.toggle("traced",neighbors.has(id) || id===key);
@@ -3127,10 +3188,17 @@ if (token || embedded) {
     // Crossing edges can share a midpoint. Measure once, then try distinct
     // positions along each path. Dense diagrams retain an accessible list.
     const occupied=Array.from(cards.values(),({cx,cy,b})=>({cx,cy,w:b.offsetWidth,h:b.offsetHeight}));
+    for(const {head} of links) if(head) {
+      const {x,y,width:w,height:h}=head.getBBox();
+      occupied.push({cx:x+w/2,cy:y+h/2,w,h});
+    }
     const overflow=element("div","","extraLinks");
-    for (const {b,cx,cy,dx,dy,w,h} of links.map(link=>({...link,w:link.b.offsetWidth,h:link.b.offsetHeight}))) {
-      const shifts=[0,.14,-.14,.24,-.24,.34,-.34];
-      const position=shifts.map(t=>({x:cx+dx*t,y:cy+dy*t})).find(({x,y})=>
+    for (const {b,cx,cy,dx,dy,adjacent,w,h} of links.map(link=>({...link,w:link.b.offsetWidth,h:link.b.offsetHeight}))) {
+      const shifts=[0,-.04,.04,.14,-.14,.24,-.24,.34,-.34];
+      // Keep short horizontal arrows visible without widening the diagram.
+      const candidates=adjacent?[0,h/2+10,-h/2-10].map(offset=>({x:cx,y:cy+offset})):
+        shifts.map(t=>({x:cx+dx*t,y:cy+dy*t}));
+      const position=candidates.find(({x,y})=>
         x>=w/2 && y>=h/2 && x+w/2<=width && y+h/2<=height &&
         occupied.every(rect=>Math.abs(rect.cx-x)>=(rect.w+w)/2+4 || Math.abs(rect.cy-y)>=(rect.h+h)/2+4));
       if(position){

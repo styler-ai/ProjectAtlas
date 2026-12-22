@@ -79,7 +79,19 @@ Select **Find communities** on a file or symbol to see candidate groups from the
 
 ## Author a diagram
 
-Commit [atlas.architecture.json](../atlas.architecture.json) at the checkout root. The current version is 1. Set `root_view` to an ID in `views`. Each view has an ID, title, kind, elements and directed edges. Supported kinds are `landscape`, `system`, `flow`, `sequence`, `class` and `platform`. Sequence messages follow edge order. Each element has an ID and label. Edges address local element IDs through `from` and `to`. Set `opens_view` to drill into another diagram. Optional `explanation` fields supply purpose, responsibility, a design decision, a local specification and a pinned GitHub reference. The reference describes the author’s chosen baseline. The checkout revision appears separately.
+Commit [atlas.architecture.json](../atlas.architecture.json) at the checkout root. The current version is 1. Set `root_view` to an ID in `views`. Each view has an ID, title, kind, elements and edges. Supported kinds are `landscape`, `system`, `flow`, `sequence`, `class` and `platform`. Sequence messages follow edge order. Each element has an ID and label. Edges address local element IDs through `from` and `to`. Set `opens_view` to drill into another diagram. Optional `explanation` fields supply purpose, responsibility, a design decision, a local specification and a pinned GitHub reference. The reference describes the author’s chosen baseline. The checkout revision appears separately.
+
+Choose **Find** to browse the diagram as a list. Expand **Diagram key** to see how to read its lines. Filter by **Connections** and choose a result to inspect it. Labels describe intent. The evidence tells you what the checkout could verify.
+
+| View | Edge `kind` | Meaning |
+| --- | --- | --- |
+| System, Flow and Landscape | omit or use `call` | A solid arrow points to the destination, including for HTTP. |
+| System, Flow, Landscape and Types | `dependency` | A dashed open arrow points to the contract. |
+| System, Flow, Landscape and Types | `association` | A dotted line links related items without implying direction. |
+| Sequence | `request`, `return`, `async` | A filled arrow starts a synchronous call. A dashed open arrow returns the result. A solid open arrow sends an asynchronous message. Order follows the catalog. An omitted kind means request. |
+| Types | `implements`, `generalization` | A hollow triangle points to the trait or interface on a dashed line, or to the base type on a solid line. |
+
+Unknown kinds use a generic directed link. Name the action in `label`. The words in the label never select the line or arrow style.
 
 Use a repository-relative `source.path` and, for declarations, a `symbol` and optional `kind`. A named declaration must resolve uniquely. Unqualified activity also requires a unique name in the indexed file. A missing or ambiguous binding remains visible without a live marker. Class members and authored connections describe intent. Use the source and graph inspector to verify behavior.
 
