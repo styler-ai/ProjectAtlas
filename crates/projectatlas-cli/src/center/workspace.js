@@ -70,7 +70,11 @@ if (token || embedded) {
     if(event.target.closest("button:is(.agentRow,.lane,[data-key],.dependency,.node,.edge,.result,.metric,.networkFile,.networkEdge)"))
       expandDetails(true);
   },container!==surface);
-  let cameraObserver, finder, drag, timeline, openActions;
+  let cameraObserver, finder, drag, timeline, toolbarState;
+  function toolKey(control) {
+    return JSON.stringify([control.tagName,control.className,
+      control.dataset.diagram || control.getAttribute("aria-label") || control.textContent]);
+  }
   // The surface outlives the viewport when a live report redraws the same view.
   function stopDrag() {
     if(!drag) return;
@@ -166,9 +170,9 @@ if (token || embedded) {
     surface.replaceChildren();
     details.replaceChildren();
     const menu=tools.querySelector(".viewOptions");
-    if(!refresh || page!==1) openActions=null;
-    else if(menu) openActions=menu.matches(":popover-open") ?
-      {key:viewKey,label:document.activeElement?.textContent?.slice(0,40)} : null;
+    const active=tools.contains(document.activeElement)?document.activeElement:null;
+    if(!refresh || page!==1) toolbarState=null;
+    else if(menu || active) toolbarState={key:viewKey,open:menu?.matches(":popover-open"),focus:active && toolKey(active)};
     tools.replaceChildren();
     rail.hidden=page!==1;
     outline.hidden=true;
@@ -2658,6 +2662,7 @@ if (token || embedded) {
     function choice(id,label,title) {
       menu.add(new Option(label,id,false,id===view.id));
       const b=button(label,()=>open(id),"choice");
+      b.dataset.diagram=id;
       b.title=title;
       b.setAttribute("aria-pressed",String(view.id===id));
       tabs.append(b);
@@ -3066,13 +3071,19 @@ if (token || embedded) {
         if(event.target.closest("button")) viewActions.hidePopover();
       },true);
       tools.append(more,viewActions);
-      if(openActions?.key===viewKey && !document.hidden) {
-        viewActions.showPopover({source:more});
-        if(document.activeElement===document.body)
-          ([...viewActions.children].find(item=>item.textContent===openActions.label) || more).focus({preventScroll:true});
-      }
     } else tools.append(...viewActions.children);
-    openActions=null;
+    if(toolbarState?.key===viewKey && !document.hidden) {
+      const restore=toolbarState.focus && document.activeElement===document.body &&
+        [...tools.querySelectorAll("button,select")].find(item=>toolKey(item)===toolbarState.focus);
+      if(toolbarState.open && viewActions.isConnected) {
+        const more=tools.querySelector(".moreViews");
+        // Escape returns to the element focused when the popover opened.
+        if(restore && viewActions.contains(restore)) more.focus({preventScroll:true});
+        viewActions.showPopover({source:more});
+      }
+      if(restore) restore.focus({preventScroll:true});
+    }
+    toolbarState=null;
 
     const footer=element("footer","");
     if(hierarchy) footer.append(locationLabel);
@@ -3115,7 +3126,7 @@ if (token || embedded) {
   // displaying cached overlays and require a new confirmation on return.
   function visibility(){
     graphRetry=null;
-    openActions=null;
+    toolbarState=null;
     tools.querySelector(".viewOptions")?.hidePopover();
     timeline?.close();
     stopDrag();

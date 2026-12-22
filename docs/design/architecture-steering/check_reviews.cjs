@@ -903,10 +903,28 @@ async function check(){
     await types.getByRole("button",{name:"Authored a"}).waitFor();
     assert.equal(await warning.count(),0);
     assert.equal(await button(page,"Components").getAttribute("aria-pressed"),"true");
+    const about=button(page,"About this view");
+    async function refreshToolbar(step,expected) {
+      const current=await page.locator("#health").getAttribute("title");
+      writeFileSync(join(cwd,extra[4]),"exports.state = "+step+";\n");
+      await page.waitForFunction(old=>{
+        const revision=document.querySelector("#health").title;
+        return revision && revision!==old && document.querySelector("#healthText").textContent==="Current";
+      },current);
+      assert.ok(await expected.evaluate(node=>node===document.activeElement));
+    }
     await options.press("Enter");
-    await button(page,"About this view").waitFor();
+    await about.waitFor();
+    await about.focus();
+    await refreshToolbar(1,about);
     await page.keyboard.press("Escape");
+    await about.waitFor({state:"hidden"});
     assert.ok(await options.evaluate(node=>node===document.activeElement));
+    await refreshToolbar(2,options);
+    assert.ok(await about.isHidden());
+    const findControl=button(page,"Find in diagram");
+    await findControl.focus();
+    await refreshToolbar(3,findControl);
     // An unchanged heartbeat replaces the selected checkout without redrawing the picker.
     await page.waitForResponse(r=>r.url().endsWith("/api") &&
       r.request().postDataJSON().op==="workspace" && r.ok());
