@@ -9,6 +9,11 @@ RC2 acceptance SHALL require independently reproducible evidence from installed 
 - **WHEN** a candidate is presented to #493
 - **THEN** trace each #859 acceptance row and #860, #797 and #823 workflow to its test, owner, artifact, host, safe evidence and independent review. Missing proof blocks acceptance.
 
+#### Scenario: The interface language changes during live work
+
+- **WHEN** a reader switches languages in the installed Center during Follow or an approval preview
+- **THEN** verify both local windows retain their individual selections, drafts and focus. Check exact project content and unchanged action counts. Exercise standalone and restricted host fallback offline. Require the editorial, visual and accessibility checks in #880.
+
 #### Scenario: Live tasks and Task Monitor stay separate
 
 - **WHEN** two installed windows follow the same public work through completion and reopening

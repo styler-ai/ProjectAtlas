@@ -30,6 +30,11 @@ Issue #493 SHALL be the sole native parent of every other accepted `v0.6.0-00` i
 - **WHEN** the revision, artifact, dependency graph, or compatibility disposition changes
 - **THEN** prior integrated proof is invalid and the complete candidate proof restarts
 
+#### Scenario: RC2 supports additional interface languages
+
+- **WHEN** assessing RC2 for publication
+- **THEN** require #880 and #857 to verify the installed English and German interface, coding-agent review of each translation in context and a test that registers a third catalog without changing screens or business logic. Missing proof or unresolved misleading text blocks publication.
+
 #### Scenario: RC2 includes task progress and outcomes
 
 - **WHEN** the release owner checks the RC2 candidate

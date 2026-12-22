@@ -238,6 +238,24 @@ If a checkout starts rechecking while **Architect direction** is open, the dialo
 
 In the standalone graph, a file search can retry once when verifying a newly published index takes the entire read deadline. If that also times out, select **Find current files** to try again. A new search cancels the previous one. Reads tied to a specific snapshot, source requests and decisions never use this retry.
 
+## Interface language
+
+A language change affects interface text and formatting. The same view continues to use the same project, selection and permissions.
+
+```mermaid
+flowchart TD
+    Preference["Local choice or Automatic"] --> Locale["Match a registered language"]
+    Host["Permitted host or browser preferences"] --> Locale
+    Locale --> Messages["Bundled messages and locale formats"]
+    English["English fallback"] --> Messages
+    Messages --> Controls["Controls and accessible names"]
+    Projection["Verified project data"] --> Values["Original names, evidence and agent text"]
+    Controls --> Screen["Current view"]
+    Values --> Screen
+```
+
+[Language behavior and release checks](../openspec/changes/localize-center-interface/design.md) apply to the Center, standalone graph and embedded views. The host can restrict preference storage. Project content keeps its original wording.
+
 ## Following live work in Architecture
 
 Keep a compact list beside the diagram. Each agent row shows its task, checkout, last confirmed activity and map status. Two agents at the same component share a marker with a count that opens both names, tasks and verification times. The selected agent remains identifiable on the canvas. Select an agent in a different checkout to see that checkout’s map. Only Follow moves the camera automatically. A background refresh never changes the selected agent.

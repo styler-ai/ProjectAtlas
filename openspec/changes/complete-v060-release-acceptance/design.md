@@ -22,6 +22,8 @@ The v0.6 release boundary is a packaged command-line product with CLI, MCP, gene
 
 ## Decisions
 
+Require [#880](https://github.com/styler-ai/ProjectAtlas/issues/880) and [installed language checks](../localize-center-interface/design.md) for RC2. A coding agent must review and refine every translation in context. Missing coverage, misleading wording or a language change that affects project state blocks publication.
+
 For RC2, include [#878](https://github.com/styler-ai/ProjectAtlas/issues/878) in the release hierarchy. Before publication require the same installed candidate to pass [the task outcomes contract](../measure-agent-task-progress-and-outcomes/design.md), including live tasks beside Follow, Task Monitor in Agents & Tasks, timing, evidence-based model advice and visual review. Missing evidence must remain visible. Missing required verification blocks release.
 
 ### Native hierarchy and dependency graph have different jobs
