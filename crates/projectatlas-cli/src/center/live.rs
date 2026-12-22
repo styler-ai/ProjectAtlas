@@ -1174,6 +1174,14 @@ mod tests {
         }
     }
 
+    // The observer watches the parent as well. Keep it private to the fixture.
+    fn source_root(temp: &tempfile::TempDir) -> io::Result<std::path::PathBuf> {
+        let root = temp.path().canonicalize()?.join("checkout");
+        fs::create_dir_all(root.join(".projectatlas"))?;
+        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+        Ok(root)
+    }
+
     /// One real publication with independently controlled files and an admitted observer.
     fn observed_checkout(root: std::path::PathBuf) -> Result<Checkout, Box<dyn Error>> {
         let db = root.join(crate::DEFAULT_DB_PATH);
@@ -1207,9 +1215,7 @@ mod tests {
     #[test]
     fn progress_only_reuses_mapping_and_rekeys_permissions() -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
-        let root = temp.path().canonicalize()?;
-        fs::create_dir(root.join(".projectatlas"))?;
-        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+        let root = source_root(&temp)?;
         let path = "openspec/changes/reader/tasks.md";
         fs::create_dir_all(root.join("openspec/changes/reader"))?;
         fs::write(root.join(path), "- [ ] 1.1 Test reader\n")?;
@@ -1295,14 +1301,71 @@ mod tests {
         Ok(())
     }
 
+    fn notify_source_change(checkout: &Checkout) -> Result<(), CliError> {
+        checkout.observations.inject_test_event(
+            &checkout.db,
+            &checkout.root,
+            checkout.config.as_deref(),
+            notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any))
+                .add_path(checkout.root.join("source.rs")),
+        )
+    }
+
+    // A native notification can race any reader. Recheck only a successful
+    // publication and reject a different one, even if it is current.
+    fn current_summary(
+        observer: &mut Observer<'_>,
+        admission: &Mutex<()>,
+        expires: Instant,
+        known: &Value,
+        selected: bool,
+    ) -> io::Result<Value> {
+        let checkout = observer.checkout;
+        let read = || summary(checkout, known, selected);
+        let frame = observer
+            .previous
+            .clone()
+            .ok_or_else(|| io::Error::other("missing verified frame"))?;
+        let mut view = read();
+        for _ in 0..3 {
+            if view["status"] == "Current" {
+                break;
+            }
+            require(
+                view["status"] == "Reconciling"
+                    && view["id"].is_null()
+                    && view["catalog"].is_null()
+                    && view["activity"].is_null(),
+                "unverified frame exposed",
+            )?;
+            observer.next = Instant::now();
+            observer.tick(
+                admission,
+                |prior, limit| refresh(checkout, expires, prior, limit),
+                1,
+            );
+            require(
+                observer
+                    .previous
+                    .as_ref()
+                    .is_some_and(|next| next.id == frame.id),
+                "publication changed during recheck",
+            )?;
+            view = read();
+        }
+        require(
+            view["status"] == "Current" && view["id"] == frame.id,
+            "publication unavailable",
+        )?;
+        Ok(view)
+    }
+
     #[test]
     fn readers_and_telemetry_reuse_the_observed_model() -> Result<(), Box<dyn Error>> {
         use projectatlas_core::telemetry::usage_from_text;
         use std::sync::Arc;
         let temp = tempfile::tempdir()?;
-        let root = temp.path().canonicalize()?;
-        fs::create_dir(root.join(".projectatlas"))?;
-        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+        let root = source_root(&temp)?;
         let checkout = observed_checkout(root)?;
         let mut observer = Observer::new(&checkout, Instant::now());
         let admission = Mutex::new(());
@@ -1328,14 +1391,15 @@ mod tests {
             first.work.exact_verifications > 0,
             "missing initial verification",
         )?;
-        let selected = summary(&checkout, &Value::Null, true);
+        notify_source_change(&checkout)?;
+        let selected = current_summary(&mut observer, &admission, expires, &Value::Null, true)?;
         require(
             !selected["catalog"].is_null(),
             "selection did not load the catalog",
         )?;
         let mut known = selected.clone();
         known["catalog"] = selected["model"].clone();
-        let second = summary(&checkout, &known, true);
+        let second = current_summary(&mut observer, &admission, expires, &known, true)?;
         require(
             second["id"] == selected["id"]
                 && second["catalog"].is_null()
@@ -1344,10 +1408,21 @@ mod tests {
         )?;
         // Ask for the activity delta alone, then verify both a quiet tick and a telemetry wake.
         known["activityId"] = Value::Null;
-        let delta = summary(&checkout, &known, false);
+        let delta = current_summary(&mut observer, &admission, expires, &known, false)?;
         require(
             delta["activity"].is_array() && delta["catalog"].is_null(),
             "activity reloaded the diagram",
+        )?;
+        // The late notification changes the verified epoch, not the catalog.
+        let mut confirmed = observer
+            .previous
+            .clone()
+            .ok_or_else(super::wrong_checkout)?;
+        require(
+            confirmed.stamp.epoch > first.stamp.epoch
+                && confirmed.stamp.generation == first.stamp.generation
+                && Arc::ptr_eq(&confirmed.catalog, &first.catalog),
+            "notification did not reverify the same catalog",
         )?;
         for usage in [false, true] {
             if usage {
@@ -1368,12 +1443,13 @@ mod tests {
                 .as_ref()
                 .ok_or_else(super::wrong_checkout)?;
             require(
-                !Arc::ptr_eq(current, &first)
+                !Arc::ptr_eq(current, &confirmed)
                     && Arc::ptr_eq(&current.catalog, &first.catalog)
-                    && current.stamp == first.stamp
+                    && current.stamp == confirmed.stamp
                     && current.id == first.id,
                 "observer rebuilt the model",
             )?;
+            confirmed = Arc::clone(current);
             let work = current.work;
             require(
                 work.exact_verifications == 0
@@ -1409,9 +1485,7 @@ mod tests {
     fn observer_withholds_failed_frame_and_recovers_while_peer_is_busy()
     -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
-        let root = temp.path().canonicalize()?;
-        fs::create_dir(root.join(".projectatlas"))?;
-        fs::write(root.join("source.rs"), "fn original() {}\n")?;
+        let root = source_root(&temp)?;
         let checkout = observed_checkout(root)?;
         let expires = Instant::now() + Duration::from_secs(20);
         let mut observer = Observer::new(&checkout, Instant::now());
@@ -1419,39 +1493,8 @@ mod tests {
         let read = || summary(&checkout, &Value::Null, true);
         let verify =
             |prior: Option<&super::Frame>, workers| refresh(&checkout, expires, prior, workers);
-        // Native notifications can race the read after a successful tick.
-        // Only recheck the same publication, never a failed verification.
-        let current = |observer: &mut Observer<'_>| -> io::Result<Value> {
-            let frame = observer
-                .previous
-                .clone()
-                .ok_or_else(|| io::Error::other("missing verified frame"))?;
-            let mut view = read();
-            for _ in 0..3 {
-                if view["status"] == "Current" {
-                    break;
-                }
-                require(
-                    view["status"] == "Reconciling"
-                        && view["id"].is_null()
-                        && view["catalog"].is_null(),
-                    "unverified frame exposed",
-                )?;
-                observer.tick(&admission, verify, 1);
-                require(
-                    observer
-                        .previous
-                        .as_ref()
-                        .is_some_and(|next| next.id == frame.id),
-                    "publication changed during recheck",
-                )?;
-                view = read();
-            }
-            require(
-                view["status"] == "Current" && view["id"] == frame.id,
-                "publication unavailable",
-            )?;
-            Ok(view)
+        let current = |observer: &mut Observer<'_>| {
+            current_summary(observer, &admission, expires, &Value::Null, true)
         };
         read();
         observer.tick(&admission, verify, 1);
@@ -1523,13 +1566,7 @@ mod tests {
             "retry missed fast window",
         )?;
         // A second notification for the same save may arrive after publication.
-        checkout.observations.inject_test_event(
-            &checkout.db,
-            &checkout.root,
-            checkout.config.as_deref(),
-            notify::Event::new(notify::EventKind::Modify(notify::event::ModifyKind::Any))
-                .add_path(checkout.root.join("source.rs")),
-        )?;
+        notify_source_change(&checkout)?;
         let pending = read();
         require(
             pending["status"] == "Reconciling" && pending["id"].is_null(),
