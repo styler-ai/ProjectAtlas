@@ -106,6 +106,25 @@ GitHub access is optional. A parent can supply `readIssue: adapter.githubIssues(
 2. Authorized views share a conditional read within the same host session. Visible views check about once a minute. **Refresh issue** honors server delays. A failed request retains the last confirmed state and backs off up to five minutes, or longer if requested. A permission refusal removes cached issue details.
 3. Use **Disconnect** or `center.tracker.revoke(window, slot)` to withdraw access. A hidden or closed reader stops renewing requests. Approval expires after five minutes. Neither source writes to the other.
 
+### Live tasks and Task Monitor
+
+The [RC2 task design](../openspec/changes/measure-agent-task-progress-and-outcomes/design.md) calls for two distinct ways to inspect work. **Architecture** keeps a selected agent’s live task list beside Follow. **Agents & Tasks** keeps the all-agent overview and opens **Task Monitor** separately for history, timing and model comparisons. The diagram shows the planned data flow. Code & Docs Graph remains independent.
+
+```mermaid
+flowchart TD
+    Plan["Shared host plan"] --> Join["Rust assignment and task service"]
+    Spec["Indexed OpenSpec"] --> Join
+    Issue["Approved GitHub issue"] --> Join
+    Join -->|Validated changes| Store["Checkout SQLite history"]
+    Store -->|Scoped outcomes| Read["Rust task projection"]
+    Join -->|Current work| Read
+    Read --> List["Shared task list"]
+    List --> Arch["Architecture · Tasks beside Follow"]
+    List --> Agents["Agents and Tasks · selected agent"]
+    Read --> Monitor["Agents and Tasks · Task Monitor"]
+    Read --> CLI["Headless CLI"]
+```
+
 ## Repeat the browser checks
 
 Use a native candidate, Node and a checkout containing the matching catalog and plugin. Install the locked Playwright dependency and Chromium shell in the test directory. Export `PROJECTATLAS_NATIVE` with the absolute path of the installed `projectatlas` or `projectatlas.exe` file. Use the physical path to the runtime. Each check launches the fixed filename in that directory only if the expected path matches. The density, graph, recovery and fanout checks accept an optional `--screenshot` output path. Use a directory for density. Run these checks from the repository root in Bash.

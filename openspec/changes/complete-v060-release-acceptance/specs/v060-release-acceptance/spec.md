@@ -30,6 +30,11 @@ Issue #493 SHALL be the sole native parent of every other accepted `v0.6.0-00` i
 - **WHEN** the revision, artifact, dependency graph, or compatibility disposition changes
 - **THEN** prior integrated proof is invalid and the complete candidate proof restarts
 
+#### Scenario: RC2 includes task progress and outcomes
+
+- **WHEN** the release owner checks the RC2 candidate
+- **THEN** require #878 and #857 to verify live task following, the separate Task Monitor, per-task timing, comparisons, recommendation and abstention, and the installed visual and accessibility checks before publication.
+
 ### Requirement: Every installed public route executes safely
 The release gate SHALL reconcile the complete installed CLI command/nested-command and MCP tool inventory, including unchanged routes, and SHALL execute every supported route against isolated fixtures.
 

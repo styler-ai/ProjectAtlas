@@ -9,6 +9,11 @@ RC2 acceptance SHALL require independently reproducible evidence from installed 
 - **WHEN** a candidate is presented to #493
 - **THEN** trace each #859 acceptance row and #860, #797 and #823 workflow to its test, owner, artifact, host, safe evidence and independent review. Missing proof blocks acceptance.
 
+#### Scenario: Live tasks and Task Monitor stay separate
+
+- **WHEN** two installed windows follow the same public work through completion and reopening
+- **THEN** preserve Architecture, Follow, folds and the reader’s selection with no analytics request there. Check the same task in Agents & Tasks. Compare Task Monitor tables, charts, durations and model advice with the CLI. Require an evidence-backed suggestion and a refusal, real host coverage, visual review and revocation tests under #878.
+
 #### Scenario: Legacy boundary
 
 - **WHEN** the upgrade starts with the published RC1 server running

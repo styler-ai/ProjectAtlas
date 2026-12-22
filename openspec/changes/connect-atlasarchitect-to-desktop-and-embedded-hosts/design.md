@@ -46,6 +46,7 @@ Opening the desktop browser, running a command and embedding an interactive reso
 ### Capabilities
 
 - Open the exact checkout selected by the user. Reuse an eligible session for that checkout, preserving the selected agent, zoom and position.
+- For #878, verify which public plan changes, task times, check results and model identities each paired host actually provides. Test missing fields and revocation. Never read a private plan or infer a model from the app name. Keep Architecture and its Follow control available beside live tasks. See [the task outcomes contract](../measure-agent-task-progress-and-outcomes/design.md).
 - Reuse the installed Center UI, local observer, SQLite-backed graph, architecture bindings and per-agent activity from #767 and #466. Keep one source of truth.
 - Detect whether the host supports local browser navigation. Give clear local launch guidance when automated opening is unavailable. Explain when live agent reporting needs a host connection.
 

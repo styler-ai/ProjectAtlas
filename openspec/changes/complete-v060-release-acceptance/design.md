@@ -22,6 +22,8 @@ The v0.6 release boundary is a packaged command-line product with CLI, MCP, gene
 
 ## Decisions
 
+For RC2, include [#878](https://github.com/styler-ai/ProjectAtlas/issues/878) in the release hierarchy. Before publication require the same installed candidate to pass [the task outcomes contract](../measure-agent-task-progress-and-outcomes/design.md), including live tasks beside Follow, Task Monitor in Agents & Tasks, timing, evidence-based model advice and visual review. Missing evidence must remain visible. Missing required verification blocks release.
+
 ### Native hierarchy and dependency graph have different jobs
 
 #493 is the sole native parent for every other accepted `v0.6.0-00` issue. Each child has exactly one parent and #493 has none. Direct `blocked by` edges remain the execution authority: #310 has no blocker, #314 is blocked by #310, and every accepted child directly blocks #493. No duplicated children list is stored in OpenSpec; `release_issue` plus the graph issue keys imply the hierarchy.

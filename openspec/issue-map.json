@@ -445,7 +445,8 @@
             860,
             862,
             865,
-            871
+            871,
+            878
           ]
         },
         "563": {
@@ -506,6 +507,9 @@
           "blocked_by": []
         },
         "871": {
+          "blocked_by": []
+        },
+        "878": {
           "blocked_by": []
         },
         "797": {
@@ -1291,6 +1295,17 @@
           "issue": 862,
           "first_task": "1.1",
           "last_task": "2.5"
+        }
+      ]
+    },
+    "measure-agent-task-progress-and-outcomes": {
+      "contract": "checklist-v1",
+      "primary_issue": 878,
+      "owners": [
+        {
+          "issue": 878,
+          "first_task": "1.1",
+          "last_task": "4.2"
         }
       ]
     },

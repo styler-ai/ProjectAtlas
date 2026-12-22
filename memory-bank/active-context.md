@@ -2,7 +2,7 @@
 
 ## Release goal
 
-Ship RC2 as one working release. Complete all 14 issues, integrate the changes and verify the same candidate from a fresh install and an upgrade. Follow a real change from code to AtlasArchitect, agent review, a scoped decision and a verified result across windows. Exercise Codex CLI, the Codex app, local and embedded ChatGPT, Claude Code and OpenCode. Review V3 usability, accessibility, hooks, plugin installation and recovery. Remove duplicate rules and unnecessary moving parts. Finish with independent checks of the published prerelease and installed behavior.
+Ship RC2 as one working release. Complete the original 14 issues and accepted additions, integrate the changes and verify the same candidate from a fresh install and an upgrade. Follow a real change from code to AtlasArchitect, agent review, a scoped decision and a verified result across windows. Exercise Codex CLI, the Codex app, local and embedded ChatGPT, Claude Code and OpenCode. Review V3 usability, accessibility, hooks, plugin installation and recovery. Remove duplicate rules and unnecessary moving parts. Finish with independent checks of the published prerelease and installed behavior.
 
 ## Current boundary
 
@@ -13,6 +13,8 @@ Ship RC2 as one working release. Complete all 14 issues, integrate the changes a
 [#860](../openspec/changes/share-rust-review-and-freshness-services/design.md#operation-owners) merged the shared Rust and SQLite services. The Orders and Payments test verified a redirected decision and the corrected result in two windows and CLI history. The [Architecture Monitor](../openspec/changes/deliver-live-atlasarchitect-steering/design.md#4-architecture-monitor) is specified under #859. Its live charts and installed workflow remain open. Source evidence, agent assessment, architect decisions and verification have independent lifetimes. A passing test alone cannot accept intent. A reassigned agent cannot overwrite a current decision.
 
 ## Product decisions
+
+- [#878](../openspec/changes/measure-agent-task-progress-and-outcomes/design.md) is required for RC2. Keep the selected agent’s live, foldable task list beside Follow in Architecture. Keep the all-agent overview and separate Task Monitor in Agents & Tasks. Show task timing and model advice only when the evidence supports them. Code & Docs Graph and Architecture Monitor remain distinct.
 
 - An agent builds a proposal from code, documented contracts, decisions and tests even when the checkout has no prepared catalog. Rust verifies the references. Preserve uncertainty and the last confirmed map during reconciliation. Keep outstanding reviews recoverable with the Center closed.
 - Use the existing Rust services and each checkout’s SQLite store. Share one web UI and keep selection, camera, inspector and drafts local to each window. [#797](../openspec/changes/migrate-local-atlas-workflows-to-cli/tasks.md) covers local commands. [#823](../openspec/changes/connect-atlasarchitect-to-desktop-and-embedded-hosts/tasks.md) covers explicit pairing and the restricted embedded profile.
