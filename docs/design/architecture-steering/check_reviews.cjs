@@ -668,16 +668,25 @@ async function check(){
     const stockLink=monitor.locator('[data-key="@stock-check"]');
     await stockLink.waitFor();
     assert.ok(await stockLink.evaluate(node=>node.scrollHeight<=node.clientHeight+1),"A short diagonal label was clipped");
-    await monitor.waitForFunction(()=>{
+    const visiblePair=count=>monitor.waitForFunction(count=>{
       const pane=document.querySelector("#viewport");
-      if(!pane || pane.querySelectorAll(".entity").length!==3) return false;
-      const x=pane.getBoundingClientRect().left+pane.clientLeft;
-      return [...pane.querySelectorAll(".entity")].every(node=>{
-        const box=node.getBoundingClientRect();
-        return box.left>=x && box.right<=x+pane.clientWidth;
+      if(!pane || pane.querySelectorAll(".entity").length!==count) return false;
+      const frame=pane.getBoundingClientRect();
+      const x=frame.left+pane.clientLeft,y=frame.top+pane.clientTop;
+      return ["orders","inventory","payments"].every(key=>{
+        const box=pane.querySelector('[data-key="'+key+'"]')?.getBoundingClientRect();
+        return box && box.left>=x && box.right<=x+pane.clientWidth && box.top>=y && box.bottom<=y+pane.clientHeight;
       });
-    });
-    // A preview below Orders would cover both outgoing links and their targets.
+    },count);
+    await visiblePair(3);
+    // Adding a third branch must not push the first two off opposite edges.
+    const shipping={...component("Shipping"),evidence:[{path:extra[1],role:"implementation"}]};
+    const delivery={title:"Check delivery",boundary:{kind:"relationship",from:"orders",to:"shipping"},
+      evidence:[{path:"orders.cjs",role:"caller"},{path:extra[1],role:"handler"}]};
+    update(inspect("shipping",shipping),"propose-shipping",{action:"propose",scope:shipping});
+    update(inspect("delivery",delivery),"propose-delivery",{action:"propose",scope:delivery});
+    await visiblePair(4);
+    // The preview should leave adjacent links and their targets clickable.
     for(const target of [stockLink,monitor.locator('.entity[data-key="inventory"]')]){
       await monitor.locator('.entity[data-key="orders"]').hover();
       await monitor.getByRole("region",{name:"Saved context"}).getByText("Orders",{exact:true}).waitFor();
@@ -854,7 +863,7 @@ async function check(){
     await checkLayer();
     // The relationship sorts past its components. Only one window changes pages.
     const stock=component("Inventory");
-    for(let i=0;i<14;i++){
+    for(let i=0;i<12;i++){
       const id="stock-"+i;
       update(inspect(id,stock),"propose-"+id,{action:"propose",scope:stock});
     }

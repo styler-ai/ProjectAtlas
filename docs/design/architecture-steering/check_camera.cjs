@@ -50,6 +50,8 @@ async function check(gutters){
       await page.evaluate(()=>window.scrollTo(0,0));
       const menu=page.getByRole("combobox",{name:"Diagram type"});
       assert.equal(await menu.locator("option:checked").textContent(),name);
+      assert.ok(await menu.evaluate(el=>el.getBoundingClientRect().top>=
+        document.querySelector("#tools .route").getBoundingClientRect().bottom),name+" controls split across rows");
       const [picker,disclosure]=await page.evaluate(()=>["#worktrees","#toggleDetails"].map(selector=>
         document.querySelector(selector).getBoundingClientRect().toJSON()));
       assert.ok(Math.abs(picker.y-disclosure.y)<2 && picker.width>50,name+" worktree and inspector split rows");

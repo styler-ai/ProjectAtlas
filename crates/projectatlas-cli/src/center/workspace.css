@@ -33,9 +33,11 @@ nav .brand{margin:0 6px 22px}
 #surface :is(.agentRow,.metric):focus-visible{outline-offset:-3px}
 #bar label:has(select:disabled) span{display:none}
 #worktrees:disabled{appearance:none;opacity:1;color:var(--ink);font-weight:600;background:none;border:none;padding:0;cursor:default}
+#tools .diagramHeading{display:flex;align-items:center;gap:inherit;margin-right:auto;min-width:0}
+#tools .diagramHeading>.action{width:auto;margin:0;white-space:nowrap}
 #tools .route{margin-right:auto;min-width:0;overflow-wrap:anywhere}
 #tools .route b{font-size:17px}
-#tools:has(.route)>.action:not(:hover),#tools .moreViews:not(:hover),#toggleDetails:not(:hover){background:none;border-color:transparent}
+#tools .diagramHeading>.action:not(:hover),#tools:has(.route)>.action:not(:hover),#tools .moreViews:not(:hover),#toggleDetails:not(:hover){background:none;border-color:transparent}
 .moreViews{font-size:20px;line-height:1;min-width:38px;anchor-name:--view-options}
 .viewOptions{background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:7px;box-shadow:0 10px 24px #0003;max-width:90vw}
 .viewOptions .action{color:var(--ink);margin:0;border-color:transparent}
@@ -385,6 +387,8 @@ dialog.finder{width:min(700px,94vw);padding:20px}
   #bar label span,#bar .brand{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   html:not([data-embedded]) #health.warn{grid-row:2;grid-column:1/-1;text-align:left}
   #toggleDetails{grid-column:3;grid-row:1}
+  #tools .diagramHeading{flex-basis:100%}
+  #tools .diagramMenu{margin-inline:0 auto}
   #tools .route b{font-size:15px}
   .center #graphShell .heading{gap:4px}
   .center #graphShell .heading h1{width:auto;font-size:18px;margin-right:auto}

@@ -1591,7 +1591,7 @@ if (token || embedded) {
   }
   // Keep the canvas point under the cursor fixed. Extra space around a
   // manually positioned diagram lets even its outer nodes reach the center.
-  function camera(pane,map,footer,width,height,saved,entryX,marker,step) {
+  function camera(pane,map,footer,width,height,saved,entry,marker,step) {
     let restingLeft,restingTop,frameWidth,frameHeight;
     const percent=element("span","","magnification");
     const scale=()=>Number(map.style.zoom || 1);
@@ -1616,7 +1616,8 @@ if (token || embedded) {
       // Only an explicit overview trades readable labels for the entire extent.
       const readable=!all && z<.8;
       setScale(readable?Math.max(.85,Math.min(1,(pane.clientWidth-4)/width)):z);
-      move(readable?entryX*scale()-pane.clientWidth/2:0,0);
+      move(0,0);
+      if(readable)reveal(entry);
     }
     function reveal(node) {
       if(!node) return;
@@ -2644,7 +2645,8 @@ if (token || embedded) {
       stack=[...stack.slice(-11),{id:view.id,focus}];
       switchView(id,explicit ?? (linked.length===1 ? linked[0].id : null));
     }
-    if(stack.length && !(hierarchy?.owner && hierarchy.owner!==hierarchy.top)) tools.append(button("← Back",()=>{
+    const heading=element("div","","diagramHeading");
+    if(stack.length && !(hierarchy?.owner && hierarchy.owner!==hierarchy.top)) heading.append(button("← Back",()=>{
       const previous=stack.pop();
       switchView(previous.id,previous.focus);
     }));
@@ -2678,10 +2680,11 @@ if (token || embedded) {
     route.append(element("b",owner?hierarchy.path(owner):view.title));
     if(!hierarchy) route.append(locationLabel);
     if(hierarchy?.branches.size>1 && !directory?.partial) {
-      if(back) tools.append(button("← Back",back));
+      if(back) heading.append(button("← Back",back));
       viewActions.append(button(level===null?"Top level":"All levels",()=>changeLevel(level===null?undefined:null)));
     }
-    tools.append(route);
+    heading.append(route);
+    tools.append(heading);
     if(s.catalog?.catalogWarning) tools.append(element("small",s.catalog.catalogWarning+" · Check atlas.architecture.json","warn"));
     pageControls(s,catalog,hierarchy);
     const tabs=element("div","","switcher");
@@ -2944,9 +2947,9 @@ if (token || embedded) {
       sequence?view.elements.length:Math.min(3,view.elements.length);
     const single=owner && view.elements.length===1 && !view.edges.length &&
       (!hierarchy.total || hierarchy.total===1) && level!==null;
-    // Layered pairs have no horizontal arrows. A 32px gap between 182px
-    // cards keeps both visible at readable zoom in a narrow window.
-    const proposalPitch=embedded?344:directed && columns===2?214:300;
+    // Rust layers have no horizontal arrows. A 32px gap between 182px
+    // cards keeps two siblings visible at readable zoom in a narrow window.
+    const proposalPitch=embedded?344:directed?214:300;
     const pitch=single?396:view.kind==="class"?364:view.id==="review:model"?proposalPitch:266;
     const width=columns*pitch+20;
     const height=sequence?146+view.edges.length*80:24+(directed?rows.length:Math.ceil(view.elements.length/columns))*158;
@@ -3134,7 +3137,7 @@ if (token || embedded) {
     surface.append(footer);
     const chosen=cards.get(focus) || links.find(l=>l.b.dataset.key===focus);
     cameraObserver=camera(viewport,map,footer,width,height,positions.get(viewKey),
-      directed && rows[0].length===1 ? width/2 : 0,cards.get(tracked)?.b,hierarchy?step:null);
+      directed && rows[0].length===1 ? cards.get(rows[0][0].id).b : null,cards.get(tracked)?.b,hierarchy?step:null);
     if(!embedded)architecturePreview(surface,targets,savedContext,({row,b})=>{
       openQuestion=null;
       select(row,b.dataset.key);
