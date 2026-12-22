@@ -84,6 +84,7 @@ derived-snapshot-signatures = [
     "dep:ed25519-dalek",
 ]
 optional-parser-supervisor = [
+    "dep:windows-sys",
     "dep:getrandom",
     "dep:nix",
     "dep:rustix",
@@ -156,7 +157,7 @@ nix.workspace = true
 [target.'cfg(windows)'.dependencies]
 winapi-util = { workspace = true, optional = true }
 windows-permissions = { workspace = true, optional = true }
-windows-sys = { workspace = true, optional = true }
+windows-sys = { workspace = true, optional = true, features = ["Win32_System_JobObjects"] }
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 landlock = { workspace = true, optional = true }

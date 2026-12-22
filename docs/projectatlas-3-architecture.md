@@ -2390,6 +2390,36 @@ memory cost for optional grammars, and all accepted 0.3.26 behavior remains
 available. Version 0.4 does not add a generic multi-pack framework; a split is
 reconsidered only if a measured package, installation, or platform ceiling fails.
 
+#### Parser launch lifetime
+
+The Windows launch contract protects the interval before the supervisor
+receives a child handle. Each launch needs its own lifetime boundary so a
+parent exit also stops a suspended child. Existing admission limits and the
+worker's memory limits still apply. The session owns an accepted launch
+until shutdown. Other processes in the same shell are outside this boundary.
+
+The Windows handle list limits what the parser inherits. To keep another
+child from inheriting a parser pipe, ProjectAtlas excludes overlapping
+creation while the three endpoints are inheritable. A busy launch returns
+an error without waiting. The guard ends before any process wait. Embedders
+must use `projectatlas_core::process_creation::with_inherited_handles` for
+concurrent launches that inherit handles broadly. Independent libraries
+that bypass this guard can retain pipe handles.
+
+```mermaid
+flowchart TD
+    Start[Check stop and capacity] --> Guard[Set Windows job at creation]
+    Guard --> Create[Create owned child]
+    Create --> Accepted{Accepted in time?}
+    Accepted -->|Yes| Session[Transfer child and release capacity]
+    Accepted -->|No| Cleanup[Reap late child]
+    Cleanup --> Verified{Cleanup verified?}
+    Verified -->|Yes| Release[Release capacity]
+    Verified -->|No| Refuse[Record cleanup failure and refuse reuse]
+    Create -. Parent exits .-> Exit[Windows ends owned processes]
+    Exit --> Observe[Verify both output streams close]
+```
+
 #### CI Dependency-Layer Reuse And Clean Release Proof
 
 The full system-scale and agent-navigation campaigns sit outside automated

@@ -1,4 +1,7 @@
 //! Bounded process supervision for the separately shipped optional parser pack.
+//!
+//! On Windows, wrap competing launches with broad handle inheritance in
+//! [`projectatlas_core::process_creation::with_inherited_handles`] to avoid leaking parser pipes.
 
 use std::fs::{self, File, Metadata};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -7,7 +10,15 @@ use std::io::{self, Read, Write};
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+use std::process::Child;
+#[cfg(any(test, not(all(target_os = "windows", target_arch = "x86_64"))))]
+use std::process::Stdio;
+use std::process::{Command, ExitStatus};
+
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+#[path = "parser_supervisor/windows_launch.rs"]
+mod windows_launch;
 use std::sync::OnceLock;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use std::sync::atomic::AtomicU64;
@@ -16,6 +27,8 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime};
+#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+use windows_launch::Child;
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use crate::parser_linux_authority::{
@@ -169,10 +182,11 @@ static PROCESS_SPAWN_AFTER_RENDEZVOUS_TEST_HOOK: std::sync::Mutex<
 static PROCESS_SPAWN_AFTER_FINAL_CHECK_TEST_HOOK: std::sync::Mutex<
     Option<Box<dyn FnOnce() + Send>>,
 > = std::sync::Mutex::new(None);
-/// One-shot unit-test delay before owner-side unadmitted-child cleanup.
+/// One-shot cleanup barrier with an optional failing diagnostic drain.
 #[cfg(test)]
-static PROCESS_SPAWN_BEFORE_CLEANUP_TEST_HOOK: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>> =
-    std::sync::Mutex::new(None);
+static PROCESS_SPAWN_BEFORE_CLEANUP_TEST_HOOK: Mutex<
+    Option<Box<dyn FnOnce() -> Option<JoinHandle<Result<Vec<u8>, ParserIoThreadError>>> + Send>>,
+> = Mutex::new(None);
 /// Maximum bytes read from one kernel-owned Linux accounting record.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 const LINUX_MEMORY_RECORD_MAX_BYTES: u64 = 64 * 1024;
@@ -1140,30 +1154,31 @@ impl Drop for UnadmittedChild {
         let Some(mut child) = self.child.take() else {
             return;
         };
+        #[cfg(not(test))]
+        let diagnostic = None;
         #[cfg(test)]
-        if let Ok(mut slot) = PROCESS_SPAWN_BEFORE_CLEANUP_TEST_HOOK.lock()
-            && let Some(hook) = slot.take()
-        {
-            hook();
-        }
-        if let Err(error) = cleanup_partial_launch(&mut child, Vec::new(), None, None, None) {
-            record_process_spawn_cleanup_failure(&error);
-        }
+        let diagnostic = PROCESS_SPAWN_BEFORE_CLEANUP_TEST_HOOK
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+            .and_then(|hook| hook());
+        // The shared partial-launch path records failure before this lease is released.
+        let _cleanup = cleanup_partial_launch(&mut child, Vec::new(), diagnostic, None, None);
     }
 }
 
-/// Preserve the first late cleanup failure for every later launch attempt.
+/// Preserve the first incomplete launch cleanup failure for every later attempt.
 fn record_process_spawn_cleanup_failure(error: &ParserSupervisorError) {
     if let Ok(mut slot) = PROCESS_SPAWN_CLEANUP_FAILURE.lock()
         && slot.is_none()
     {
         *slot = Some(bounded_message(format!(
-            "late optional-parser process cleanup failed: {error}"
+            "optional-parser process cleanup failed: {error}"
         )));
     }
 }
 
-/// Reject new launches after a late cleanup failure has made process ownership uncertain.
+/// Reject new launches when previous cleanup could not confirm process ownership.
 fn require_process_spawn_cleanup_health() -> Result<(), ParserSupervisorError> {
     let slot = PROCESS_SPAWN_CLEANUP_FAILURE.lock().map_err(|_poisoned| {
         ParserSupervisorError::IoThread {
@@ -1179,9 +1194,10 @@ fn require_process_spawn_cleanup_health() -> Result<(), ParserSupervisorError> {
     Ok(())
 }
 
-/// Run one potentially blocking `Command::spawn` without retaining the bounded caller.
+/// Run one potentially blocking process creation without retaining the bounded caller.
 fn run_bounded_process_spawn(
     command: Command,
+    diagnostics: io::PipeWriter,
     absolute_deadline: Instant,
     last_progress: Instant,
     no_progress_timeout: Duration,
@@ -1193,7 +1209,10 @@ fn run_bounded_process_spawn(
         last_progress,
         no_progress_timeout,
         cancellation,
-        |mut command| command.spawn(),
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        move |command| windows_launch::spawn(&command, diagnostics),
+        #[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
+        move |mut command| command.stderr(Stdio::from(diagnostics)).spawn(),
     )
 }
 
@@ -1213,8 +1232,9 @@ fn run_bounded_process_spawn_with(
         no_progress_timeout,
         cancellation,
     )?;
-    require_process_spawn_cleanup_health()?;
     let lease = ProcessSpawnLease::acquire()?;
+    // A previous owner can record a cleanup failure immediately before releasing its lease.
+    require_process_spawn_cleanup_health()?;
     let program = PathBuf::from(command.get_program());
     let (ready_sender, ready_receiver) = mpsc::sync_channel(1);
     let (rendezvous_sender, rendezvous_receiver) = mpsc::sync_channel(0);
@@ -2356,7 +2376,7 @@ fn read_one_frame(input: &mut impl Read) -> Result<Option<Vec<u8>>, ParserIoThre
 
 /// Own worker stdout and fence every complete or failed frame through the diagnostic pipe.
 fn frame_reader_loop(
-    mut stdout: ChildStdout,
+    mut stdout: impl Read,
     mut diagnostic_fence_writer: impl Write,
     diagnostic_fence: DiagnosticFence,
     events: &SyncSender<FrameReaderEvent>,
@@ -3207,7 +3227,7 @@ impl ResidentParserSession {
         absolute_deadline: Instant,
         no_progress_timeout: Duration,
         cancellation: &IndexCancellation,
-        mut command: Command,
+        command: Command,
     ) -> Result<Self, ParserSupervisorError> {
         let _ = memory_limits;
         poll_stop(
@@ -3231,11 +3251,11 @@ impl ResidentParserSession {
                 message: source.to_string(),
             }
         })?;
-        command.stderr(Stdio::from(child_diagnostic_writer));
         #[cfg(debug_assertions)]
         invoke_pre_spawn_test_hook()?;
         let mut child = run_bounded_process_spawn(
             command,
+            child_diagnostic_writer,
             absolute_deadline,
             last_progress,
             no_progress_timeout,
@@ -4437,9 +4457,6 @@ fn platform_command(
     launch: &VerifiedParserPackLaunch,
     memory_limits: ParserMemoryLimits,
 ) -> Result<Command, ParserSupervisorError> {
-    use std::os::windows::process::CommandExt;
-
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     if launch.platform != PackPlatform::WindowsX86_64 {
         return Err(ParserSupervisorError::PayloadMismatch {
             path: launch.pack_root.clone(),
@@ -4462,11 +4479,7 @@ fn platform_command(
         .arg("--job-memory-bytes")
         .arg(memory_limits.process_tree_bytes.to_string())
         .current_dir(&launch.pack_root)
-        .env_clear()
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .creation_flags(CREATE_NO_WINDOW);
+        .env_clear();
     Ok(command)
 }
 
@@ -4829,9 +4842,11 @@ fn cleanup_partial_launch(
     if failures.is_empty() {
         Ok(())
     } else {
-        Err(ParserSupervisorError::Cleanup {
+        let error = ParserSupervisorError::Cleanup {
             message: bounded_message(failures.join("; ")),
-        })
+        };
+        record_process_spawn_cleanup_failure(&error);
+        Err(error)
     }
 }
 
@@ -5461,12 +5476,6 @@ pub(crate) fn run_adversarial_process_suite(peer: &Path) -> io::Result<()> {
 
             command.process_group(0);
         }
-        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
-        {
-            use std::os::windows::process::CommandExt;
-
-            command.creation_flags(0x0800_0000);
-        }
         Ok(command)
     }
 
@@ -5946,6 +5955,10 @@ pub(crate) fn run_adversarial_process_suite(peer: &Path) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(all(test, target_os = "windows", target_arch = "x86_64"))]
+#[path = "parser_supervisor/windows_tests.rs"]
+mod windows_tests;
+
 #[cfg(test)]
 mod tests {
     //! Protect bounded framing, backpressure, stop polling, and response identity.
@@ -5960,10 +5973,17 @@ mod tests {
 
     use super::*;
 
+    /// Adapt externally launched test peers to the process handle used by the supervisor.
+    fn fixture_child(child: std::process::Child) -> Child {
+        #[cfg(all(target_os = "windows", target_arch = "x86_64"))]
+        let child = child.into();
+        child
+    }
+
     /// Serializes tests that deliberately hold the process-wide artifact-I/O lease.
     static ARTIFACT_IO_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     /// Serializes the one test that deliberately blocks process creation.
-    static PROCESS_SPAWN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(super) static PROCESS_SPAWN_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     /// Marks the subprocess branch of the blocked-spawn ownership test.
     const PROCESS_SPAWN_CHILD_ENV: &str = "PROJECTATLAS_PROCESS_SPAWN_CHILD";
     /// File written only if an abandoned child survives its mandatory cleanup.
@@ -5988,11 +6008,13 @@ mod tests {
             for slot in [
                 &PROCESS_SPAWN_AFTER_RENDEZVOUS_TEST_HOOK,
                 &PROCESS_SPAWN_AFTER_FINAL_CHECK_TEST_HOOK,
-                &PROCESS_SPAWN_BEFORE_CLEANUP_TEST_HOOK,
             ] {
                 if let Ok(mut hook) = slot.lock() {
                     *hook = None;
                 }
+            }
+            if let Ok(mut slot) = PROCESS_SPAWN_BEFORE_CLEANUP_TEST_HOOK.lock() {
+                *slot = None;
             }
         }
     }
@@ -6461,8 +6483,80 @@ mod tests {
             ))
             .into());
         }
-        if invoked.load(Ordering::Acquire) {
-            return Err(io::Error::other("stopped process launch invoked spawn").into());
+        let invocation = Arc::clone(&invoked);
+        let expired = run_bounded_process_spawn_with(
+            Command::new(std::env::current_exe()?),
+            started,
+            started,
+            Duration::from_secs(1),
+            &IndexCancellation::new(),
+            move |_command| {
+                invocation.store(true, Ordering::Release);
+                Err(io::Error::other("expired launch invoked spawn"))
+            },
+        );
+        if !matches!(
+            expired,
+            Err(ParserSupervisorError::DeadlineExceeded {
+                phase: PROCESS_LAUNCH_PHASE
+            })
+        ) || invoked.load(Ordering::Acquire)
+        {
+            return Err(io::Error::other(
+                "stopped or expired launch reached spawn or lost its cause",
+            )
+            .into());
+        }
+        drop(ProcessSpawnLease::acquire()?);
+        Ok(())
+    }
+
+    #[test]
+    fn partial_cleanup_retains_the_original_deadline_and_blocks_reuse()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let _guard = PROCESS_SPAWN_TEST_LOCK
+            .lock()
+            .map_err(|_poisoned| io::Error::other("process-spawn test lock is poisoned"))?;
+        let _reset = ProcessSpawnCleanupFailureReset;
+        require_process_spawn_cleanup_health()?;
+        let mut child = fixture_child(
+            Command::new(std::env::current_exe()?)
+                .args([
+                    "--exact",
+                    "parser_supervisor::tests::blocked_process_spawn_child_fixture",
+                ])
+                .env(PROCESS_SPAWN_CHILD_ENV, "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?,
+        );
+        let diagnostic = thread::spawn(|| {
+            Err(ParserIoThreadError::Stream {
+                operation: "cleanup drain",
+                source: io::Error::other("injected diagnostic failure"),
+            })
+        });
+        let error = attach_cleanup(
+            ParserSupervisorError::DeadlineExceeded {
+                phase: PROCESS_LAUNCH_PHASE,
+            },
+            cleanup_partial_launch(&mut child, Vec::new(), Some(diagnostic), None, None),
+        );
+        let ParserSupervisorError::OperationAndCleanup { operation, cleanup } = error else {
+            return Err(io::Error::other("missing combined failure").into());
+        };
+        if !matches!(
+            *operation,
+            ParserSupervisorError::DeadlineExceeded {
+                phase: PROCESS_LAUNCH_PHASE
+            }
+        ) || !cleanup.to_string().contains("injected diagnostic failure")
+            || !matches!(require_process_spawn_cleanup_health(), Err(ParserSupervisorError::Cleanup { message }) if message.contains("injected diagnostic failure"))
+        {
+            return Err(
+                io::Error::other("partial cleanup lost original error or allowed reuse").into(),
+            );
         }
         Ok(())
     }
@@ -6475,9 +6569,60 @@ mod tests {
             .map_err(|_poisoned| io::Error::other("process-spawn test lock is poisoned"))?;
         require_process_spawn_cleanup_health()?;
         let _reset = ProcessSpawnCleanupFailureReset;
-        record_process_spawn_cleanup_failure(&ParserSupervisorError::Cleanup {
-            message: "injected cleanup failure".to_owned(),
-        });
+        let _hooks = ProcessSpawnTestHookReset;
+        *PROCESS_SPAWN_BEFORE_CLEANUP_TEST_HOOK
+            .lock()
+            .map_err(|_poisoned| io::Error::other("cleanup hook lock is poisoned"))? =
+            Some(Box::new(|| {
+                Some(thread::spawn(|| {
+                    Err(ParserIoThreadError::Stream {
+                        operation: "late drain",
+                        source: io::Error::other("injected cleanup failure"),
+                    })
+                }))
+            }));
+        let (release, delayed) = mpsc::sync_channel(1);
+        let mut command = Command::new(std::env::current_exe()?);
+        command
+            .args([
+                "--exact",
+                "parser_supervisor::tests::blocked_process_spawn_child_fixture",
+            ])
+            .env(PROCESS_SPAWN_CHILD_ENV, "1")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        let start = Instant::now();
+        let original = run_bounded_process_spawn_with(
+            command,
+            start + Duration::from_millis(100),
+            start,
+            Duration::from_secs(5),
+            &IndexCancellation::new(),
+            move |mut command| {
+                delayed
+                    .recv_timeout(Duration::from_secs(5))
+                    .map_err(io::Error::other)?;
+                command.spawn().map(fixture_child)
+            },
+        );
+        if !matches!(
+            original,
+            Err(ParserSupervisorError::DeadlineExceeded {
+                phase: PROCESS_LAUNCH_PHASE
+            })
+        ) || ProcessSpawnLease::acquire().is_ok()
+        {
+            return Err(
+                io::Error::other("delayed spawn did not retain the slot across timeout").into(),
+            );
+        }
+        require_process_spawn_cleanup_health()?;
+        release.send(())?;
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while PROCESS_SPAWN_ACTIVE.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(SUPERVISOR_POLL_INTERVAL);
+        }
         let invoked = Arc::new(AtomicBool::new(false));
         let spawn_invoked = Arc::clone(&invoked);
         let cancellation = IndexCancellation::new();
@@ -6556,7 +6701,7 @@ mod tests {
                     release_receiver
                         .recv()
                         .map_err(|_closed| io::Error::other("spawn release sender closed"))?;
-                    Ok(child)
+                    Ok(fixture_child(child))
                 },
             );
             let _send = result_sender.send(result);
@@ -6646,6 +6791,7 @@ mod tests {
                 let thread_name = thread::current().name().unwrap_or("unnamed").to_owned();
                 let _entered = cleanup_entered_sender.send(thread_name);
                 let _release = release_cleanup_receiver.recv();
+                None
             }));
 
         let (pid_sender, pid_receiver) = mpsc::sync_channel(1);
@@ -6665,7 +6811,7 @@ mod tests {
                     pid_sender
                         .send(child.id())
                         .map_err(|_closed| io::Error::other("spawn PID receiver closed"))?;
-                    Ok(child)
+                    Ok(fixture_child(child))
                 },
             );
             let _send = result_sender.send(result);
@@ -6802,7 +6948,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;
         let completed = temp.path().join("partial-launch-child-completed");
-        let mut child = Command::new(std::env::current_exe()?)
+        let child = Command::new(std::env::current_exe()?)
             .arg("--exact")
             .arg("parser_supervisor::tests::blocked_process_spawn_child_fixture")
             .arg("--nocapture")
@@ -6813,6 +6959,7 @@ mod tests {
             .stderr(Stdio::null())
             .spawn()?;
 
+        let mut child = fixture_child(child);
         let (frame_sender, frame_events) = mpsc::sync_channel(1);
         let (frame_entered_sender, frame_entered_receiver) = mpsc::sync_channel(1);
         let frame_handle = thread::spawn(move || {
@@ -7302,7 +7449,7 @@ mod tests {
                 "set /p _= & exit /B {PARSER_WINDOWS_BROKER_MEMORY_LIMIT_EXIT_CODE}"
             ))
             .stdin(Stdio::piped());
-        let mut memory_exit = memory_command.spawn()?;
+        let mut memory_exit = fixture_child(memory_command.spawn()?);
         let mut memory_input = memory_exit
             .stdin
             .take()
@@ -7361,6 +7508,7 @@ mod tests {
             .args(["/D", "/C", "exit", "125"])
             .spawn()?;
         ordinary_exit.wait()?;
+        let mut ordinary_exit = fixture_child(ordinary_exit);
         let ordinary_diagnostic_result = diagnostic_failure_after_exit_observation(
             &mut ordinary_exit,
             "request response",
@@ -7404,10 +7552,11 @@ mod tests {
     #[test]
     fn stalled_windows_broker_has_a_bounded_diagnostic_exit_grace()
     -> Result<(), Box<dyn std::error::Error>> {
-        let mut broker = Command::new("cmd.exe")
+        let broker = Command::new("cmd.exe")
             .args(["/D", "/C", "set /p _="])
             .stdin(Stdio::piped())
             .spawn()?;
+        let mut broker = fixture_child(broker);
         let capture = WorkerDiagnostic::default();
         capture.append(b"unexpected worker diagnostic");
         let failure = ParserIoThreadError::UnexpectedDiagnostic {
@@ -7426,7 +7575,10 @@ mod tests {
         );
         let elapsed = started.elapsed();
         broker.kill()?;
-        broker.wait()?;
+        require_test(
+            wait_for_observed_exit(&mut broker, SUPERVISOR_CLEANUP_TIMEOUT)?.is_some(),
+            "broker was not reaped",
+        )?;
         require_test(
             matches!(result, ParserSupervisorError::UnexpectedDiagnostic { .. })
                 && elapsed < Duration::from_secs(4),

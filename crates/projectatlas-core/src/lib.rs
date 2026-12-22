@@ -9,6 +9,7 @@ pub mod memory;
 pub mod optional_parser_pack;
 pub mod optional_parser_protocol;
 pub mod outline;
+pub mod process_creation;
 pub mod project_root;
 pub mod relation_capabilities;
 pub mod support_catalog;
