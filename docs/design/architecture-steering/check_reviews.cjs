@@ -209,6 +209,16 @@ async function check(){
     await button(page,"Back to details").click();
     console.log("Verified private component and edge questions, late replies and cancellation");
   }
+  // Only the visible browser can renew the paired window. Observe its next
+  // heartbeat after confirming the model, then send the highlight once.
+  async function readyToHighlight(page,model,window) {
+    await checkout.currentModel(page,model);
+    await page.waitForResponse(async response=>{
+      if(!response.ok() || !response.url().endsWith("/api"))return false;
+      const request=response.request().postDataJSON();
+      return request.op==="reviews" && request.action==="status" && (await response.json()).window===window;
+    });
+  }
   async function checkConnection(lane) {
     const {pair,command,observe}=guidance(lane);
     const [page,other]=tabs;
@@ -229,6 +239,7 @@ async function check(){
     assert.equal(command(window,{...navigation,subject:selection.subject,revision:selection.revision}),null);
     assert.equal(command(window,{...navigation,subject:"inventory"}),null);
     const before=await Promise.all(tabs.map(camera));
+    await readyToHighlight(page,model,window);
     const receipt=command(window,navigation);
     assert.deepEqual(receipt,{window,navigation,rendered:true});
     assert.equal(await orders.getAttribute("aria-pressed"),"true");
@@ -294,6 +305,7 @@ async function check(){
     assert.equal(command(guide,{...nav,model:"old"}),null);
     const outline=()=>page.locator('[data-key="@reference"]').evaluate(el=>getComputedStyle(el).outlineColor);
     const selectedColor=await outline();
+    await readyToHighlight(page,model,guide);
     const receipt=command(guide,nav);
     assert.deepEqual(receipt,{window:guide,navigation:nav,rendered:true});
     assert.deepEqual(command(guide,nav),receipt);
@@ -628,10 +640,10 @@ async function check(){
     const claim=request(inspect(),"claim-again",{action:"claim"});
     const revoked=await share(page,grant);
     await server.revoke(revoked.window);
-    await assert.rejects(agent.review(revoked.window,claim));
+    await assert.rejects(agent.review(revoked.window,claim),{status:403});
     await close();
     const claiming=await share(page,grant);
-    await assert.rejects(server.verify(claiming.window,claim));
+    await assert.rejects(server.verify(claiming.window,claim),{status:403});
     const receipt=await agent.review(claiming.window,claim);
     assert.deepEqual(receipt,await agent.review(claiming.window,claim));
     await visible("In review · r"+receipt.revision);
@@ -640,15 +652,17 @@ async function check(){
     await lane.observe({sequence:++sequence,status:"active",file:"payments.cjs",current:"Review results",open:[]});
     const assessing=await share(page,grant);
     await assert.rejects(agent.review(assessing.window,request(holding,"decide-self",
-      {action:"decide",disposition:"accept",reason:"private-judgment"})));
+      {action:"decide",disposition:"accept",reason:"private-judgment"})),{status:409});
+    await checkout.currentModel(page,assessing.model);
     await agent.review(assessing.window,request(holding,"assess-again",report("Orders accepts blank input")));
     await visible("Orders accepts blank input");
     await close();
     const tests=["orders.test.cjs","payments.test.cjs"];
     const checkTest=file=>spawnSync(process.execPath,[file],{cwd,timeout:5000}).status;
     assert.deepEqual(tests.map(checkTest),[1,0]);
+    const pendingChecks=inspect();
     const failed=await share(page,{role:"verifier"});
-    await server.verify(failed.window,request(inspect(),"failed",{action:"verify",tests,passed:false,summary:"Orders failed the blank example"}));
+    await server.verify(failed.window,request(pendingChecks,"failed",{action:"verify",tests,passed:false,summary:"Orders failed the blank example"}));
     await visible("Orders failed the blank example");
     await ctl("tag-dry").filter({hasText:"Failed"}).waitFor();
     await count(1);
@@ -666,7 +680,8 @@ async function check(){
     const accepted=inspect();
     const verifying=await share(page,{role:"verifier"});
     const result={action:"verify",tests,passed:true,summary:"Both contract tests passed"};
-    await assert.rejects(server.verify(verifying.window,request(accepted,"partial",{...result,tests:tests.slice(1)})));
+    await assert.rejects(server.verify(verifying.window,request(accepted,"partial",{...result,tests:tests.slice(1)})),{status:409});
+    await checkout.currentModel(page,verifying.model);
     const verified=await server.verify(verifying.window,request(accepted,"verified",result));
     await visible("Verified · r"+verified.revision);
     await count(0);

@@ -410,8 +410,8 @@ impl Windows {
                 {
                     return Err(wrong_checkout());
                 }
-                row.guide(checkout, Some(bearer), navigation.is_some())?;
-                if let Some(nav) = navigation {
+                // Reject a different target before doing source I/O under the window lock.
+                if let Some(nav) = &navigation {
                     let (subject, revision) = row
                         .context
                         .connection
@@ -425,6 +425,9 @@ impl Windows {
                     {
                         return Err(wrong_checkout());
                     }
+                }
+                row.guide(checkout, Some(bearer), navigation.is_some())?;
+                if let Some(nav) = navigation {
                     let message = row.highlight.get_or_insert_with(|| Highlight {
                         id: nav.request_id.clone(),
                         until: Instant::now() + Duration::from_secs(4),
