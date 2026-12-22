@@ -2392,18 +2392,19 @@ reconsidered only if a measured package, installation, or platform ceiling fails
 
 #### Parser launch lifetime
 
-The Windows launch contract protects the interval before the supervisor
+The [Windows launch contract for #871](https://github.com/styler-ai/ProjectAtlas/issues/871)
+sets the requirements for RC2. Protection must begin before the supervisor
 receives a child handle. Each launch needs its own lifetime boundary so a
-parent exit also stops a suspended child. Existing admission limits and the
-worker's memory limits still apply. The session owns an accepted launch
-until shutdown. Other processes in the same shell are outside this boundary.
+parent exit also stops a suspended child. Keep the existing admission and
+worker memory limits. The session must own an accepted launch until
+shutdown. Other processes in the same shell must remain outside this boundary.
 
 The Windows handle list limits what the parser inherits. To keep another
-child from inheriting a parser pipe, ProjectAtlas excludes overlapping
-creation while the three endpoints are inheritable. A busy launch returns
-an error without waiting. The guard ends before any process wait. Embedders
-must use `projectatlas_core::process_creation::with_inherited_handles` for
-concurrent launches that inherit handles broadly. Independent libraries
+child from inheriting a parser pipe, exclude overlapping creation while the
+three endpoints are inheritable. Return a busy error without waiting and
+release the guard before any process wait. The contract calls for an
+embedding API, `projectatlas_core::process_creation::with_inherited_handles`,
+for concurrent launches that inherit handles broadly. Independent libraries
 that bypass this guard can retain pipe handles.
 
 ```mermaid
