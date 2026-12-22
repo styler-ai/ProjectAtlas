@@ -129,6 +129,12 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **THEN** preserve selection, history, filters, presets and direction. Support Auto, Always and Off arrows, bounded expansion, exact source, analytics, partial coverage and accessible fallback.
 - **AND** search and sort the loaded list by source, target or relation. Keep the sample boundary visible and page through it without changing checkout, requesting new data or losing the selected evidence. Only a separate continuation reads a new graph page. Keep the active filter and insertion point across a live update. Stopping Follow in List restores both the previous list scroll position and graph camera.
 
+#### Scenario: Reach dense graph controls at narrow widths
+
+- **WHEN** a reader opens the default 2D Network at 420 px with a full sample
+- **THEN** preserve every file and its evidence. Keep targets at least 24 CSS pixels across or provide equivalent spacing. Stop zooming out at Fit in the 2D Network. Keep 3D depth and let the reader select overlapping files by keyboard in List.
+- **AND** keep one banner in standalone and integrated views. Include the visible label in the accessible name of each tab and health check, including the displayed count or status.
+
 #### Scenario: Explore a four-hop call path
 
 - **WHEN** a reader focuses a declaration or document and chooses four hops

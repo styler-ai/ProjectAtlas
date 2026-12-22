@@ -492,7 +492,8 @@ async function check(){
       assert.ok(await choice.evaluate(b=>document.activeElement===b));
     };
     const topic=await ctl("tag-dry").getAttribute("aria-label");
-    assert.match(topic,/DRY, 1 open, 1 assessed, 1 pending, Impact 1 high, Confidence 1 reproduced, Last check .+/);
+    assert.ok(topic.replace(",","").startsWith(await ctl("tag-dry").textContent()));
+    assert.match(topic,/DRY, 1 open · Pending, 1 assessed, 1 pending, Impact 1 high, Confidence 1 reproduced, Last check .+/);
     await ctl("tag-dry").press("Enter");
     await selected("tag-dry");
     const liveCount=await announcements.textContent();

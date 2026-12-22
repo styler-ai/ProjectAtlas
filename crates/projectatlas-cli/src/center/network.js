@@ -360,20 +360,32 @@ function drawNetwork({files,links,truncated},camera,actions) {
       positions[id].cx=(col-(count-1)/2)*Math.min(48,(w-32)/count);
       positions[id].cy=h/2-reserve+(Math.floor(index/columns)+.5)*reserve/Math.ceil(isolated.length/columns);
     });
-    // Resolve collisions before applying the 2D camera. Keep the 3D projection
-    // intact so that users can orbit around objects at different depths.
-    if(!camera.orbit)for(let pass=0;pass<14;pass++){
-      for(const i of visible)for(const j of visible){
-        if(j>=i)break;
-        const a=positions[i],b=positions[j],dx=b.cx-a.cx,dy=b.cy-a.cy;
-        const gap=Math.max(26,a.r+b.r+18)*density+7;
-        if(Math.abs(dx)>=gap || Math.abs(dy)>=gap)continue;
-        const distance=Math.hypot(dx,dy);
-        if(distance>=gap || distance===0)continue;
-        const k=.5*(gap-distance)/distance;
-        a.cx-=dx*k;a.cy-=dy*k;b.cx+=dx*k;b.cy+=dy*k;
+    // Leave room for each 28px button at Fit, independent of its dot.
+    // 3D preserves depth and offers the same files in List.
+    if(!camera.orbit){
+      camera.zoom=Math.max(1,camera.zoom);
+      const inset=(v,span)=>Math.max(16-span/2,Math.min(span/2-16,v));
+      for(let pass=0;pass<48;pass++){
+        let crowded=false;
+        for(const i of visible)for(const j of visible){
+          if(j>=i)break;
+          const a=positions[i],b=positions[j];
+          const dy=b.cy-a.cy,dx=b.cx-a.cx || (dy?0:1);
+          const gap=Math.max(32,(a.r+b.r+18)*density+7);
+          const distance=Math.max(Math.abs(dx),Math.abs(dy));
+          if(distance>=gap)continue;
+          const k=.5*(gap-distance)/distance;
+          a.cx-=dx*k;a.cy-=dy*k;b.cx+=dx*k;b.cy+=dy*k;
+          if(distance<29)crowded=true;
+        }
+        for(const i of visible){
+          const p=positions[i];
+          p.cx=inset(p.cx,w);p.cy=inset(p.cy,h);
+        }
+        if(!crowded)break;
       }
     }
+    minus.disabled=camera.zoom<=(camera.orbit ? .35 : 1);
     positions.forEach((point,i)=>{
       const {r}=point;
       const cx=point.cx=point.cx*camera.zoom+w/2+camera.x,cy=point.cy=point.cy*camera.zoom+h/2+camera.y;

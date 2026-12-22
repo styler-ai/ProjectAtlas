@@ -115,7 +115,7 @@ footer button+button{margin-left:0}
   .networkEdge>*{display:inline-block;max-width:100%}
   .networkEdge small{margin-inline:8px}
 }
-@media(max-width:580px){.networkPlot{height:53vh}#networkTools select{max-width:47%;flex:1 1 105px}}
+@media(max-width:580px){.networkPlot{height:max(440px,53vh)}#networkTools select{max-width:47%;flex:1 1 105px}}
 
 .focusPlot .networkFile{background:none;border:none;box-shadow:none;padding:0;min-height:28px}
 .focusPlot .networkFile.focus::before{outline:2px solid var(--mint);outline-offset:4px}

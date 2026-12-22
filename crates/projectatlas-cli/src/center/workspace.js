@@ -272,10 +272,13 @@ if (token || embedded) {
     });
     document.body.classList.add("center");
     nav.hidden = byId("bar").hidden = false;
+    // Standalone Graph owns its banner. Inside the Center it describes the graph.
+    const graph=byId("graphShell");
+    graph.querySelector("main").prepend(graph.querySelector("header"));
     pages.forEach((name,i)=>{
       const b=button("",()=>show(i),"tab");
       b.setAttribute("aria-label",name);
-      b.append(element("span",name,"full"),element("span",["Overview","Architecture","Graph","Tokens","Monitor"][i],"short"));
+      b.append(element("span",name,"full"),element("span",["Overview","Architecture","Graph","Savings","Monitor"][i],"short"));
       nav.append(b);
     });
     nav.append(outline,rail);
@@ -1077,11 +1080,11 @@ if (token || embedded) {
             bucket.baseline_kind.replaceAll("_"," ")+" · "+bucket.confidence));
         info.append(extra);
       }
-      function dayButton(day,text,cls) {
+      function dayButton(day,text,cls,label=text) {
         const b=button(text,()=>select(day),cls);
         b.dataset.period=day.period;
         b.title=day.period+" · "+gross(day)+" · "+pct(day.rate)+" · "+callCount(day.calls);
-        b.setAttribute("aria-label",b.title);
+        b.setAttribute("aria-label",[label,b.title].filter(Boolean).join(" · "));
         return b;
       }
       function draw() {
@@ -1170,9 +1173,11 @@ if (token || embedded) {
       let path="",connect=false,split=false,net=false;
       for(const [index,key] of dates.entries()) {
         const day=history.get(key),n=value(day);
-        const b=day?dayButton(day,"","day"):element("div","","day gap");
+        const caption=week || index%7===0?date(key,week?{weekday:"short"}:{month:"numeric",day:"numeric"}):"";
+        const label=week && n!=null?caption+" "+compact(n):caption;
+        const b=day?dayButton(day,"","day",label):element("div","","day gap");
         chart.append(b);
-        if(week || index%7===0) b.append(element("span",date(key,week?{weekday:"short"}:{month:"numeric",day:"numeric"}),"dayLabel"));
+        if(caption) b.append(element("span",caption+" ","dayLabel"));
         if(n==null) {
           connect=false;
           continue;
@@ -1649,6 +1654,7 @@ if (token || embedded) {
     footer.addEventListener("click",event=>{if(!event.target.closest(".ask"))stopFollowing();},true);
     pane.addEventListener("click",stopFollowing);
     footer.append(percent,button("−",()=>zoom(scale()/1.2)),button("+",()=>zoom(scale()*1.2)),button("Fit",overview));
+    pane.setAttribute("role","region");
     pane.setAttribute("aria-label",(step?"Components. Scroll up over a component to open it and down to return.":"Diagram. Wheel over an item to zoom.")+
       " Drag the background to pan. Plus and minus zoom, arrows scroll and zero fits.");
     pane.addEventListener("wheel",e=>{

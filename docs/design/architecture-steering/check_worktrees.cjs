@@ -687,6 +687,8 @@ async function check(){
       assert.equal(label,await page.evaluate(rate=>
         rate.toLocaleString(undefined,{style:"percent",maximumFractionDigits:1}),savings_rate));
       assert.equal(await row.locator("td").nth(4).textContent(),label);
+      const date=row.getByRole("button");
+      assert.ok((await date.getAttribute("aria-label")).includes(await date.innerText()));
     }
     await range.selectOption("30d");
     await page.waitForFunction(()=>document.querySelectorAll(".daily .day").length===30);
@@ -710,6 +712,7 @@ async function check(){
     const day=page.locator(".daily button[aria-pressed=true]");
     await day.focus();
     const selectedDay=await day.getAttribute("data-period");
+    assert.ok((await day.getAttribute("aria-label")).includes(await day.locator(".dayLabel").innerText()));
     record(other);
     // Neither tab may rely on a CLI report to import this event.
     await Promise.all([calls,peerCalls].map(row=>row.getByText("4",{exact:true}).waitFor({timeout:5000})));

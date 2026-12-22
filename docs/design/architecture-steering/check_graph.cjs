@@ -113,6 +113,51 @@ async function checkUsage(executable,browser) {
     assert.ok(await search.evaluate(el=>document.activeElement===el && el.selectionStart===5),
       "live publication stole keyboard focus or moved the insertion point");
     assert.equal(await search.inputValue(),"helper");
+    await service.close();
+    service=null;
+    // Fill one network page with a connected ring and the three source files above.
+    for(let i=0;i<93;i++) writeFileSync(join(cwd,"note-"+i+".md"),"[Next](note-"+((i+1)%93)+".md)\n");
+    execFileSync(executable,["scan"],options);
+    service=startLocal(executable,["center"],options);
+    await page.setViewportSize({width:420,height:800});
+    await page.goto(await service.link(10000));
+    await button("Code & Docs Graph").click();
+    const files=page.locator(".networkPlot .networkFile");
+    await files.nth(95).waitFor();
+    await button("Fit").click();
+    const hitTargets=async()=>files.evaluateAll(nodes=>{
+      const plot=nodes[0].parentElement.getBoundingClientRect();
+      const boxes=nodes.map(node=>node.getBoundingClientRect());
+      const inside=boxes.every(b=>b.left>=plot.left && b.top>=plot.top && b.right<=plot.right && b.bottom<=plot.bottom);
+      let closest=Infinity,pair=[];
+      boxes.forEach((b,i)=>boxes.slice(0,i).forEach((a,j)=>{
+        const gap=Math.max(a.left-b.right,b.left-a.right,a.top-b.bottom,b.top-a.bottom);
+        if(gap<closest){closest=gap;pair=[i,j];}
+      }));
+      return {inside,closest,pair};
+    });
+    const fit=await hitTargets();
+    assert.ok(fit.inside && fit.closest>=0,JSON.stringify(fit));
+    const plot=page.locator(".networkPlot");
+    for(let i=0;i<4;i++)await plot.dispatchEvent("wheel",{deltaY:100});
+    assert.deepEqual(await hitTargets(),fit);
+    for(const i of fit.pair){
+      const target=files.nth(i);
+      await target.click();
+      assert.equal(await target.getAttribute("aria-pressed"),"true");
+    }
+    await button("3D").click();
+    await button("Zoom out").click();
+    await button("List view").click();
+    await search.fill("note-91.md");
+    await page.locator(".networkFileRow").filter({hasText:"note-91.md"}).press("Enter");
+    await button("Graph view").click();
+    await page.locator('.networkFile[title="note-91.md"][aria-pressed=true]').waitFor();
+    await button("2D").click();
+    assert.deepEqual(await hitTargets(),fit);
+    assert.equal(await page.getByRole("banner").count(),1);
+    for(const tab of await page.locator("nav .tab").all())
+      assert.ok((await tab.getAttribute("aria-label")).includes(await tab.innerText()));
   } finally {
     await page.close();
     await service?.close();
@@ -152,6 +197,7 @@ async function check() {
     page.on("pageerror", e => errors.push(e.message));
     await page.goto(url);
     assert.equal(new URL(page.url()).hash,"");
+    assert.equal(await page.getByRole("banner").count(),1);
     const button = name => page.getByRole("button",{name});
     const search = page.getByLabel("File or purpose");
     await button(/index.ts.*Start the reader/).waitFor();

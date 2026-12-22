@@ -197,7 +197,8 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
     }
     const status=!row?(report.partial?"Partial":active.length?"No match":"Unchecked"):!row.checked?"Unclassified":row.stale?"Stale":row.failed?"Failed":row.pending?"Pending":report.partial?"Partial":"";
     const count=row?.checked && (row.open || !status)?String(row.open):"";
-    b.append(track,element("span",[count,status].filter(Boolean).join(" · ")));
+    const value=[count && count+" open",status].filter(Boolean).join(" · ");
+    b.append(" ",track,element("span",value));
     const entry=entries.insertRow();
     const jump=control(name(tag),"breakdown-"+tag,pick,"choice");
     jump.setAttribute("aria-pressed",b.getAttribute("aria-pressed"));
@@ -209,7 +210,7 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
     const latest=row && new Date(row.latest*1000).toLocaleString();
     const details=[checks,report.partial && row && "Partial coverage",impact && "Impact "+impact,
       confidence && "Confidence "+confidence,latest && "Last check "+latest].filter(Boolean);
-    const description=[name(tag),count && count+" open",...details].filter(Boolean).join(", ");
+    const description=[name(tag),value,...(row?details:[])].filter(Boolean).join(", ");
     b.title=description;
     for(const choice of [jump,b]) choice.setAttribute("aria-label",description);
     entry.insertCell().textContent=count || "—";
