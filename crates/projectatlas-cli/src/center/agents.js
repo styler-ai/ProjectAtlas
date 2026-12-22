@@ -178,9 +178,23 @@ function architecturePreview(surface,items,describe,open,key,restore,review) {
     if(touch)box.append(button("Select",()=>item.b.click()));
     box.showPopover({source:item.b});
     const r=item.b.getBoundingClientRect();
-    const left=r.left>innerWidth/2?r.left:r.right-box.offsetWidth;
-    box.style.left=Math.max(8,Math.min(innerWidth-box.offsetWidth-8,left))+"px";
-    box.style.top=Math.max(8,r.bottom+box.offsetHeight<=innerHeight-8?r.bottom:r.top-box.offsetHeight)+"px";
+    const {offsetWidth:w,offsetHeight:h}=box;
+    const x=r.left>innerWidth/2?r.left:r.right-w;
+    const y=(r.top+r.bottom-h)/2;
+    // Keep neighboring cards and links clickable while the reader uses the preview.
+    const occupied=items.map(({b})=>b.getBoundingClientRect());
+    let best=Infinity;
+    for(const [left,top] of [[x,r.bottom],[x,r.top-h],[r.right,y],[r.left-w,y]]){
+      const l=Math.max(8,Math.min(innerWidth-w-8,left));
+      const t=Math.max(8,Math.min(innerHeight-h-8,top));
+      const overlaps=b=>b.right>l && b.bottom>t && b.left<l+w && b.top<t+h;
+      const score=overlaps(r)?occupied.length+1:occupied.filter(overlaps).length;
+      if(score>=best)continue;
+      box.style.left=l+"px";
+      box.style.top=t+"px";
+      best=score;
+      if(!best)break;
+    }
     if(menu)action.focus({preventScroll:true});
   }
   function leave(){

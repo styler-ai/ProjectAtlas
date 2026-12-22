@@ -127,7 +127,8 @@ async function check(){
     await touch.waitFor({state:"hidden"});
     assert.equal(await other.locator('[data-key="@reference"]').getAttribute("aria-pressed"),"true");
     await orders.hover();
-    await preview.waitFor();
+    await preview.getByText("Orders",{exact:true}).waitFor();
+    await preview.hover();
     await page.keyboard.press("Escape");
     await preview.waitFor({state:"hidden"});
     await assert.rejects(agent.claim());
@@ -676,6 +677,13 @@ async function check(){
         return box.left>=x && box.right<=x+pane.clientWidth;
       });
     });
+    // A preview below Orders would cover both outgoing links and their targets.
+    for(const target of [stockLink,monitor.locator('.entity[data-key="inventory"]')]){
+      await monitor.locator('.entity[data-key="orders"]').hover();
+      await monitor.getByRole("region",{name:"Saved context"}).getByText("Orders",{exact:true}).waitFor();
+      await target.click();
+      assert.equal(await target.getAttribute("aria-pressed"),"true");
+    }
     await button(monitor,"Architecture Monitor").click();
     await button(monitor,"Learn").click();
     const lesson={finding:"Inventory checks availability in one place.",tags:["dry"],outcome:{kind:"observation"},

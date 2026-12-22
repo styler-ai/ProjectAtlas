@@ -107,7 +107,7 @@ Open **Tasks & Memory** from Agents or a component badge for any lead or subagen
 
 ##### Explain the architecture
 
-1. On hover or keyboard focus, show the selected responsibility or interaction and one short reason it matters, using current saved evidence only. Offer the same preview on tap. Let readers dismiss it with Escape, move into it and read at their own pace. Hover, focus and selection never contact an agent. Offer **Explain** at every level through a visible action, right-click and keyboard menu.
+1. On hover or keyboard focus, show the selected responsibility or interaction and one short reason it matters, using current saved evidence only. Offer the same preview on tap. Let readers dismiss it with Escape, move into it and read at their own pace. Place it clear of connected cards and links whenever space allows. Hover, focus and selection never contact an agent. Offer **Explain** at every level through a visible action, right-click and keyboard menu.
 2. Show target, host, agent and worktree. Allow recipient changes and host follow-ups. Keep the map visible beside the inspector. Offline, show evidence and a scoped queued or copyable question. Never simulate a reply.
 3. The agent inspects the scoped model, decisions, contracts, implementation, tests and history through Atlas. Explain responsibilities, interactions, rationale, patterns, alternatives and trade-offs with linked evidence. Match detail to the selected level.
 4. Separate **observations**, **documented intent**, **interpretation** and **unknowns**. Show conflicts. Two callers establish an Identity dependency. Immediate revocation as the motive remains hypothetical without evidence.

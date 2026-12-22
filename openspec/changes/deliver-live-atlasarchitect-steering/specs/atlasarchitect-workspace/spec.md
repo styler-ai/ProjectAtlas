@@ -99,7 +99,7 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 #### Scenario: Learn from a working design
 
 - **WHEN** a reader explores a deployment boundary or a component that creates several implementations
-- **THEN** hover, keyboard focus and tap offer the same dismissible preview from authorized saved context without contacting an agent. Offer Explain by visible action, context menu and keyboard. Show what is known when offline.
+- **THEN** hover, keyboard focus and tap offer the same dismissible preview from authorized saved context without contacting an agent. Keep neighboring cards and links clickable when an adjacent preview fits without overlap. Offer Explain by visible action, context menu and keyboard. Show what is known when offline.
 - **AND** Learn in Architecture Monitor distinguishes observed use, a potential improvement and a teaching example. Explain purpose, evidence, trade-offs and verification at the selected level. Compare a Factory with a shared function and leaving responsibilities separate. Do not create a finding solely because a pattern is absent or add lessons to cards.
 
 #### Scenario: Return from a discussion without losing the lesson
