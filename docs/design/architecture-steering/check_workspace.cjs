@@ -207,18 +207,24 @@ async function check() {
     assert.equal(await paused.locator(".entity.activity").count(),0);
     await reportLead("Review results");
     // Keep dragging in the independent window while a new worker report arrives.
-    const diagram=tabs[0].locator("#viewport"), mouse=tabs[0].mouse;
-    const {x,y}=await diagram.boundingBox();
+    // A report may replace the pane between resolving a locator and measuring it.
+    const mouse=tabs[0].mouse;
+    const viewport=()=>tabs[0].evaluate(()=>{
+      const pane=document.getElementById("viewport");
+      const {x,y}=pane.getBoundingClientRect();
+      return {x,y,left:pane.scrollLeft};
+    });
+    const {x,y}=await viewport();
     await mouse.move(x+12,y+12);
     await mouse.down();
     await mouse.move(x+23,y+17);
     await tabs[0].locator("#viewport.dragging").waitFor();
     await reportWorker("Inspect next",{file:"next.ts",symbol:"next"});
     await tabs[0].locator(".entity.activity[data-key=next]").waitFor();
-    const left=await diagram.evaluate(p=>p.scrollLeft);
+    const {left}=await viewport();
     await mouse.move(x+67,y+38,{steps:4});
     await mouse.up();
-    assert.ok(Math.abs(left-await diagram.evaluate(p=>p.scrollLeft)-44)<3,"Activity interrupted the drag");
+    assert.ok(Math.abs(left-(await viewport()).left-44)<3,"Activity interrupted the drag");
     assert.equal(await tabs[0].locator("#viewport.dragging").count(),0);
     await tabs[0].waitForResponse(r=>r.url().endsWith("/api") &&
       r.request().postDataJSON().op==="workspace" && r.ok());
