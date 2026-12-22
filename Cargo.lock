@@ -3097,9 +3097,6 @@ name = "ruzstd"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "69e4ce4a039f42bf25920b95667e4d789e98749ab11bbb8d2c2936f788421bb5"
-dependencies = [
- "twox-hash",
-]
 
 [[package]]
 name = "ryu"
@@ -3648,14 +3645,68 @@ dependencies = [
 
 [[package]]
 name = "tiktoken"
-version = "4.1.2"
+version = "5.9.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40ba662e4a36f3db9561d09f1ba085f719aaf393b7dbd71e23a2e16b8e4e4e19"
+checksum = "d3ed4379d33cfd93a33576c04c63c4ac23e1eb8239f4e6ade07e3a5bc46d1a5a"
 dependencies = [
- "regex",
- "rustc-hash",
  "ruzstd",
+ "tiktoken-vocab-deepseek",
+ "tiktoken-vocab-meta",
+ "tiktoken-vocab-minimax",
+ "tiktoken-vocab-mistral",
+ "tiktoken-vocab-moonshot",
+ "tiktoken-vocab-openai",
+ "tiktoken-vocab-qwen",
+ "tiktoken-vocab-zhipu",
 ]
+
+[[package]]
+name = "tiktoken-vocab-deepseek"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fa0be18a9f18f6f8af994c4d46fd88a318f50446baa1091480767f1979ac446"
+
+[[package]]
+name = "tiktoken-vocab-meta"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c560ae796f58896a180f5464e403c39293fac61642c1329c048f9a6a767cdf0c"
+
+[[package]]
+name = "tiktoken-vocab-minimax"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8f0d43a9194d4eb81955f3ef0b48615a854ea0a1018b4c8ab8e036e5f342f6f"
+
+[[package]]
+name = "tiktoken-vocab-mistral"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1a11c7ee8d929cead52c194e71c158155e84d4f4a51e8473403b7a01023d5cd6"
+
+[[package]]
+name = "tiktoken-vocab-moonshot"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e1f27072ad50a2f2af0fb66dc94c0a9430951408d56e9bf7e314a23a499a0f25"
+
+[[package]]
+name = "tiktoken-vocab-openai"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "85976400a4532e23985f1107744c683cd02352bbb1e99d95eabef86706800953"
+
+[[package]]
+name = "tiktoken-vocab-qwen"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "894944f512da3ce1216ea227537f0d0f9e772e2962e4a0cf28415359da162ccd"
+
+[[package]]
+name = "tiktoken-vocab-zhipu"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "abd4e387cdf2cd130c1ba1e0db4e967f58dddafb2e367c4124d6a2ab4a4c0f68"
 
 [[package]]
 name = "time"
@@ -4047,12 +4098,6 @@ dependencies = [
  "cc",
  "tree-sitter-language",
 ]
-
-[[package]]
-name = "twox-hash"
-version = "2.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ea3136b675547379c4bd395ca6b938e5ad3c3d20fad76e7fe85f9e0d011419c"
 
 [[package]]
 name = "typed-path"
