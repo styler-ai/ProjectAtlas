@@ -98,7 +98,9 @@ Follow an Orders subagent into a payment adapter or test. Moving a reviewer betw
 
 ##### Tasks and Memory
 
-Open **Tasks & Memory** from Agents or a component badge for any lead or subagent. Show assignment, worktree, branch and issues. Group **Done, Active, Blocked and Next** with owner, evidence, latest check and blocker. Distinguish inherited and shared work. Link tasks and components both ways.
+For #878, keep the same live list in Agents & Tasks and beside Follow in Architecture. The latter is a disclosure for the selected agent only. Task Monitor is a separate destination inside Agents & Tasks. Keep charts and comparisons out of Architecture. Code & Docs Graph and Architecture Monitor keep their own purposes. See [the task outcomes contract](../measure-agent-task-progress-and-outcomes/design.md).
+
+Open **Tasks & Memory** from Agents or a component badge for any lead or subagent. Show assignment, worktree, branch and issues. Label **Done, Active, Blocked and Next** with owner, evidence, latest check and blocker. Preserve the authored order, folds and reading position as tasks change state. Distinguish inherited and shared work. Link tasks and components both ways.
 
 - **Tasks** · OpenSpec `openspec/changes/<change>/tasks.md` in the assigned checkout owns checklist state. GitHub owns issue status. Link both directly. Deduplicate mirrored items by explicit repository, issue, worktree, change and task mapping. Show assigned and overall completed/total separately. Never infer ownership from text or a checked box.
 - **Memory** · Memory Atlas owns assignments and checkpoints. Show authorized published handoffs, decisions, rationale, findings and next steps beside tasks. Link project `memory-bank/` guidance separately. Recheck access and revision after compaction, restart or reassignment. Mark disconnected handoffs historical. Honor withdrawal and expiry.
