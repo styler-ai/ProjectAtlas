@@ -1,6 +1,7 @@
 "use strict";
 // No authored catalog and no code import. The only link is the proposed API contract.
 const checkout=require("./checkout.cjs");
+const {assertOutlineFocus}=require("./camera.cjs");
 const { chromium }=require("playwright");
 const { startCenter,recipient }=require("../../../plugins/projectatlas/scripts/center-host.cjs");
 const {execFileSync,spawnSync}=require("node:child_process");
@@ -198,7 +199,7 @@ async function check(){
     console.log("Verified private component and edge questions, late replies and cancellation");
   }
   async function checkConnection(lane) {
-    const {pair,command}=guidance(lane);
+    const {pair,command,observe}=guidance(lane);
     const [page,other]=tabs;
     const orders=page.locator('.entity[data-key="orders"]');
     await orders.click();
@@ -210,6 +211,8 @@ async function check(){
     assert.equal(connection.subject,"reference");
     assert.deepEqual(connection.boundary,{kind:"relationship",from:"orders",to:"payments"});
     assert.equal(connection.evidence_revision,inspect().evidence_revision);
+    // Reading the connection and running CLI probes do not renew agent activity.
+    await observe();
     const navigation={request_id:"show-path",model,subject:connection.subject,revision:connection.revision};
     assert.equal(command(window,{...navigation,revision:"0"}),null);
     assert.equal(command(window,{...navigation,subject:selection.subject,revision:selection.revision}),null);
@@ -795,13 +798,19 @@ async function check(){
     update(inspect("a-item",bin),"propose-bin",{action:"propose",scope:bin});
     // The parent and child sort onto different pages. A keyset boundary is never a root.
     await button(page,"Expand Warehouse").waitFor();
+    const desktop=page.viewportSize();
+    await page.setViewportSize({width:420,height:800});
+    await page.locator(".outline:not([open]) summary").click();
     await search.fill("Bin");
-    await button(page,"Warehouse / Bin").click();
+    await button(page,"Warehouse / Bin").press("Enter");
     const item=page.locator('.entity[data-key="a-item"]');
     await item.waitFor();
     assert.equal(await item.getAttribute("aria-pressed"),"true");
     assert.equal(await page.locator(".entity").count(),1);
     assert.equal(await tabs[1].locator('.entity[data-key="a-item"]').count(),0);
+    await assertOutlineFocus(item);
+    await page.keyboard.press("Escape");
+    await page.setViewportSize(desktop);
     await button(page,"← Back").click();
     await page.locator('.entity[data-key="z-section"][aria-pressed=true]').waitFor();
     // Resolve the hidden child across pages. A file shared by many proposals is ambiguous.
@@ -911,7 +920,8 @@ async function check(){
         const revision=document.querySelector("#health").title;
         return revision && revision!==old && document.querySelector("#healthText").textContent==="Current";
       },current);
-      assert.ok(await expected.evaluate(node=>node===document.activeElement));
+      // Resolve the role and focus together. A heartbeat can replace a node between lookup and evaluation.
+      await expected.and(page.locator(":focus")).waitFor();
     }
     await options.press("Enter");
     await about.waitFor();
@@ -919,7 +929,7 @@ async function check(){
     await refreshToolbar(1,about);
     await page.keyboard.press("Escape");
     await about.waitFor({state:"hidden"});
-    assert.ok(await options.evaluate(node=>node===document.activeElement));
+    await options.and(page.locator(":focus")).waitFor();
     await refreshToolbar(2,options);
     assert.ok(await about.isHidden());
     const findControl=button(page,"Find in diagram");

@@ -18,7 +18,7 @@ Use the [acceptance cases and commands](design.md#acceptance-criteria) with [#79
 
 ## Diagram and activity verification
 
-Use the [diagram picker, toolbar focus, camera and collapsed focus cases](design.md#acceptance-criteria) with tasks 2.4 and 2.5. Run the workspace, reviews, camera and density checks against the same executable. For 2.7 compare the savings chart, table and inspector with the Rust report in both a single checkout and a registered worktree. Also test the rate scale with three controlled daily values. For a baseline of 100 tokens and costs of 0, 100 and 450, require 100%, 0% and −350% in the chart and table. The first point belongs at the top and the second on the zero line. Keep all three visible.
+Use the [diagram picker, toolbar focus, narrow outline, camera and collapsed focus cases](design.md#acceptance-criteria) with tasks 2.4 and 2.5. Run the workspace, reviews, camera and density checks against the same executable. For 2.7 compare the savings chart, table and inspector with the Rust report in both a single checkout and a registered worktree. Also test the rate scale with three controlled daily values. For a baseline of 100 tokens and costs of 0, 100 and 450, require 100%, 0% and −350% in the chart and table. The first point belongs at the top and the second on the zero line. Keep all three visible.
 
 ## Explain and steering verification
 

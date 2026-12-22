@@ -130,7 +130,7 @@ if (token || embedded) {
     const changingPage=page!==next;
     if(changingPage || !refresh) restoreCard=null;
     else if(page===1 && surface.contains(document.activeElement))
-      restoreCard=document.activeElement.dataset.key;
+      restoreCard={key:document.activeElement.dataset.key};
     if(next!==1)requestedProposal=null;
     if(next!==4)updateLabel(byId("monitorStatus"),"");
     if(next!==1 && next!==4) findingReturn=null;
@@ -189,8 +189,15 @@ if (token || embedded) {
     }
     if(outline.hidden) tree.replaceChildren();
     if(restoreCard && byId("viewport")) {
-      if(document.activeElement===document.body)
-        surface.querySelector('[data-key="'+CSS.escape(restoreCard)+'"]')?.focus({preventScroll:true});
+      const {key,outlineModel}=restoreCard;
+      if(key && document.activeElement===document.body) {
+        const card=surface.querySelector('[data-key="'+CSS.escape(key)+'"]');
+        if(!outlineModel) card?.focus({preventScroll:true});
+        else if(outlineModel===here().model && focus===key) {
+          revealItem(card,!wide.matches);
+          if(wide.matches) tree.querySelector('.leaf[aria-current="true"]')?.focus({preventScroll:true});
+        }
+      }
       restoreCard=null;
     }
     if (page<2) updateActivityTimes();
@@ -1614,7 +1621,9 @@ if (token || embedded) {
       if(!node) return;
       const frame=pane.getBoundingClientRect(),box=node.getBoundingClientRect();
       const x=box.left-frame.left, y=box.top-frame.top;
-      if(x<0 || x+box.width>pane.clientWidth || y<0 || y+box.height>pane.clientHeight)
+      // Leave space for the selection and Follow rings.
+      const inset=9*scale();
+      if(x<inset || x+box.width>pane.clientWidth-inset || y<inset || y+box.height>pane.clientHeight-inset)
         move(pane.scrollLeft+x+(box.width-pane.clientWidth)/2,pane.scrollTop+y+(box.height-pane.clientHeight)/2);
     }
     function place(z,x,y,margin) {
@@ -1696,7 +1705,7 @@ if (token || embedded) {
     layout();
     const observer=new ResizeObserver(layout);
     observer.observe(pane);
-    return observer;
+    return {reveal,disconnect:()=>observer.disconnect()};
   }
   // Keep the search draft across live updates. Resolve a choice against the
   // currently displayed catalog, never the buttons that opened the dialog.
@@ -1721,8 +1730,7 @@ if (token || embedded) {
       byId("viewport").classList.remove("manual","overview");
       show(1);
       const currentItem=item();
-      currentItem?.focus({preventScroll:true});
-      currentItem?.scrollIntoView({block:"center",inline:"center"});
+      revealItem(currentItem,true);
     };
     function search(){
       const term=query.value.trim().toLowerCase();
@@ -2182,6 +2190,13 @@ if (token || embedded) {
     if(!selection) expandDetails(false);
     show(1);
   }
+  function revealItem(card,transferFocus) {
+    if(!card) return;
+    const pane=card.closest("#viewport");
+    if(pane) cameraObserver.reveal(card);
+    if(transferFocus) card.focus({preventScroll:true});
+    (pane || card).scrollIntoView({block:"nearest",inline:"nearest"});
+  }
   function bindOutline(view,hierarchy,key,select,groups,tracked) {
     if(outlineKey!==key) {
       openBranches.clear();
@@ -2235,7 +2250,8 @@ if (token || embedded) {
             else {select(row,row.id);render();}
             if(!wide.matches) outline.open=false;
             const card=surface.querySelector('[data-key="'+CSS.escape(row.id)+'"]');
-            card?.scrollIntoView({block:"nearest",inline:"nearest"});
+            if(card) revealItem(card,!wide.matches);
+            else restoreCard={key:row.id,outlineModel:here().model};
           },"leaf");
           pick.dataset.subject=row.id;
           pick.title=path(row);

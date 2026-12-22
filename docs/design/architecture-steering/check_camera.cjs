@@ -7,28 +7,7 @@ const {copyFileSync,rmSync,writeFileSync}=require("node:fs");
 const {join}=require("node:path");
 const assert=require("node:assert/strict");
 
-// Selecting a node can wrap the toolbar. ResizeObserver fits the changed
-// pane after layout, so a synchronous box can still describe the previous
-// scale. Require the actual node geometry to settle before aiming the wheel.
-async function settledBox(node) {
-  return node.evaluate(async item=>{
-    const key=item.dataset.key;
-    let last,stable=0;
-    for(let i=0;i<20;i++){
-      await new Promise(requestAnimationFrame);
-      // A live refresh can replace the selected card without changing its identity.
-      const current=document.querySelector('#viewport .entity[aria-pressed="true"]');
-      if(!key || current?.dataset.key!==key) throw Error("Diagram selection changed");
-      if(current!==item) {item=current;last=null;}
-      const {x,y,width,height}=item.getBoundingClientRect();
-      if(last && last.x===x && last.y===y && last.width===width && last.height===height) {
-        if(++stable===2 && width>0 && height>0) return last;
-      } else stable=0;
-      last={x,y,width,height};
-    }
-    throw Error("Diagram did not settle before wheel input");
-  });
-}
+const {settledBox,assertOutlineFocus}=require("./camera.cjs");
 
 async function check(gutters){
   const {executable:exe}=require("./native.cjs")();
@@ -78,6 +57,21 @@ async function check(gutters){
       const fit=await page.evaluate(()=>Array.from(document.querySelectorAll("#desk footer button"))
         .find(b=>b.textContent==="Fit")?.getBoundingClientRect().toJSON());
       assert.ok(fit && fit.width>0 && fit.height>0 && fit.y<760 && fit.bottom<=800,name+" Fit outside narrow screen at "+fit?.y);
+      if(name==="System") {
+        async function locateCard(label,manual) {
+          await page.locator(".outline summary").click();
+          await btn("Locate "+label).press("Enter");
+          const target=pane.locator(".entity").filter({hasText:label});
+          await assertOutlineFocus(target,manual);
+          await page.keyboard.press("Escape");
+        }
+        await locateCard("MCP stdio adapter",false);
+        await pane.press("Equal");
+        const zoom=await page.locator(".magnification").innerText();
+        await locateCard("Coding agent",true);
+        assert.equal(await page.locator(".magnification").innerText(),zoom);
+        await btn("Fit").click();
+      }
       await page.setViewportSize({width:1280,height:800});
       await page.waitForFunction(()=>document.querySelector("#viewport").scrollWidth<=document.querySelector("#viewport").clientWidth+1);
       await page.setViewportSize({width:420,height:800});
