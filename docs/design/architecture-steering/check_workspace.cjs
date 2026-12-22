@@ -35,6 +35,8 @@ async function check() {
   const catalog=()=>write("atlas.architecture.json",JSON.stringify(model));
   const initial="export function read() { return 'ready'; }\n";
   let browser,server;
+  const lastReport={};
+  const lastObservation={};
   try {
     write("spec.md","# Local specification\n");
     write("reader.ts",initial);
@@ -79,17 +81,31 @@ async function check() {
     const manager=await send(admin,{op:"admit",target:lead,revision:parent.revision});
     const idle=await send(admin,{op:"admit",target:planner,revision:plan.revision});
     await send(admin,{op:"activity",session:idle.session,event:{sequence:1,status:"idle",open:[]}});
-    const activity=(who,sequence,current)=>({op:"activity",session:who.session,event:{sequence,
-      status:"active",current,open:["Review source","Publish results"],file:"reader.ts",symbol:"read"}});
+    const activity=(who,sequence,current)=>({op:"activity",session:who.session,event:
+      typeof current==="string" ? {sequence,status:"active",current,open:["Review source","Publish results"],
+        file:"reader.ts",symbol:"read"} : {...current,sequence}});
+    // Every live report and renewal goes through the same per-lane counter.
+    function reporter(who,credential,role) {
+      let sequence=0;
+      return async (current,location,expected=200)=>{
+        const report=activity(who,++sequence,current);
+        Object.assign(report.event,location);
+        await send(credential,report,expected);
+        if(expected===200)lastReport[role]=performance.now();
+      };
+    }
+    const reportWorker=reporter(worker,worker.recipient,"worker");
+    const reportLead=reporter(manager,admin,"lead");
+    const currentTask="Check the updated task";
+    const together=(task=currentTask)=>Promise.all([reportWorker(task),reportLead("Review results")]);
     await send(worker.recipient,activity(manager,1,"Impersonation"),403);
     const malformed=activity(worker,1,"Check the reader");
     malformed.event.check={passed:true};
     await send(worker.recipient,malformed,403);
     malformed.event.check={name:"Tests",passed:true,log:"private-canary"};
     await send(worker.recipient,malformed,403);
-    await send(worker.recipient,activity(worker,1,"Check the reader"));
+    await together("Check the reader");
     await send(worker.recipient,activity(worker,1,"Replay"),403);
-    await send(admin,activity(manager,1,"Review results"));
     browser=await chromium.launch();
     let opened=false, errors=[];
     const tabs=[];
@@ -102,8 +118,15 @@ async function check() {
         if(!response.url().endsWith("/api")) return;
         const requested=opened;
         const body=await response.text().catch(()=>"");
+        if(body && response.ok() && response.request().postDataJSON().op==="workspace") {
+          for(const row of JSON.parse(body).checkouts[0].activity || []) {
+            const role=row.session===worker.session?"worker":row.session===manager.session?"lead":null;
+            if(role)lastObservation[role]={age:row.age,stale:row.stale};
+          }
+        }
         if(body.includes(worker.recipient) || body.includes(admin) || body.includes("private-canary") || (!requested && body.includes("Shared checkpoint"))) errors.push("Projection leaked content");
       });
+      await together("Check the reader");
       await page.goto(url);
       const button=name=>page.getByRole("button",{name,exact:true});
       const choose=name=>page.locator("button.agentRow").filter({hasText:name}).click();
@@ -148,6 +171,7 @@ async function check() {
         await button("Show published handoff").click();
         await page.getByText(/Shared checkpoint/).waitFor();
       }
+      await together("Check the reader");
       await button("Show in architecture ↗").click();
       await page.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
       await page.getByText("Verified declaration",{exact:true}).waitFor();
@@ -205,21 +229,26 @@ async function check() {
     await visibility(paused,true);
     paused.on("request",countRenewals);
     assert.equal(await paused.locator(".entity.activity").count(),0);
-    const move=activity(worker,2,"Inspect next");
-    Object.assign(move.event,{file:"next.ts",symbol:"next"});
+    await reportLead("Review results");
     // Keep dragging in the independent window while a new worker report arrives.
-    const diagram=tabs[0].locator("#viewport"), mouse=tabs[0].mouse;
-    const {x,y}=await diagram.boundingBox();
+    // A report may replace the pane between resolving a locator and measuring it.
+    const mouse=tabs[0].mouse;
+    const dragViewport=()=>tabs[0].evaluate(()=>{
+      const pane=document.getElementById("viewport");
+      const {x,y}=pane.getBoundingClientRect();
+      return {x,y,left:pane.scrollLeft};
+    });
+    const {x,y}=await dragViewport();
     await mouse.move(x+12,y+12);
     await mouse.down();
     await mouse.move(x+23,y+17);
     await tabs[0].locator("#viewport.dragging").waitFor();
-    await send(worker.recipient,move);
+    await reportWorker("Inspect next",{file:"next.ts",symbol:"next"});
     await tabs[0].locator(".entity.activity[data-key=next]").waitFor();
-    const left=await diagram.evaluate(p=>p.scrollLeft);
+    const {left}=await dragViewport();
     await mouse.move(x+67,y+38,{steps:4});
     await mouse.up();
-    assert.ok(Math.abs(left-await diagram.evaluate(p=>p.scrollLeft)-44)<3,"Activity interrupted the drag");
+    assert.ok(Math.abs(left-(await dragViewport()).left-44)<3,"Activity interrupted the drag");
     assert.equal(await tabs[0].locator("#viewport.dragging").count(),0);
     await tabs[0].waitForResponse(r=>r.url().endsWith("/api") &&
       r.request().postDataJSON().op==="workspace" && r.ok());
@@ -289,7 +318,7 @@ async function check() {
     await tabs[0].getByRole("button",{name:"Find in diagram"}).click();
     const search=tabs[0].getByLabel("Search diagram");
     await search.fill("reader.ts");
-    await send(worker.recipient,activity(worker,3,"Check the updated task"));
+    await together();
     await Promise.all(tabs.map(page=>page.locator("#tools").filter({hasText:"Check the updated task"}).waitFor()));
     for(const tab of tabs) await tab.locator(".entity.activity[data-key=reader]").filter({hasText:"2 active"}).waitFor();
     await paused.locator('.entity.followed[data-key=reader][aria-pressed=false]').waitFor();
@@ -311,6 +340,7 @@ async function check() {
     await button("Hide details").click();
     assert.ok(await page.locator("#details").isHidden());
     for(const tab of tabs) await tab.locator(".lanes summary").click();
+    await together();
     await page.locator(".lane").filter({hasText:"lead"}).click();
     await page.locator("#tools").filter({hasText:"Review results"}).waitFor();
     assert.ok(await page.locator("#details").isVisible(),"rail selection kept details hidden");
@@ -319,8 +349,12 @@ async function check() {
     await page.locator("#details").getByText("reader.ts · read",{exact:true}).waitFor();
     assert.equal(await page.locator("#toggleDetails").getAttribute("aria-expanded"),"true");
     await button("Follow agent").click();
-    const camera=()=>page.locator("#viewport").evaluate(pane=>
-      [pane.scrollLeft,pane.scrollTop,pane.firstChild.style.zoom]);
+    // A report can replace the pane between locator resolution and the read.
+    // A detached pane keeps its zoom but reports both offsets as zero.
+    const camera=()=>page.evaluate(()=>{
+      const pane=document.getElementById("viewport");
+      return [pane.scrollLeft,pane.scrollTop,pane.firstChild.style.zoom];
+    });
     const lane=page.locator('.lane[aria-pressed=true]');
     const checkoutName=await page.locator("#worktrees option:checked").textContent();
     assert.equal(checkoutName,require("node:path").basename(cwd));
@@ -332,6 +366,7 @@ async function check() {
       await page.locator("#details").getByText("reader.ts · read",{exact:true}).waitFor();
       await lane.filter({hasText:"storage-worker"}).filter({hasText:checkoutName+" · Current · "+label}).waitFor();
     };
+    await together();
     await checkBoundary("reader","Reader");
     const systemCamera=await camera();
     await button("Flow").click();
@@ -340,21 +375,43 @@ async function check() {
     await button("+").click();
     const flowCamera=await camera();
     assert.ok(Number(flowCamera[2])>Number(fitted[2]));
+    assert.ok(flowCamera[0]>0 && flowCamera[1]>0,"Zoom did not move the Flow viewport");
+    await together("Review the flow");
+    await page.locator("#tools").filter({hasText:"Review the flow"}).waitFor();
+    assert.deepEqual(await camera(),flowCamera,"Activity moved the Flow viewport");
     await button("Sequence").click();
     await checkBoundary("receiver","Receive read");
+    // Span the real 15 s lifetime. Only the participants in this phase report.
+    const waitAcrossExpiry=async renew=>{
+      await page.waitForTimeout(8100);
+      await renew();
+      await page.waitForTimeout(8100);
+    };
+    await together();
+    await waitAcrossExpiry(together);
     await button("Types").click();
     await checkBoundary("type","Reader");
+    await together();
     await button("Platform").click();
     await page.locator("#details h2").filter({hasText:"Deployment"}).waitFor();
     assert.equal(await page.locator(".entity[data-key=type]").count(),1);
     assert.equal(await page.locator(".entity.activity,.entity[aria-pressed=true]").count(),0);
     for(const [key,label] of [["type","Reader"],["receiver","Receive read"],
                               ["call","Read a file"],["reader","Reader"]]){
+      await together();
       await button("← Back").click();
       await checkBoundary(key,label);
-      if(key==="call") assert.deepEqual(await camera(),flowCamera);
+      if(key==="call") assert.deepEqual(await camera(),flowCamera,"Back moved the Flow viewport");
     }
-    assert.deepEqual(await camera(),systemCamera);
+    assert.deepEqual(await camera(),systemCamera,"Back moved the System viewport");
+    // Leave the worker reporting while the lead stops. No timer can renew it.
+    await together();
+    await waitAcrossExpiry(()=>reportWorker(currentTask));
+    await page.locator(".lane").filter({hasText:"lead"}).filter({hasText:"Stale"}).waitFor();
+    await page.locator(".entity.activity[aria-pressed=true][data-key=reader]")
+      .filter({hasText:"1 active · storage-worker"}).waitFor();
+    await reportWorker(currentTask);
+    console.log("Verified delayed Reader navigation, Back and isolated lead expiry");
     await button("About this view").click();
     await page.getByText("Share the observer",{exact:true}).waitFor();
     assert.equal(await page.locator("#details a").getAttribute("href"),"https://github.com/example/reader/commit/"+"a".repeat(40));
@@ -478,6 +535,7 @@ async function check() {
     await button("Close").click();
     write("reader.ts",initial);
     await waitFor("Verified declaration");
+    await reportWorker(currentTask);
     const zoom=await tabs[0].locator(".diagram").evaluate(node=>node.style.zoom);
     await button("Preview direction").click();
     await page.getByLabel("Instruction").fill("Recheck this declaration");
@@ -503,8 +561,9 @@ async function check() {
     assert.equal(await tabs[0].locator(".diagram").evaluate(node=>node.style.zoom),zoom);
     // An unrelated agent can report while a verified slice is in flight.
     // Hold the real result across the passive redraw on this same revision.
+    await reportWorker(currentTask);
     await holdSource(page);
-    await send(admin,activity(manager,2,"Check related work"));
+    await reportLead("Check related work");
     await page.locator(".lane").filter({hasText:"Check related work"}).waitFor();
     await page.evaluate(()=>{window.releaseSlice();delete window.releaseSlice;});
     await tabs[0].getByRole("dialog").getByText(/function read/).waitFor();
@@ -519,7 +578,7 @@ async function check() {
     await tabs[1].getByText("Follow paused",{exact:true}).waitFor();
     await tabs[1].getByText("Verified declaration",{exact:true}).waitFor();
     write("reader.ts",initial);
-    await page.locator(".dependencies .activeAgents").first().waitFor();
+    await page.locator(".dependencies .activeAgents").filter({hasText:"storage-worker"}).waitFor();
     await button("Open code and docs ↗").click();
     await page.getByLabel("Exact symbol").fill("");
     await page.getByLabel("Relation").selectOption("imports");
@@ -556,7 +615,7 @@ async function check() {
     await page.locator(".node[title='next.ts']").waitFor();
     await button("Map dependencies").click();
     await page.locator(".targets .dependency").filter({hasText:"next.ts"}).click();
-    await send(admin,activity(manager,3,"Review source map"));
+    await reportLead("Review source map");
     await page.locator(".lane").filter({hasText:"Review source map"}).waitFor();
     assert.equal(await page.locator("#details h2").textContent(),"next.ts");
     await button("Open code and docs ↗").click();
@@ -620,7 +679,7 @@ async function check() {
     await page.getByText("Retained repository totals").waitFor();
     // Check both sides of reassignment. An already queued note cannot be
     // claimed, and a preview can no longer be sent under the prior terms.
-    await send(worker.recipient,activity(worker,4,"Finish this assignment"));
+    await reportWorker("Finish this assignment");
     const {model:revision}=(await api({op:"workspace"})).checkouts[0];
     const draft={session:worker.session,revision,view:"system",element:"reader",text:"Retire this review"};
     const request={op:"direction",key:permission.key,draft};
@@ -666,22 +725,22 @@ async function check() {
     // A disconnected or silent worker must lose both the marker and delivery access.
     const tracking=tabs[1];
     const observed=tracking.locator(".lane").filter({hasText:"storage-worker"});
-    await send(admin,activity(manager,4,"Peer review"));
+    await reportLead("Peer review");
     await tracking.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
-    await send(worker.recipient,{op:"activity",session:worker.session,event:{sequence:5,status:"disconnected",open:[]}});
+    await reportWorker({status:"disconnected",open:[]});
     await observed.filter({hasText:"disconnected"}).waitFor();
     assert.deepEqual(await api(status),{id:questionId,state:"Unavailable"});
     await tracking.locator(".entity.activity").filter({hasText:"1 active"}).waitFor();
     assert.equal(await tracking.locator(".entity.followed,.lane.followed").count(),0);
     assert.equal(await tracking.getByRole("button",{name:"Preview direction"}).count(),0);
     await api({...request,action:"preview"},409);
-    await send(worker.recipient,activity(worker,6,"Reconnected"));
+    await reportWorker("Reconnected");
     await tracking.locator(".entity.activity").filter({hasText:"2 active"}).waitFor();
     await observed.filter({hasText:"Stale"}).waitFor({timeout:20000});
     assert.equal(await tracking.locator(".entity.followed,.lane.followed,.entity.activity").count(),0);
     assert.equal(await tracking.getByRole("button",{name:"Preview direction"}).count(),0);
     await api({...request,action:"preview"},409);
-    await send(worker.recipient,activity(worker,7,"Finish this assignment"));
+    await reportWorker("Finish this assignment");
     const queued=await api({...request,action:"preview"});
     await api({...request,action:"send",id:queued.id});
     const unsent=await api({...request,action:"preview"});
@@ -690,7 +749,7 @@ async function check() {
     await tabs[1].locator(".lane").filter({hasText:"storage-worker"}).filter({hasText:"No task reported"}).waitFor();
     await api({...request,action:"send",id:unsent.id},409);
     assert.deepEqual(await api(status),{id:questionId,state:"Unavailable"});
-    await send(worker.recipient,activity(worker,8,"Old assignment"),403);
+    await reportWorker("Old assignment",{},403);
     await send(worker.recipient,claim,403);
     const fresh=await send(admin,{op:"admit",target,revision:revised.revision});
     await send(fresh.recipient,activity(fresh,1,"New assignment"));
@@ -812,6 +871,10 @@ async function check() {
     }
     assert.deepEqual(errors,[]);
     console.log("Verified two live tabs, cross-view identity and viewport restoration, privacy, explicit handoff, remapping, zoom, exact source, graph and scoped telemetry");
+  } catch(error) {
+    for(const [role,at] of Object.entries(lastReport))
+      console.error(role,Math.round(performance.now()-at),"ms since report",lastObservation[role] ?? "no observation");
+    throw error;
   } finally {
     await browser?.close();
     await server?.close();

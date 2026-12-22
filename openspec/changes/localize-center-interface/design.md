@@ -6,6 +6,10 @@ The Center serves local browser windows, a standalone graph and a restricted emb
 
 Support more languages without changing a screen or producing separate builds. Ship English and German for RC2. Preserve exact identifiers, evidence, numbers and navigation. Exclude translation of project content, CLI or protocol changes and external translation services.
 
+## Dependencies / Cross-Issue Impact
+
+#859 owns the Center views and #878 adds task controls and charts. Both use the same catalog. #823 supplies the embedded host preferences when available. #857 verifies the installed languages and preserved project content before #493 can close.
+
 ## Decisions
 
 ### Resolve one preference
@@ -38,3 +42,7 @@ Review all translated text, including plural forms, compact labels, errors, empt
 ## Migration Plan
 
 Ship the same local assets through the normal installer and restricted embedded resource. Existing profiles start in Automatic. An unavailable saved language falls back safely. Older builds can ignore the preference. No project data migration is needed. Verify offline upgrade, restart and prior-version compatibility with #857.
+
+## Open Questions
+
+None.
