@@ -1,6 +1,7 @@
 //! Checkout-local architecture review history. Only accepted writes append versions.
 
 pub(crate) mod impact;
+pub mod steering;
 pub use impact::{ChangedPath, ImpactReason, ReviewImpact};
 
 use crate::{AtlasStore, DbError, DbResult};

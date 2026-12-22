@@ -483,6 +483,10 @@ sequenceDiagram
 
 Extend [explicit steering delivery](https://github.com/styler-ai/ProjectAtlas/blob/main/docs/architecture-steering-center.md#user-content-explicit-steering-delivery). Persist approved request ID, scope, assignment revision, proposal digest, state and verification references in AtlasStore. Keep credentials, private drafts and delivery capabilities ephemeral. Reuse IDs for retries and reject payload changes. After restart reconcile uncertain outcomes with the admitted host before retry. Persist state transitions and time, and require renewed approval if scope changes. If a host cannot deduplicate or confirm an outcome, leave the request unresolved for manual review. Never blindly replay a mutation or treat a receipt as success.
 
+Keep the Apply ID separate from individual assessment, decision and verification IDs. The receipt references the immutable subject revision and its evidence. Only a new, committed start may authorize the host to begin work. A lost response after start means the outcome is unknown. Show the last confirmed step and reconcile with the host without repeating the action. A reported completion still needs a current, passing verification. A fresh confirmation after cancellation can approve the same proposal under a new ID. Hydrating another checkout cannot transfer this authority.
+
+Keep a private draft available in the open window across a disconnect. After a restart the receipt can only be inspected or reconciled. It cannot deliver the instruction or give permission to start. An admitted recipient must match the Apply ID, digest and assignment before reporting an outcome. Record the evidence fingerprint at handoff. Require a later, explicit verification of the same evidence and scope. A passing check on different code cannot settle the earlier request.
+
 ```mermaid
 sequenceDiagram
     actor User

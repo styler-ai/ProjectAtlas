@@ -516,6 +516,7 @@ fn clear_nontransferable_state(
              DELETE FROM worktree_registrations;
              DELETE FROM usage_aggregate_revisions;
              DELETE FROM health_resolutions;
+             DELETE FROM architecture_steering;
              DELETE FROM architecture_inputs;
              DELETE FROM architecture_impact;
              DELETE FROM metadata WHERE key='architecture_origin_through';
@@ -746,16 +747,23 @@ mod tests {
             projectatlas_core::memory::MemoryBudgetLimits::default(),
             1,
         )?;
-        require(
-            matches!(
-                authored,
-                projectatlas_core::memory::MemoryUpdateOutcome::Changed { .. }
-            ),
-            "source memory assignment must exist before hydration",
-        )?;
+        let projectatlas_core::memory::MemoryUpdateOutcome::Changed { revision, .. } = authored
+        else {
+            return Err(io::Error::other("missing source assignment before hydration").into());
+        };
         let source_memory = source.memory_store_state()?;
         let (publication, proposal) = crate::architecture::tests::proposal(&source)?;
         let review = source.commit_review(publication, &proposal, None, 2)?;
+        let recipient = projectatlas_core::architecture::Reviewer {
+            target: serde_json::from_value(active_assignment["target"].clone())?,
+            assignment_revision: revision,
+        };
+        let approved = crate::architecture::tests::approval(&proposal, review, recipient)?;
+        source.record_steering(
+            &approved,
+            crate::architecture::steering::Progress::Approved,
+            3,
+        )?;
         let control = IndexWorkControl::new(IndexCancellation::new(), None);
 
         let unreconciled =
@@ -805,7 +813,9 @@ mod tests {
             let target_memory = target.memory_store_state()?;
             require(
                 target.review_revision()? == projectatlas_core::memory::MemoryRevision::INITIAL
-                    && source.review_revision()? == review,
+                    && source.review_revision()? == review
+                    && target.steering_receipt(&approved.apply_id)?.is_none()
+                    && source.steering_receipt(&approved.apply_id)?.is_some(),
                 "review history must remain exclusive to the original checkout",
             )?;
             require(

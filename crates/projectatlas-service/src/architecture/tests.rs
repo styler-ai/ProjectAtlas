@@ -1637,3 +1637,174 @@ fn narrow_assignment_cannot_erase_or_extend_unassigned_evidence() -> Result<(), 
         "authorized file rejected",
     )
 }
+
+#[test]
+fn steering_requires_current_findings_and_independent_verification() -> Result<(), Box<dyn Error>> {
+    check_steering_verification(false)
+}
+
+#[test]
+fn steering_rejects_later_verification_of_unrelated_evidence() -> Result<(), Box<dyn Error>> {
+    check_steering_verification(true)
+}
+
+fn check_steering_verification(unrelated: bool) -> Result<(), Box<dyn Error>> {
+    use super::steering::{Action, Proposal, record};
+    use projectatlas_db::architecture::steering::{Approval, Progress};
+    let temp = tempfile::tempdir()?;
+    let db = temp.path().join("shop.db");
+    let mut store = AtlasStore::open_for_project(&db, temp.path())?;
+    publish(&mut store, "before")?;
+    let reviewer = assignment(&store, None)?;
+    let agent = ReviewAuthority::Agent(&reviewer);
+    let operator = ReviewAuthority::Architect;
+    let key = model(&store, &reviewer)?;
+    let proposal = |detail: ReviewDetail| -> Result<Proposal, Box<dyn Error>> {
+        Ok(Proposal {
+            subject: key.clone(),
+            revision: detail.revision,
+            evidence_revision: detail.evidence_revision,
+            instruction: "Check both sides before changing the contract"
+                .to_owned()
+                .try_into()?,
+        })
+    };
+    let id = MemoryKey::try_from("apply-one".to_owned())?;
+    let unchecked = proposal(inspect_review(&store, &key, None, 10)?)?;
+    require(
+        unchecked
+            .preview(&store, id.clone(), reviewer.clone(), 10)
+            .is_err(),
+        "an unchecked proposal became an instruction",
+    )?;
+    let mut issue = assessment();
+    issue["assessment"]["outcome"] =
+        json!({"kind":"finding","impact":"high","confidence":"reproduced"});
+    let assess = |s: &AtlasStore, name: &str| -> Result<Proposal, Box<dyn Error>> {
+        change(
+            s,
+            &key,
+            agent,
+            &format!("claim-{name}"),
+            json!({"action":"claim"}),
+        )?;
+        proposal(change(s, &key, agent, name, issue.clone())?)
+    };
+    let initial = assess(&store, "initial")?;
+    let approved = initial.preview(&store, id.clone(), reviewer.clone(), 10)?;
+    let mut edited = initial.clone();
+    edited.instruction = "A different request".to_owned().try_into()?;
+    let other = edited.preview(&store, id, reviewer.clone(), 10)?;
+    require(
+        other.digest != approved.digest,
+        "editing did not affect the authorization",
+    )?;
+    let commit = |s: &AtlasStore, a: &Approval, actor, action| -> crate::ServiceResult<bool> {
+        let tx = s.begin_source_mutation()?;
+        let result = record(s, a, actor, action, 10)?;
+        tx.commit()?;
+        Ok(result.changed)
+    };
+    require(
+        commit(&store, &approved, agent, Action::Approve(&initial)).is_err()
+            && commit(&store, &approved, operator, Action::Approve(&initial))?
+            && !commit(&store, &approved, operator, Action::Approve(&initial))?
+            && commit(&store, &other, operator, Action::Approve(&edited)).is_err()
+            && commit(&store, &approved, operator, Action::Claim(&initial)).is_err()
+            && commit(&store, &approved, agent, Action::Claim(&edited)).is_err(),
+        "operator, agent or payload mismatch",
+    )?;
+    publish(&mut store, "changed-before-dispatch")?;
+    require(
+        commit(&store, &approved, agent, Action::Claim(&initial)).is_err()
+            && commit(&store, &approved, operator, Action::Cancel)?,
+        "an obsolete request could execute or could not be withdrawn",
+    )?;
+    let next = assess(&store, "current")?;
+    let active = next.preview(
+        &store,
+        "apply-two".to_owned().try_into()?,
+        reviewer.clone(),
+        10,
+    )?;
+    commit(&store, &active, operator, Action::Approve(&next))?;
+    for action in [
+        Action::Claim(&next),
+        Action::Receive(&next),
+        Action::Acknowledge(&next),
+        Action::Start(&next),
+    ] {
+        require(
+            commit(&store, &active, agent, action)?,
+            "missing transition",
+        )?;
+    }
+    drop(store);
+    let mut store = AtlasStore::open_for_project(&db, temp.path())?;
+    require(
+        !commit(&store, &active, agent, Action::Start(&next))?
+            && commit(&store, &active, operator, Action::Cancel).is_err(),
+        "restart allowed a second execution or hid the outcome",
+    )?;
+    publish(&mut store, "after")?;
+    commit(&store, &active, agent, Action::Report)?;
+    if unrelated {
+        publish(&mut store, "different change")?;
+    }
+    let updated = assess(&store, "updated")?;
+    require(
+        commit(
+            &store,
+            &active,
+            ReviewAuthority::Verifier,
+            Action::Verify(updated.revision),
+        )
+        .is_err(),
+        "assessment verified the work without checks",
+    )?;
+    change(
+        &store,
+        &key,
+        operator,
+        "accept",
+        json!({"action":"decide","disposition":"accept","reason":"Review both endpoints"}),
+    )?;
+    let verified = change(
+        &store,
+        &key,
+        ReviewAuthority::Verifier,
+        "verify-result",
+        json!({
+            "action":"verify","tests":["orders_test.rs","payments_test.rs"],"passed":true,"summary":"Both endpoints passed"
+        }),
+    )?;
+    let revision = verified.revision;
+    if unrelated {
+        return require(
+            verified.state == ReviewState::Verified
+                && commit(
+                    &store,
+                    &active,
+                    ReviewAuthority::Verifier,
+                    Action::Verify(revision),
+                )
+                .is_err(),
+            "a passing check on different evidence closed the earlier request",
+        );
+    }
+    require(
+        commit(&store, &active, agent, Action::Verify(revision)).is_err()
+            && commit(
+                &store,
+                &active,
+                ReviewAuthority::Verifier,
+                Action::Verify(revision),
+            )?
+            && store.latest_steering(&key)?.is_some_and(|r| {
+                r.latest()
+                    .is_ok_and(|t| t.progress == Progress::Verified { revision })
+            }),
+        "only a separate passing verification can complete the receipt",
+    )?;
+    Ok(())
+}

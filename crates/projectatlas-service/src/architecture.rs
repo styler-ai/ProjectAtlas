@@ -23,6 +23,8 @@ use thiserror::Error;
 
 /// Findings and observations over the same authored checkout state.
 pub mod monitor;
+/// Scoped approvals, delivery and verification.
+pub mod steering;
 /// Historical authored changes in the local operator workspace.
 pub mod timeline;
 

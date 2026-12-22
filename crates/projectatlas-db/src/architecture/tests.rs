@@ -594,3 +594,238 @@ fn review_graph_rebuild_observes_new_connections_without_file_changes() -> Resul
     }
     Ok(())
 }
+
+pub(crate) fn approval(
+    first: &ReviewRequest,
+    revision: MemoryRevision,
+    recipient: projectatlas_core::architecture::Reviewer,
+) -> Result<super::steering::Approval, Box<dyn Error>> {
+    Ok(super::steering::Approval {
+        apply_id: "fix-one".to_owned().try_into()?,
+        recipient,
+        subject: first.subject.clone(),
+        revision,
+        evidence_revision: first.evidence_revision.clone(),
+        digest: blake3::hash(b"authorized message")
+            .to_hex()
+            .to_string()
+            .try_into()?,
+    })
+}
+
+/// A live assignment authorizes delivery, never a second execution.
+#[test]
+fn steering_reservation_is_durable_and_start_is_exclusive() -> Result<(), Box<dyn Error>> {
+    use super::steering::{Approval, Progress};
+    use crate::MemoryWriteAuthority;
+    use projectatlas_core::architecture::Reviewer;
+    use projectatlas_core::memory::{
+        MemoryBudgetLimits, MemoryUpdateOutcome, decode_memory_request,
+    };
+    use serde_json::json;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path();
+    let db = root.join("delivery.db");
+    let mut store = AtlasStore::open_for_project(&db, root)?;
+    let project = store.captured_project_binding()?.project_instance_id;
+    let mut index = store.begin_index_publication("reader")?;
+    index.replace_repository_graph(project, &[], &[], &[], &[])?;
+    index.complete()?;
+    let (input, first) = proposal(&store)?;
+    let revision = store.commit_review(input, &first, None, 1)?;
+    let target =
+        json!({"project_instance":project,"agent_instance":"reviewer","assignment":"1-orders"});
+    let assign = |db: &AtlasStore,
+                  expected: MemoryRevision,
+                  action: &str|
+     -> Result<Reviewer, Box<dyn Error>> {
+        let update = json!({"scope":"assignment","target":target,"expected_revision":expected,
+          "change":{"action":action,"terms":{"outcome":action,"completion":"Verify the result"}}});
+        let MemoryUpdateOutcome::Changed { revision, .. } = db.apply_memory_update(
+            decode_memory_request(&serde_json::to_vec(&update)?)?,
+            &MemoryWriteAuthority::LocalOperator,
+            MemoryBudgetLimits::default(),
+            2,
+        )?
+        else {
+            return Err(io::Error::other("assignment unchanged").into());
+        };
+        Ok(Reviewer {
+            target: serde_json::from_value(target.clone())?,
+            assignment_revision: revision,
+        })
+    };
+    let approval = approval(
+        &first,
+        revision,
+        assign(&store, MemoryRevision::INITIAL, "admit")?,
+    )?;
+    let record = |s: &AtlasStore, progress| s.record_steering(&approval, progress, 10);
+    let id = &approval.apply_id;
+    let withdrawn = Approval {
+        apply_id: "withdrawn".to_owned().try_into()?,
+        ..approval.clone()
+    };
+    let wrong = Approval {
+        evidence_revision: "outdated".to_owned().try_into()?,
+        ..withdrawn.clone()
+    };
+    if !matches!(
+        store.record_steering(&wrong, Progress::Approved, 10),
+        Err(DbError::ReviewConflict)
+    ) {
+        return Err(io::Error::other("stale evidence permitted").into());
+    }
+    let competing = Approval {
+        apply_id: "alternate".to_owned().try_into()?,
+        ..withdrawn.clone()
+    };
+    let race = |a: &Approval, b: &Approval, stage: Progress| -> Result<Approval, Box<dyn Error>> {
+        let start = std::sync::Barrier::new(2);
+        let write = |request: &Approval| {
+            let opened = AtlasStore::open_current_for_memory(&db, root);
+            start.wait();
+            opened.and_then(|s| s.record_steering(request, stage.clone(), 10))
+        };
+        let (left, right) = std::thread::scope(|scope| {
+            let other = scope.spawn(|| write(a));
+            let right = write(b);
+            (other.join(), right)
+        });
+        let left = left.map_err(|_panic| io::Error::other("writer panicked"))?;
+        let mut winner = None;
+        for result in [left, right] {
+            match result {
+                Ok(saved) if saved.changed && winner.is_none() => {
+                    winner = Some(saved.receipt.approval);
+                }
+                Ok(saved) if !saved.changed && a == b => {}
+                Err(DbError::ReviewConflict) if a != b => {}
+                Err(DbError::Sqlite(error))
+                    if matches!(
+                        error.sqlite_error_code(),
+                        Some(
+                            rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+                        )
+                    ) => {}
+                _ => return Err(io::Error::other("unexpected competing writer outcome").into()),
+            }
+        }
+        winner.ok_or_else(|| io::Error::other("no winner").into())
+    };
+    let withdrawn = race(&withdrawn, &competing, Progress::Approved)?;
+    if store
+        .connection
+        .query_row("SELECT count(*) FROM architecture_steering", [], |row| {
+            row.get::<_, i64>(0)
+        })?
+        != 1
+    {
+        return Err(io::Error::other("two concurrent reservations").into());
+    }
+    store.record_steering(&withdrawn, Progress::Canceled, 10)?;
+    if store
+        .record_steering(&withdrawn, Progress::Claimed, 10)
+        .is_ok()
+    {
+        return Err(io::Error::other("canceled delivery continued").into());
+    }
+    let pending = store.begin_source_mutation()?;
+    record(&store, Progress::Approved)?;
+    pending.rollback()?;
+    if store.steering_receipt(id)?.is_some()
+        || race(&approval, &approval, Progress::Approved)? != approval
+    {
+        return Err(io::Error::other("rolled back approval blocked the request").into());
+    }
+    drop(store);
+    let store = AtlasStore::open_current_for_memory(&db, root)?;
+    let other = AtlasStore::open_current_for_memory(&db, root)?;
+    let changed = Approval {
+        digest: "0".repeat(64).try_into()?,
+        ..approval.clone()
+    };
+    let competitor = Approval {
+        apply_id: "fix-two".to_owned().try_into()?,
+        ..changed.clone()
+    };
+    if record(&store, Progress::Approved)?.changed
+        || !matches!(
+            store.record_steering(&changed, Progress::Approved, 10),
+            Err(DbError::ReviewRequestReused)
+        )
+        || !matches!(
+            store.record_steering(&competitor, Progress::Approved, 10),
+            Err(DbError::ReviewConflict)
+        )
+        || !matches!(
+            record(&store, Progress::Started),
+            Err(DbError::ReviewConflict)
+        )
+        || store.review_revision()? != revision
+    {
+        return Err(io::Error::other("approval crossed a delivery or review boundary").into());
+    }
+    record(&store, Progress::Claimed)?;
+    record(&store, Progress::Delivered)?;
+    record(&store, Progress::Acknowledged)?;
+    store.connection.execute_batch(
+        "CREATE TEMP TRIGGER fail_start BEFORE UPDATE ON architecture_steering
+        BEGIN SELECT RAISE(ABORT,'start refused'); END;",
+    )?;
+    if !matches!(record(&store, Progress::Started), Err(DbError::Sqlite(_)))
+        || race(&approval, &approval, Progress::Started)? != approval
+        || record(&store, Progress::Started)?.changed
+    {
+        return Err(io::Error::other("execution was skipped or repeated").into());
+    }
+    store.connection.execute_batch("DROP TRIGGER fail_start")?;
+    let report = Progress::Reported {
+        generation: input.generation,
+        evidence_revision: first.evidence_revision.clone(),
+        revision,
+    };
+    let stale = Progress::Reported {
+        generation: projectatlas_core::IndexGeneration::ZERO,
+        evidence_revision: first.evidence_revision,
+        revision,
+    };
+    if !matches!(record(&other, stale), Err(DbError::ReviewConflict)) {
+        return Err(io::Error::other("stale publication accepted as completion").into());
+    }
+    let reported = record(&store, report)?;
+    if !matches!(
+        record(&other, Progress::Canceled),
+        Err(DbError::ReviewConflict)
+    ) || !matches!(
+        record(&other, Progress::Verified { revision }),
+        Err(DbError::ReviewConflict)
+    ) || store.latest_steering(&approval.subject)?.as_ref() != Some(&reported.receipt)
+        || store.steering_receipt(id)?.as_ref() != Some(&reported.receipt)
+    {
+        return Err(io::Error::other("completion invented a verified result").into());
+    }
+    let bytes: Vec<u8> = store.connection.query_row(
+        "SELECT payload FROM architecture_steering WHERE apply_id=?1",
+        [id.as_str()],
+        |r| r.get(0),
+    )?;
+    if String::from_utf8_lossy(&bytes).contains("authorized message") {
+        return Err(io::Error::other("private message in delivery record").into());
+    }
+    assign(&store, approval.recipient.assignment_revision, "revise")?;
+    if record(&other, Progress::Started).is_ok() {
+        return Err(io::Error::other("obsolete assignment accepted").into());
+    }
+    store.connection.execute(
+        "UPDATE architecture_steering SET payload=x'00' WHERE apply_id=?1",
+        [id.as_str()],
+    )?;
+    if !matches!(
+        other.latest_steering(&approval.subject),
+        Err(DbError::ReviewInvalid)
+    ) {
+        return Err(io::Error::other("malformed receipt accepted").into());
+    }
+    Ok(())
+}

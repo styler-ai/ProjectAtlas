@@ -195,6 +195,11 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** the operator chooses Apply or corrects a mapping and the host disconnects mid-request
 - **THEN** require review against current evidence, preserve intent and drafts, deduplicate effects across restart and expose unknown outcomes. Verify behavior before recording resolution.
 
+#### Scenario: An approved change survives a lost response
+
+- **WHEN** a second window or a restarted Center asks about the same approved change
+- **THEN** show the recorded state without another execution. Do not copy approval into another worktree. Reject changed content under the same ID. Require new approval after cancellation. A host report alone cannot verify a fix.
+
 #### Scenario: Savings report
 
 - **WHEN** the user changes date range or worktree coverage

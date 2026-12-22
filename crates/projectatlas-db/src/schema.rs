@@ -34,7 +34,7 @@ pub(crate) fn schema_inspection_count() -> usize {
 }
 
 /// Current `SQLite` schema version supported by this crate.
-pub(crate) const SCHEMA_VERSION: i64 = REVIEW_EVIDENCE_SCHEMA_VERSION;
+pub(crate) const SCHEMA_VERSION: i64 = STEERING_SCHEMA_VERSION;
 /// Released 0.3.26 schema accepted by the migration inventory.
 pub(crate) const PREVIOUS_SCHEMA_VERSION: i64 = 8;
 /// First internal schema with explicit publication invalidation.
@@ -75,6 +75,8 @@ const ARCHITECTURE_REVIEW_SCHEMA_VERSION: i64 = 25;
 const ARCHITECTURE_TIMELINE_SCHEMA_VERSION: i64 = 26;
 /// Publication stamps can now contain a file digest and optional Git observation.
 const REVIEW_EVIDENCE_SCHEMA_VERSION: i64 = 27;
+/// Persist reviewed steering outcomes independently of architecture publications.
+const STEERING_SCHEMA_VERSION: i64 = 28;
 /// Metadata key for the durable schema version.
 pub(crate) const SCHEMA_VERSION_KEY: &str = "schema_version";
 /// Version at first initialization. Never backfill an unknown origin during an upgrade.
@@ -239,6 +241,11 @@ const MIGRATIONS: &[Migration] = &[
         to: REVIEW_EVIDENCE_SCHEMA_VERSION,
         // Physical schema unchanged. Older readers reject new publication fields.
         apply: |_| Ok(()),
+    },
+    Migration {
+        from: REVIEW_EVIDENCE_SCHEMA_VERSION,
+        to: STEERING_SCHEMA_VERSION,
+        apply: crate::architecture::steering::create_schema,
     },
 ];
 
@@ -2568,8 +2575,8 @@ fn create_fresh(
     expected_root: Option<&str>,
     expected_identity: Option<&CanonicalProjectRoot>,
 ) -> DbResult<()> {
-    create_timeline_predecessor_schema(connection)?;
-    crate::architecture::add_timeline(connection)?;
+    create_steering_predecessor_schema(connection)?;
+    crate::architecture::steering::create_schema(connection)?;
     set_metadata(connection, INITIAL_SCHEMA_KEY, &SCHEMA_VERSION.to_string())?;
     set_metadata(connection, FILE_TEXT_FTS_SOURCE_REVISION_KEY, "0")?;
     set_metadata(connection, FILE_TEXT_FTS_PROJECTION_REVISION_KEY, "0")?;
@@ -3138,7 +3145,9 @@ fn validate_schema_shape(connection: &Connection, state: SchemaState) -> DbResul
                 WORKTREE_NATIVE_IDENTITY_SCHEMA_VERSION => memory_predecessor_schema_contract()?,
                 MEMORY_SCHEMA_VERSION => review_predecessor_schema_contract()?,
                 ARCHITECTURE_REVIEW_SCHEMA_VERSION => timeline_predecessor_schema_contract()?,
-                ARCHITECTURE_TIMELINE_SCHEMA_VERSION => schema_contract()?,
+                ARCHITECTURE_TIMELINE_SCHEMA_VERSION | REVIEW_EVIDENCE_SCHEMA_VERSION => {
+                    steering_predecessor_schema_contract()?
+                }
                 found => {
                     return Err(DbError::SchemaVersion {
                         found,
@@ -3519,10 +3528,28 @@ fn schema_contract() -> DbResult<&'static SchemaContract> {
         return Ok(contract);
     }
     let connection = Connection::open_in_memory()?;
-    create_timeline_predecessor_schema(&connection)?;
-    crate::architecture::add_timeline(&connection)?;
+    create_steering_predecessor_schema(&connection)?;
+    crate::architecture::steering::create_schema(&connection)?;
     let contract = read_schema_contract(&connection)?;
     Ok(SCHEMA_CONTRACT.get_or_init(|| contract))
+}
+
+/// Build the shared physical schema for timeline and evidence revisions.
+fn create_steering_predecessor_schema(connection: &Connection) -> DbResult<()> {
+    create_timeline_predecessor_schema(connection)?;
+    crate::architecture::add_timeline(connection)
+}
+
+/// Admit earlier publications without interpreting them as steering approvals.
+fn steering_predecessor_schema_contract() -> DbResult<&'static SchemaContract> {
+    static CONTRACT: OnceLock<SchemaContract> = OnceLock::new();
+    if let Some(contract) = CONTRACT.get() {
+        return Ok(contract);
+    }
+    let connection = Connection::open_in_memory()?;
+    create_steering_predecessor_schema(&connection)?;
+    let contract = read_schema_contract(&connection)?;
+    Ok(CONTRACT.get_or_init(|| contract))
 }
 
 /// Install the original architecture review store before any timeline metadata.
@@ -4240,7 +4267,8 @@ mod tests {
     /// Project a current fixture onto the first architecture review format.
     fn drop_review_timeline(connection: &Connection) -> rusqlite::Result<()> {
         connection.execute_batch(
-            "DROP INDEX idx_architecture_versions;
+            "DROP TABLE architecture_steering;
+             DROP INDEX idx_architecture_versions;
              ALTER TABLE architecture_reviews DROP COLUMN publication;",
         )
     }
@@ -4350,7 +4378,11 @@ mod tests {
         for version in CANONICAL_ROOT_SCHEMA_VERSION..SCHEMA_VERSION {
             let database = temp.path().join(format!("native-predecessor-{version}.db"));
             let store = AtlasStore::open_for_project(&database, &root)?;
-            if version == ARCHITECTURE_REVIEW_SCHEMA_VERSION {
+            if version >= ARCHITECTURE_TIMELINE_SCHEMA_VERSION {
+                store
+                    .connection
+                    .execute_batch("DROP TABLE architecture_steering;")?;
+            } else if version == ARCHITECTURE_REVIEW_SCHEMA_VERSION {
                 drop_review_timeline(&store.connection)?;
             } else if version == MEMORY_SCHEMA_VERSION {
                 fixtures::drop_review_schema(&store.connection)?;
@@ -4444,6 +4476,16 @@ mod tests {
     #[test]
     fn evidence_migration_preserves_publication_without_backfilling_git_or_files()
     -> Result<(), Box<dyn Error>> {
+        check_evidence_upgrade(ARCHITECTURE_TIMELINE_SCHEMA_VERSION)
+    }
+
+    #[test]
+    fn steering_migration_rolls_back_and_retries_without_approving_existing_reviews()
+    -> Result<(), Box<dyn Error>> {
+        check_evidence_upgrade(REVIEW_EVIDENCE_SCHEMA_VERSION)
+    }
+
+    fn check_evidence_upgrade(version: i64) -> Result<(), Box<dyn Error>> {
         let temp = tempfile::tempdir()?;
         let root = temp.path();
         let db = root.join("evidence.db");
@@ -4455,14 +4497,29 @@ mod tests {
         let (input, first) = crate::architecture::tests::proposal(&store)?;
         let revision = store.commit_review(input, &first, None, 100)?;
         let history = store.current_review(&first.subject)?;
-        set_metadata(
-            &store.connection,
-            SCHEMA_VERSION_KEY,
-            &ARCHITECTURE_TIMELINE_SCHEMA_VERSION.to_string(),
-        )?;
+        store
+            .connection
+            .execute_batch("DROP TABLE architecture_steering;")?;
+        set_metadata(&store.connection, SCHEMA_VERSION_KEY, &version.to_string())?;
         drop(store);
+        let connection = Connection::open(&db)?;
+        configure_writable(&connection)?;
+        let before = current_schema_snapshot(&connection)?;
+        connection.execute_batch(
+            "CREATE TEMP TRIGGER refuse_steering BEFORE UPDATE OF value ON metadata
+             WHEN OLD.key = 'schema_version' BEGIN SELECT RAISE(ABORT, 'refused'); END;",
+        )?;
+        if !matches!(
+            initialize(&connection, Some(&normalize_native_path_display(root))),
+            Err(DbError::Sqlite(_))
+        ) || current_schema_snapshot(&connection)? != before
+        {
+            return Err(io::Error::other("partial upgrade changed the review store").into());
+        }
+        drop(connection);
         let upgraded = AtlasStore::open_for_project(&db, root)?;
-        if upgraded.review_at(&first.subject, revision)? != history
+        if upgraded.latest_steering(&first.subject)?.is_some()
+            || upgraded.review_at(&first.subject, revision)? != history
             || !history
                 .first()
                 .and_then(|event| event.origin.as_ref())

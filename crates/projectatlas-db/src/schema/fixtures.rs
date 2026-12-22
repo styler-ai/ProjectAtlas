@@ -32,7 +32,8 @@ pub(crate) fn drop_memory_atlas_schema(connection: &Connection) -> rusqlite::Res
 /// Leave the Memory Atlas and other authored state intact for a review migration.
 pub(crate) fn drop_review_schema(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
-        "DROP TABLE IF EXISTS architecture_inputs;
+        "DROP TABLE IF EXISTS architecture_steering;
+         DROP TABLE IF EXISTS architecture_inputs;
          DROP TABLE IF EXISTS architecture_impact;
          DROP TABLE IF EXISTS architecture_reviews;",
     )

@@ -26,6 +26,8 @@ For **2.6**, run the [two-window review](../../../docs/design/architecture-steer
 
 For **2.6**, compare Learn with `atlas architecture monitor --status observed` in the same checkout. Check a current observation, a superseded assessment and a changed source. In the two-window review, return from Discuss to the open observation and teaching example, then confirm the previous filters. Verify that only explicit findings affect the trend.
 
+For **2.6**, run `cargo test --locked -p projectatlas-db --all-features --lib -- steering_ hydration_rebinds`. Check a failed upgrade and retry, lost responses, a canceled request, competing windows and a second checkout. Verify the same behavior in the Center across a restart before closing the task.
+
 ## Architecture Monitor verification
 
 Use the [Monitor design](design.md#4-architecture-monitor) and [acceptance scenarios](specs/atlasarchitect-workspace/spec.md#scenario-opportunities-in-architecture-monitor) with the existing tasks.
