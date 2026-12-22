@@ -131,8 +131,8 @@
           "id": "resolve",
           "label": "Resolve checkout and file",
           "source": {
-            "path": "crates/projectatlas-cli/src/runtime/source_observation.rs",
-            "symbol": "SourceObservationRegistry"
+            "path": "crates/projectatlas-cli/src/mcp.rs",
+            "symbol": "state_and_file_key"
           }
         },
         {
@@ -146,7 +146,7 @@
           "opens_view": "file-summary-sequence",
           "source": {
             "path": "crates/projectatlas-service/src/lib.rs",
-            "symbol": "build_file_summary"
+            "symbol": "build_file_summary_from_source_with_selection"
           }
         },
         {
@@ -184,7 +184,7 @@
       ],
       "explanation": {
         "purpose": "Follow a file summary request through admission and recovery.",
-        "responsibility": "The runtime resolves the checkout and verifies source freshness before the summary service reads the file.",
+        "responsibility": "The MCP reader resolves the checkout and file, checks freshness and reads the current source. It passes that source and the requested content selection to the summary service.",
         "decision": "A refusal keeps the recovery action visible. An obsolete graph cannot answer for a new checkout.",
         "specification": "openspec/changes/advance-rust-repository-intelligence/specs/graph-retrieval-and-analysis/spec.md",
         "github": {
@@ -218,7 +218,7 @@
           "label": "Summary service",
           "source": {
             "path": "crates/projectatlas-service/src/lib.rs",
-            "symbol": "build_file_summary"
+            "symbol": "build_file_summary_from_source_with_selection"
           }
         }
       ],
@@ -254,8 +254,8 @@
       ],
       "explanation": {
         "purpose": "See how an agent receives a bounded file summary.",
-        "responsibility": "The MCP reader binds the request to a project and delegates evidence collection to the service.",
-        "decision": "Return compact navigation evidence first. Exact source stays available through a separate request.",
+        "responsibility": "The reader passes the current source, result limit and content selection to the service. The service checks the file classification against that selection in one index snapshot.",
+        "decision": "The service reuses the supplied source. The reader returns a compact or full report as requested.",
         "specification": "openspec/changes/advance-rust-repository-intelligence/specs/graph-retrieval-and-analysis/spec.md",
         "github": {
           "repository": "styler-ai/ProjectAtlas",

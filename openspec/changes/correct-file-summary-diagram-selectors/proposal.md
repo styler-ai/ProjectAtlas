@@ -6,7 +6,7 @@ A developer following an MCP request from Flow into Sequence reaches the legacy 
 
 ## What Changes
 
-Reconcile both selectors and explanations in atlas.architecture.json against the current handler and add a real repository navigation check.
+Link the resolver and both summary nodes in `atlas.architecture.json` to the functions the handler calls. Explain where the request reads the file and applies the selection. Verify the links using the installed Center and the repository source.
 
 ## Capabilities
 
@@ -16,7 +16,7 @@ Reconcile both selectors and explanations in atlas.architecture.json against the
 
 Repository-owned Flow and Sequence catalog, verified declaration navigation and Follow.
 
-Owner [#854](https://github.com/styler-ai/ProjectAtlas/issues/854) under #493. RC2 planning proposal. Ready for implementation after planning review and acceptance of the mapping. Implementation and installed verification remain open.
+Owner [#854](https://github.com/styler-ai/ProjectAtlas/issues/854) under #493. The installed RC2 candidate repeats the navigation check under #857.
 
 ## Non-Goals
 
