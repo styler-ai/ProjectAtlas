@@ -7,7 +7,7 @@ Flow and Sequence SHALL identify the selected-source entry point used by the fil
 #### Scenario: Expected path
 
 - **WHEN** the handler uses build_file_summary_from_source_with_selection
-- **THEN** both Build file summary and Summary service open the matching source and explain selection, with consistent Follow markers on the same checkout.
+- **THEN** Resolve checkout and file opens the resolver called by the handler. Both Build file summary and Summary service open the matching source and explain selection, with consistent Follow markers on the same checkout.
 
 #### Scenario: Failure control
 

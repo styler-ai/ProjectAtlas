@@ -8,7 +8,9 @@ No runtime call inference or removal of the compatibility wrapper.
 
 ## Decisions
 
-Compare the actual call expression with both authored selectors. A valid declaration proves existence only. Follow the successor call path after #797 and retain a separate predecessor fixture.
+The MCP reader resolves the requested checkout and file with `state_and_file_key`. It reads current source and passes it to `build_file_summary_from_source_with_selection` with the result limit and content selection. The service checks classification in a read snapshot. The source observation registry does not resolve the request.
+
+Compare the call with the authored targets on the same checkout. Inspect the declaration and Follow marker in both views. Substitute the existing `build_file_summary` wrapper in an isolated copy. The wrapper must still open, but activity in the selected-source function must no longer highlight it. Keep this check in the installed browser suite. Follow the successor call path after #797 and retain a separate predecessor fixture.
 
 Implementers may adapt internal boundaries, command spelling and test harnesses to repository evidence. Record the reason and verify equivalent behavior. Escalate changes to authority, privacy, user-visible scope or acceptance criteria for review.
 

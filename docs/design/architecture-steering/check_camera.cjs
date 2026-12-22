@@ -211,6 +211,7 @@ async function check(gutters){
     await btn("← Back").click();
     assert.equal(await reader.getAttribute("aria-pressed"),"true");
     assert.deepEqual(errors,[]);
+    if(!gutters) await require("./summary.cjs")(browser,exe);
     if(!gutters && process.platform==="linux") await populated(browser,exe);
     console.log("Five diagrams passed pointer zoom, pan, persistent selection, resize, keyboard, drill-down and Back");
   } finally {
