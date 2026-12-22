@@ -18,7 +18,7 @@ async function connectSelection(render,clear){
       send({id:key,method,params});
     });
   }
-  const health=byId("health");
+  const health=byId("healthText");
   const size=()=>{
     if(!context.containerDimensions?.height && !closed && !document.hidden) {
       const height=Math.min(document.body.scrollHeight,context.containerDimensions?.maxHeight || 1200);
@@ -46,7 +46,7 @@ async function connectSelection(render,clear){
     epoch++;
     clearTimeout(timer);
     clear();
-    health.textContent="Selection unavailable. Check sharing in the original window.";
+    updateLabel(health,"Selection unavailable. Check sharing in the original window.");
   }
   // Tool results are hints. Always confirm current permission, including after suspension.
   async function refresh(){
@@ -60,7 +60,7 @@ async function connectSelection(render,clear){
       if(reply?.isError || !reply?._meta?.diagram || !reply?.structuredContent?.selection) throw Error();
       const data=reply.structuredContent;
       render(data,reply._meta.diagram);
-      health.textContent="Shared · r"+data.selection.revision;
+      updateLabel(health,"Shared · r"+data.selection.revision);
       size();
     }catch{if(start===epoch)invalidate();}
     finally{

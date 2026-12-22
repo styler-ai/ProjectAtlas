@@ -50,7 +50,10 @@ module.exports=async function checkEmbedded({browser,exe,cwd,binding,window,expe
         if(event.source!==frame.contentWindow || !event.data?.method)return;
         const {id,method,params}=event.data;
         if(method==="ui/notifications/initialized")post({method:"ui/notifications/tool-result",params:data});
-        else if(id!=null)post({id,result:await window.dispatch(method,params)});
+        else if(id!=null){
+          post({id,result:await window.dispatch(method,params)});
+          if(method==="tools/call") window.contextReplies=(window.contextReplies || 0)+1;
+        }
       });
       frame.srcdoc=html;
       document.body.append(frame);
@@ -68,8 +71,17 @@ module.exports=async function checkEmbedded({browser,exe,cwd,binding,window,expe
     assert.equal(await frame.locator("#bar .brand img").evaluate(img=>img.naturalWidth),96);
     assert.ok(!resource.text.includes(require("node:path").basename(cwd)));
     assert.ok(!(await frame.locator("body").innerText()).includes("Inventory"));
+    // A repeated permission check must not announce the same selection again.
+    const shared=frame.locator("#healthText");
+    await shared.filter({hasText:"Shared · r"}).waitFor();
+    const label=await shared.evaluateHandle(node=>node.firstChild);
+    const before=await page.evaluate(()=>window.contextReplies);
+    await page.evaluate(()=>document.querySelector("iframe").contentWindow.postMessage({
+      jsonrpc:"2.0",method:"ui/notifications/tool-result",params:{}},"*"));
+    await page.waitForFunction(n=>window.contextReplies>n,before);
     await frame.getByRole("button",{name:"Full screen"}).click();
     await frame.getByRole("button",{name:"Return to chat"}).waitFor();
+    assert.ok(await shared.evaluate((node,initial)=>node.firstChild===initial,label));
     await revoke();
     await frame.getByText(/Selection unavailable/).waitFor();
     assert.equal(await frame.locator(".entity").count(),0);

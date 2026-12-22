@@ -174,7 +174,7 @@ async function check() {
         window.duplicateLabels=[];
         window.labelObserver=new MutationObserver(records=>{
           for(const {target,removedNodes,addedNodes} of records) {
-            if(target.matches("#health,time[data-at]") && removedNodes.length===1 && addedNodes.length===1 &&
+            if(target.matches("#healthText,time[data-at]") && removedNodes.length===1 && addedNodes.length===1 &&
                 removedNodes[0].textContent===addedNodes[0].textContent) window.duplicateLabels.push(target.tagName);
           }
         });

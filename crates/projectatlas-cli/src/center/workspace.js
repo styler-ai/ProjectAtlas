@@ -1,4 +1,9 @@
 "use strict";
+// Preserve the text node across unchanged heartbeats, especially for live regions.
+function updateLabel(field,text) {
+  if(field.textContent!==text) field.textContent=text;
+}
+
 if (token || embedded) {
   const nav = document.querySelector("nav"), picker = byId("worktrees");
   const surface = byId("surface"), details = byId("details"), tools = byId("tools");
@@ -123,6 +128,7 @@ if (token || embedded) {
     else if(page===1 && surface.contains(document.activeElement))
       restoreCard=document.activeElement.dataset.key;
     if(next!==1)requestedProposal=null;
+    if(next!==4)updateLabel(byId("monitorStatus"),"");
     if(next!==1 && next!==4) findingReturn=null;
     toggle.hidden=next===4;
     page = next;
@@ -273,10 +279,6 @@ if (token || embedded) {
     if(scopes.length===1) return s.checkout || "Local checkout";
     return s.checkout && s.checkout!==s.alias ? s.alias+" · "+s.checkout : s.alias;
   }
-  // Preserve the text node across unchanged heartbeats, especially for live regions.
-  function updateLabel(field,text) {
-    if(field.textContent!==text) field.textContent=text;
-  }
   function updateActivityTimes() {
     const now=performance.now();
     for(const field of document.querySelectorAll("time[data-at]")) {
@@ -292,7 +294,7 @@ if (token || embedded) {
       else timeline.close();
     }
     const health=byId("health");
-    updateLabel(health,s.status+(!live() && s.revision?" · Historical":""));
+    updateLabel(byId("healthText"),s.status+(!live() && s.revision?" · Historical":""));
     if(health.title!==(s.revision || "")) health.title=s.revision || "";
     health.classList.toggle("warn",!live());
   }
@@ -848,13 +850,17 @@ if (token || embedded) {
     }
     const {selected,expanded=new Set(),top=0,draft}=monitorPosition || {};
     findingReturn=null;
+    const announcement=byId("monitorStatus");
     tools.replaceChildren();
     if(!live()) {
       detailController?.abort();
       ticket++;
-      surface.replaceChildren(element("p",status+" · waiting for verified evidence","notice"));
+      const notice=status+" · waiting for verified evidence";
+      surface.replaceChildren(element("p",notice,"notice"));
+      updateLabel(announcement,scopeLabel(here())+", "+notice);
       return;
     }
+    updateLabel(announcement,"");
     if(usage && usage.snapshot!==here().revision) usage=null;
     monitorQuery=next;
     if(next.at) tools.append(element("strong","History · r"+next.at),button("Return to Live",()=>monitor({...next,at:undefined,after:undefined})));
@@ -864,7 +870,7 @@ if (token || embedded) {
     surface.replaceChildren(panel);
     detail({op:"monitor",model,query:next},panel,report=>{
       if(!live() || here().model!==model) return;
-      renderMonitor(panel,report,next,monitor,reviewLabel,(row,action)=>{
+      const summary=renderMonitor(panel,report,next,monitor,reviewLabel,(row,action)=>{
         requestedProposal=action==="review"?{index:slot,subject:row.subject,model}:null;
         findingReturn={model,subject:row.subject,discuss:action==="discuss",revision:row.revision,context:row.assessment.finding,locate:true};
         openQuestion=null;
@@ -888,6 +894,10 @@ if (token || embedded) {
       if(selected && document.activeElement===document.body)
         panel.querySelector('[data-control="'+CSS.escape(selected)+'"]')?.focus({preventScroll:true});
       if(switching || selected || expanded.size) window.scrollTo(0,top);
+      // A focused row can sit below the fold of its rebuilt, scrollable table.
+      if(panel.contains(document.activeElement))
+        document.activeElement.closest(".changeTable tr")?.scrollIntoView({block:"nearest",inline:"nearest"});
+      updateLabel(announcement,scopeLabel(here())+", "+summary);
     },true);
   }
   function tokens(repository,range="7d") {
@@ -3126,7 +3136,7 @@ if (token || embedded) {
     byId("bar").prepend(nav.querySelector(".brand"));
     byId("graphShell").hidden=picker.parentElement.hidden=true;
     byId("bar").hidden=false;
-    byId("health").textContent="Checking sharing…";
+    byId("healthText").textContent="Checking sharing…";
     connectSelection((data,diagram)=>{
       const {model,generation,selection}=data;
       const until=performance.now()+4900;

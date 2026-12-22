@@ -13,7 +13,7 @@ nav .brand{margin:0 6px 22px}
 #health.warn{color:var(--gold)}
 .center main{width:auto;margin:16px 22px}
 .center h1{font-size:22px;margin-bottom:8px}
-.center #graphShell header,.center #desk:has(#viewport) #pageTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0}
+.center #graphShell header,.center #desk:has(#viewport) #pageTitle,#monitorStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0}
 .center .heading h1{margin:0}
 .center #status{margin:4px 0 12px}
 #tools,.switcher,.metric,.agentRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -144,7 +144,7 @@ nav .brand{margin:0 6px 22px}
 .monitorFilters :is(input,select){width:100%;min-width:0}
 .monitorFilters button{width:auto;margin:0}
 .monitor table td{vertical-align:top}
-.monitor table .choice{min-width:64px;overflow-wrap:anywhere}
+.monitor table .choice{min-width:64px;max-width:16ch;overflow-wrap:break-word}
 .monitor small{display:block;color:var(--sub);font-weight:400;font-size:13px}
 .openCount{font-size:42px;letter-spacing:-.04em;color:var(--ink)}
 .emptyTrend{margin:40px 0;color:var(--sub);max-width:36ch;line-height:1.55}
@@ -159,8 +159,9 @@ nav .brand{margin:0 6px 22px}
 .historyPlot .base{bottom:-10px}
 .plotAxis{display:flex;justify-content:space-between;margin:13px 0 8px;gap:6px;color:var(--sub);font-size:12px}
 .plotAxis span+span{text-align:right}
-.changeTable{margin-top:16px;overflow:auto;max-height:300px}
-.monitor table{width:100%;font-size:13px;text-align:left;border-spacing:4px}
+.changeTable{margin-top:16px;overflow:auto;max-height:360px;scroll-padding:6px}
+.monitor .ledger:has(>.changeTable[open])>:is(.historyPlot,.plotAxis,.topicBar){display:none}
+.monitor table{width:100%;overflow-wrap:normal;font-size:13px;text-align:left;border-spacing:8px 4px}
 .monitor caption{padding-block:8px}
 .topicBar{width:100%;display:grid;align-items:center;gap:12px;grid-template-columns:minmax(65px,1fr) 1.2fr minmax(70px,auto);font-size:14px;text-align:left;overflow-wrap:anywhere;padding:10px 6px}
 .topicBar:not([aria-pressed=true],:hover){background:none;border-color:transparent}

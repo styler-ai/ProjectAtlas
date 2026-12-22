@@ -26,7 +26,10 @@ function client(port,key) {
         if(text.length>16384) response.destroy(Error("Center reply limit"));
       });
       response.on("end",()=>{
-        if(response.statusCode!==200) return fail();
+        // Report only the local adapter operation and status, never a request or response body.
+        if(response.statusCode!==200) return reject(Object.assign(Error("Center request unavailable"),{
+          operation:data.op,action:data.action,status:response.statusCode
+        }));
         try {resolve(JSON.parse(text));} catch {fail();}
       });
     });

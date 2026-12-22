@@ -53,7 +53,7 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
   }
   if(query.status==="observed"){
     panel.append(assessments(report.observations || [],true),teachingExamples());
-    return;
+    return report.checked+" current "+(report.checked===1?"observation":"observations")+(report.partial?", partial coverage":"");
   }
   const chart=element("section","","ledger");
   const heading=element("div","","heading");
@@ -99,10 +99,10 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
   form.append(submit,clear);
   filter.append(form);
   panel.append(filter);
-  const total=element("strong",report.open || checked && !report.partial?String(report.open):"—","openCount");
-  heading.setAttribute("role","status");
-  heading.setAttribute("aria-atomic","true");
-  const title=element("h2",report.open===1?"Open finding":"Open findings");
+  const available=report.open || checked && !report.partial;
+  const total=element("strong",available?String(report.open):"—","openCount");
+  const titleText=report.open===1?"Open finding":"Open findings";
+  const title=element("h2",titleText);
   if(query.topic) title.append(element("small",name(query.topic)));
   heading.append(total,title);
   chart.append(heading);
@@ -135,13 +135,15 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
       line+=(index?" H"+640*x+" V":"M"+640*x+" ")+160*y;
       const row=rows.insertRow();
       const pick=control("r"+point.revision,"revision-"+point.revision,()=>choose(point),"choice");
+      const description="r"+point.revision+", "+label(point)+", "+when(point)+", "+point.open+" open";
+      pick.setAttribute("aria-label",description);
       pick.setAttribute("aria-pressed",String(query.at===point.revision));
       row.insertCell().append(pick);
       for(const value of [when(point),label(point),point.open]) row.insertCell().textContent=value;
       if(points.length<=12 || point===last || point.revision===query.at) {
         const dot=control("","point-"+point.revision,()=>choose(point),"point");
-        dot.title=label(point)+" · "+when(point)+" · "+point.open+" open";
-        dot.setAttribute("aria-label",dot.title+" · r"+point.revision);
+        dot.title=description;
+        dot.setAttribute("aria-label",description);
         dot.setAttribute("aria-pressed",String(query.at===point.revision));
         dot.style.left=x*100+"%";
         dot.style.top=y*100+"%";
@@ -175,9 +177,9 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
   const data=element("table","");
   data.append(element("caption","Coverage of this checkout"+(report.at?" at r"+report.at:"")+(report.partial?" · partial":"")));
   const head=data.createTHead().insertRow();
-  for(const t of ["Topic","Open","Checks","Impact","Confidence","Last check"]) head.append(element("th",t));
+  for(const t of ["Topic","Open","Assessment"]) head.append(element("th",t));
   const entries=data.createTBody();
-  const counts=map=>Object.entries(map).map(([label,n])=>n+" "+label).join(", ") || "—";
+  const counts=map=>Object.entries(map).map(([label,n])=>n+" "+label).join(", ");
   coverage.append(legend,data);
   const high=Math.max(1,...Object.values(report.topics).map(row=>row.open));
   for(const tag of tags) {
@@ -192,7 +194,6 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
       const bar=element("span","");
       bar.style.width=row.open/high*100+"%";
       track.append(bar);
-      b.title=[row.checked+" assessed",row.pending && row.pending+" pending",row.failed && row.failed+" failed",row.stale && row.stale+" stale",row.unclassified && row.unclassified+" unclassified",counts(row.impact),new Date(row.latest*1000).toLocaleString()].filter(Boolean).join(" · ");
     }
     const status=!row?(report.partial?"Partial":active.length?"No match":"Unchecked"):!row.checked?"Unclassified":row.stale?"Stale":row.failed?"Failed":row.pending?"Pending":report.partial?"Partial":"";
     const count=row?.checked && (row.open || !status)?String(row.open):"";
@@ -202,8 +203,19 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
     jump.setAttribute("aria-pressed",b.getAttribute("aria-pressed"));
     jump.disabled=b.disabled;
     entry.insertCell().append(jump);
-    const checks=row?[row.checked+" assessed",row.pending+" pending",row.failed+" failed",row.stale+" stale",row.unclassified+" unclassified"].join(", "):status;
-    for(const v of [count || "—",checks,counts(row?.impact || {}),counts(row?.confidence || {}),row?new Date(row.latest*1000).toLocaleString():"—"]) entry.insertCell().textContent=v;
+    const checks=row?[row.checked+" assessed",row.pending && row.pending+" pending",row.failed && row.failed+" failed",
+      row.stale && row.stale+" stale",row.unclassified && row.unclassified+" unclassified"].filter(Boolean).join(", "):status;
+    const impact=row && counts(row.impact),confidence=row && counts(row.confidence);
+    const latest=row && new Date(row.latest*1000).toLocaleString();
+    const details=[checks,report.partial && row && "Partial coverage",impact && "Impact "+impact,
+      confidence && "Confidence "+confidence,latest && "Last check "+latest].filter(Boolean);
+    const description=[name(tag),count && count+" open",...details].filter(Boolean).join(", ");
+    b.title=description;
+    for(const choice of [jump,b]) choice.setAttribute("aria-label",description);
+    entry.insertCell().textContent=count || "—";
+    const cell=entry.insertCell();
+    cell.append(element("div",details[0]));
+    if(details.length>1) cell.append(element("small",details.slice(1).join(" · ")));
     health.append(b);
   }
   health.append(element("small","Counts cover assessed subjects. Topics can overlap."));
@@ -230,6 +242,9 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
     panel.append(check);
   }
   panel.append(chart,health,list);
+  return [query.at?"History r"+query.at:"Live",query.topic && name(query.topic),
+    active.length && summary.textContent,available?report.open+" "+titleText.toLowerCase():"Open count unavailable",
+    report.partial && "Partial coverage"].filter(Boolean).join(", ");
 }
 
 // These comparisons are teaching material, never assessments or project facts.

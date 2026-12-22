@@ -83,14 +83,14 @@ async function check(){
     const modal=dialog(page);
     await button(modal,"Review request").click();
     await button(modal,"Apply").waitFor();
-    await assert.rejects(first.agent.apply.claim());
+    await assert.rejects(first.agent.apply.claim(),{status:409});
     const instruction="Reject zero. Check both cases.";
     await modal.getByLabel("Requested change").fill(instruction);
     assert.equal(await button(modal,"Apply").count(),0);
     await button(modal,"Review request").click();
     await button(modal,"Apply").click();
     await modal.getByRole("status").filter({hasText:"Approved"}).waitFor();
-    await assert.rejects(first.agent.claim());
+    await assert.rejects(first.agent.claim(),{status:403});
     await button(narrow,"Review proposal").click();
     await key(narrow);
     const other=dialog(narrow);
@@ -112,7 +112,7 @@ async function check(){
     await second.close();
     await peer.close();
     peer=null;
-    await assert.rejects(first.agent.apply.claim());
+    await assert.rejects(first.agent.apply.claim(),{status:409});
     await first.pulse();
     await button(modal,"Review request").click();
     await button(modal,"Apply").click();
@@ -123,12 +123,13 @@ async function check(){
     assert.equal(approval.subject,subject);
     assert.notEqual(approval.apply_id,previous.receipt.approval.apply_id);
     assert.equal(approval.digest,previous.receipt.approval.digest);
+    await first.pulse();
     assert.deepEqual((await first.agent.apply.claim()).receipt,receipt);
-    await assert.rejects(first.agent.apply.start(approval));
-    await assert.rejects(first.agent.apply.receipt({...approval,digest:"a".repeat(64)}));
+    await assert.rejects(first.agent.apply.start(approval),{status:409});
+    await assert.rejects(first.agent.apply.receipt({...approval,digest:"a".repeat(64)}),{status:409});
     const delivered=await first.agent.apply.receipt(approval);
     assert.deepEqual(await first.agent.apply.receipt(approval),delivered);
-    await assert.rejects(first.agent.apply.claim());
+    await assert.rejects(first.agent.apply.claim(),{status:409});
     await first.agent.apply.acknowledge(approval);
     assert.equal((await first.agent.apply.start(approval)).permit,true);
     assert.equal((await first.agent.apply.start(approval)).permit,false);
@@ -139,8 +140,8 @@ async function check(){
     cli(["watch","--once"]);
     await launch();
     const next=await connect();
-    await assert.rejects(next.agent.apply.claim());
-    await assert.rejects(next.agent.apply.start(approval));
+    await assert.rejects(next.agent.apply.claim(),{status:409});
+    await assert.rejects(next.agent.apply.start(approval),{status:409});
     const resumed=await newTab();
     await button(resumed,"Approved work").click();
     const status=resumed.getByRole("dialog",{name:"Approved work"});
@@ -156,15 +157,24 @@ async function check(){
     assert.equal(cli(["architecture","monitor"]).open,1);
     assess("updated","Zero now fails the guard");
     await resumed.getByText("Zero now fails the guard",{exact:true}).waitFor();
+    // Lose the browser's revocation after a decision. A granted window can
+    // still precede the new verification request in the host's list.
+    await resumed.route("**/api",route=>{
+      const body=route.request().postDataJSON();
+      return body.op==="reviews" && body.action==="revoke"?route.abort("connectionreset"):route.continue();
+    });
     const share=async role=>{
       await button(resumed,"Review with host").click();
       await button(resumed,"Share this review").click();
-      await resumed.getByText(/Waiting for host approval/).waitFor();
-      const [context]=await server.reviews();
+      const label=await resumed.getByText(/Waiting for host approval/).innerText();
+      const candidates=(await server.reviews()).filter(row=>
+        row.subject===subject && !row.grant && label.includes(row.window.slice(0,10)));
+      assert.equal(candidates.length,1);
+      const [context]=candidates;
       await server.grant(context.window,{role});
       return context.window;
     };
-    await share("architect");
+    const architect=await share("architect");
     await resumed.getByLabel("Decision",{exact:true}).selectOption("accept");
     await resumed.getByLabel("Reason",{exact:true}).fill("Reject zero");
     await button(resumed,"Confirm decision").click();
@@ -172,8 +182,10 @@ async function check(){
     await button(resumed.getByRole("dialog"),"Close").click();
     await resumed.getByText(/Awaiting checks · r/).waitFor();
     const window=await share("verifier");
+    assert.notEqual(window,architect);
+    assert.ok((await server.reviews()).some(row=>row.window===architect && row.grant?.role==="architect"));
     const accepted=inspect();
-    await assert.rejects(server.verifyApply(approval,accepted.revision));
+    await assert.rejects(server.verifyApply(approval,accepted.revision),{status:409});
     const checked=await server.verify(window,review(accepted,"verified",
       {action:"verify",tests:[test],passed:true,summary:"Zero rejected"}));
     const result=await server.verifyApply(approval,checked.revision);

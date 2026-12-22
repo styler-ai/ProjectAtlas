@@ -9,7 +9,7 @@
 - [x] 2.3 Build the versioned hierarchy, persistence, history and recovery. Test rename, deletion, restart and conflicting revisions.
 - [x] 2.4 Connect live agents, Memory Atlas, GitHub and OpenSpec across worktrees. Test deduplication, private memory and stale activity.
 - [ ] 2.5 Deliver architecture views, all graph modes, 3D, presets, timeline and analytics. Verify semantic zoom, Follow, accessible alternatives and #857 budgets.
-- [x] 2.6 Implement and verify Explain, steering, opportunities, reviewed Apply and restart recovery. Test a late reply, denied action and duplicate delivery.
+- [ ] 2.6 Implement and verify Explain, steering, opportunities, reviewed Apply and restart recovery. Test a late reply, denied action and duplicate delivery.
 - [ ] 2.7 Complete desktop and embedded hosts, themes, token reports and installed acceptance through #857. Record the revision, limitations and independent review under #493.
 - [ ] 2.8 Run `openspec validate deliver-live-atlasarchitect-steering --strict` and `cargo test --workspace --all-features --locked`. Record focused reproduction, installed results and limitations under #859.
 - [ ] 2.9 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
@@ -26,13 +26,13 @@ For **2.6**, run the [two-window review](../../../docs/design/architecture-steer
 
 For **2.6**, compare Learn with `atlas architecture monitor --status observed` in the same checkout. Check a current observation, a superseded assessment and a changed source. In the two-window review, return from Discuss to the open observation and teaching example, then confirm the previous filters. Verify that only explicit findings affect the trend.
 
-For **2.6**, run `cargo test --locked -p projectatlas-db --all-features --lib -- steering_ hydration_rebinds`. Check a failed upgrade and retry, lost responses, a canceled request, competing windows and a second checkout. Run the [installed Apply walkthrough](../../../docs/design/architecture-steering/check_apply.cjs) across a Center restart. Verify the effect in the checkout, the outcome in both windows and the final Monitor count before closing the task.
+For **2.6**, run `cargo test --locked -p projectatlas-db --all-features --lib -- steering_ hydration_rebinds`. Check a failed upgrade and retry, lost responses, a canceled request, competing windows and a second checkout. Run the [installed Apply walkthrough](../../../docs/design/architecture-steering/check_apply.cjs) across a Center restart. Drop the browser’s revoke message after a decision. Confirm that verification uses the newly shared window even when the previous grant is listed first. Check each expected refusal by HTTP status. Verify the effect in the checkout, the outcome in both windows and the final Monitor count before closing the task.
 
 ## Architecture Monitor verification
 
 Use the [Monitor design](design.md#4-architecture-monitor) and [acceptance scenarios](specs/atlasarchitect-workspace/spec.md#scenario-opportunities-in-architecture-monitor) with the existing tasks.
 
 - **2.3** checks scoped SQLite history, replay, gaps, access changes and deduplication after restart.
-- **2.5** checks agent-designed views, the step line, topic bars and accessible table against the same Rust results. Check screen reader output and focus with charts shown and hidden.
+- **2.5** checks agent-designed views, the step line, topic bars and accessible table against the same Rust results. In [the browser check](../../../docs/design/architecture-steering/check_reviews.cjs), use the keyboard to select a topic and revision on the charts and in the two tables. Compare the selected controls, focus and announced counts. Repeat with a screen reader and check that routine updates stay quiet.
 - **2.6** checks Opportunities, candidate review, live updates and verified fixes. Run [the graph check](../../../docs/design/architecture-steering/check_graph.cjs) for an unused helper, a caller, an export and dynamic registration. Verify that a save expires the result and leaves assessed counts unchanged. Change intent without changing imports. Test a burst of saves without a model call.
 - **2.7** repeats the workflow on the [installed candidate](../verify-installed-rc2-architecture-workflows/tasks.md) in two windows, at narrow and desktop widths and in light and dark themes.

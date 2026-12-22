@@ -455,8 +455,12 @@ async function check(){
     await checkQuestion(await server.admit(target,assigned.revision));
     await checkConnection(await server.admit(target,assigned.revision));
     await visible("In review · r5");
-    const graph=await tabs[0].locator("#health").getAttribute("title");
+    const health=tabs[0].locator("#health");
+    const graph=await health.getAttribute("title");
     assert.ok(graph);
+    // Keep diagnostic identifiers out of the spoken checkout status.
+    assert.equal(await health.getByRole("status").getAttribute("title"),null);
+    assert.ok(!(await health.getByRole("status").ariaSnapshot()).includes(graph));
     const monitor=await browser.newPage({viewport:{width:1440,height:940},reducedMotion:"reduce"});
     monitor.on("pageerror",error=>errors.push(error.message));
     monitor.setDefaultTimeout(10000);
@@ -464,6 +468,8 @@ async function check(){
     await button(monitor,"Architecture Monitor").click();
     const count=value=>monitor.locator(".openCount").filter({hasText:new RegExp("^"+value+"$")}).waitFor();
     await count("—");
+    const announcements=monitor.locator('#monitorStatus[role="status"]');
+    assert.match(await announcements.textContent(),/Open count unavailable/);
     const assessed=update(inspect(),"assess-first",report("Both services reject blank input"));
     await visible("Both services reject blank input");
     await count(1);
@@ -473,8 +479,40 @@ async function check(){
     assert.equal(audit.topics.contracts.open,1);
     assert.equal(audit.trend.length,1);
     const ctl=name=>monitor.locator('[data-control="'+name+'"]');
+    const selected=async name=>{
+      const choice=monitor.locator('[data-control="'+name+'"][aria-pressed=true]');
+      await choice.waitFor();
+      assert.ok(await choice.evaluate(b=>document.activeElement===b));
+    };
+    const topic=await ctl("tag-dry").getAttribute("aria-label");
+    assert.match(topic,/DRY, 1 open, 1 assessed, 1 pending, Impact 1 high, Confidence 1 reproduced, Last check .+/);
     await ctl("tag-dry").press("Enter");
-    await monitor.locator('[data-control="tag-dry"][aria-pressed=true]').waitFor();
+    await selected("tag-dry");
+    const liveCount=await announcements.textContent();
+    assert.match(liveCount,/.+, Live, DRY, 1 open finding$/);
+    await monitor.context().setOffline(true);
+    await announcements.filter({hasText:"Disconnected · waiting for verified evidence"}).waitFor({state:"attached"});
+    assert.equal(await monitor.locator(".openCount").count(),0);
+    await monitor.context().setOffline(false);
+    await selected("tag-dry");
+    assert.equal(await announcements.textContent(),liveCount);
+    await ctl("coverage").press("Enter");
+    assert.equal(await ctl("tag-dry").isVisible(),false);
+    assert.equal(await ctl("breakdown-dry").getAttribute("aria-label"),topic);
+    await monitor.setViewportSize({width:420,height:818});
+    await ctl("breakdown-contracts").press("Enter");
+    await selected("breakdown-contracts");
+    assert.ok(await ctl("breakdown-contracts").evaluate(b=>{
+      const table=b.closest(".changeTable"),row=b.closest("tr").getBoundingClientRect();
+      return table.scrollWidth<=table.clientWidth && row.top>=table.getBoundingClientRect().top &&
+        row.bottom<=table.getBoundingClientRect().bottom;
+    }));
+    await monitor.setViewportSize({width:1440,height:940});
+    assert.match(await announcements.textContent(),/Live, Contracts, 1 open finding$/);
+    await ctl("breakdown-dry").press("Enter");
+    await selected("breakdown-dry");
+    await ctl("coverage").press("Enter");
+    await ctl("tag-dry").waitFor();
     await ctl("filters").click();
     await monitor.getByRole("combobox",{name:"Impact",exact:true}).selectOption("high");
     await ctl("apply").click();
@@ -506,8 +544,20 @@ async function check(){
     await button(monitor,"Back to findings").click();
     await monitor.getByText("Filters · high",{exact:true}).waitFor();
     await button(monitor,"Show in architecture").waitFor();
-    await ctl("table").click();
-    await ctl("revision-"+assessed.revision).press("Enter");
+    const point=await ctl("point-"+assessed.revision).getAttribute("aria-label");
+    assert.match(point,/^r[0-9]+, Reported, .+, 1 open$/);
+    await ctl("point-"+assessed.revision).press("Enter");
+    await selected("point-"+assessed.revision);
+    const spoken=await announcements.textContent();
+    assert.ok(spoken.includes("History r"+assessed.revision+", DRY, Filters · high, 1 open finding"));
+    await button(monitor,"Return to Live").press("Enter");
+    await ctl("table").press("Enter");
+    assert.equal(await monitor.locator(".historyPlot").isVisible(),false);
+    const revision="revision-"+assessed.revision;
+    assert.equal(await ctl(revision).getAttribute("aria-label"),point);
+    await ctl(revision).press("Enter");
+    await selected(revision);
+    assert.equal(await announcements.textContent(),spoken);
     await button(monitor,"Return to Live").waitFor();
     await monitor.getByText(/high impact · Historical/).waitFor();
     assert.equal(await button(monitor,"Show in architecture").count(),0);
