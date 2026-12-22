@@ -810,9 +810,16 @@ async function check(){
     await button(page,"← Back").click();
     assert.equal(await tabs[1].locator('.entity[data-key="available"]').count(),0);
     // An internal connection belongs inside this branch, even on a paged model.
-    const lookup={title:"Read availability",boundary:{kind:"relationship",from:"inventory",to:"available"},
+    const lookup={title:"Check available stock for an order",boundary:{kind:"relationship",from:"inventory",to:"available"},
       evidence:[{path:"inventory.cjs",role:"handler"}]};
     update(inspect("lookup",lookup),"propose-lookup",{action:"propose",scope:lookup});
+    // A single column has room for a two-line label on the vertical link.
+    await button(page,"Open Inventory layer").click();
+    const vertical=page.locator('.connector[data-key="@lookup"]');
+    await vertical.waitFor();
+    assert.ok(await vertical.evaluate(node=>node.scrollHeight<=node.clientHeight+1),
+      "Centering the connection clipped a label that fits the card width");
+    await button(page,"← Back").click();
     const resultLink={...lookup,title:"Return availability",boundary:{kind:"relationship",from:"available",to:"inventory"}};
     const requestLink={...availability,title:"Request availability",boundary:{kind:"relationship",from:"orders",to:"available"}};
     update(inspect("result",resultLink),"propose-result",{action:"propose",scope:resultLink});

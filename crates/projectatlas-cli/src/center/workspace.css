@@ -322,7 +322,8 @@ nav summary{cursor:pointer;padding:7px 8px;color:var(--sub);font-size:14px;font-
 .diagram button.traced,.extraLinks button.traced{border-color:var(--mint);background:var(--theme-select,#284844)}
 .diagram button[aria-pressed=true]{outline-color:var(--mint);background:var(--theme-select,#28544e)}
 .diagram button.guided,.extraLinks button.guided{outline:3px solid var(--theme-follow,#65daf7);outline-offset:4px}
-.diagram .connector.proposal{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
+/* The transform centers the label after layout. Moving it must not shrink the measured width. */
+.diagram .connector.proposal{width:max-content;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden}
 .route b{color:var(--ink)}
 .location{color:var(--mint)}
 footer .location{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
