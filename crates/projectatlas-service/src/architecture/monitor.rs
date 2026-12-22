@@ -169,9 +169,9 @@ pub(super) fn open_finding(events: &[ReviewEvent]) -> bool {
     Finding::reconstruct(events, &MonitorQuery::default()).open
 }
 
-/// One explicit finding in the selected scope.
+/// One classified assessment linked to its selected component or connection.
 #[derive(Debug, Serialize)]
-pub struct Opportunity {
+pub struct AssessmentRow {
     /// Stable checkout-local identity.
     pub subject: MemoryKey,
     /// Recorded title for this boundary.
@@ -242,7 +242,10 @@ pub struct Monitor {
     /// Latest comparable changes, oldest first.
     pub trend: Vec<Observation>,
     /// One page of the findings behind the headline.
-    pub opportunities: Vec<Opportunity>,
+    pub opportunities: Vec<AssessmentRow>,
+    /// Current positive assessments, only when requested with the observed status.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<AssessmentRow>,
     /// Resume the list after this subject without changing counts.
     pub next_after: Option<MemoryKey>,
     /// Earlier or inaccessible records cannot establish a full trend.
@@ -312,21 +315,27 @@ fn collect(
         return Ok(());
     }
     report.checked += 1;
-    if !finding.open {
+    let rows = if finding.open {
+        report.open += 1;
+        &mut report.opportunities
+    } else if query.status == Some(ReviewState::Observed)
+        && assessment.outcome == Some(AssessmentOutcome::Observation)
+    {
+        &mut report.observations
+    } else {
         return Ok(());
-    }
-    report.open += 1;
+    };
     let subject = &event.request.subject;
     if query.after.as_ref().is_some_and(|key| subject <= key) {
         return Ok(());
     }
-    if report.opportunities.len() == 8 {
-        report.next_after = report.opportunities.last().map(|row| row.subject.clone());
+    if rows.len() == 8 {
+        report.next_after = rows.last().map(|row| row.subject.clone());
         return Ok(());
     }
     let scope = proposed_scope(events).ok_or(ReviewError::HistoryGap)?;
     let agent = event.reviewer.as_ref().ok_or(ReviewError::InvalidRecord)?;
-    report.opportunities.push(Opportunity {
+    rows.push(AssessmentRow {
         subject: subject.clone(),
         title: scope.title.clone(),
         relationship: matches!(scope.boundary, super::Boundary::Relationship { .. }),
@@ -365,6 +374,7 @@ pub fn read_monitor(store: &AtlasStore, now: i64, query: &MonitorQuery) -> Servi
             topics: BTreeMap::new(),
             trend: Vec::new(),
             opportunities: Vec::new(),
+            observations: Vec::new(),
             next_after: None,
             gap: false,
             partial,

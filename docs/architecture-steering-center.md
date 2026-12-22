@@ -164,6 +164,10 @@ Open **Architecture Monitor** to see findings for this checkout. Only a reviewer
 
 Choose a topic or open **Filters** to narrow the results. A single finding can affect several topics. The headline counts each subject once. **Check details** shows coverage, impact, confidence and when each topic was assessed. **Opportunities** lists the evidence behind the count. Expand a finding to compare the recommendation with alternatives. Use **Show in architecture** to inspect the component or connection and **Back to finding** to return.
 
+Choose **Learn** for design choices an agent has explained in this checkout. **Observed use** lists current assessments and links back to the component or connection. The same list is available with `atlas architecture monitor --status observed`. A changed or missing source takes an observation off this list until a new review. Teaching examples cover construction rules, validation across services and deployment readiness. They never enter your project’s history or counts.
+
+**Discuss** opens a private question about the selected assessment. Inspect the evidence, edit the question and choose a recipient or copy it to your host. A discussion grants no permission to change code. **Back to Learn** restores your place, including open examples. **Back to findings** restores your previous filters.
+
 To check a possible unused declaration, open **Code & Docs Graph**, select the declaration and choose **Check usage in Monitor** in its details. The live **Dead code** topic shows the result above the charts. This check covers one exact declaration across all indexed relation families, even if the graph shows only one type of link.
 
 - **Candidate** means a private declaration has no trusted incoming reference in the checked scope. Ask an agent to check external callers, registration, runtime dispatch and tests before suggesting removal.

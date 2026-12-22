@@ -24,6 +24,8 @@ Use the [diagram picker, camera and collapsed focus cases](design.md#acceptance-
 
 For **2.6**, run the [two-window review](../../../docs/design/architecture-steering/check_reviews.cjs) and [inbox checks](../../../docs/design/architecture-steering/check_workspace.cjs) against the same executable. Leave a question unanswered across a save. Confirm a newer request can be claimed, then reject a substituted source, a duplicate with different content and a reply after cancellation. Check keyboard, touch and pointer access while the inspector is hidden. Ask a separate CLI agent to answer on a real checkout and compare its citations with the saved source. For **2.7**, repeat with each installed host. A chat answer is separate from permission to apply a change.
 
+For **2.6**, compare Learn with `atlas architecture monitor --status observed` in the same checkout. Check a current observation, a superseded assessment and a changed source. In the two-window review, return from Discuss to the open observation and teaching example, then confirm the previous filters. Verify that only explicit findings affect the trend.
+
 ## Architecture Monitor verification
 
 Use the [Monitor design](design.md#4-architecture-monitor) and [acceptance scenarios](specs/atlasarchitect-workspace/spec.md#scenario-opportunities-in-architecture-monitor) with the existing tasks.

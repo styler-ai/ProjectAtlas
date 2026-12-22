@@ -173,7 +173,9 @@ nav .brand{margin:0 6px 22px}
 .opportunities details{border-top:1px solid var(--line);padding-block:12px}
 .opportunities summary span{margin-left:10px}
 .opportunities summary small{margin:5px 0 0 19px}
-.opportunities .action{width:auto;margin:12px 6px 0 0}
+.opportunities .action{display:inline-block;width:auto;margin:12px 6px 0 0}
+.opportunities details>strong{display:block;margin-top:12px}
+.opportunities details>p{max-width:76ch;line-height:1.55;margin:6px 0}
 @container(max-width:760px){.monitor{grid-template-columns:minmax(0,1fr)}.opportunities summary span{display:block;margin-left:19px}}
 #surface:has(.savings){border:0;background:none;overflow:visible}
 .savings{--sky:var(--theme-follow,#98d8ff);--orange:var(--theme-gold,#ffb66c);display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;font-size:14px;font-variant-numeric:tabular-nums;container-type:inline-size}

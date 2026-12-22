@@ -96,6 +96,12 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **THEN** hover, keyboard focus and tap offer the same dismissible preview from authorized saved context without contacting an agent. Offer Explain by visible action, context menu and keyboard. Show what is known when offline.
 - **AND** Learn in Architecture Monitor distinguishes observed use, a potential improvement and a teaching example. Explain purpose, evidence, trade-offs and verification at the selected level. Compare a Factory with a shared function and leaving responsibilities separate. Do not create a finding solely because a pattern is absent or add lessons to cards.
 
+#### Scenario: Return from a discussion without losing the lesson
+
+- **WHEN** a reader opens Learn, expands a project observation and a teaching example and chooses Discuss
+- **THEN** show the selected component or connection and the assessment in context. Keep the question local until explicit delivery. Return to the same observation, example and findings filters.
+- **AND** share the bounded current observation list with `atlas architecture monitor --status observed`. Exclude unclassified, superseded and stale assessments. A new review changes the lesson without adding a finding unless the reviewer explicitly reports one.
+
 #### Scenario: A checkout check interrupts a graph selection
 
 - **WHEN** a reader opens Network or chooses a graph anchor and a source notification interrupts the request

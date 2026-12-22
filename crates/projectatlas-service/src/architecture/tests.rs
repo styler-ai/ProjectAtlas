@@ -900,6 +900,26 @@ fn monitor_revisits_observations_and_filters_before_paging() -> Result<(), Box<d
                 .is_some_and(|p| p.change == Some(FindingChange::Reported)),
         "reassessment and category totals disagree",
     )?;
+    let mut learning = MonitorQuery {
+        status: Some(ReviewState::Observed),
+        ..MonitorQuery::default()
+    };
+    let lessons = read_monitor(&store, 12, &learning)?;
+    let observed = lessons.observations.first().ok_or("missing observed use")?;
+    require(
+        lessons.observations.len() == 1
+            && observed.subject.as_str() == "payments"
+            && lessons.open == 0
+            && lessons.opportunities.is_empty()
+            && all.observations.is_empty(),
+        "Learn mixed current observations with findings, superseded or unclassified reports",
+    )?;
+    learning.after = Some(observed.subject.clone());
+    let last = read_monitor(&store, 12, &learning)?;
+    require(
+        last.checked == 1 && last.observations.is_empty(),
+        "observation cursor changed totals",
+    )?;
     let mut query: MonitorQuery = serde_json::from_value(
         json!({"impact":"high","topic":"dry","confidence":"reproduced","search":"CONTRACT"}),
     )?;

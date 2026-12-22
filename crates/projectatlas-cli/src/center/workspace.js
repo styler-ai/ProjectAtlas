@@ -3,7 +3,7 @@ if (token || embedded) {
   const nav = document.querySelector("nav"), picker = byId("worktrees");
   const surface = byId("surface"), details = byId("details"), tools = byId("tools");
   const pages = ["Overview","Architecture","Code & Docs Graph","Token Savings","Architecture Monitor"];
-  let monitorQuery={},findingReturn,monitorPosition,usage;
+  let monitorQuery={},findingReturn,monitorPosition,findings,usage;
   let page = 0, scopes = [], initialized = false, focus, agent, ticket = 0, change = 0;
   let following=false, previousCamera, expiry, pollController, detailController, stack = [], viewId, viewKey;
   let fastUntil=0, pollTimer, tokenTimer, resumeTokens, pendingAgent, lastRepositorySync;
@@ -107,7 +107,7 @@ if (token || embedded) {
     levelOffset=0;
     selectedComponent=restoreCard=layerGesture=null;
     monitorQuery={};
-    findingReturn=monitorPosition=usage=null;
+    findingReturn=monitorPosition=findings=usage=null;
     slot = next;
     picker.selectedIndex = slot;
     questions.clear();
@@ -237,6 +237,7 @@ if (token || embedded) {
       detail({op:"usage",anchor,snapshot},status,result=>{
         if(!selected()) return;
         usage={anchor,snapshot,result};
+        findings=null;
         monitorQuery={topic:"dead-code"};
         monitorPosition=null;
         show(4);
@@ -827,13 +828,22 @@ if (token || embedded) {
   function monitor(next=monitorQuery) {
     const {model,status}=here();
     // A save can produce several pending frames. Only a rendered report owns reading position.
-    if(surface.querySelector(".monitor .ledger")) {
-      monitorPosition={
+    const learn=next.status==="observed";
+    const switching=learn!==(monitorQuery.status==="observed");
+    function rememberReport(keepDraft=true) {
+      const filters=surface.querySelector(".monitorFilters form");
+      return {
         selected:surface.contains(document.activeElement)?document.activeElement.dataset.control:null,
         expanded:new Set([...surface.querySelectorAll("details[open]")].map(node=>node.dataset.subject)),
-        draft:next===monitorQuery?new FormData(surface.querySelector(".monitorFilters form")):null,
+        draft:filters && keepDraft?new FormData(filters):null,
         top:window.scrollY
       };
+    }
+    if(surface.querySelector(".monitor .ledger")) monitorPosition=rememberReport(next===monitorQuery || switching);
+    if(switching){
+      if(learn)findings={query:monitorQuery,position:monitorPosition};
+      monitorPosition=learn?null:findings?.position;
+      if(!learn)findings=null;
     }
     const {selected,expanded=new Set(),top=0,draft}=monitorPosition || {};
     findingReturn=null;
@@ -847,13 +857,16 @@ if (token || embedded) {
     if(usage && usage.snapshot!==here().revision) usage=null;
     monitorQuery=next;
     if(next.at) tools.append(element("strong","History · r"+next.at),button("Return to Live",()=>monitor({...next,at:undefined,after:undefined})));
+    else tools.append(learn?button("Back to findings",()=>monitor(findings?.query ?? {})):
+      button("Learn",()=>monitor({status:"observed"})));
     const panel=element("div","","monitor");
     surface.replaceChildren(panel);
     detail({op:"monitor",model,query:next},panel,report=>{
       if(!live() || here().model!==model) return;
-      renderMonitor(panel,report,next,monitor,reviewLabel,row=>{
-        findingReturn=row.subject;
-        monitorPosition={expanded:new Set([row.subject]),selected:"show-"+row.subject,top:window.scrollY};
+      renderMonitor(panel,report,next,monitor,reviewLabel,(row,discuss=false)=>{
+        findingReturn={model,subject:row.subject,discuss,revision:row.revision,context:row.assessment.finding,locate:true};
+        openQuestion=null;
+        monitorPosition=rememberReport();
         dependency=null;
         focus=(row.relationship?"@":"")+row.subject;
         viewId="review:model";
@@ -863,6 +876,7 @@ if (token || embedded) {
         stack=[];
         following=false;
         if(here().catalog?.hasProposals) here().extra={trail:[null]};
+        window.scrollTo(0,0);
         show(1);
       },usage,()=>show(2));
       for(const row of panel.querySelectorAll("details")) row.open=expanded.has(row.dataset.subject);
@@ -871,7 +885,7 @@ if (token || embedded) {
       }
       if(selected && document.activeElement===document.body)
         panel.querySelector('[data-control="'+CSS.escape(selected)+'"]')?.focus({preventScroll:true});
-      if(selected || expanded.size) window.scrollTo(0,top);
+      if(switching || selected || expanded.size) window.scrollTo(0,top);
     },true);
   }
   function tokens(repository,range="7d") {
@@ -2080,6 +2094,15 @@ if (token || embedded) {
       return labels.join(" / ");
     };
     const selected=items.get(focus);
+    if(findingReturn?.locate && !directory?.partial){
+      // A component belongs beside its siblings. A connection is visible at its caller.
+      const id=findingReturn.subject;
+      const link=directory?.entries.find(row=>row.subject===id)?.boundary ||
+        model.edges.find(row=>row.review?.subject===id);
+      const anchor=selected || items.get(link?.from);
+      if(anchor)level=anchor.review.parent ?? (anchor===top?null:undefined);
+      findingReturn.locate=false;
+    }
     // Follow an explicit reparenting of the selected component, never a matching label.
     if(!directory?.partial && level!==null && selected && selectedComponent?.id===focus &&
        selected.review.parent!==selectedComponent.parent) {
@@ -2460,7 +2483,7 @@ if (token || embedded) {
     else detail({op:"starting_points",snapshot:revision},evidence,draw);
   }
   function architecture(preview) {
-    if(findingReturn) tools.append(button("Back to finding",()=>show(4)));
+    if(findingReturn) tools.append(button(findings?"Back to Learn":"Back to finding",()=>show(4)));
     const people=embedded?[]:agentList();
     if(dependency) {sourceMap(people);return;}
     const s=here(), catalog=s.extra?s.extra.catalog:s.catalog, model=catalog?.model;
@@ -2631,6 +2654,7 @@ if (token || embedded) {
     function offerQuestion(row,key) {
       if(embedded)return;
       const {title,context}=savedContext(row);
+      const assessment=findingReturn && findingReturn.model===s.model && row?.review?.subject===findingReturn.subject?findingReturn:null;
       const source=row ? (row.binding.line?row.source?.path:null) :
         (view.explanation?.binding?.line?view.explanation.specification:null);
       const target=!row?{kind:"view"}:row.from?
@@ -2670,16 +2694,22 @@ if (token || embedded) {
           if(!active())throw Error("Evidence changed");
           return response;
         }
-        renderQuestion(panel,entry,{people,preferred:selected?.a?.session,context,destination,source,
+        renderQuestion(panel,entry,{people,preferred:selected?.a?.session,context:assessment?.context || context,destination,source,
           request,copy:copyHandoff,back,refresh:ask});
       }
-      const action=button("Explain",()=>{
+      function open(text){
         expandDetails(true);
-        ask();
-        details.scrollIntoView({block:"nearest"});
-      },"action ask");
+        ask(text);
+        if(details.getBoundingClientRect().top>=surface.getBoundingClientRect().bottom)
+          details.scrollIntoView({block:"nearest"});
+      }
+      const action=button("Explain",()=>open(),"action ask");
       details.insertBefore(action,details.children[2] || null);
-      if(openQuestion===identity)ask();
+      if(assessment?.discuss && active()){
+        assessment.discuss=false;
+        const prompt="Discuss the assessment of "+title+" (r"+assessment.revision+"). What supports it? Compare a simpler option and how to test it.";
+        open(questions.has(identity)?undefined:prompt);
+      } else if(openQuestion===identity)ask();
       else openQuestion=null;
     }
     function explain(clearSelection=true) {

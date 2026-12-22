@@ -70,12 +70,19 @@ async function verify(stall=false) {
   const temp=mkdtempSync(join(tmpdir(),"atlas-browser-exit-"));
   const driver=spawn(process.execPath,["-e",stall?"setInterval(()=>{},1000)":`
     (async()=>{
-      const browser=await require("playwright").chromium.launch({timeout:8000});
+      const phase=name=>console.error("Chromium startup",Math.round(performance.now())+"ms",name);
+      phase("loading Playwright");
+      const {chromium}=require("playwright");
+      phase("launching");
+      const browser=await chromium.launch({timeout:8000});
       setTimeout(()=>browser.close(),12000);
       // Finish Chromium startup before killing the driver. On Windows the
       // browser can otherwise die while its network process is still suspended.
+      phase("creating page");
       const page=await browser.newPage();
+      phase("opening blank page");
       await page.goto("about:blank");
+      phase("identifying process");
       const session=await browser.newBrowserCDPSession();
       const {processInfo}=await session.send("SystemInfo.getProcessInfo");
       console.log(processInfo.find(row=>row.type==="browser").id);
@@ -106,6 +113,9 @@ async function verify(stall=false) {
       await sleep(50);
     }
     throw Error("Chromium survived loss of its Playwright driver");
+  } catch(error) {
+    if(!stall && error.name==="AbortError")throw Error("Chromium did not report a ready process within 10 seconds",{cause:error});
+    throw error;
   } finally {
     lines.close();
     try {

@@ -11,12 +11,44 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
     b.dataset.control=id;
     return b;
   };
+  const active=Object.entries(query).filter(([key,v])=>v && !["topic","at","after"].includes(key));
+  function assessments(rows,learn) {
+    const list=element("section","","ledger opportunities");
+    list.append(element("h2",learn?"Observed use":"Opportunities"));
+    if(report.unclassified) list.append(element("small",report.unclassified+" older reports have no classification."));
+    if(learn){
+      list.append(element("small","Current agent observations across this checkout"));
+      if(report.partial)list.append(element("p","Partial coverage · some subjects or sources are unavailable.","warn"));
+      if(!rows.length)list.append(element("p",query.after?"No more observations.":"No current observations. Ask an agent to explain a design choice during its next review."));
+    } else if(!rows.length) list.append(element("p",active.length?"No findings match these filters.":report.partial?"No open findings in the checked portion.":checked?"No open findings in this scope.":"An agent’s findings will appear here with evidence and trade-offs."));
+    for(const row of rows) {
+      const {assessment:a}=row;
+      const item=element("details","");
+      item.dataset.subject=row.subject;
+      const summary=element("summary","");
+      summary.dataset.control="finding-"+row.subject;
+      summary.append(element("strong",row.title),element("span",a.finding),
+        element("small",[learn?"Observed":a.outcome.impact+" impact",!learn && (row.state?reviewLabel(row.state):"Historical"),...a.tags.map(name)].filter(Boolean).join(" · ")));
+      item.append(summary,element("strong",learn?"Why it fits":"Potential improvement"),element("p",a.recommendation),
+        element("strong","Trade-offs"),element("p",a.alternatives),element("small",[row.agent,when(row),a.outcome.confidence].filter(Boolean).join(" · ")));
+      if(!report.at) item.append(control("Show in architecture","show-"+row.subject,()=>showTarget(row)),
+        control("Discuss","discuss-"+row.subject,()=>showTarget(row,true)));
+      list.append(item);
+    }
+    const label=learn?"observations":"findings";
+    if(query.after) list.append(control("First "+label,"first",()=>read({...query,after:undefined})));
+    if(report.next_after) list.append(control("More "+label,"more",()=>read({...query,after:report.next_after})));
+    return list;
+  }
+  if(query.status==="observed"){
+    panel.append(assessments(report.observations || [],true),teachingExamples());
+    return;
+  }
   const chart=element("section","","ledger");
   const heading=element("div","","heading");
   const checked=report.checked || report.open;
   const filter=element("details","","monitorFilters");
   filter.dataset.subject="@filters";
-  const active=Object.entries(query).filter(([key,v])=>v && !["topic","at","after"].includes(key));
   const summary=element("summary",active.length?"Filters · "+active.map(([k,v])=>k==="status"?reviewLabel(v):v).join(" · "):"Filters");
   summary.dataset.control="filters";
   filter.append(summary);
@@ -166,24 +198,7 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
   health.append(element("small","Counts cover assessed subjects. Topics can overlap."));
   health.append(coverage);
   if(query.topic && (query.topic!=="dead-code" || query.at) && !Object.hasOwn(report.topics,query.topic)) health.append(control("All topics","clear",()=>read({...query,topic:undefined,after:undefined})));
-  const list=element("section","","ledger opportunities");
-  list.append(element("h2","Opportunities"));
-  if(report.unclassified) list.append(element("small",report.unclassified+" older reports have no classification."));
-  if(!report.opportunities.length) list.append(element("p",active.length?"No findings match these filters.":report.partial?"No open findings in the checked portion.":checked?"No open findings in this scope.":"An agent’s findings will appear here with evidence and trade-offs."));
-  for(const row of report.opportunities) {
-    const {assessment:a}=row;
-    const item=element("details","");
-    item.dataset.subject=row.subject;
-    const summary=element("summary","");
-    summary.dataset.control="finding-"+row.subject;
-    summary.append(element("strong",row.title),element("span",a.finding),
-      element("small",[a.outcome.impact+" impact",row.state?reviewLabel(row.state):"Historical",...a.tags.map(name)].join(" · ")));
-    item.append(summary,element("p",a.recommendation),element("p",a.alternatives),element("small",row.agent+" · "+when(row)+" · "+a.outcome.confidence));
-    if(!report.at) item.append(control("Show in architecture","show-"+row.subject,()=>showTarget(row)));
-    list.append(item);
-  }
-  if(query.after) list.append(control("First findings","first",()=>read({...query,after:undefined})));
-  if(report.next_after) list.append(control("More findings","more",()=>read({...query,after:report.next_after})));
+  const list=assessments(report.opportunities,false);
   if(!query.at && query.topic==="dead-code") {
     const check=element("section","","ledger opportunities");
     const heading=element("div","","heading");
@@ -204,4 +219,32 @@ function renderMonitor(panel,report,query,read,reviewLabel,showTarget,usage,open
     panel.append(check);
   }
   panel.append(chart,health,list);
+}
+
+// These comparisons are teaching material, never assessments or project facts.
+function teachingExamples(){
+  const examples=element("section","","ledger opportunities");
+  examples.append(element("h2","Teaching examples"),element("small","Independent of this checkout"));
+  for(const [id,title,problem,tradeoff,test] of [
+    ["construction","Shared function or Factory?",
+      "Several callers construct the same client. If the rule changes for all of them together, put it in one function.",
+      "A Factory helps when the choice of implementation also changes setup. With one simple constructor it adds a detour. Keep lookalike code separate when the rules change independently.",
+      "Change one setup rule. Check that every caller receives the right implementation and that unrelated callers stay unchanged."],
+    ["validation","Should both services validate the same input?",
+      "A caller can reject an invalid request early. A service still needs to check input from every caller.",
+      "Share the contract and its examples. Removing an independent check can leave another entry point unprotected.",
+      "Send the same valid, blank and malformed values through the caller and directly to the service. Compare the outcomes."],
+    ["readiness","When is a deployment ready for traffic?",
+      "A Kubernetes readiness probe asks whether an instance can serve requests. A running process may still be loading data.",
+      "Compare the probe path in the manifest with the handler. A check that depends on every upstream can remove healthy instances during a partial outage.",
+      "Delay startup in a test deployment. Observe when traffic reaches the instance. The manifest alone only shows the intended behavior."]
+  ]) {
+    const item=element("details","");
+    item.dataset.subject="@"+id;
+    const summary=element("summary",title);
+    summary.dataset.control=id;
+    item.append(summary,element("p",problem),element("p",tradeoff),element("strong","How to check"),element("p",test));
+    examples.append(item);
+  }
+  return examples;
 }
