@@ -2609,7 +2609,9 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
     let primary = fixture.path().join("primary");
     let sibling = fixture.path().join("sibling");
     let absent = fixture.path().join("absent");
-    for root in [&primary, &sibling, &absent] {
+    // The sibling must stay empty while the same MCP session writes concurrently.
+    let destination = fixture.path().join("destination");
+    for root in [&primary, &sibling, &absent, &destination] {
         fs::create_dir(root)?;
         fs::write(
             root.join("lib.rs"),
@@ -2640,7 +2642,7 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
     )?;
     fs::write(sibling.join("README.md"), "project overview")?;
     fs::create_dir(sibling.join(ARCHITECTURE_CATALOG_FILE))?;
-    for root in [&primary, &sibling] {
+    for root in [&primary, &sibling, &destination] {
         command(root)?.arg("scan").assert().success();
     }
     command(&absent)?
@@ -2913,9 +2915,9 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         call(5, "atlas_memory", json!({"project_path":primary})),
         call(6, "atlas_memory", json!({"project_path":sibling,"request":discover})),
         call(9, "atlas_session_brief", json!({"project_path":sibling,"compact":true,"recovery":discover})),
-        call(7, "atlas_memory_update", json!({"project_path":sibling,"request":write})),
+        call(7, "atlas_memory_update", json!({"project_path":destination,"request":write})),
         call(8, "atlas_memory_update", json!({
-            "project_path":sibling, "request":{"scope":"bad","secret":"invalid-memory-input-canary"},
+            "project_path":destination, "request":{"scope":"bad","secret":"invalid-memory-input-canary"},
         })),
     ].map(|message| message.to_string());
     let stdout = run_mcp_stdio_with_env(
@@ -2997,7 +2999,8 @@ fn memory_atlas_cli_and_mcp_share_scoped_authored_state() -> Result<(), Box<dyn 
         )
         .into());
     }
-    require_json_string(&json_memory(&sibling, &["status"])?, &["sequence"], "1")?;
+    require_json_string(&json_memory(&sibling, &["status"])?, &["sequence"], "0")?;
+    require_json_string(&json_memory(&destination, &["status"])?, &["sequence"], "1")?;
 
     let original = fs::read(&catalog)?;
     let mut duplicate = model["views"][0]["elements"][0].clone();
