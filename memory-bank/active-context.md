@@ -26,6 +26,8 @@ Ship RC2 as one working release. Complete all 14 issues, integrate the changes a
 
 ## Local verification and remaining work
 
+On Windows the [parser launcher](../docs/projectatlas-3-architecture.md#parser-launch-lifetime) owns its child from creation through shutdown. Use the shared [handle guard](../crates/projectatlas-core/src/process_creation.rs) when starting another child that inherits handles. The [outside observer](../crates/projectatlas-cli/src/parser_supervisor/windows_tests.rs) caught a leaked child and two open pipes before the fix. With the published RC1 pack inside a Windows job, [all three fault cases](../crates/projectatlas-cli/tests/optional_parser_worker_failure.rs) preserved the previous index. Repeat on the integrated candidate.
+
 On Windows, RC1 missed a sibling usage event until a manual token report. Two Playwright windows using the development build saw the update within five seconds, before the CLI read. The terminal dashboard agreed. Losing the sibling showed partial coverage until recovery. The [worktree check](../docs/design/architecture-steering/check_worktrees.cjs) covers issue access, conditional reads, conflicting local progress and withdrawal. Keep temporary browser projects isolated from an enclosing Git checkout.
 
 The [Apply walkthrough](../docs/design/architecture-steering/check_apply.cjs) separates private drafts from SQLite receipts. A host needs a fresh, committed start. After an interruption check the outcome before doing anything else. Only a later passing verification of the reported evidence can confirm the result.

@@ -11,6 +11,8 @@ nav .brand{margin:0 6px 22px}
 .center header{padding:12px 28px}
 #health{margin-left:auto;color:var(--mint);font-size:14px}
 #health.warn{color:var(--gold)}
+#recovery{background:none;color:inherit;font:inherit;border:0;padding:4px;text-decoration:underline;text-underline-offset:3px}
+#recoveryHelp{max-width:min(28rem,90vw);border:1px solid var(--line);border-radius:12px;padding:20px;line-height:1.55;background:var(--panel);color:var(--ink)}
 .center main{width:auto;margin:16px 22px}
 .center h1{font-size:22px;margin-bottom:8px}
 .center #graphShell header,.center #desk:has(#viewport) #pageTitle,#monitorStatus{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);padding:0}

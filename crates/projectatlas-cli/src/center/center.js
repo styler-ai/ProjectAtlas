@@ -131,12 +131,23 @@ async function load(request, remember = true, automatic = false) {
     const rows=[],revisits=[];
     let data,partial=false;
     for(let reads=1;;reads++){
-      const response = await fetch("/api", {
+      const read = () => fetch("/api", {
         method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
         body:JSON.stringify({...query,slot}), signal:controller.signal, cache:"no-store"
       });
+      let response = await read();
+      // A cold graph-only search may spend its budget admitting a new index.
+      // Retry once only for a search without a pinned snapshot or cursor.
+      if(response.status===408 && !graphContext && query.op==="find" && !query.snapshot && !query.cursor) {
+        await response.text();
+        if(controller!==active || controller.signal.aborted || !valid()) return;
+        state("Verification is still in progress. Checking once more…");
+        response=await read();
+      }
       if (!response.ok) {
-        const error = new Error(await response.text());
+        const detail=await response.text();
+        const error = new Error(response.status===408 ?
+          "Verification took too long. Try again with Find current files." : detail);
         if (!automatic && response.status===409 && controller===active && !controller.signal.aborted && valid()) {
           trail.length = 0;
           historyRevision = current = null;

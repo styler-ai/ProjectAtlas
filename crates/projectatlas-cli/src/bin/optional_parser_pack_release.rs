@@ -1286,14 +1286,16 @@ fn run_process(
             "fresh-runner executable and working directory must be absolute",
         ));
     }
-    let mut child = Command::new(executable)
+    let mut command = Command::new(executable);
+    command
         .args(arguments)
         .env_clear()
         .current_dir(working_directory)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    let mut child =
+        projectatlas_core::process_creation::with_inherited_handles(|| command.spawn())?;
     let started = Instant::now();
     loop {
         if let Some(status) = child.try_wait()? {

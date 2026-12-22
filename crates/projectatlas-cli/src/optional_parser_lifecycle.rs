@@ -2459,8 +2459,7 @@ fn cleanup_platform_profile(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .creation_flags(CREATE_NO_WINDOW);
-    let mut child = command
-        .spawn()
+    let mut child = projectatlas_core::process_creation::with_inherited_handles(|| command.spawn())
         .map_err(|source| io_error("start artifact profile cleanup broker", &broker, source))?;
     supervise_cleanup_broker(
         &mut child,
