@@ -6,11 +6,11 @@ Operators can request strict lint and receive a green result although the same c
 
 ## What Changes
 
-Evaluate the same untracked inventory when strict enforcement is requested. Keep report-only mode advisory and the default inexpensive. If paired flags are essential, reject the incomplete request explicitly instead of returning success.
+Evaluate the same inventory when either flag is set. Only strict mode fails on disallowed paths. Only reporting lists the files. Keep the default inexpensive.
 
 ## Capabilities
 
-- `untracked-lint-enforcement` adds requirements to enforce policy independently of optional reporting or explicitly reject an unsupported combination.
+- `untracked-lint-enforcement` adds requirements to enforce policy independently of optional reporting.
 
 ## Impact
 

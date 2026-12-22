@@ -8,7 +8,7 @@ Do not delete project assets, weaken ignore policy or silence findings.
 
 ## Decisions
 
-Use one non-source classification result for enforcement and optional presentation. Avoid an inventory walk for the default mode. Preserve predecessor adapter evidence before catalog retirement.
+CLI and MCP pass both flags to the same Rust lint function. Check the non-source registry once. Collect the inventory only when either flag is set. Use that result for both enforcement and optional reporting. Strict mode alone returns a diagnostic on failure and keeps the inventory field null. Only a requested report includes counts and disallowed paths. Preserve predecessor adapter evidence before catalog retirement.
 
 Implementers may adapt internal boundaries, command spelling and test harnesses to repository evidence. Record the reason and verify equivalent behavior. Escalate changes to authority, privacy, user-visible scope or acceptance criteria for review.
 

@@ -398,7 +398,7 @@ and use separate databases for names that differ only by case.
   drift proof. The release-candidate workflow retains complete installed-product
   proof on Linux, Windows, macOS Intel, and macOS ARM.
 - ProjectAtlas scan, purpose, parity, and lint maintenance run locally against the developer or agent's current source state, not against the hosted Actions checkout.
-- `projectatlas lint` checks purpose/header health, non-source declarations, and untracked files; it does not require or validate the optional compatibility TOON export.
+- `projectatlas lint` checks purpose health and non-source declarations without requiring the optional compatibility TOON export. Add `--strict-untracked` to fail on disallowed non-source files. Add `--report-untracked` to include counts and paths. Reporting alone is advisory. These flags use Atlas file classifications, independent of Git status. A null `lint.index` means the checkout has no index. Use `projectatlas init` there to enable index checks.
 - `projectatlas lint --purpose-level low` is the default first-pass agent gate: duplicate and repeated temporary-folder findings fail, while missing/suggested purpose curation for folders plus high-impact files remains advisory. Use `projectatlas purpose queue` for the actionable curation list, `--purpose-level medium` when all source files must be agent-reviewed, and `--purpose-level strict` only when every indexed file and folder must be agent-reviewed.
 - PRs must reference exactly one open GitHub issue and use that issue's milestone.
 - Ordinary PRs may reference an issue without closing it; use `Closes #NNN` only when the issue's complete checklist is ready to close.

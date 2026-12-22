@@ -4,8 +4,8 @@
 
 ## 2. Implementation and verification (#858)
 
-- [ ] 2.1 Reproduce all four flag combinations in RC1 CLI and atlas_lint and preserve results before #797 removal.
-- [ ] 2.2 Share inventory evaluation between strict and report modes without changing classification, purposes or Git handling.
-- [ ] 2.3 Assert exit status, payload and counts in JSON and TOON across clean, permitted and disallowed fixtures and supported adapters.
-- [ ] 2.4 Run `openspec validate enforce-strict-untracked-lint --strict` and `cargo test --workspace --all-features --locked`. Record focused reproduction, installed results and limitations under #858.
-- [ ] 2.5 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.
+- [x] 2.1 Reproduce all four flag combinations in RC1 CLI and atlas_lint and preserve results before #797 removal.
+- [x] 2.2 Share inventory evaluation between strict and report modes without changing classification, purposes or Git handling.
+- [x] 2.3 Assert exit status, payload and counts in JSON and TOON across clean, permitted and disallowed fixtures and supported adapters.
+- [x] 2.4 Run `openspec validate enforce-strict-untracked-lint --strict` and `cargo test --workspace --all-features --locked`. Record focused reproduction, installed results and limitations under #858.
+- [x] 2.5 Review the final implementation against the architecture diagrams, update the diagrams or implementation until they agree, or reconfirm the reasoned N/A.

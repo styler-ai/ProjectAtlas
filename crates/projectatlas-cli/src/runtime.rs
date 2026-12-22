@@ -6770,8 +6770,9 @@ pub(crate) fn lint_project(
     options: atlas_map::LintOptions,
     purpose_level: PurposeLintLevel,
 ) -> Result<LintReport, CliError> {
-    let map = atlas_map::lint_map(config, options)?;
+    // Reject a mismatched index before the inventory can read its purpose records.
     let index = lint_database_if_present(db, &config.root, config_path, purpose_level)?;
+    let map = atlas_map::lint_map(config, options)?;
     let exit_code = map.exit_code().max(i32::from(
         index
             .as_ref()
