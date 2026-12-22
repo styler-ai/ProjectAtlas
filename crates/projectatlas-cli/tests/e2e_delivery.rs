@@ -24950,16 +24950,19 @@ fn check_review_commands(
         "noninteractive review confirmation must fail closed".to_string(),
     )?;
     tested.insert("architecture confirm".to_string());
-    // Installed browser checks exercise the positive route. Neither command
-    // may start a listener or create authority from a window ID on its own.
-    for route in ["embed", "context", "navigate"] {
+    // No paired command can create authority from a public window ID
+    // or an inbox request without a host binding.
+    for route in ["embed", "inbox", "context", "navigate"] {
         let mut command = StdCommand::new(executable);
         command
             .current_dir(repo)
             .env_remove("PROJECTATLAS_CENTER_BINDING")
             .args(["--format", "json", "--db"])
             .arg(database)
-            .args(["center", route, "--session", &"a".repeat(64)]);
+            .args(["center", route]);
+        if route != "inbox" {
+            command.args(["--session", &"a".repeat(64)]);
+        }
         if route == "navigate" {
             command.args(["--input", &path]);
         }

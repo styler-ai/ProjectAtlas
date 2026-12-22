@@ -202,15 +202,30 @@ function architecturePreview(surface,items,describe,open,key,restore) {
     b.addEventListener("pointerleave",leave);
     b.addEventListener("blur",leave);
     // Older WebKit sends a MouseEvent for a tap. Keyboard and Select use detail 0.
-    let touched=false;
-    b.addEventListener("pointerdown",event=>{touched=event.pointerType==="touch";});
+    let touched=false,secondary=false,menuOnRelease=false;
+    b.addEventListener("pointerdown",event=>{
+      touched=event.pointerType==="touch";
+      secondary=event.button===2;
+      if(secondary)close();
+      menuOnRelease=false;
+    });
+    b.addEventListener("pointercancel",()=>{secondary=menuOnRelease=false;});
+    b.addEventListener("pointerup",()=>{
+      secondary=false;
+      if(menuOnRelease){menuOnRelease=false;show(item,true);}
+    });
     b.addEventListener("click",event=>{
       if(!touched || !event.detail)return close();
       event.stopImmediatePropagation();
       show(item,false,true);
     },true);
     b.addEventListener("dblclick",event=>{if(touched)event.stopImmediatePropagation();},true);
-    b.addEventListener("contextmenu",event=>{event.preventDefault();show(item,true);});
+    b.addEventListener("contextmenu",event=>{
+      event.preventDefault();
+      // Some platforms fire contextmenu on press. The release would light-dismiss a new popover.
+      if(secondary){clearTimeout(hover);menuOnRelease=true;}
+      else show(item,true);
+    });
     b.addEventListener("keydown",event=>{
       if(event.key==="Escape")close();
       if(event.key==="ContextMenu" || event.key==="F10" && event.shiftKey) {

@@ -163,6 +163,15 @@ async function check(){
     assert.equal(await other.getByText(reply.interpretation).count(),0);
     await button(page,"Back to details").click();
     const edge=page.locator('[data-key="@reference"]');
+    // Also cover browsers that send contextmenu before pointerup.
+    await edge.hover();
+    await page.mouse.down({button:"right"});
+    await edge.dispatchEvent("contextmenu");
+    assert.equal(await preview.isVisible(),false);
+    await page.mouse.up({button:"right"});
+    await preview.getByRole("button").waitFor();
+    await page.keyboard.press("Escape");
+    await preview.waitFor({state:"hidden"});
     await edge.click({button:"right"});
     await preview.getByRole("button").click();
     await note.fill("What is the direction?");
