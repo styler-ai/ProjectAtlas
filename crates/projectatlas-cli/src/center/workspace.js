@@ -2142,13 +2142,21 @@ if (token || embedded) {
       }
       return labels.join(" / ");
     };
+    // A link inside a collapsed branch belongs at the deeper endpoint's level.
+    function contains(ancestor,id) {
+      for(let depth=0;id && depth<items.size;depth++) {
+        id=items.get(id)?.review?.parent;
+        if(id===ancestor) return true;
+      }
+      return false;
+    }
     const selected=items.get(focus);
     if(findingReturn?.locate && !directory?.partial){
-      // A component belongs beside its siblings. A connection is visible at its caller.
+      // Prefer the caller unless it contains the other endpoint.
       const id=findingReturn.subject;
       const link=directory?.entries.find(row=>row.subject===id)?.boundary ||
         model.edges.find(row=>row.review?.subject===id);
-      const anchor=selected || items.get(link?.from);
+      const anchor=selected || (link && items.get(contains(link.from,link.to)?link.to:link.from));
       if(anchor)level=anchor.review.parent ?? (anchor===top?null:undefined);
       findingReturn.locate=false;
     }
@@ -2168,8 +2176,10 @@ if (token || embedded) {
     const owner=directory?.partial?undefined:level===undefined?top:items.get(level);
     const members=branches.get(owner);
     const direct=level!==null && members && branches.size>1 ? new Set(members.map(r=>r.id)) : null;
-    const connected=edge=>direct.has(edge.from) || direct.has(edge.to);
-    const result={view:model,branches,owner,top,path,items};
+    const connected=({from,to})=>direct.has(from) && !contains(from,to) || direct.has(to) && !contains(to,from);
+    const related=row=>direct && !direct.has(row.id);
+    const children=row=>row && !directory?.partial && !related(row) && branches.get(row);
+    const result={view:model,branches,owner,top,path,items,related,children};
     if(directory && !directory.partial) {
       const keys=directory.entries.filter(({subject,boundary})=>!direct || direct.has(subject) ||
         boundary.kind==="relationship" && connected(boundary)).map(row=>row.subject);
@@ -2251,7 +2261,7 @@ if (token || embedded) {
             reveal(items.get(row.review?.parent));
             stopFollowing();
             filterTree.value="";
-            if(hierarchy && !view.elements.includes(row)) changeLevel(row.review?.parent ?? (hierarchy.top===row?null:undefined),row.id);
+            if(hierarchy && (hierarchy.related(row) || !view.elements.includes(row))) changeLevel(row.review?.parent ?? (hierarchy.top===row?null:undefined),row.id);
             else {select(row,row.id);render();}
             if(!wide.matches) outline.open=false;
             const card=surface.querySelector('[data-key="'+CSS.escape(row.id)+'"]');
@@ -2657,7 +2667,7 @@ if (token || embedded) {
       gesture.key=key;
       gesture.delta+=delta;
       if(Math.abs(gesture.delta)<64) return;
-      if(delta<0 && hierarchy.branches.has(hierarchy.items.get(key))) {
+      if(delta<0 && hierarchy.children(hierarchy.items.get(key))) {
         gesture.used=true;
         changeLevel(key);
       } else if(delta>0 && back) {
@@ -2897,7 +2907,7 @@ if (token || embedded) {
           }));
         }
       }
-      if(!directory?.partial && hierarchy?.branches.has(row)) details.append(button("Open "+row.label,()=>changeLevel(row.id)));
+      if(hierarchy?.children(row)) details.append(button("Open "+row.label,()=>changeLevel(row.id)));
       if(row.opens_view) details.append(button("Open "+lookup(row.opens_view).title+" ↗",()=>open(row.opens_view)));
       if(row.from) put(details,"Relationship",cards.get(row.from).row.label+" → "+cards.get(row.to).row.label);
       if(view.kind==="platform") put(details,"Runtime","Deployment observation unavailable");
@@ -2967,7 +2977,12 @@ if (token || embedded) {
         b.append(element("small",live()?row.binding.status:"Historical · pending verification"));
       }
       let node=b;
-      const children=directory?.partial?null:hierarchy?.branches.get(row);
+      if(hierarchy?.related(row)) {
+        const parent=hierarchy.items.get(row.review?.parent);
+        b.classList.add("related");
+        b.append(element("small",row===owner?"Parent":parent?"In "+parent.label:"Related component"));
+      }
+      const children=hierarchy?.children(row);
       if(children) {
         node=element("div","","branchCard");
         const enter=button("›",()=>changeLevel(row.id),"openBranch");
@@ -3021,8 +3036,8 @@ if (token || embedded) {
       const head=path(tip+arrow(1)+" "+tip+arrow(-1),"arrowhead");
       const label=sequence?(i+1)+". "+row.label:row.label||(dy===0?(dx>0?"→":"←"):dy>0?"↓":"↑");
       const link=button(label,()=>select(row,key),row.review?"connector proposal":"connector");
-      // Vertical links have the whole card column. Horizontal links share a narrow gap.
-      if(row.review && !dx && dy) link.style.maxWidth=a.b.offsetWidth+"px";
+      // Links between rows have room for a card-width label. Only horizontal gaps are narrow.
+      if(row.review && dy) link.style.maxWidth=a.b.offsetWidth+"px";
       link.dataset.key=key;
       link.title=a.row.label+" → "+b.row.label+" · "+label;
       link.setAttribute("aria-label",link.title);

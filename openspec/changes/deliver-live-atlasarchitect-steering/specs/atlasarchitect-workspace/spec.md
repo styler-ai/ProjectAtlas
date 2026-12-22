@@ -9,6 +9,12 @@ AtlasArchitect SHALL support evidence-backed architectural navigation, agent col
 - **WHEN** a reader opens a proposed component by double-click, the chevron, keyboard or a deliberate wheel gesture
 - **THEN** advance exactly one meaningful layer. Accumulate small wheel deltas over the same component and require a new gesture before the next step. Reverse over a component or use Back to restore the parent, selection and camera. Keep the empty canvas and leaf components stable when scrolling inward. Preserve browser zoom shortcuts, explicit magnification controls and wheel magnification in flat diagrams. Open source only on explicit request.
 
+#### Scenario: A connection crosses levels
+
+- **WHEN** a relationship connects a component with its own implementation
+- **THEN** show the relationship inside that branch, with the original endpoints and evidence. Keep it out of the collapsed component’s peer group. A finding on the link opens the level containing the deeper endpoint, in either direction.
+- **AND** keep connected neighbors visible. Distinguish the parent and other contextual endpoints from direct children. Allow selection, source inspection and Follow on context. Only direct children offer inward navigation. Outline can locate a contextual endpoint among its peers. Keep the same behavior across pages and live updates. All levels retains the full set of connections.
+
 #### Scenario: Choose a diagram at the current scope
 
 - **WHEN** a checkout contains proposed components and a repository catalog, and the reader changes diagrams after a live refresh

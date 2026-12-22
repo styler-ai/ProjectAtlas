@@ -242,8 +242,11 @@ async function check(){
       await assert.rejects(server.grant(stale.window,{role:"guide",session:binding.session,navigate:true}));
       assert.equal(command(stale.window),null);
       assert.equal(command(stale.window,{...stale.connection,model:stale.model,request_id:"not-granted"}),null);
-      await button(page,"Stop sharing").click();
+      // A refused guide can expire while the two CLI probes run.
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog",{name:"Share review"}).waitFor({state:"hidden"});
       await page.locator('[data-key="@reference"]').click();
+      assert.ok(!(await server.reviews()).some(row=>row.window===stale.window));
     };
     const contract=join(cwd,"payment-api.md"), originalContract=readFileSync(contract);
     rmSync(contract);
@@ -657,11 +660,13 @@ async function check(){
     const series=cli(["architecture","monitor","--topic","dry"]);
     assert.deepEqual(series.trend.map(p=>[p.change,p.open]),[["reported",1],["exception",0],["reopened",1],["failed",1],["fixed",0]]);
     // Two targets of one caller should fit side by side without a manual zoom.
-    const availability={title:"Check stock",boundary:{kind:"relationship",from:"orders",to:"inventory"},
+    const availability={title:"Check available stock",boundary:{kind:"relationship",from:"orders",to:"inventory"},
       evidence:[{path:"orders.cjs",role:"caller"},{path:"inventory.cjs",role:"handler"}]};
     update(inspect("stock-check",availability),"propose-stock-check",{action:"propose",scope:availability});
     await button(monitor,"Architecture").click();
-    await monitor.locator('[data-key="@stock-check"]').waitFor();
+    const stockLink=monitor.locator('[data-key="@stock-check"]');
+    await stockLink.waitFor();
+    assert.ok(await stockLink.evaluate(node=>node.scrollHeight<=node.clientHeight+1),"A short diagonal label was clipped");
     await monitor.waitForFunction(()=>{
       const pane=document.querySelector("#viewport");
       if(!pane || pane.querySelectorAll(".entity").length!==3) return false;
@@ -695,7 +700,6 @@ async function check(){
     await monitor.getByText(/No current observations/).waitFor();
     assert.equal(await ctl("finding-inventory").count(),0);
     assert.equal(cli(["architecture","monitor","--status","observed"]).checked,0);
-    await monitor.close();
     await close();
     // Linked by parent ID only. A matching name or file does not create a child.
     const child={...component("Inventory"),title:"Availability",boundary:{kind:"component",parent:"inventory"}};
@@ -783,6 +787,63 @@ async function check(){
     await nested.waitFor();
     await button(page,"← Back").click();
     assert.equal(await tabs[1].locator('.entity[data-key="available"]').count(),0);
+    // An internal connection belongs inside this branch, even on a paged model.
+    const lookup={title:"Read availability",boundary:{kind:"relationship",from:"inventory",to:"available"},
+      evidence:[{path:"inventory.cjs",role:"handler"}]};
+    update(inspect("lookup",lookup),"propose-lookup",{action:"propose",scope:lookup});
+    const resultLink={...lookup,title:"Return availability",boundary:{kind:"relationship",from:"available",to:"inventory"}};
+    const requestLink={...availability,title:"Request availability",boundary:{kind:"relationship",from:"orders",to:"available"}};
+    update(inspect("result",resultLink),"propose-result",{action:"propose",scope:resultLink});
+    update(inspect("request",requestLink),"propose-request",{action:"propose",scope:requestLink});
+    await button(monitor,"Back to findings").click();
+    for(const id of ["lookup","result"]){
+      const finding="Review "+id+" in Inventory";
+      update(inspect(id),"claim-"+id,{action:"claim"});
+      update(inspect(id),"assess-"+id,report(finding));
+      await ctl("finding-"+id).click();
+      await ctl("show-"+id).click();
+      await monitor.locator('[data-key="@'+id+'"][aria-pressed=true]').waitFor();
+      await monitor.locator("#tools .route").getByText("Inventory",{exact:true}).waitFor();
+      await inspector(monitor).getByText(finding,{exact:true}).waitFor();
+      await button(monitor,"Back to finding").click();
+    }
+    await monitor.close();
+    const internal=page.locator('[data-key="@lookup"]');
+    async function checkLayer(){
+      await button(page,"Open Inventory layer").click();
+      await internal.waitFor();
+      await nested.waitFor();
+      assert.equal(await button(page,"Open Inventory layer").count(),0);
+      assert.equal(await branch.locator("small").innerText(),"Parent");
+      await branch.click();
+      await branch.press("Enter");
+      await branch.dispatchEvent("wheel",{deltaY:-120});
+      assert.equal(await branch.getAttribute("aria-pressed"),"true");
+      assert.equal(await button(page,"Open Inventory").count(),0);
+      const caller=page.locator('.entity.related[data-key="orders"]');
+      await caller.getByText("Related component").waitFor();
+      await caller.click();
+      await inspector(page).getByText("orders.cjs",{exact:true}).first().waitFor();
+      await button(page,"Hide details").click();
+      await internal.click();
+      assert.equal(await internal.getAttribute("aria-pressed"),"true");
+      await lane.observe({sequence:++sequence,status:"active",file:"orders.cjs",current:"Review caller",open:[]});
+      await page.locator('.entity.activity[data-key="orders"]').waitFor();
+      if(!await page.locator(".lanes").evaluate(el=>el.open)) await page.locator(".lanes summary").click();
+      await page.locator(".lane").filter({hasText:"Review caller"}).click();
+      await button(page,"Follow agent").click();
+      await page.locator('.entity.related.followed[data-key="orders"]').waitFor();
+      assert.equal(await internal.getAttribute("aria-pressed"),"true");
+      assert.equal(await page.locator("#tools .route b").innerText(),"Inventory");
+      await button(page,"Following").click();
+      await button(page,"← Back").click();
+      await page.locator('.entity[data-key="inventory"][aria-pressed=true]').waitFor();
+      assert.equal(await internal.count(),0);
+      assert.equal(await page.locator('[data-key="@result"]').count(),0);
+      await page.locator('[data-key="@request"]').waitFor();
+      assert.equal(await nested.locator("small").innerText(),"In Inventory");
+    }
+    await checkLayer();
     // The relationship sorts past its components. Only one window changes pages.
     const stock=component("Inventory");
     for(let i=0;i<14;i++){
@@ -798,6 +859,7 @@ async function check(){
     update(inspect("a-item",bin),"propose-bin",{action:"propose",scope:bin});
     // The parent and child sort onto different pages. A keyset boundary is never a root.
     await button(page,"Expand Warehouse").waitFor();
+    await checkLayer();
     const desktop=page.viewportSize();
     await page.setViewportSize({width:420,height:800});
     await page.locator(".outline:not([open]) summary").click();
