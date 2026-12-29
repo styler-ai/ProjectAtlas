@@ -103,7 +103,7 @@ nix = { version = "=0.31.3", default-features = false, features = [
     "resource",
     "signal",
 ] }
-notify = "8.2"
+notify = "9.0"
 object = { version = "=0.40.0", default-features = false, features = ["read"] }
 oxc_syntax = { version = "=0.156.0", default-features = false }
 pulldown-cmark = "0.13"
